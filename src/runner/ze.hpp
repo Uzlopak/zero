@@ -46,7 +46,6 @@ struct Qwen4ZeOptions {
   bool expert_activity=false;  // collect per-layer counts for completed target passes
   bool batched=true;      // prompts in chunks (approximate, see prefill.hpp)
   bool draft_prefill=true; // cache-only MTP updates for prompts and follow rows; false: full-block oracle
-  uint32_t draft_prefill_tile=8; // 16 selects the exact experimental cache projections
   bool draft_prefill_join=true; // batched eight-token join; false: previous per-token join oracle
   bool qsa_pair=true;     // exact two-query NVFP4 score tiles in prefill; false: one-query oracle
   bool nvfp4_kv=false;    // the KV cache as NVFP4 rows (qwen4_kv_row_bytes), 144 bytes a head row instead of 1 KB

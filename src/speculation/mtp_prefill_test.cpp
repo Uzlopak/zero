@@ -29,11 +29,9 @@ int main(int argc, char** argv) {
   };
   test_require(!Qwen4ZeMtpPrefill::create(*context,source,1,row,capacity,record),"one token has no interior");
   test_require(!Qwen4ZeMtpPrefill::create(*context,source,width+1,row,capacity,record),"source bounds");
-  test_require(!Qwen4ZeMtpPrefill::create(*context,source,width,row,capacity,record,0,0,32),"tile bounds");
-  for(uint32_t tile:{8u,16u}) {
-  ids.clear();steps.clear();counts.clear();
-  auto graph=test_value(Qwen4ZeMtpPrefill::create(*context,source,width,row,capacity,record,0,0,tile));
-  test_require(counts==(tile==8?std::vector<uint32_t>{8,8,8,7}:std::vector<uint32_t>{16,15}),
+  constexpr uint32_t tile=Qwen4ZeAttn::cache_tile;
+  auto graph=test_value(Qwen4ZeMtpPrefill::create(*context,source,width,row,capacity,record));
+  test_require(counts==std::vector<uint32_t>{8,8,8,7},
       "every pair through the final ID belongs to the cache submission");
   std::vector<uint32_t> tokens(width);
   for(uint32_t t=0;t<width;++t) tokens[t]=t+100;
@@ -52,7 +50,6 @@ int main(int argc, char** argv) {
       }
     test_require(output.data<float>()[size_t(start+width-1)*row]==0,
         "the final trunk residual waits for the next input");
-  }
   }
   std::cout << "MTP prefill recording tests passed\n";
 }

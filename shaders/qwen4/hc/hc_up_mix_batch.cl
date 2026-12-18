@@ -3,7 +3,7 @@
 // hc_up_q6k_batch with hc_mix folded in, as hc_up_q6k does for one token: the gates never leave SLM.
 // gate[t][s][c] = dot(Q6_K row s * width + c, x + t * xstride), k = 256, in FP32 and in hc_up_q6k_batch's
 // order; then mixed[t][c] = mean over s of normed[t][s][c] * sigmoid(gate[t][s][c]) in hc_mix's order,
-// with normed = (residual * r) * w rebuilt from the norms hc_norm_f16 stores (r per token and stream).
+// with normed = (residual * r) * w rebuilt from the norms hc_pack_f32 stores (r per token and stream).
 // A work-group of 16 subgroups of 8 takes channels c0 .. c0 + 31 of all four streams for 8 tokens:
 // subgroup g takes stream g / 4, channels c0 + 8 (g % 4) + lane (lane = row). Each lane decodes its row
 // once and multiplies it with the eight tokens; a token's activations are block-read eight at a time and

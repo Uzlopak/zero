@@ -250,8 +250,11 @@ function(zero_ze_kernel name)
     COMMAND ${ZERO_OCLOC} asm -file ${name}.bin -dump ${work} -device ${ZERO_ZE_DEVICE}
     COMMAND ${CMAKE_COMMAND} -E copy ${work}/${name}.bin ${binary}
     DEPENDS ${parts} VERBATIM)
-  add_custom_target(ze_kernel_${name} ALL DEPENDS ${binary})
-  set_property(GLOBAL APPEND PROPERTY zero_ze_kernels ze_kernel_${name})
+  add_custom_target(ze_kernel_${name} DEPENDS ${binary})
+  cmake_parse_arguments(KERNEL "TEST_ONLY" "" "" ${ARGN})
+  if(NOT KERNEL_TEST_ONLY)
+    set_property(GLOBAL APPEND PROPERTY zero_ze_kernels ze_kernel_${name})
+  endif()
   add_test(NAME ze_asm_${name} COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_ze_asm.sh
     ${source} ${ZERO_OCLOC} ${ZERO_ZE_DEVICE} ${CMAKE_BINARY_DIR}/ze_check)
 endfunction()
@@ -538,7 +541,6 @@ set_tests_properties(dflash2_ze_topk PROPERTIES RUN_SERIAL TRUE)
 zero_ze_kernel(dense_q6k_m8)
 zero_ze_kernel(route_log)
 zero_ze_kernel(ple_bf16_m)
-zero_ze_kernel(ple_bf16_m16)
 zero_ze_kernel(moe_q4k_m8)
 zero_ze_kernel(hc_up_q6k_m8)
 zero_ze_kernel(moe_router_m8)
@@ -548,10 +550,7 @@ zero_ze_kernel(hc_down_q8_m32)
 zero_ze_kernel(hc_pack_f32)
 zero_ze_kernel(moe_iq4xs_m8)
 zero_ze_kernel(dense_q5k_m8)
-zero_ze_kernel(dense_q5k_m16)
-zero_ze_kernel(mtp_join_m_packed)
 zero_ze_kernel(mtp_join_m)
-zero_ze_kernel(dense_q5k_m16_packed)
 add_executable(dflash2_ze_head_test src/dflash2/ze_head_test.cpp)
 target_link_libraries(dflash2_ze_head_test PRIVATE zero_ze)
 add_dependencies(dflash2_ze_head_test ze_kernel_dense_q6k_m8 ze_kernel_dense_q6k_m)
@@ -596,7 +595,11 @@ add_test(NAME qwen4_verify_selection COMMAND qwen4_verify_selection_test ${CMAKE
 set_tests_properties(qwen4_verify_selection PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 K-quant projections on Level Zero.
-foreach(format iq4xs q4k q5k q6k)
+# Comparison kernels are assembled only for tests that use them.
+foreach(name dense_iq4xs dense_q4k moe_iq4xs_f16 f16_pack dense_q5k_f16 dense_q8_f16)
+  zero_ze_kernel(${name} TEST_ONLY)
+endforeach()
+foreach(format q5k q6k)
   zero_ze_kernel(dense_${format})
 endforeach()
 zero_ze_kernel(dense_q6k_head)
@@ -636,15 +639,13 @@ add_dependencies(qwen4_ze_hc_test ze_kernel_hc_norm ze_kernel_hc_down_q8 ze_kern
   ze_kernel_dense_proj_q8 ze_kernel_dense_q6k ze_kernel_hc_up_q6k ze_kernel_dense_q5k ze_kernel_hc_low)
 add_test(NAME qwen4_ze_hc COMMAND qwen4_ze_hc_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
-# The batched hyper-connection passes fused for prefill: the norm against hc_norm + f16_pack, the
-# up projection and mix against the CPU reference.
-foreach(name hc_norm_f16 hc_up_mix_batch hc_up_mix_batch16 hc_combine_norm)
+# Batched hyper-connection up projection and mix.
+foreach(name hc_up_mix_batch hc_up_mix_batch16)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_hc_batch_test src/layers/hc_batch_test.cpp)
 target_link_libraries(qwen4_ze_hc_batch_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_norm ze_kernel_f16_pack ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch
-  ze_kernel_hc_combine ze_kernel_hc_combine_norm)
+add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_pack_f32 ze_kernel_hc_up_mix_batch)
 add_test(NAME qwen4_ze_hc_batch COMMAND qwen4_ze_hc_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc_batch PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_hc_layout_test src/layers/hc_layout_test.cpp)
@@ -733,7 +734,7 @@ add_test(NAME qwen4_ze_attn_sparse COMMAND qwen4_ze_attn_sparse_test ${CMAKE_CUR
 set_tests_properties(qwen4_ze_attn_sparse PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 mixture of experts on Level Zero.
-foreach(name expert_plan expert_fill expert_lists moe_iq4xs moe_q4k moe_q4k_decode moe_router_block moe_router_decode moe_top moe_sum hc_up_q6k moe_q5k mtp_join mtp_gate moe_group moe_tile_f16 moe_iq4xs_f16 moe_q4k_f16 f16_pack dense_q5k_f16 dense_q8_f16 moe_router_batch ple_bf16_batch ple_bf16_wide)
+foreach(name expert_plan expert_fill expert_lists moe_iq4xs moe_q4k moe_q4k_decode moe_router_block moe_router_decode moe_top moe_sum hc_up_q6k moe_q5k mtp_join mtp_gate moe_group moe_tile_f16 moe_q4k_f16 moe_router_batch ple_bf16_batch ple_bf16_wide)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_moe_q4k_test src/layers/moe_q4k_test.cpp src/layers/dense.cpp)
@@ -900,15 +901,15 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_screen_pack ze_kernel_gdn_out_sigmoid
   ze_kernel_dense_q6k ze_kernel_dense_q6k_head ze_kernel_dense_q5k_gdn
-  ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16 ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_dense_q8_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_router_decode ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_ple_bf16 ze_kernel_ple_bf16_batch ze_kernel_ple_bf16_wide
+  ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_q4k_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_router_decode ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_ple_bf16 ze_kernel_ple_bf16_batch ze_kernel_ple_bf16_wide
   ze_kernel_f16_pack_tiled ze_kernel_dense_q5k_f16_tiled ze_kernel_gdn_rates ze_kernel_gdn_decode ze_kernel_gdn_proj ze_kernel_gdn_prefill ze_kernel_moe_iq4xs_joint ze_kernel_moe_tile_a16 ze_kernel_moe_iq4xs_a16 ze_kernel_moe_q4k_decode
   ze_kernel_q16_pack ze_kernel_q8_xmx_a16 ze_kernel_attn_merge_q16_compact ze_kernel_gdn_out_q16
-  ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_mtp_join_m ze_kernel_mtp_join_m_packed ze_kernel_dense_q5k_m ze_kernel_dense_q5k_m8 ze_kernel_dense_q5k_m16 ze_kernel_dense_q5k_m16_packed ze_kernel_ple_bf16_m16 ze_kernel_dense_q6k_m
+  ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_mtp_join_m ze_kernel_dense_q5k_m ze_kernel_dense_q5k_m8 ze_kernel_dense_q6k_m
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_hc_down_q8_m32 ze_kernel_hc_pack_f32
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m
-  ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_combine_norm
+  ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16
   ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_score_nvfp4_pair ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)
 add_executable(qwen4_ze_prefill_exact_check src/runner/prefill_exact_check.cpp)
 target_link_libraries(qwen4_ze_prefill_exact_check PRIVATE qwen4_ze)
@@ -954,7 +955,7 @@ add_test(NAME qwen4_ze_mtp_prefill COMMAND qwen4_ze_mtp_prefill_test ${CMAKE_CUR
 set_tests_properties(qwen4_ze_mtp_prefill PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_mtp_tile_test src/speculation/mtp_tile_test.cpp)
 target_link_libraries(qwen4_ze_mtp_tile_test PRIVATE qwen4_ze qwen4_reference)
-add_dependencies(qwen4_ze_mtp_tile_test ze_kernel_dense_q5k_m16 ze_kernel_ple_bf16_m16 ze_kernel_mtp_join_m)
+add_dependencies(qwen4_ze_mtp_tile_test ze_kernel_dense_q5k_m8 ze_kernel_ple_bf16_m ze_kernel_mtp_join_m)
 add_test(NAME qwen4_ze_mtp_tile COMMAND qwen4_ze_mtp_tile_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_mtp_tile PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_mtp_prefill_check src/speculation/mtp_prefill_check.cpp)
@@ -1025,6 +1026,6 @@ endforeach()
 
 include(cmake/TestRuntime.cmake)
 
-# zero loads its kernels from ze/ next to it at run time: building it alone must assemble every one.
+# zero loads its kernels from ze/ next to it at run time: building it alone must assemble every runtime kernel.
 get_property(ze_kernels GLOBAL PROPERTY zero_ze_kernels)
 add_dependencies(zero ${ze_kernels})

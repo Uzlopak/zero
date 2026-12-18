@@ -56,7 +56,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   ZERO_CHECK(draft_->prepare());
   if(options_.draft_prefill) {
     ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_,
-        options_.draft_prefill_tile,options_.draft_prefill_join));
+        options_.draft_prefill_join));
     draft_cache_=std::move(cache);
   }
   ZERO_ASSIGN(block,ZeBatch::create(ze,80));
@@ -108,7 +108,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
       return draft_cache_->record(commands,ids,step,residual,tokens);
     };
     ZERO_ASSIGN(prefill,Qwen4ZeMtpPrefill::create(ze,chunk->residuals(),chunk->width,
-        c_.hidden*c_.hc_count,positions_,record,c_.epsilon,c_.rope_base,options_.draft_prefill_tile));
+        c_.hidden*c_.hc_count,positions_,record,c_.epsilon,c_.rope_base));
     draft_prefill_.push_back(std::move(prefill));
   }
   return {};

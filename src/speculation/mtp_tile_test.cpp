@@ -8,13 +8,13 @@
 
 namespace {
 using namespace zero;
-void joined(ZeContext& ze,const std::string& directory,std::mt19937& rng,bool packed=true) {
+void joined(ZeContext& ze,const std::string& directory,std::mt19937& rng) {
   auto scalar=test_value(Qwen4ZeKernel::load(ze,directory,"mtp_join"));
-  auto tiled=test_value(Qwen4ZeKernel::load(ze,directory,packed?"mtp_join_m_packed":"mtp_join_m"));
+  auto tiled=test_value(Qwen4ZeKernel::load(ze,directory,"mtp_join_m"));
   test_require(tiled.kernel.info().registers<=128 && !tiled.kernel.info().spill_bytes &&
       !tiled.kernel.info().private_bytes,"join register budget");
   constexpr uint32_t h=2048,wide=4*h;
-  for(uint32_t m:{1u,6u,8u,14u,16u}) {
+  for(uint32_t m:{1u,6u,7u,8u}) {
     const auto upload=[&](size_t n) {
       auto buffer=test_value(ZeBuffer::create(ze,n*4,ZeMemory::device));
       const auto values=qwen4_test_noise(rng,n,1.f);
@@ -32,17 +32,12 @@ void joined(ZeContext& ze,const std::string& directory,std::mt19937& rng,bool pa
     test_ok(batch.prepare());test_ok(batch.run());
     std::vector<uint32_t> want(a.size()/4),got(want.size());
     test_ok(ze.copy(want.data(),a.mapped(),a.size()));test_ok(ze.copy(got.data(),b.mapped(),b.size()));
-    for(size_t i=0;i<want.size();++i) {
-      const size_t at=packed?(i&~size_t(31))+(i&3)*8+((i>>2)&7):i;
-      test_require(got[at]==want[i],"all logical MTP join bits");
-    }
+    test_require(got==want,"all MTP join bits");
   }
 }
-void projection(ZeContext& ze,const std::string& directory,bool bf16,uint32_t k,uint32_t n,std::mt19937& rng,
-                bool packed=false) {
+void projection(ZeContext& ze,const std::string& directory,bool bf16,uint32_t k,uint32_t n,std::mt19937& rng) {
   auto scalar=test_value(Qwen4ZeKernel::load(ze,directory,bf16?"ple_bf16":"dense_q5k"));
-  auto tiled=test_value(Qwen4ZeKernel::load(ze,directory,bf16?"ple_bf16_m16":
-      packed?"dense_q5k_m16_packed":"dense_q5k_m16"));
+  auto tiled=test_value(Qwen4ZeKernel::load(ze,directory,bf16?"ple_bf16_m":"dense_q5k_m8"));
   const auto& info=tiled.kernel.info();
   test_require(info.registers<=128 && info.registers && !info.spill_bytes && !info.private_bytes &&
       info.required_subgroup_size==8,"SIMD8 within 128 registers, no spills/private memory");
@@ -62,14 +57,9 @@ void projection(ZeContext& ze,const std::string& directory,bool bf16,uint32_t k,
   const auto device=[&](size_t bytes){ return test_value(ZeBuffer::create(ze,bytes,ZeMemory::device)); };
   auto weights=device(data.size());test_ok(ze.copy(weights.mapped(),data.data(),data.size()));
   const auto u=ZeArg::u32;
-  for(uint32_t m:{1u,2u,6u,7u,8u,9u,14u,15u,16u}) {
+  for(uint32_t m:{1u,2u,3u,4u,5u,6u,7u,8u}) {
     const auto values=qwen4_test_noise(rng,size_t(m)*k,1.f);
     auto x=device(values.size()*4);test_ok(ze.copy(x.mapped(),values.data(),values.size()*4));
-    auto tiled_x=device(x.size());
-    auto transposed=values;
-    if(packed)for(size_t i=0;i<values.size();++i)
-      transposed[(i&~size_t(31))+(i&3)*8+((i>>2)&7)]=values[i];
-    test_ok(ze.copy(tiled_x.mapped(),transposed.data(),tiled_x.size()));
     const uint32_t split=bf16?n:n/2;
     auto a=device(size_t(m)*n*4),b=device(size_t(m+1)*split*4),c=device(size_t(m+1)*(n-split+1)*4);
     std::vector<uint32_t> guard(b.size()/4,0xdeadbeef),other(c.size()/4,0xdeadbeef);
@@ -82,7 +72,7 @@ void projection(ZeContext& ze,const std::string& directory,bool bf16,uint32_t k,
     }
     if(bf16) test_ok(batch.add("tile",tiled.kernel,{(n+31)/32,1,1},{128,1,1},{x,weights,b,u(k),u(n),u(m)}));
     else test_ok(batch.add("tile",tiled.kernel,{(n+15)/16,1,1},{128,1,1},
-        {tiled_x,weights,b,c,u(k),u(n),u(split),u(m)}));
+        {x,weights,b,c,u(k),u(n),u(split),u(m)}));
     test_ok(batch.prepare());test_ok(batch.run());
     std::vector<uint32_t> expected(size_t(m)*n);
     test_ok(ze.copy(expected.data(),a.mapped(),a.size()));
@@ -101,8 +91,6 @@ int main(int argc,char** argv) {
   auto ze=test_value(ZeContext::create());std::mt19937 rng(43);
   for(auto [k,n]:{std::pair{256u,19u},{2048u,128u},{8192u,33u}})projection(*ze,argv[1],false,k,n,rng);
   for(auto [k,n]:{std::pair{64u,33u},{2048u,128u}})projection(*ze,argv[1],true,k,n,rng);
-  for(auto [k,n]:{std::pair{256u,19u},{2048u,128u},{4096u,2048u}})
-    projection(*ze,argv[1],false,k,n,rng,true);
+  projection(*ze,argv[1],false,4096,2048,rng);
   joined(*ze,argv[1],rng);
-  joined(*ze,argv[1],rng,false);
 }

@@ -3,16 +3,16 @@
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeMtpCache>> Qwen4ZeMtpCache::create(ZeContext& context,
     const std::string& directory,Qwen4ZeWeights& weights,const Qwen4Config& config,
-    const Qwen4ZeAttn& attention,uint32_t positions,uint32_t tile,bool batched_join) {
+    const Qwen4ZeAttn& attention,uint32_t positions,bool batched_join) {
+  constexpr uint32_t tile=Qwen4ZeAttn::cache_tile;
   if(config.hc_count!=4 || !config.hidden || config.hidden%256 || !config.hc_rank || config.hc_rank%256 ||
       config.hidden>UINT32_MAX/config.hc_count || config.head_dim!=256 || !config.kv_heads ||
-      !positions || !config.pool || (tile!=8 && tile!=16) ||
+      !positions || !config.pool ||
       uint64_t(tile)*2*config.hidden*config.hc_count*4>UINT32_MAX)
     return failure("Qwen4: unsupported MTP prefill geometry");
-  auto p=std::unique_ptr<Qwen4ZeMtpCache>(new Qwen4ZeMtpCache(weights,config,attention,positions,tile,batched_join));
-  const char* join=tile==16?"mtp_join_m_packed":batched_join?"mtp_join_m":"mtp_join";
-  for(const char* name:{"embed_q5k",join,"dense_q5k_m8","dense_q5k_m16",
-      "dense_q5k_m16_packed","hc_norm","hc_low","hc_mix"}) {
+  auto p=std::unique_ptr<Qwen4ZeMtpCache>(new Qwen4ZeMtpCache(weights,config,attention,positions,batched_join));
+  const char* join=batched_join?"mtp_join_m":"mtp_join";
+  for(const char* name:{"embed_q5k",join,"dense_q5k_m8","hc_norm","hc_low","hc_mix"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(kernel));
   }
@@ -31,7 +31,8 @@ Result<std::unique_ptr<Qwen4ZeMtpCache>> Qwen4ZeMtpCache::create(ZeContext& cont
 Status Qwen4ZeMtpCache::record(ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer& step,
                               const ZeBuffer& residuals,uint32_t m) {
   const uint32_t h=c_.hidden,streams=c_.hc_count,wide=h*streams,rank=c_.hc_rank;
-  if(!m || m>tile_ || ids.size()<size_t(m)*4 || step.size()<16 || residuals.size()<size_t(m)*wide*4)
+  constexpr uint32_t tile=Qwen4ZeAttn::cache_tile;
+  if(!m || m>tile || ids.size()<size_t(m)*4 || step.size()<16 || residuals.size()<size_t(m)*wide*4)
     return failure("Qwen4: invalid MTP cache tile");
   const auto u=ZeArg::u32;
   const auto f=ZeArg::f32;
@@ -39,10 +40,8 @@ Status Qwen4ZeMtpCache::record(ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer
   const auto add=[&](const char* name,std::array<uint32_t,3> grid,std::initializer_list<ZeArg> args) {
     return batch.add(name,kernels_.at(name).kernel,grid,{128,1,1},args);
   };
-  const auto dense=[&](ZeArg in,ZeArg weights,ZeArg out,uint32_t k,uint32_t n,uint32_t rows,bool packed=false) {
-    const char* kernel=packed?"dense_q5k_m16_packed":
-        rows>8?"dense_q5k_m16":"dense_q5k_m8";
-    return add(kernel,{(n+15)/16,1,1},
+  const auto dense=[&](ZeArg in,ZeArg weights,ZeArg out,uint32_t k,uint32_t n,uint32_t rows) {
+    return add("dense_q5k_m8",{(n+15)/16,1,1},
         {in,weights,out,out,u(k),u(n),u(n),u(rows)});
   };
   const auto q5=[&](const std::string& name,uint32_t rows,uint32_t k) {
@@ -56,17 +55,16 @@ Status Qwen4ZeMtpCache::record(ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer
   ZERO_CHECK(add("embed_q5k",{h/128,m,1},{ids,ZeArg(*table).reads(table->size()/c_.vocab*m),
       b("embedding"),u(h),u(1),u(c_.vocab)}));
   // Attribute the norm vectors per token, as in the scalar join's profile accounting.
-  if(tile_==16 || batched_join_)
-    ZERO_CHECK(add(tile_==8?"mtp_join_m":"mtp_join_m_packed",{streams,m,1},{b("embedding"),residuals,
+  if(batched_join_)
+    ZERO_CHECK(add("mtp_join_m",{streams,m,1},{b("embedding"),residuals,
         ZeArg(*enorm).traffic(enorm->size()*m),ZeArg(*hnorm).traffic(hnorm->size()*m),b("joined"),u(h),f(c_.epsilon)}));
   else for(uint32_t t=0;t<m;++t)
     ZERO_CHECK(add("mtp_join",{streams*4,1,1},{ZeArg(b("embedding"),size_t(t)*h*4),
         ZeArg(residuals,size_t(t)*wide*4),*enorm,*hnorm,ZeArg(b("joined"),size_t(t)*2*wide*4),u(h),f(c_.epsilon)}));
-  // Streams share EH. Eight-token tiles retain row-major operands; sixteen-token tiles
-  // use the lossless [component][lane] layout, including partial EH row tiles.
-  for(uint32_t row=0;row<m*streams;row+=tile_)
+  // All streams use the same EH weights, so a tile can span multiple tokens.
+  for(uint32_t row=0;row<m*streams;row+=tile)
     ZERO_CHECK(dense(ZeArg(b("joined"),size_t(row)*2*h*4),*eh,ZeArg(b("residual"),size_t(row)*h*4),
-        2*h,h,std::min(tile_,m*streams-row),tile_==16));
+        2*h,h,std::min(tile,m*streams-row)));
   ZERO_ASSIGN(norm,w_.plain(p+"hc_attn_norm.weight",GgufType::F32,1,wide));
   ZERO_ASSIGN(down,q5(p+"hc_attn_down_inject.weight",rank+streams,wide));
   ZERO_ASSIGN(up,q5(p+"hc_attn_up.weight",wide,rank));

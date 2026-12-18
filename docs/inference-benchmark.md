@@ -175,12 +175,6 @@ FP32 and NVFP4 retain the scalar dot-product order. Set
 `Qwen4ZeOptions::draft_prefill=false` to run the full block for each update
 as a correctness check.
 
-`Qwen4ZeOptions::draft_prefill_tile=16` selects an experimental exact variant.
-It batches the join and permutes its FP32 operands losslessly for native EH
-block loads. Its SIMD8 kernels use the 128-GRF mode without spills or private
-scratch. The default remains eight: repeated unprofiled 32k tests found only
-about 0.1% higher throughput, close to the observed variation.
-
 Eight-token tiles use a batched join by default, retaining their row-major
 inputs and original Q5_K GEMM.
 It reduces the cache dispatches per 1024-token chunk from 2943 to 2048
@@ -190,7 +184,7 @@ measured only +0.22%, close to the variation. Set
 for comparisons.
 
 The opt-in model check compares every trunk and draft logit bit for both
-eight-token joins and sixteen-token tiles against scalar MTP preparation, across chunk boundaries,
+eight-token joins against scalar MTP preparation, across chunk boundaries,
 sparse attention, speculative decoding and follow-up prompts, with both FP32 and NVFP4 KV.
 
 ```sh

@@ -6,11 +6,11 @@
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeMtpPrefill>> Qwen4ZeMtpPrefill::create(ZeContext& context,
     const ZeBuffer& residuals,uint32_t width,uint32_t row_floats,uint32_t positions,const Recorder& record,
-    float epsilon,float rope_base,uint32_t tile) {
+    float epsilon,float rope_base) {
   if(width<3 || width>1024 || positions<width || !row_floats || !record ||
-      uint64_t(width)*row_floats*4>residuals.size() || (tile!=8 && tile!=16))
+      uint64_t(width)*row_floats*4>residuals.size())
     return failure("Qwen4: invalid MTP prefill window");
-  auto p=std::unique_ptr<Qwen4ZeMtpPrefill>(new Qwen4ZeMtpPrefill(width,positions,tile));
+  auto p=std::unique_ptr<Qwen4ZeMtpPrefill>(new Qwen4ZeMtpPrefill(width,positions));
   const uint32_t count=width-1;
   const uint32_t groups=(count+tile-1)/tile;
   ZERO_ASSIGN(ids,ZeBuffer::create(context,size_t(count)*4)); p->ids_=std::move(ids);
@@ -36,7 +36,7 @@ Result<std::unique_ptr<Qwen4ZeMtpPrefill>> Qwen4ZeMtpPrefill::create(ZeContext& 
 Status Qwen4ZeMtpPrefill::run(std::span<const uint32_t> tokens,uint32_t position,ZeProfile* profile) {
   if(tokens.size()!=width_ || position>positions_-width_) return failure("Qwen4: invalid MTP prefill run");
   std::memcpy(ids_.mapped(),tokens.data()+1,size_t(width_-1)*4);
-  for(uint32_t t=0;t<width_-1;t+=tile_) steps_.data<uint32_t>()[size_t(t/tile_)*4]=position+t;
+  for(uint32_t t=0;t<width_-1;t+=tile) steps_.data<uint32_t>()[size_t(t/tile)*4]=position+t;
   ZERO_CHECK(batch_->run(profile!=nullptr));
   if(!profile) return {};
   ZERO_ASSIGN(times,batch_->timings());

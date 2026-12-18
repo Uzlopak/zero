@@ -8,10 +8,10 @@
 namespace {
 using namespace zero;
 [[nodiscard]] Result<std::vector<uint32_t>> inspect(const GgufFile& file,const Qwen4Engram& engram,
-    std::string_view directory,std::span<const uint32_t> tokens,uint32_t tile,bool nvfp4,bool joined=false) {
+    std::string_view directory,std::span<const uint32_t> tokens,bool nvfp4,bool batched,bool joined=false) {
   Qwen4ZeOptions options;
   options.positions=4096; options.qsa=16; options.draft=true; options.drafts=3;
-  options.draft_prefill=tile!=0; options.draft_prefill_tile=tile?tile:8; options.nvfp4_kv=nvfp4;
+  options.draft_prefill=batched; options.nvfp4_kv=nvfp4;
   options.draft_prefill_join=joined;
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,std::string(directory),options));
   std::vector<uint32_t> bits;
@@ -45,7 +45,7 @@ using namespace zero;
     ZERO_ASSIGN(next,gpu->selected());
     ZERO_CHECK(gpu->draft(uint32_t(next)));
     ZERO_ASSIGN(draft,gpu->draft_logits()); keep(draft);
-    std::cout << "checked " << (nvfp4?"nvfp4":"f32") << " tile=" << tile << " join=" << joined << ' ' << count << std::endl;
+    std::cout << "checked " << (nvfp4?"nvfp4":"f32") << " batched=" << batched << " join=" << joined << ' ' << count << std::endl;
   }
   return bits;
 }
@@ -61,9 +61,9 @@ using namespace zero;
   const std::vector<uint32_t> tokens(encoded.begin(),encoded.end());
   if(tokens.size()<2067) return failure("test text too short");
   for(bool nvfp4:{false,true}) {
-    ZERO_ASSIGN(scalar,inspect(file,engram,argv[3],tokens,0,nvfp4));
-    for(auto [tile,joined]:{std::pair{8u,false},std::pair{8u,true},std::pair{16u,false}}) {
-      ZERO_ASSIGN(chunk,inspect(file,engram,argv[3],tokens,tile,nvfp4,joined));
+    ZERO_ASSIGN(scalar,inspect(file,engram,argv[3],tokens,nvfp4,false));
+    for(bool joined:{false,true}) {
+      ZERO_ASSIGN(chunk,inspect(file,engram,argv[3],tokens,nvfp4,true,joined));
       if(scalar!=chunk) return failure("MTP cache batching changed model bits",ErrorCode::validation);
     }
   }
