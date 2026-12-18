@@ -4,6 +4,9 @@
 | --- | --- |
 | [server.md](server.md) | `zero serve`: the OpenAI-compatible endpoint, its options and `/metrics` |
 | [mmproj.md](mmproj.md) | Qwen4 image input, web chat, tests and vision performance across engines |
+| [Qwen-VL implementation plan](../src/qwen-vl/PLAN.md) | Replace mtmd with a native Level Zero image encoder and projector |
+| [Qwen-ASR implementation plan](../src/qwen-asr/PLAN.md) | Native Qwen3-ASR transcription, per-stage benchmarks and Qwen4 integration |
+| [Intel NPU experiments](npu.md) | Test npunlock on Linux and measure ASR and vision offload alongside GPU inference |
 | [protocols.md](protocols.md) | OpenAI Responses and Anthropic Messages, streaming, tools and token counts |
 | [sampling.md](sampling.md) | GPU sampling order, top-k, min-p, bias and output probabilities |
 | [advanced-sampling.md](advanced-sampling.md) | DRY, typical sampling, XTC and sampler order |
