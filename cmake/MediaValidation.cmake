@@ -1,0 +1,20 @@
+option(ZERO_BUILD_QWEN_VL_TESTS "Build standalone Qwen-VL validation, decoder and grid tests" OFF)
+
+function(zero_media_test name source library)
+  add_executable(${name}_test src/${source}_test.cpp)
+  target_link_libraries(${name}_test PRIVATE ${library})
+  add_test(NAME ${name} COMMAND ${name}_test)
+  set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+endfunction()
+
+if(ZERO_BUILD_QWEN_VL_TESTS)
+  include("${CMAKE_CURRENT_LIST_DIR}/Wuffs.cmake")
+  add_library(qwen_vl_validation STATIC src/qwen-vl/config.cpp src/qwen-vl/image_format.cpp
+    src/qwen-vl/decode.cpp src/qwen-vl/grid.cpp)
+  target_link_libraries(qwen_vl_validation PUBLIC zero_core PRIVATE zero_wuffs)
+  foreach(check IN ITEMS config image_format decode grid)
+    zero_media_test(qwen_vl_${check} qwen-vl/${check} qwen_vl_validation)
+  endforeach()
+  add_executable(vision_decode_bench EXCLUDE_FROM_ALL src/bench/vision_decode.cpp)
+  target_link_libraries(vision_decode_bench PRIVATE qwen_vl_validation)
+endif()

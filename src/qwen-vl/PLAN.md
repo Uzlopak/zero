@@ -221,27 +221,46 @@ Use these as fixture checks. Validate compatibility by schema at runtime.
 Require `clip`, `mmproj`, a vision encoder, `qwen3vl_merger`, merge size 2,
 27 false DeepStack flags, 16 heads, GELU, valid normalization metadata and
 output width equal to the decoder's hidden size. Preserve the checks for
-`<|vision_start|>`, `<|image_pad|>`, `<|vision_end|>`, the PLE image ID,
-64 rotary dimensions and sections `[11,11,10,0]`. Test missing or duplicate
-tensors, invalid spans, wrong types, malformed arrays, incompatible model
-pairs and partial upload failure. Report the offending field or tensor.
+`<|vision_start|>`, `<|image_pad|>`, `<|vision_end|>` and the PLE image ID.
+The [Qwen4 decoder checks](../model/projector.cpp) for 64 rotary dimensions
+and sections `[11,11,10,0]` apply only to the language model. Test missing
+or duplicate tensors, invalid spans, wrong types, malformed arrays,
+incompatible model pairs and partial upload failure. Report the offending
+field or tensor.
 
 ## 3. Reproduce image preprocessing
 
 Implement `decode.cpp` and `resize.cpp`. Decode files on the host. Choose
-resize placement in rows 3 and 4. Use a pinned standalone Wuffs
-release with its license, checksum and offline source override. Enable the
-image modules in rows 2a–2e and their dependencies, including LZW and VP8.
-Use VP8 internally for WebP. Raw video streams stay outside the image API. Build
-a private codec target and write the memory-only wrapper here. The
-reference decodes RGBA and discards alpha without premultiplication.
+resize placement in rows 3 and 4. Use standalone **Wuffs v0.4.0-alpha.13**,
+the latest tagged release verified on 2026-12-18. Pin the single C file
+[`release/c/wuffs-v0.4.c`](https://raw.githubusercontent.com/google/wuffs/v0.4.0-alpha.13/release/c/wuffs-v0.4.c)
+and verify SHA-256
+`5b2475dcc2488cace29dc9e62d94b509c2176b8a5e0529387c8c4d369784ad6b`
+for both downloads and the offline source override. Include the license.
+Build a private codec target and write the memory-only wrapper here.
+Enable the image modules in rows 2a–2e and their dependencies, including
+LZW and VP8. Use VP8 internally for WebP. Raw video streams stay outside
+the image API.
+
+**Baseline and upgrades.** Keep Wuffs `0.4.0-alpha.12+4048.20261020` in
+the mtmd reference build only. A local comparison through the stb-compatible
+API produced identical RGB bytes with alpha.12 and alpha.13 for the red and
+blue PNGs, the pinned newspaper JPEG and the transparency fixture below.
+Repeat these checks through Zero's native wrapper. For future releases,
+update the tag and checksum together, rerun the enabled codecs' regression
+tests and compare unprofiled decode times and peak memory against the
+previous pin. Keep the original mtmd parity checks in place.
 
 **Row 2 — decode straight into the first consumer's buffer.** On a cache
 miss, give Wuffs a caller-owned pixel buffer in RAM. Pass a view with width,
 height, row stride and pixel format to resize. No intermediate BMP file,
-BMP header or file round trip is needed. Prefer RGB8 when it preserves the
-reference bytes. For non-premultiplied RGBA8, read the RGB channels in
-place. Verify grayscale, transparency, progressive JPEG and EXIF cases.
+BMP header or file round trip is needed. Prefer RGB8 for opaque inputs
+when byte-exact. For alpha-bearing inputs request `RGBA_NONPREMUL` and
+read RGB in place. Test a PNG with RGB `(200,100,50)` at alpha 0, 128 and
+255. Both versions keep all three RGB triples unchanged with non-premultiplied
+RGBA. A direct RGB request to either version returned `(0,0,0)` and `(100,50,25)`
+for the first two pixels. Verify grayscale, progressive JPEG and EXIF
+orientation against the bytes received by the decoder.
 
 Keep pixels packed through resize. Convert to normalized values as the GPU
 loads a patch, preserving the reference rounding. A tightly packed 1920 ×
@@ -249,13 +268,17 @@ loads a patch, preserving the reference rounding. A tightly packed 1920 ×
 full-resolution FP32 RGB buffer would add 23.73 MiB.
 
 Use one format table for Wuffs identifiers, file detection, MIME types,
-accepted variants and fixtures. Follow the [Wuffs decoder selection](https://github.com/google/wuffs/blob/main/release/c/wuffs-v0.4.c)
+accepted variants and fixtures. Follow the [Wuffs decoder selection](https://github.com/google/wuffs/blob/v0.4.0-alpha.13/release/c/wuffs-v0.4.c)
 and verify each format against the pinned source. A filename or MIME type
 can guide selection when signatures are ambiguous. Require successful
-header and pixel validation. Test ambiguous signatures, mismatched labels,
-malformed headers and truncated input for every format.
+header and pixel validation. The [cache](../model/projection_cache.hpp) and
+[prompt identity](../model/vision.hpp) use compressed bytes alone. Ensure
+identical bytes always select the same interpretation. Reject unresolved
+ambiguity and check label restrictions before a cache hit can bypass them.
+Test conflicting labels in both orders on cold, warm and count-only requests,
+plus malformed headers and truncated input for every format.
 
-Use the [Wuffs frame API](https://github.com/google/wuffs/blob/main/doc/std/image-decoders.md)
+Use the [Wuffs frame API](https://github.com/google/wuffs/blob/v0.4.0-alpha.13/doc/std/image-decoders.md)
 to check frame counts. Validate the canvas size and scratch requirements before
 allocation. Handle GIF frame offsets on an initialized canvas. Reject
 animated WebP and GIFs with a second frame explicitly, including on count
@@ -276,6 +299,9 @@ thumbnail formats, document that the model sees the reconstructed preview.
    `min(context, 1024)`, each worth 32 × 32 pixels. Recompute from the
    original aspect ratio using the reference float operations, flooring
    on shrink and ceiling on growth. Check the actual grid against context.
+   Test 80 × 128 and 112 × 128 inputs (widths round to 64 and 128),
+   both orientations at 200:1 and just beyond it, and areas on either
+   side of both limits.
 3. Match the no-padding bicubic filter with coefficient −0.5, widened
    downsampling support, normalized 22-bit fixed-point weights and rounded,
    clamped byte output after each horizontal and vertical pass. Normalize
@@ -333,8 +359,13 @@ check each conversion to byte offsets.
    Keep both convolution sums distinct until their prescribed addition.
 2. **First block.** Apply affine LayerNorm with epsilon `1e-6`, biased QKV,
    and vision RoPE to Q and K using `(y,x,y,x)`, four sections of 18 and
-   base 10000. Use full, noncausal attention over patches of one image,
-   scaled by `1/sqrt(72)`. Apply the output projection, bias and residual,
+   base 10000. The reference passes `n_dims=36` in vision mode. All 72
+   channels rotate in pairs `(i,i+36)` for `0 <= i < 36`. Pairs 0–17 use
+   y and 18–35 use x, restarting the frequency index at zero for x. Test
+   pairs 0, 17, 18 and 35 at unequal, nonzero coordinates against captured
+   Q and K. Verify V is unchanged. Use full, noncausal attention over
+   patches of one image, scaled by `1/sqrt(72)`. Apply the output projection,
+   bias and residual,
    then the second LayerNorm, up projection, tanh GELU, down projection and
    residual. Include both MLP biases. Compare every stage against the
    baseline before repeating the block. Check operand conversions, reduction
@@ -404,10 +435,11 @@ Include fresh misses, hits, mixed batches, repeated images, eviction and
 concurrent slots. Measure the combined cost of preparation, handoff and
 prefill. Record transfers and peak memory including in-flight references.
 [HTTP preparation](../serve/api.cpp) precedes slot assignment, so a queued
-prompt must survive another encode and cache eviction. Release retained
-rows on cancellation, failure or last GPU use. Test slot reset, follow-up
-reuse and shutdown with work outstanding. Keep command invalidation and
-cache ownership consistent with the winning handoff.
+prompt must survive another encode and cache eviction. On cancellation or
+failure, release queued ownership and retain submitted buffers through GPU
+completion. Test slot reset, follow-up reuse and shutdown with work
+outstanding. Keep command invalidation and cache ownership consistent
+with the winning handoff.
 
 For repeated images, compare an ordered list of row ranges referencing
 one immutable allocation per unique image with the current contiguous
@@ -415,13 +447,21 @@ prompt copy. Preserve the one-based logical row sequence, token IDs and
 positions. At 1,024 rows, each extra FP32 copy costs 8 MiB. Share immutable
 compressed bytes across request identity and cache keys where possible.
 Bound live allocations independently of the LRU limit so queued readers
-cannot keep an unlimited number of evicted buffers alive.
+cannot keep an unlimited number of evicted buffers alive. Charge compressed
+keys and row storage together against the 64 MiB cache budget. Extend the
+[batch tests](../model/projection_batch_test.cpp) with a cached hit and two
+misses. Inject NaN or infinity into the last miss. Verify no overlay or
+publication occurs, the hit survives and a retry recomputes both misses.
 
 - Extend [inline image parsing](../serve/image.cpp) using the shared format
   table, including `image/gif` and `image/webp`. Document accepted MIME
   types and test the CLI and HTTP paths per format. Let the browser send
-  the original bytes even when it cannot preview a format. Verify that
-  client-side processing preserves animation detection.
+  the original bytes even when it cannot preview a format. Test animated
+  GIF and WebP through upload, saved chat reload and send with image size
+  capping enabled. Check [WebP conversion](../../web-ui/apps/chat/src/lib/utils/convert-files-to-extra.ts)
+  and [canvas resizing](../../web-ui/apps/chat/src/lib/utils/cap-img-size.ts)
+  so a preview cannot replace the original animation with a still frame.
+  Check existing JPEG orientation handling separately to catch double rotation.
 - Connect the native factory to the CLI, server, `vision_check`,
   `vision_quality_test`, `vision_prepare_bench` and `vision_inference_bench`.
   Pass the same kernel path as the decoder, using `ze_kernel_directory()`
