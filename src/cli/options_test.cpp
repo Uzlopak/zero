@@ -14,8 +14,20 @@ int main() {
   for (const char* old:{"--gguf","--max-tokens","--context"})
     test_require(!parse({"--model","m","--ple","e","--prompt","hi",old,"1"}),"a former spelling was accepted");
   const auto plain=test_value(parse({"--model","m","--ple","e","--prompt","hi"}));
+  const auto fit=test_value(parse({"--model","m","--ple","e","--fit","--fit-target","4096","--fit-dry-run",
+      "--expert-cache-max-slots","0","--expert-cache-memory-reserve-mib","0"}));
+  test_require(fit.fit && fit.fit_dry_run && fit.fit_target_mib==4096 && fit.expert_slots_explicit &&
+               fit.explicit_reserve_mib==0,"dry run keeps explicit settings including zeros");
+  for(const char* target:{"-1","1.5","4294967296",""})
+    test_require(!parse({"--model","m","--ple","e","--fit-target",target}),"invalid memory reserve");
   test_require(!plain.chat && plain.prompt=="hi" && plain.temperature==0,"prompt defaults");
   test_require(!plain.penalties.enabled() && plain.penalties.repeat_last_n==64,"neutral penalty defaults");
+  auto custom=test_value(parse({"--model","m","--ple","e","--typical","0.75","--seed","123","--dry-multiplier","1",
+                                "--samplers","min_p,top_k","--dry-sequence-breaker","-p"}));
+  const auto& advanced=custom.filters.advanced;
+  test_require(advanced.seed==123 && advanced.typical_p==.75 && advanced.samplers.front()=="min_p" &&
+               advanced.dry_sequence_breakers==std::vector<std::string>{"-p"},"custom sampling options");
+  test_require(!parse({"--model","m","--ple","e","--xtc-threshold","1"}),"invalid XTC threshold");
   const auto penalized=test_value(parse({"--model","m","--ple","e","--prompt","hi","--repeat-penalty","1.125",
       "--repeat-last-n","-1","--presence-penalty","-0.5","--frequency-penalty","2"}));
   const auto& p=penalized.penalties;
@@ -161,6 +173,17 @@ int main() {
   test_require(test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state"})).prompt_cache=="c.state","the prompt cache file");
   test_require(test_value(parse({"--model","m","--ple","e"})).prompt_cache.empty(),"no prompt cache by default");
   test_require(!parse({"--model","m","--ple","e","--prompt-cache"}),"accepted --prompt-cache without a file");
+  const auto sampling=test_value(parse({"--model","m","--ple","e","--top-k","4","--min-p","0.2","--grammar-file","g","--grammar-depth","6"}));
+  test_require(sampling.filters.top_k==4 && sampling.filters.min_p==0.2 && sampling.grammar_file=="g" && sampling.grammar_depth==6,"GPU filters and grammar");
+  test_require(!parse({"--model","m","--ple","e","--json-schema-file","s","--grammar-file","g"}),"conflicting constraints");
+  test_require(!parse({"--model","m","--ple","e","--min-p","1.2"}),"invalid min-p");
+  test_require(!parse({"--model","m","--ple","e","--grammar-depth","1"}),"depth without grammar");
+  for(const char* limit:{"0","65","-1","1.5"}) test_require(!parse({"--model","m","--ple","e","--grammar-file","g",
+      "--grammar-depth",limit}),"invalid grammar depth");
+  const auto disk=test_value(parse({"--model","m","--ple","e","--cache-disk","dir","--cache-disk-max-size","100","--json-schema-file","s"}));
+  test_require(disk.cache_disk=="dir" && disk.cache_disk_mib==100 && disk.json_schema_file=="s","cache and schema options");
+  test_require(!parse({"--model","m","--ple","e","--cache-disk-max-size","5"}),"disk size without directory");
+  test_require(test_value(parse({"--model","m","--ple","e","--cache-disk","c","--cache-ram","0"})).cache_ram_mib==0,"disk without RAM");
   const auto flags=test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state","--prompt-cache-ro","--prompt-cache-all"}));
   test_require(flags.prompt_cache_ro && flags.prompt_cache_all,"the companion flags");
   test_require(!test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state"})).prompt_cache_ro,"read-write by default");

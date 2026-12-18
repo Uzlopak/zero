@@ -101,6 +101,10 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
     return {};
   };
   Qwen4ZeGrammar* grammar=grammar_select_ && grammar_ && grammar_->enabled()?grammar_.get():nullptr;
+  if (grammar && synthetic_) {
+    tokens_.resize(position);
+    return failure("synthetic acceptance cannot run constrained verification");
+  }
   auto penalties=penalty_history(width);
   if (!penalties) {
     tokens_.resize(position);
@@ -125,7 +129,10 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
       if (pick<0) ZERO_CHECK(failed(failure("Qwen4: invalid or empty logits",ErrorCode::validation)));
       picks.push_back(uint32_t(pick));
     }
-    while (accepted<kept && picks[accepted]==row_tokens[accepted+1]) ++accepted;
+    // Benchmark-only GPU table indexed by absolute position and offered draft count.
+    if (synthetic_) accepted=synthetic_->data<uint8_t>()[position*8+kept];
+    else while (accepted<kept && picks[accepted]==row_tokens[accepted+1]) ++accepted;
+    if (accepted>kept) ZERO_CHECK(failed(failure("invalid synthetic prefix",ErrorCode::validation)));
   }
   drafts_+=kept;
   hits_+=accepted;

@@ -61,6 +61,15 @@ int main(int argc, char** argv) {
     test_ok(grammar->record(batch,{logits,partials,picks,masses,params,sampled,ids},rows,gate));
     test_ok(batch.prepare());
     if (sampling) test_ok(gate.open()); else test_ok(gate.close());
+    if (rows==1) {
+      test_require(!grammar->force(vocab),"reject forced ID outside vocabulary");
+      test_ok(grammar->force(0));
+      test_ok(batch.run());
+      const auto restricted=read(logits);
+      test_require(restricted[0]==0 && restricted[6]==0xff800000u,"force one valid token over another legal prefix");
+      test_ok(grammar->force({}));
+      test_ok(grammar->configure(&program));
+    }
     uint32_t state = program.words[1];
     const std::vector<uint32_t> scalar_path{6,3,7,9,9};
     for (uint32_t step = 0; step < (rows == 1 ? scalar_path.size() : 1); ++step) {

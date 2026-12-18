@@ -26,6 +26,13 @@ Status parse_chat(CliOptions& o, const std::vector<const char*>& rest) {
     else if (flag=="--predict") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"--predict")); o.max_tokens=n; }
     else if (flag=="--ctx-size") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"--ctx-size")); context=n; }
     else if (flag=="--temp") { ZERO_ASSIGN(n,parse_number<double>(value,"--temp")); temperature=n; }
+    else if (is_advanced_flag(flag)) { ZERO_CHECK(set_advanced_flag(o.filters.advanced,flag,value)); }
+    else if (flag=="--top-k") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,flag)); o.filters.top_k=n; }
+    else if (flag=="--min-p") {
+      ZERO_ASSIGN(n,parse_number<double>(value,flag));
+      if (!(n>=0 && n<=1)) return failure("--min-p must be between 0 and 1");
+      o.filters.min_p=n;
+    }
     else if (flag=="--top-p") { ZERO_ASSIGN(n,parse_number<double>(value,"--top-p")); o.top_p=n; }
     else if (flag=="--seed") { ZERO_ASSIGN(n,parse_number<uint64_t>(value,"--seed")); o.seed=n; }
     else if (is_penalty_flag(flag)) { ZERO_CHECK(penalties.set(o.penalties,flag,value)); }
@@ -66,6 +73,7 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   KvCacheTypes kv;
   bool given=false;  // --spec-draft-n-max was passed
   std::string_view spec_types;  // --spec-type LIST
+  bool disk_size=false;
   bool lookup_off=false;  // --spec-ngram-size-n 0 was passed
   for (int i=0;i<argc;++i) {
     const std::string_view flag=argv[i];
@@ -77,11 +85,45 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
     if (is_expert_cache_flag(flag)) {
       if (i+1==argc) return failure(std::string(flag)+" needs a value");
       ZERO_CHECK(set_expert_cache_option(o,flag,argv[++i]));
+      if (expert_cache_flag(flag)=="--expert-cache-max-slots") o.expert_slots_explicit=true;
+      if (flag=="--expert-cache-memory-reserve-mib") o.explicit_reserve_mib=o.expert_cache_memory_reserve_mib;
+      continue;
+    }
+    if (flag=="--fit" || flag=="--fit-dry-run" || flag=="--fit-target") {
+      o.fit=true;
+      if (flag=="--fit-dry-run") o.fit_dry_run=true;
+      if (flag=="--fit-target") {
+        if (i+1==argc) return failure("--fit-target needs a reserve in MiB");
+        ZERO_ASSIGN(target,parse_number<uint32_t>(argv[++i],flag));
+        o.fit_target_mib=target;
+      }
       continue;
     }
     if (is_kv_cache_type_flag(flag)) {
       if (i+1==argc) return failure(std::string(flag)+" needs a type: f32 or nvfp4");
       ZERO_CHECK(kv.set(flag,argv[++i]));
+      continue;
+    }
+    if (flag=="--grammar-depth") {
+      if (i+1==argc) return failure("--grammar-depth needs a number");
+      ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],flag));
+      if (!n || n>64) return failure("--grammar-depth must be from 1 to 64");
+      o.grammar_depth=n;
+      continue;
+    }
+    if (flag=="--cache-disk" || flag=="--json-schema-file" || flag=="--grammar-file") {
+      if (i+1==argc || !*argv[i+1]) return failure(std::string(flag)+" needs a path");
+      if (flag=="--cache-disk") o.cache_disk=argv[++i];
+      else if (flag=="--grammar-file") o.grammar_file=argv[++i];
+      else o.json_schema_file=argv[++i];
+      continue;
+    }
+    if (flag=="--cache-disk-max-size") {
+      if (i+1==argc) return failure("--cache-disk-max-size needs a size in MiB");
+      ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],flag));
+      if (!n) return failure("--cache-disk-max-size must be positive");
+      o.cache_disk_mib=n;
+      disk_size=true;
       continue;
     }
     if (flag=="--prompt-cache") {
@@ -155,6 +197,9 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
     else if (type=="draft-dflash2") dflash2_type=true;
     else return failure("--spec-type: unknown type '"+std::string(type)+"' (ngram-mod, draft-dflash2, draft-mtp)");
   }
+  if (o.grammar_depth && o.grammar_file.empty()) return failure("--grammar-depth needs --grammar-file FILE");
+  if (!o.json_schema_file.empty() && !o.grammar_file.empty()) return failure("--grammar-file and --json-schema-file are exclusive");
+  if (disk_size && o.cache_disk.empty()) return failure("--cache-disk-max-size requires --cache-disk DIR");
   if (dflash2_type && o.drafter.empty()) return failure("--spec-type draft-dflash2 needs --model-draft DIR");
   if ((o.prompt_cache_ro || o.prompt_cache_all) && o.prompt_cache.empty())
     return failure("--prompt-cache-ro and --prompt-cache-all need --prompt-cache FILE");
@@ -168,9 +213,11 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   o.kv=type;
   if (!o.trace.graph_dir.empty() && !o.trace.startup && !o.trace.prefill && !o.trace.decode)
     return failure("--trace-graph needs --trace LIST");
-  if (!o.expert_cache_unpacked_path.empty() && !o.max_expert_cache)
+  if (!o.expert_cache_unpacked_path.empty() && !o.max_expert_cache && (!o.fit || o.expert_slots_explicit))
     return failure("--expert-cache-unpacked-path requires a positive --expert-cache-max-slots");
   ZERO_CHECK(parse_chat(o,rest));
+  ZERO_CHECK(o.filters.advanced.validate());
+  o.filters.advanced.seed=o.seed;
   if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (Q8_0 or BF16)");
   return o;
 }

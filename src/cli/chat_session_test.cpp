@@ -44,6 +44,13 @@ void prompt_cache() {
   const Tokens input{1,2,3,4,5,6,7,8};
   std::ostringstream notes;
   {
+    CachedModel invalid;
+    invalid.restored=input.size();
+    Tokens held;
+    const auto status=restore_prompt(invalid,PromptCache{"c"},input,held,notes);
+    test_require(!status && held.empty(),"the cache must leave a final prompt token for selection");
+  }
+  {
     struct PenaltyModel : CachedModel {
       Status prefill_only(std::span<const uint32_t> ids,size_t following) {
         if (following!=0) return failure("penalties shifted the saved prefix's DFlash2 exact tail");

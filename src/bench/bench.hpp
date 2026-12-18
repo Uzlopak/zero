@@ -3,6 +3,7 @@
 #include "core/status.hpp"
 #include "core/experts.hpp"
 #include "core/penalties.hpp"
+#include "core/filters.hpp"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -25,6 +26,7 @@ struct InferenceBenchOptions {
   uint64_t seed=0;
   double temperature=0,top_p=0.9;
   PenaltyParams penalties{};
+  SamplingFilters filters{};
   std::optional<InferenceBenchCase> combined;
   bool json=false, help=false;
   bool ubatch_set=false;       // otherwise each architecture picks its own
@@ -38,6 +40,7 @@ struct InferenceBenchOptions {
   uint32_t expert_cache_read_threads=default_expert_cache_read_threads;
   KvCacheType kv=KvCacheType::f32;  // -ctk/-ctv; nvfp4 is Qwen4 only
 };
+std::string bench_filter_settings(const SamplingFilters&);
 struct InferenceBenchTokens { uint32_t vocab; std::optional<uint32_t> bos; };
 struct InferenceBenchSample { double seconds, tokens_per_second; ExpertReads reads{}; };
 struct InferenceBenchResult {

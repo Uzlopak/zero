@@ -25,7 +25,12 @@ class Connection : public Responder {
     return write(header(200, "text/event-stream") + "Cache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n\r\n");
   }
   bool event(std::string_view data) override {
-    const std::string block = "data: " + std::string(data) + "\n\n";
+    return named_event({},data);
+  }
+  bool named_event(std::string_view name, std::string_view data) override {
+    std::string block;
+    if (!name.empty()) block = "event: " + std::string(name) + "\n";
+    block += "data: " + std::string(data) + "\n\n";
     return mg_send_chunk(connection_, block.data(), unsigned(block.size())) > 0;
   }
   void end_stream() override { mg_send_chunk(connection_, "", 0); }
@@ -45,7 +50,7 @@ class Connection : public Responder {
   int status_ = 500;
 };
 
-int handle(mg_connection* connection, ServeApi& api, const AssetHandler& assets) {
+int handle(mg_connection* connection, const HttpServer::Handler& api, const AssetHandler& assets) {
   const mg_request_info* info = mg_get_request_info(connection);
   const auto header = [&](const char* name) {
     const char* value = mg_get_header(connection, name);
@@ -54,6 +59,11 @@ int handle(mg_connection* connection, ServeApi& api, const AssetHandler& assets)
   Connection out(connection, assets);
   HttpCall call{info->request_method, info->local_uri ? info->local_uri : "", header("Authorization"),
                 header("Content-Type"), header("Host"), {}};
+  if (call.path.starts_with("/slots/") && info->query_string) call.path+="?"+std::string(info->query_string);
+  if (call.authorization.empty() && (call.path=="/v1/messages" || call.path=="/v1/messages/count_tokens")) {
+    const auto key=header("x-api-key");
+    if (!key.empty()) call.authorization="Bearer "+key;
+  }
   const auto site = header("Sec-Fetch-Site");
   const auto origin = header("Origin");
   if ((!site.empty() && site != "same-origin" && site != "none") ||
@@ -75,18 +85,18 @@ int handle(mg_connection* connection, ServeApi& api, const AssetHandler& assets)
     out.send(400, "application/json", R"({"error":{"message":"incomplete request body","type":"invalid_request_error"}})");
     return out.status();
   }
-  api.handle(call, out);
+  api(call, out);
   return out.status();
 }
 }
 
-Result<std::unique_ptr<HttpServer>> HttpServer::start(ServeApi& api, const std::string& host, uint16_t port,
+Result<std::unique_ptr<HttpServer>> HttpServer::listen(Handler api,size_t sequences,const std::string& host, uint16_t port,
                                                       AssetHandler assets) {
-  std::unique_ptr<HttpServer> server(new HttpServer(api));
+  std::unique_ptr<HttpServer> server(new HttpServer(std::move(api)));
   mg_init_library(0);
   const bool v6 = host.find(':') != std::string::npos;
   const std::string address = (v6 && !host.starts_with('[') ? "[" + host + "]" : host) + ":" + std::to_string(port);
-  const auto threads=std::to_string(std::max<size_t>(8,api.sequence_count()+4));
+  const auto threads=std::to_string(std::max<size_t>(8,sequences+4));
   const char* options[] = {"listening_ports", address.c_str(), "num_threads", threads.c_str(), "request_timeout_ms", "60000",
                            "enable_keep_alive", "no", "tcp_nodelay", "1", nullptr};
   mg_callbacks callbacks{};

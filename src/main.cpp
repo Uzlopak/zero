@@ -1,5 +1,7 @@
 // The `zero` binary: one front end with llama.cpp-style subcommands. Models run on Level Zero.
 #include "cli/cli.hpp"
+#include "cli/download.hpp"
+#include "cli/preset.hpp"
 #include "cli/split_experts.hpp"
 #include "format/gguf.hpp"
 #include "bench/bench.hpp"
@@ -14,6 +16,10 @@ namespace {
 // `--prompt` and `--conversation` pick the model's front end; without either a Qwen model opens the chat.
 zero::Result<int> run_model_command(int argc, char** argv) {
   const std::string_view mode = argc > 1 ? argv[1] : "";
+  if (mode=="download") {
+    const std::vector<std::string_view> args(argv+2,argv+argc);
+    return zero::run_download(args);
+  }
   if (mode == "split-experts") return zero::run_split_experts(argc, argv);
   if (mode == "--inspect-model") {
     if (argc != 4 || std::string_view(argv[2]) != "--model") return zero::failure("usage: zero --inspect-model --model FILE");
@@ -24,7 +30,7 @@ zero::Result<int> run_model_command(int argc, char** argv) {
 }
 }
 
-int main(int argc, char** argv) {
+static int dispatch(int argc, char** argv) {
   // `bench` keeps llama-bench's meanings of -p and -n, so it parses the arguments untranslated.
   const std::string_view command = argc > 1 ? argv[1] : "";
   if (command == "bench") return zero::run_inference_bench_cli(argc - 1, argv + 1);
@@ -37,10 +43,19 @@ int main(int argc, char** argv) {
     return 1;
   }
   // `serve` translates its own arguments.
-  if (command == "serve") return zero::run_serve_cli(argc - 1, argv + 1);
+  if (command == "serve") return zero::run_serve_cli(argc - 1, argv + 1, argv[0]);
   zero::CliArguments arguments(argc, argv);
   const auto result = run_model_command(argc, arguments.argv());
   if (result) return *result;
   std::cerr << "zero: " << result.error().message << '\n';
   return 1;
+}
+
+int main(int argc,char** argv) {
+  auto args=zero::expand_preset({argv,size_t(argc)});
+  if (!args) { std::cerr<<"zero: "<<args.error().message<<'\n';return 1; }
+  std::vector<char*> expanded;
+  for (auto& arg:*args) expanded.push_back(arg.data());
+  expanded.push_back(nullptr);
+  return dispatch(int(args->size()),expanded.data());
 }

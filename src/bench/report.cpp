@@ -25,6 +25,22 @@ std::string markdown(std::string_view value) {
   return out;
 }
 }
+std::string bench_filter_settings(const SamplingFilters& filters) {
+  const auto& a=filters.advanced;
+  const auto list=[](const auto& strings) {
+    std::string out="[";
+    for (const auto& text:strings) {
+      if (out.size()>1) out+=',';
+      out+=quote(text);
+    }
+    return out+"]";
+  };
+  return std::format(R"("top_k":{},"min_p":{},"typical_p":{},"xtc_probability":{},"xtc_threshold":{},)"
+                     R"("dry_multiplier":{},"dry_base":{},"dry_allowed_length":{},"dry_penalty_last_n":{},)"
+                     R"("dry_sequence_breakers":{},"samplers":{})",
+      filters.top_k,filters.min_p,a.typical_p,a.xtc_probability,a.xtc_threshold,a.dry_multiplier,a.dry_base,
+      a.dry_allowed_length,a.dry_penalty_last_n,list(a.dry_sequence_breakers),list(a.samplers));
+}
 void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
     const InferenceBenchMetadata& m,std::span<const InferenceBenchResult> results) {
   const auto& p=o.penalties;
@@ -38,6 +54,7 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
        <<",\n  \"context_depth\": "<<o.depth<<",\n  \"context_capacity\": "<<m.context_capacity
        <<",\n  \"repetitions\": "<<o.repetitions<<",\n  \"seed\": "<<o.seed<<",\n  \"vocab_size\": "<<m.vocab
        <<",\n  \"temperature\": "<<o.temperature<<",\n  \"top_p\": "<<o.top_p
+       <<",\n  "<<bench_filter_settings(o.filters)
        <<",\n  \"repeat_penalty\": "<<p.repeat_penalty<<",\n  \"repeat_last_n\": "<<p.repeat_last_n
        <<",\n  \"presence_penalty\": "<<p.presence_penalty<<",\n  \"frequency_penalty\": "<<p.frequency_penalty
        <<",\n  \"bos_token_id\": "<<(m.bos?std::to_string(*m.bos):"null")
@@ -103,6 +120,7 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
     else out<<"Idle eviction disabled.\n";
   }
   else out<<"\nAll experts resident.\n";
+  if (o.filters.enabled()) out<<"\nGPU filters `"<<markdown(bench_filter_settings(o.filters))<<"`\n";
   if(o.temperature>0)out<<"\nTemperature: "<<o.temperature<<"; top-p: "<<o.top_p<<"\n";
   if(p.enabled())out<<std::format("\n`--repeat-penalty {} --repeat-last-n {} --presence-penalty {} --frequency-penalty {}`\n",
       p.repeat_penalty,p.repeat_last_n,p.presence_penalty,p.frequency_penalty);

@@ -1,4 +1,5 @@
 #pragma once
+#include "core/filters.hpp"
 #include "core/status.hpp"
 #include "core/penalties.hpp"
 #include "serve/json_schema.hpp"
@@ -19,6 +20,9 @@ struct SamplingParams {
   uint64_t seed = 0;
   uint32_t max_tokens = 0;  // 0: up to the context
   PenaltyParams penalties{};
+  int64_t reasoning_budget=-1;
+  std::optional<int32_t> reasoning_end{};
+  SamplingFilters filters{};
 };
 // XML argument encoding hints: "string" preserves text; other types permit JSON parsing.
 using ToolSchemas = std::map<std::string, std::map<std::string, std::string>, std::less<>>;
@@ -38,6 +42,8 @@ struct ApiRequest {
   enum class ConstraintReply { native, json, tool };
   std::string template_json;  // chat: the request the chat template renders
   std::string prompt;         // completions: raw text
+  std::string assistant_prefix;  // literal text of an explicitly continued assistant turn
+  std::string input_prefix, input_suffix;  // /infill: text surrounding the insertion
   std::string model;
   SamplingParams sampling;
   std::vector<std::string> stop;
@@ -56,4 +62,5 @@ struct ApiRequest {
 };
 [[nodiscard]] Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaults&);
 [[nodiscard]] Result<ApiRequest> parse_completion_request(std::string_view body, const RequestDefaults&);
+[[nodiscard]] Result<ApiRequest> parse_infill_request(std::string_view body, const RequestDefaults&);
 }

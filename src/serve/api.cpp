@@ -1,10 +1,14 @@
 #include "serve/api.hpp"
+#include "serve/prefill.hpp"
+#include "serve/infill.hpp"
+#include "serve/logprobs.hpp"
 
 #include <chrono>
 #include "serve/json.hpp"
 #include "serve/tool_schema.hpp"
 
 #include <ctime>
+#include <format>
 #include <unistd.h>
 
 namespace zero::serve {
@@ -26,10 +30,11 @@ std::string tool_call(const ToolCall& call, std::string_view id, std::optional<s
   return out + "\"id\":" + json_quote(id) + ",\"type\":\"function\",\"function\":{\"name\":" + json_quote(call.name) +
          ",\"arguments\":" + json_quote(call.arguments) + "}}";
 }
-std::string usage(const Generation& g) {
+std::string usage(const Generation& g,uint32_t reasoning) {
   return "{\"prompt_tokens\":" + std::to_string(g.prompt_tokens) +
          ",\"completion_tokens\":" + std::to_string(g.completion_tokens) +
          ",\"total_tokens\":" + std::to_string(uint64_t(g.prompt_tokens) + g.completion_tokens) +
+         ",\"completion_tokens_details\":{\"reasoning_tokens\":" + std::to_string(reasoning) + "}" +
          ",\"prompt_tokens_details\":{\"cached_tokens\":" + std::to_string(g.cached_tokens) + "}}";
 }
 // llama.cpp's timings object, which its web interface reads: cache_n is the part of the prompt not read again.
@@ -65,8 +70,17 @@ Status ServeApi::save_cache() {
 void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   const RequestDefaults defaults{options_.sampling, options_.thinking, engine_.fill_empty_assistant, engine_.named_effort,
       options_.ignore_unsupported, options_.constrain_tools, &tool_cache_};
-  auto request = chat ? parse_chat_request(call.body, defaults) : parse_completion_request(call.body, defaults);
+  const bool infill=call.path=="/infill";
+  auto request = chat ? parse_chat_request(call.body, defaults) :
+      infill ? parse_infill_request(call.body,defaults) : parse_completion_request(call.body, defaults);
   if (!request) return reject(out, 400, request.error().message);
+  const auto& filters=request->sampling.filters;
+  if (!filters.bias.empty() && filters.bias.rbegin()->first>=engine_.vocabulary)
+    return reject(out,400,"logit_bias token ID outside vocabulary");
+  if (request->thinking && request->sampling.reasoning_budget>=0) {
+    if (!engine_.reasoning_end) return reject(out,400,"model has no reasoning end token");
+    request->sampling.reasoning_end=engine_.reasoning_end;
+  }
 
   const auto arrived = std::chrono::steady_clock::now();
   const auto since = [](auto from) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); };
@@ -83,20 +97,35 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     // Rendering is shared CPU setup; each leased sequence owns all generation state.
     const std::lock_guard lock(generating_);
     if (chat) {
-      auto rendered = engine_.encode_chat(request->template_json);
+      auto rendered = encode_chat_prompt(engine_,*request);
       if (!rendered) return reject(out, 400, rendered.error().message);
       encoded = std::move(*rendered);
     } else {
-      auto tokens = engine_.encode_text(request->prompt);
+      auto tokens = infill ? encode_infill_prompt(engine_,*request) : engine_.encode_text(request->prompt);
       if (!tokens) return reject(out, 400, tokens.error().message);
       encoded.tokens = std::move(*tokens);
     }
+  }
+  if (call.path=="/v1/chat/completions/count_tokens") {
+    const size_t count=encoded.tokens.size();
+    const size_t remaining=count<engine_.context ? engine_.context-count : 0;
+    out.send(200,"application/json",std::format(R"({{"prompt_tokens":{},"context_length":{},"remaining_tokens":{}}})",
+        count,engine_.context,remaining));
+    return;
+  }
+  if (call.path=="/apply-template") {
+    if (!engine_.detokenize) return reject(out,400,"detokenization unavailable");
+    const auto rendered=engine_.detokenize(encoded.tokens);
+    if (!rendered) return reject(out,400,rendered.error().message);
+    out.send(200,"application/json","{\"prompt\":"+json_quote(*rendered)+"}");
+    return;
   }
   const std::vector<uint32_t> prompt(encoded.tokens.begin(), encoded.tokens.end());
   if (prompt.empty()) return reject(out, 400, "the prompt is empty");
   if (prompt.size() >= engine_.context)
     return reject(out, 400, "the prompt has " + std::to_string(prompt.size()) + " tokens; the context holds " +
                   std::to_string(engine_.context), "context_length_exceeded");
+  out.prompt_tokens(uint32_t(prompt.size()));
   const auto number = ++requests_;
   // Clients may also supply their own IDs, so still check the visible history.
   size_t next_call = 0;
@@ -142,10 +171,14 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     return fail(configured.error().code==ErrorCode::unsupported?400:500,configured.error().message);
 
   bool alive = true;
-  const auto chunk = [&](const std::string& delta, std::string_view finish, const std::string& extra = {}) {
+  Logprobs probabilities(engine_,chat);
+  const auto chunk = [&](const std::string& delta, std::string_view finish, const std::string& extra = {},
+                         std::string_view visible = {}) {
     const std::string body = chat ? "\"delta\":{" + delta + "}" : "\"text\":" + (delta.empty() ? "\"\"" : delta);
-    alive = alive && out.event(stream_head + "[{\"index\":0," + body + ",\"finish_reason\":" +
-                               (finish.empty() ? std::string("null") : json_quote(finish)) + "}]" + extra + "}");
+    const auto fields=infill ? ",\"content\":"+json_quote(visible)+",\"stop\":"+(finish.empty()?"false":"true") : "";
+    alive = alive && out.event(stream_head + "[{\"index\":0," + body +
+                               (filters.logprobs ? probabilities.take(visible) : "") + ",\"finish_reason\":" +
+                               (finish.empty() ? std::string("null") : json_quote(finish)) + "}]" + fields + extra + "}");
   };
 
   std::unique_ptr<ReplyParser> parser;
@@ -171,7 +204,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     if (request->stream) {
       if (!delta.reasoning.empty()) chunk("\"reasoning_content\":" + json_quote(delta.reasoning), {});
       if (!delta.content.empty())
-        chunk(chat ? "\"content\":" + json_quote(delta.content) : json_quote(delta.content), {});
+        chunk(chat ? "\"content\":" + json_quote(delta.content) : json_quote(delta.content), {}, {}, delta.content);
       for (size_t i = 0; i < delta.calls.size(); ++i) {
         const auto index = whole.calls.size() + i;
         chunk("\"tool_calls\":[" + tool_call(delta.calls[i], call_id(), index) + "]", {});
@@ -203,13 +236,16 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   auto generation = lease.session().run(prompt, request->sampling, [&](int32_t token) -> Result<bool> {
     measurements.timing.observe(since(arrived) * 1000);
     ZERO_ASSIGN(piece, engine_.piece(token));
+    const bool thinking=parser->in_reasoning();
     ZERO_ASSIGN(delta, parser->push(token, piece));
-    if (!delta.reasoning.empty()) ++reasoning_tokens;
+    if (filters.logprobs && (!thinking || !delta.content.empty()))
+      ZERO_CHECK(probabilities.push(token,piece,lease.session().probabilities()));
+    if ((thinking && parser->in_reasoning()) || !delta.reasoning.empty()) ++reasoning_tokens;
     lease.decoded(++decoded, !delta.reasoning.empty());
     const bool single_call = !request->parallel_tool_calls && !delta.calls.empty();
     ZERO_CHECK(deliver(std::move(delta), false));
     return alive && present() && !cancelled_ && !stops.stopped() && !single_call;
-  }, [&] { return present() && !cancelled_; }, progress);
+  }, [&] { return present() && !cancelled_; }, progress, [&] {return parser->in_reasoning();});
   Status status;
   if (generation) {
     const auto use=slots_.checkpoint_use();
@@ -240,12 +276,13 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     return;
   }
 
+  if (stops.stopped()) out.stop_sequence(stops.matched());
   const std::string_view finish = generation->finish == Finish::length && !stops.stopped() ? "length"
       : !whole.calls.empty() ? "tool_calls" : "stop";
   if (request->stream) {
     chunk({}, finish, request->include_usage ? "" : ",\"timings\":" + timings(*generation));
     if (request->include_usage && alive)
-      alive = out.event(stream_head + "[],\"usage\":" + usage(*generation) + ",\"timings\":" + timings(*generation) + "}");
+      alive = out.event(stream_head + "[],\"usage\":" + usage(*generation,reasoning_tokens) + ",\"timings\":" + timings(*generation) + "}");
     if (alive) out.event("[DONE]");
     out.end_stream();
     return;
@@ -264,8 +301,10 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     }
     choice += "}";
   } else choice += "\"text\":" + json_quote(whole.content);
+  if (filters.logprobs) choice+=probabilities.take(whole.content);
   choice += ",\"finish_reason\":" + json_quote(finish) + "}]";
+  if (infill) choice+=",\"content\":"+json_quote(whole.content)+",\"stop\":true";
   out.send(200, "application/json", head(chat ? "chat.completion" : "text_completion") + choice +
-           ",\"usage\":" + usage(*generation) + ",\"timings\":" + timings(*generation) + "}");
+           ",\"usage\":" + usage(*generation,reasoning_tokens) + ",\"timings\":" + timings(*generation) + "}");
 }
 }

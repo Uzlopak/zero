@@ -15,6 +15,8 @@ struct BackendOptions {
   std::string prompt_cache;  // --prompt-cache FILE: Qwen4 restores and saves its sequence state there
   bool prompt_cache_all = false;  // --prompt-cache-all: save after every reply, not only at shutdown
   bool expert_activity = false;
+  std::vector<double> synthetic_rates{};  // zero bench --generate only
+  uint64_t synthetic_seed=0;
 };
 // Loads a Qwen4 GGUF onto the GPU.
 [[nodiscard]] Result<ServeEngine> load_engine(const BackendOptions&);

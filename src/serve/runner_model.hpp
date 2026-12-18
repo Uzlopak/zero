@@ -13,11 +13,26 @@ class RunnerModel : public ServeModel {
   // `keep` holds what the runner borrows (the mapped GGUF, the tokenizer, the engram).
   RunnerModel(std::shared_ptr<void> keep, std::unique_ptr<Runner> runner, uint32_t draft, const Tokenizer* tokenizer = nullptr)
       : keep_(std::move(keep)), runner_(std::move(runner)), draft_(draft), tokenizer_(tokenizer) {}
+  Status force_token(std::optional<uint32_t> id) override {
+    if constexpr (requires { runner_->force_token(id,tokenizer_); }) return runner_->force_token(id,tokenizer_);
+    else return ServeModel::force_token(id);
+  }
   Status constrain(const ByteGrammar* program) override {
     if constexpr (requires { runner_->set_grammar(program, tokenizer_); }) return runner_->set_grammar(program, tokenizer_);
     else return ServeModel::constrain(program);
   }
+  std::span<const TokenProbability> probabilities(uint32_t row) const override {
+    if constexpr (requires { runner_->probabilities(row); }) return runner_->probabilities(row);
+    else return {};
+  }
   Status configure(const SamplingParams& params) override {
+    if constexpr (requires { runner_->set_filters(params.filters,tokenizer_); }) {
+      if (params.filters.advanced.enabled()) {
+        auto filters=params.filters;
+        filters.advanced.seed=params.seed;
+        ZERO_CHECK(runner_->set_filters(filters,tokenizer_));
+      } else ZERO_CHECK(runner_->set_filters(params.filters,tokenizer_));
+    }
     const bool greedy = params.temperature < greedy_temperature;
     ZERO_CHECK(runner_->set_sampling(greedy ? 0.0 : params.temperature, params.top_p, params.seed, params.penalties));
     pending_sampling_ = params;

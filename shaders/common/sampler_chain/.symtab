@@ -1,0 +1,9 @@
+Id, Name, Section, Value, Type, Visibility, Binding
+0, UNDEF, UNDEF, 0, 0, 0, 0
+1, _entry, .text.sampler_chain, 256, 0, 0, 0
+2, sampler_chain, .text.sampler_chain, 0, 2, 0, 0
+3, _entry, .text.Intel_Symbol_Table_Void_Program, 48, 0, 0, 0
+4, Intel_Symbol_Table_Void_Program, .text.Intel_Symbol_Table_Void_Program, 0, 2, 0, 0
+5, __INTEL_PATCH_CROSS_THREAD_OFFSET_OFF_R0, UNDEF, 0, 0, 0, 1
+6, __ocl_svml_spow_data, .data.const, 0, 1, 0, 1
+7, _vmlsPowHATab, .data.const, 924, 1, 0, 1

@@ -2,6 +2,7 @@
 #include "runner/shared.hpp"
 #include "model/ple_hash.hpp"
 #include <algorithm>
+#include <iostream>
 
 namespace zero {
 struct Qwen4Ze::Group {
@@ -11,6 +12,10 @@ struct Qwen4Ze::Group {
 };
 void Qwen4Ze::initialize_group() {if(!group_)group_=std::make_shared<Group>();}
 Qwen4Ze::~Qwen4Ze() {
+  if (options_.disk_cache) {
+    if (const Status saved=flush_disk_cache();!saved)
+      std::cerr<<"disk cache: "<<saved.error().message<<std::endl;
+  }
   if(group_)std::erase_if(group_->entries,[&](const auto& entry){
     return std::ranges::any_of(entry.key,[&](const auto& p){return p.first==reinterpret_cast<uintptr_t>(this);});
   });
@@ -107,8 +112,11 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
     std::vector<uint32_t> accepted;
     for(size_t i=0;i<plans.size();++i) {
       auto& p=plans[i];auto& s=*p.seq;const uint32_t kept=uint32_t(p.proposal.tokens.size()-1);
+      if (runs[i].grammar && s.synthetic_) return failure("synthetic acceptance cannot run constrained verification");
       if(runs[i].grammar) {ZERO_ASSIGN(n,verify.constrained_acceptance(uint32_t(i)));p.accepted=n;}
+      else if(s.synthetic_) p.accepted=s.synthetic_->data<uint8_t>()[size_t(p.position)*8+kept];
       else while(p.accepted<kept&&verify.pick(p.first+p.accepted)==int32_t(p.proposal.tokens[p.accepted+1]))++p.accepted;
+      if(p.accepted>kept) return failure("invalid synthetic prefix");
       const auto pick=verify.pick(p.first+p.accepted);
       if(pick<0||uint32_t(pick)>=s.c_.vocab)return failure("invalid joint selected token",ErrorCode::validation);
       p.known.assign(p.proposal.tokens.begin()+1,p.proposal.tokens.begin()+1+p.accepted);p.known.push_back(uint32_t(pick));

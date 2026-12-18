@@ -15,6 +15,7 @@ struct ReplyDelta {
 class ReplyParser {
  public:
   virtual ~ReplyParser() = default;
+  virtual bool in_reasoning() const { return false; }
   // `piece` is the token's bytes.
   [[nodiscard]] virtual Result<ReplyDelta> push(int32_t token, std::string_view piece) = 0;
   // An intentional token/stop limit may leave a call incomplete; ordinary EOF may not.
@@ -39,11 +40,13 @@ class StopFilter {
   std::string push(std::string_view text);
   std::string finish();
   bool stopped() const { return stopped_; }
+  std::string_view matched() const { return matched_; }
   // Text is kept back: it may yet turn out to be the start of a stop string.
   bool holding() const { return !held_.empty(); }
  private:
   std::vector<std::string> stops_;
   std::string held_;
+  std::string matched_;
   bool stopped_ = false;
 };
 }

@@ -38,6 +38,6 @@ int main() {
   maps({"zero","serve","-np","2","--parallel","-n","-n","3"},
        {"zero","serve","--parallel","2","--parallel","-n","--predict","3"});
   // The help names every option a model run needs, Qwen4's engram table included.
-  for (const char* option:{"-m,","-p,","-cnv,","-n,","-c,","--ple","--expert-cache-max-slots","--temp","--top-p","--trace","--trace-graph","-ctk,","-ctv,","-s,","serve","bench"})
+  for (const char* option:{"-m,","-p,","-cnv,","-n,","-c,","--ple","--expert-cache-max-slots","--temp","--top-p","--top-k","--min-p","--inspect-model","--fit","--grammar-file","--json-schema-file","--cache-disk","--generate","--trace","--trace-graph","-ctk,","-ctv,","-s,","serve","bench"})
     zero::test_require(zero::cli_help().find(option)!=std::string_view::npos,option);
 }

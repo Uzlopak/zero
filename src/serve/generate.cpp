@@ -1,4 +1,5 @@
 #include "serve/generate.hpp"
+#include "serve/slot_control.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -36,13 +37,26 @@ Result<std::vector<uint32_t>> ServeModel::draft(uint32_t pending,uint32_t maximu
 }
 
 Result<Generation> Session::generate(std::span<const uint32_t> prompt, const SamplingParams& params,
-                                     const TokenSink& emit, const std::function<bool()>& wanted, const PromptProgress& progress) {
+                                     const TokenSink& emit, const std::function<bool()>& wanted, const PromptProgress& progress,
+                                     const std::function<bool()>& in_reasoning) {
   if (dirty_) {
     ZERO_CHECK(model_.rewind(0));
     consumed_.clear();
     dirty_ = false;
   }
   Start start = consumed_.empty() ? Start::fresh : Start::extended;
+  bool automatic=!std::exchange(cold_start_,false);
+  if (restore_match(prompt)) {
+    // Keep the descriptor open through load_state. A file with an incompatible identity or checksum is a cold miss.
+    const auto file=std::exchange(pending_,{});
+    restore_tried_=true;
+    automatic=false;
+    ZERO_ASSIGN(loaded,model_.load_state(file->path(),prompt));
+    if (loaded>=prompt.size()) return failure("invalid slot prefix",ErrorCode::internal);
+    if (!loaded) ZERO_CHECK(model_.rewind(0));
+    consumed_.assign(prompt.begin(),prompt.begin()+std::ptrdiff_t(loaded));
+    start=loaded?Start::file:Start::fresh;
+  }
   if (!cache_.file.empty() && !restore_tried_ && consumed_.empty()) {
     restore_tried_ = true;
     ZERO_ASSIGN(restored, model_.load_state(cache_.file, prompt));
@@ -57,7 +71,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   const bool usable = common == consumed_.size() || (common && model_.rewind(uint32_t(common)));
   // A checkpoint past that saves more: the recurrent state cannot step back.
   const size_t beyond = usable ? common : 0;
-  ZERO_ASSIGN(restored, model_.restore_checkpoint(prompt, beyond));
+  ZERO_ASSIGN(restored, automatic?model_.restore_checkpoint(prompt,beyond):Result<size_t>(0));
   if (restored && (restored >= prompt.size() || restored <= beyond))
     return failure("checkpoint must be a proper prompt prefix beyond the usable state", ErrorCode::internal);
   if (restored) {
@@ -96,6 +110,15 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     }
   }
   size_t kept = common;  // the last checkpoint this read passed
+  bool reasoning=params.reasoning_end.has_value() && params.reasoning_budget>=0;
+  const auto select=[&](std::span<const uint32_t> input)->Result<int32_t> {
+    if (!reasoning || result.completion_tokens<params.reasoning_budget) return model_.select(input);
+    ZERO_CHECK(model_.force_token(uint32_t(*params.reasoning_end)));
+    auto closed=model_.select(input);
+    ZERO_CHECK(model_.force_token({}));
+    if (closed && *closed!=*params.reasoning_end) return failure("reasoning marker selection failed",ErrorCode::internal);
+    return closed;
+  };
   int32_t token = -1;
   for (size_t at = common; at < prompt.size();) {
     if (wanted && !wanted()) {
@@ -114,7 +137,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
         ZERO_CHECK(model_.checkpoint(true));
         result.snapshot_taken = true;
       }
-      ZERO_ASSIGN(selected, model_.select(part));
+      ZERO_ASSIGN(selected, select(part));
       token = selected;
       first_token_ = std::chrono::steady_clock::now();
       consumed_.insert(consumed_.end(), part.begin(), part.end());
@@ -139,7 +162,11 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   const uint32_t available = context_ - uint32_t(prompt.size());
   const uint32_t output_limit = params.max_tokens ? std::min(params.max_tokens, available) : available;
   while (!is_stop_(token)) {
+    if (reasoning && token==*params.reasoning_end) reasoning=false;
+    output_row_=next?uint32_t(next-1):0;
     ZERO_ASSIGN(more, emit(token));
+    // A close marker can also be spelled across several ordinary tokens.
+    if (reasoning && in_reasoning && !in_reasoning()) reasoning=false;
     ++result.completion_tokens;
     if (!more) return result;
     if (result.completion_tokens >= output_limit) {
@@ -147,17 +174,22 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       return result;
     }
     if (next == drafted.size()) {
+      ++result.decode_passes;
       next = 0;
-      const auto width = model_.draft_width();
+      // Verification commits all accepted rows. Leave the first selection
+      // past the budget for a separate, GPU-constrained closing marker.
+      const auto configured=model_.draft_width();
+      const auto width=reasoning?std::min(configured,uint32_t(std::max<int64_t>(0,
+          params.reasoning_budget-result.completion_tokens-1))):configured;
       consumed_.push_back(uint32_t(token));
       if (width && context_ - consumed_.size() > width) {
-        ZERO_ASSIGN(selected, model_.draft(uint32_t(token)));
-        if (selected.empty()) return failure("a draft step selected no token", ErrorCode::internal);
+        ZERO_ASSIGN(selected, width==configured ? model_.draft(uint32_t(token)) : model_.draft(uint32_t(token),width));
+        if (selected.empty() || selected.size()>size_t(width)+1) return failure("invalid draft result size", ErrorCode::internal);
         consumed_.insert(consumed_.end(), selected.begin(), selected.end() - 1);
         drafted = std::move(selected);
       } else {
         const auto input = uint32_t(token);
-        ZERO_ASSIGN(selected, model_.select({&input, 1}));
+        ZERO_ASSIGN(selected, select({&input, 1}));
         drafted.assign(1, uint32_t(selected));
       }
     }
@@ -171,13 +203,36 @@ Status Session::save() {
   return model_.save_state(cache_.file);
 }
 
+Result<size_t> Session::save_slot(const std::string& path) {
+  if (dirty_ || consumed_.empty()) return failure("slot has no usable sequence",ErrorCode::validation);
+  ZERO_CHECK(model_.save_state(path));
+  return consumed_.size();
+}
+
+Result<size_t> Session::erase_slot() {
+  const size_t count=consumed_.size();
+  dirty_=true;
+  ZERO_CHECK(model_.rewind(0));
+  consumed_.clear();
+  pending_.reset();
+  restore_tried_=true;
+  cold_start_=true;
+  dirty_=false;
+  return count;
+}
+
+size_t Session::restore_match(std::span<const uint32_t> prompt) const {
+  return pending_?pending_->match(prompt):0;
+}
+
 Result<Generation> Session::run(std::span<const uint32_t> prompt, const SamplingParams& params, const TokenSink& emit,
-                                const std::function<bool()>& wanted, const PromptProgress& progress) {
+                                const std::function<bool()>& wanted, const PromptProgress& progress,
+                                     const std::function<bool()>& in_reasoning) {
   if (prompt.empty() || prompt.size() >= context_) return failure("the prompt does not fit the context");
   const auto start = std::chrono::steady_clock::now();
   first_token_ = {};
   const auto drafts = model_.speculation();
-  auto result = generate(prompt, params, emit, wanted, progress);
+  auto result = generate(prompt, params, emit, wanted, progress, in_reasoning);
   const auto end = std::chrono::steady_clock::now();
   if (result) {
     const auto first = first_token_ == std::chrono::steady_clock::time_point{} ? end : first_token_;

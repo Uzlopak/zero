@@ -49,10 +49,12 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
       } else choice="required";
     }
   }
-  bool formatted=false;
+  bool formatted=false,object_only=false;
   if (!root["response_format"].get(value) && !value.is_null()) {
     std::string_view type;
-    formatted=!value["type"].get(type) && type=="json_schema";
+    formatted=!value["type"].get(type) && (type=="json_schema" || type=="json_object");
+    object_only=type=="json_object";
+    if (object_only && !value["json_schema"].error()) return failure("json_object cannot specify json_schema");
   }
   simdjson::dom::array tools;
   const bool has_tools=!root["tools"].get(value) && !value.is_null();
@@ -80,7 +82,7 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
   const bool strict=std::ranges::any_of(request.validators,[](const auto& entry){return entry.second.strict;});
   std::string schema;
   std::string answer_schema;
-  if (formatted) {
+  if (formatted && !object_only) {
     std::string_view name;
     if (root["response_format"]["json_schema"]["name"].get(name) || name.empty()) return failure("json_schema needs a nonempty name");
     simdjson::dom::element flag;
@@ -91,6 +93,10 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
     if (!source) return failure("json_schema needs a schema");
     schema=std::move(*source);
     answer_schema=schema;
+  } else if (object_only) {
+    answer_schema=schema=R"({"type":"object"})";
+  }
+  if (formatted) {
     if (choice=="required") return failure("JSON response formatting cannot be combined with forced tool selection");
   }
   const bool tool_constraint=choice=="required" || strict ||

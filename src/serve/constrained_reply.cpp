@@ -12,6 +12,7 @@ class ConstrainedParser final : public ReplyParser {
   explicit ConstrainedParser(const ApiRequest& request)
       : schema_(*request.response_schema),tools_(request.constraint_reply==ApiRequest::ConstraintReply::tool),
         content_json_(request.constraint_content_json),reasoning_(request.thinking) {}
+  bool in_reasoning() const override { return reasoning_; }
   Result<ReplyDelta> push(int32_t,std::string_view piece) override {
     ReplyDelta delta;
     if (!reasoning_) { append(piece,delta); return delta; }

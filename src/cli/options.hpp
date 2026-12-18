@@ -1,4 +1,5 @@
 #pragma once
+#include "core/filters.hpp"
 // The options of `zero --prompt` and `zero --conversation`, and of the flags `zero serve` forwards: the chat options
 // (llama.cpp's names), --ple, and --draft with --spec-draft-n-max N: the
 // MTP block chains N drafts (1 to 3, default 3) that the trunk verifies in one pass, greedy or sampled.
@@ -27,9 +28,13 @@ struct CliOptions {
   double temperature=0, top_p=0.9;  // chat defaults to temperature 0.7
   uint64_t seed=0;
   PenaltyParams penalties{};
+  SamplingFilters filters{};
   std::string engram;
   std::string expert_cache_unpacked_path;
   uint32_t max_expert_cache=0;    // maximum disk-backed expert slots per layer, 0 keeps all experts resident
+  bool fit=false, fit_dry_run=false, expert_slots_explicit=false;
+  uint32_t fit_target_mib=2048;
+  std::optional<uint32_t> explicit_reserve_mib;
   uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
   uint32_t expert_cache_memory_reserve_mib=default_expert_cache_memory_reserve_mib;
   uint32_t expert_cache_read_threads=default_expert_cache_read_threads;
@@ -39,6 +44,9 @@ struct CliOptions {
   uint32_t ngram=0;          // --spec-ngram-size-n N: with a drafter, drafts from an earlier repeat of the last N tokens when there is one (0: off)
   KvCacheType kv=KvCacheType::f32;
   std::string prompt_cache;  // --prompt-cache FILE: the sequence state and its checkpoints, saved and restored
+  std::string cache_disk, json_schema_file, grammar_file;
+  uint32_t grammar_depth=0;
+  uint32_t cache_disk_mib=8192;
   uint32_t cache_ram_mib=2048;  // --cache-ram N: the most host memory checkpoints take, MiB (0: none)
   uint32_t checkpoints=32;      // --ctx-checkpoints N: the most kept (0: none)
   bool prompt_cache_ro=false, prompt_cache_all=false;  // llama.cpp's --prompt-cache-ro and --prompt-cache-all

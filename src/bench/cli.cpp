@@ -1,4 +1,5 @@
 #include "bench/qwen4.hpp"
+#include "bench/generation.hpp"
 #include "cli/penalty_help.hpp"
 #include "format/gguf.hpp"
 #include "core/loading_progress.hpp"
@@ -15,9 +16,12 @@ std::string text(const GgufFile& file,const char* key) {
 }
 [[nodiscard]] Result<int> run(int argc,char** argv) {
   std::vector<std::string_view> args(argv+1,argv+argc);
+  if (!args.empty() && args.front()=="--generate")
+    return run_generation_bench(std::span<const std::string_view>(args).subspan(1));
   ZERO_ASSIGN(o,parse_inference_bench(args));
   if (o.help) {
     std::cout<<"Usage: zero bench -m FILE [options]\n"
+        "       zero bench --generate --help  real speculative generation and sweeps\n"
         "  -p, --n-prompt N       independent prefill (default 512; 0 disables)\n"
         "  -n, --n-gen N          independent generation (default 128; 0 disables)\n"
         "  -pg P,G               combined prompt/generation; disables implicit pp/tg\n"
@@ -36,6 +40,8 @@ std::string text(const GgufFile& file,const char* key) {
         "  -ctv, --cache-type-v T the same type as -ctk: one cache holds keys and values\n"
         "  -r, --repetitions N    measured repetitions (default 5)\n"
         "  --seed N              reproducible uint64 seed (default 0)\n"
+        "  --top-k K --min-p P --typical-p P --xtc-probability P --xtc-threshold P --samplers LIST\n"
+        "  --dry-multiplier N --dry-base N --dry-allowed-length N --dry-penalty-last-n N --dry-sequence-breaker STR\n"
         "  --temp T              GPU sampling temperature (default 0, greedy)\n"
         "  --top-p P             GPU nucleus cutoff (default 0.9; 1 unrestricted)\n"
         <<penalty_help<<

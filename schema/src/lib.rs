@@ -5,6 +5,9 @@ mod grammar_map;
 mod dfa;
 mod nfa;
 mod grammar;
+mod gbnf;
+mod gbnf_graph;
+mod gbnf_stack;
 mod grammar_array;
 mod grammar_object;
 mod grammar_shape;
@@ -41,6 +44,22 @@ pub unsafe extern "C" fn zero_grammar_compile(
         }
         Ok(Err(error)) => error,
         Err(_) => "GPU grammar compilation failed".into(),
+    };
+    errors(output, error.as_ptr(), error.len()); false
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn zero_gbnf_compile(
+    source: Bytes, depth: u32, vocab: u32, resolve: extern "C" fn(*const c_void, Bytes) -> i32,
+    tokenizer: *const c_void, sink: WordsSink, result: *mut c_void, errors: Sink, output: *mut c_void,
+) -> bool {
+    let token = |text: &str| resolve(tokenizer, Bytes { data: text.as_ptr(), size: text.len() });
+    let error = match catch_unwind(|| gbnf::compile(source.get(), depth, vocab, &token)) {
+        Ok(Ok(words)) => {
+            sink(result, words.as_ptr(), words.len()); return true;
+        }
+        Ok(Err(error)) => error,
+        Err(_) => "GBNF compilation failed".into(),
     };
     errors(output, error.as_ptr(), error.len()); false
 }

@@ -86,6 +86,12 @@ void requests() {
   test_require(has(effort(R"(,"reasoning_effort":"none")"), R"("reasoning_effort":"off")"), "none is off");
   test_require(has(effort(R"(,"enable_thinking":true)"), R"("reasoning_effort":"high")"), "thinking on defaults to high");
 
+  const auto controls=test_value(parse_chat_request(
+      R"({"messages":[{"role":"user","content":"x"}],"top_k":8,"min_p":0.2,"logprobs":true,"top_logprobs":3,"logit_bias":{"5":-1.5}})",defaults)).sampling.filters;
+  test_require(controls.top_k==8 && controls.min_p==0.2 && controls.logprobs && controls.top_logprobs==3 &&
+      controls.bias.at(5)==-1.5f,"sampling controls");
+  for (const char* bad:{R"("logit_bias":{"-1":0})",R"("logit_bias":{"1":101})",R"("top_k":1.5)",R"("min_p":1.1)",R"("top_logprobs":3)"})
+    test_require(!parse_chat_request(std::string(R"({"messages":[{"role":"user","content":"x"}],)")+bad+"}",defaults),"invalid sampling settings");
   const auto without = test_value(parse_chat_request(
       R"({"messages":[{"role":"user","content":"x"}],"tool_choice":"none","tools":[{"function":{"name":"f"}}]})", defaults));
   test_require(!has(without.template_json, "\"tools\""), "tool_choice none drops the tools");
@@ -94,8 +100,8 @@ void requests() {
        R"({"messages":[{"role":"user","content":"x"}],"top_p":0})",
        R"({"messages":[{"role":"user","content":"x"}],"max_tokens":0})",
        R"({"messages":[{"role":"user","content":"x"}],"tool_choice":"required"})",
-       R"({"messages":[{"role":"user","content":"x"}],"response_format":{"type":"json_object"}})",
-       R"({"messages":[{"role":"user","content":"x"}],"logprobs":true})",
+       R"({"messages":[{"role":"user","content":"x"}],"response_format":{"type":"unknown_format"}})",
+       R"({"messages":[{"role":"user","content":"x"}],"logprobs":true,"top_logprobs":21})",
        R"({"messages":[{"role":"user","content":"x"}],"presence_penalty":3})"})
     test_require(!parse_chat_request(bad, defaults), std::string("rejects ") + bad);
   test_require(test_value(parse_completion_request(R"({"prompt":"abc"})", defaults)).prompt == "abc", "completion prompt");
@@ -103,7 +109,7 @@ void requests() {
   // A client that sends options the server cannot honour can opt in to having them ignored; n above 1 still fails.
   RequestDefaults lenient;
   lenient.ignore_unsupported = true;
-  for (const char* ignored : {R"(,"tool_choice":"unsupported")", R"(,"response_format":{"type":"json_object"})",
+  for (const char* ignored : {R"(,"tool_choice":"unsupported")", R"(,"response_format":{"type":"unknown_format"})",
        R"(,"logprobs":true)",
        R"(,"logit_bias":{"5":10})"})
     test_value(parse_chat_request(std::string(R"({"messages":[{"role":"user","content":"x"}])") + ignored + "}", lenient));

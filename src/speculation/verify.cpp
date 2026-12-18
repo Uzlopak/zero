@@ -60,7 +60,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     ZERO_CHECK(host(v->picks_,width*64));
     ZERO_CHECK(host(v->params_,width*16));
     ZERO_CHECK(host(v->sampled_,width*16));
-    ZERO_ASSIGN(gate,ZeGate::create(context));
+    ZERO_ASSIGN(gate,ZeGate::create(context,false,16*(Qwen4ZeGrammar::variants+1)));
     v->sample_gate_.emplace(std::move(gate));
   }
   if (std::getenv("ZERO_ZE_ROUTES")) {  // a measurement: every layer's routes of the last run, read with route_log()
@@ -166,10 +166,10 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   if (!draws.empty() && draws.size()!=width) return failure("Qwen4: a verify run takes one draw per row");
   ran_=false;
   constrained_=grammar && grammar->enabled();
-  auto& selection_batch=grammar_batches_[constrained_ && grammar->counted()];
+  auto& selection_batch=grammar_batches_[constrained_?grammar->variant():0u];
   if (constrained_ && grammar_owner_ && grammar_owner_!=grammar) return failure("verifier grammar owner changed");
   if (constrained_ && !selection_batch) {
-    ZERO_ASSIGN(batch,ZeBatch::create(context_,24));
+    ZERO_ASSIGN(batch,ZeBatch::create(context_,32));
     ZERO_CHECK(grammar->record(batch,{*buffers_.at("vocab_logits"),*buffers_.at("vocab_partials"),picks_,
         *buffers_.at("sample_partials"),params_,sampled_,ids_},width,*sample_gate_));
     ZERO_CHECK(batch.prepare()); selection_batch.emplace(std::move(batch)); grammar_owner_=grammar;

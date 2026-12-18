@@ -14,6 +14,8 @@ Result<std::vector<InferenceBenchCase>> inference_bench_cases(const InferenceBen
   if (!o.batch || !o.repetitions) return failure("batch size and repetitions must be positive");
   if(!std::isfinite(o.temperature) || o.temperature<0 || !std::isfinite(o.top_p) || !(o.top_p>0 && o.top_p<=1))
     return failure("benchmark temperature must be finite and nonnegative; top-p must be in (0,1]");
+  if (!(o.filters.min_p>=0 && o.filters.min_p<=1)) return failure("min_p must be in [0,1]");
+  ZERO_CHECK(o.filters.advanced.validate());
   const auto& p=o.penalties;
   ZERO_CHECK(PenaltyParams::create(p.repeat_penalty,p.repeat_last_n,p.presence_penalty,p.frequency_penalty));
   // The union of what the architectures accept; each runner checks its own range.
@@ -46,6 +48,13 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
   for (size_t i=0;i<args.size();++i) {
     const auto flag=args[i];
     if (flag=="--help" || flag=="-h") { o.help=true; continue; }
+    if (is_advanced_flag(flag)) {
+      if (++i==args.size()) return failure("missing value: "+std::string(flag));
+      const auto name=flag=="--typical"?"--typical-p":std::string(flag);
+      if (flag!="--dry-sequence-breaker" && !seen.insert(name).second) return failure("duplicate "+name);
+      ZERO_CHECK(set_advanced_flag(o.filters.advanced,flag,args[i]));
+      continue;
+    }
     if (is_penalty_flag(flag)) {
       if (++i==args.size()) return failure("missing value: "+std::string(flag));
       ZERO_CHECK(penalties.set(o.penalties,flag,args[i]));
@@ -74,11 +83,14 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (flag=="--seed") key="seed";
     else if (flag=="--temp") key="temperature";
     else if (flag=="--top-p") key="top_p";
+    else if (flag=="--top-k" || flag=="--min-p") key=flag;
     else if (flag=="-o" || flag=="--output") key="output";
     else return failure("unknown benchmark option: "+std::string(flag));
     if (!seen.insert(key).second || ++i==args.size())
       return failure("duplicate option or missing value: "+std::string(flag));
     const auto value=args[i];
+    if (key=="--top-k") { ZERO_ASSIGN(k,parse_number<uint32_t>(value,flag)); o.filters.top_k=k; continue; }
+    if (key=="--min-p") { ZERO_ASSIGN(p,parse_number<double>(value,flag)); o.filters.min_p=p; continue; }
     if (key=="model") { o.model=value; continue; }
     if (key=="ple") { o.engram=value; continue; }
     if (is_expert_cache_flag(flag)) { ZERO_CHECK(set_expert_cache_option(o,flag,value)); continue; }
@@ -118,6 +130,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     if (!explicit_prompt) o.prompt=0;
     if (!explicit_gen) o.generation=0;
   }
+  o.filters.advanced.seed=o.seed;
   ZERO_CHECK(inference_bench_cases(o));
   return o;
 }

@@ -2,6 +2,7 @@
 #include "cli/expert_options.hpp"
 #include "cli/penalty_help.hpp"
 #include "core/penalties.hpp"
+#include "core/advanced.hpp"
 
 #include <algorithm>
 #include <string_view>
@@ -16,15 +17,15 @@ constexpr Alias aliases[]{{"-m","--model"},{"-p","--prompt"},{"-n","--predict"},
 // Options followed by a value. A new one must be listed here.
 constexpr std::string_view valued[]{
     "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--host",
-    "--port","--api-key","--alias","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
-    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-ram","--ctx-checkpoints","--parallel","--draft-budget"};
+    "--port","--api-key","--api-key-file","--slot-save-path","--fit-target","--reasoning-budget","--top-k","--min-p","--mcp-origin","--alias","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
+    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-disk","--cache-disk-max-size","--json-schema-file","--grammar-file","--grammar-depth","--cache-ram","--ctx-checkpoints","--parallel","--draft-budget"};
 }
 std::vector<std::string> cli_llama_aliases(std::span<const char* const> arguments) {
   std::vector<std::string> out(arguments.begin(),arguments.end());
   for (size_t i=1;i<out.size();++i) {
     const auto found=std::ranges::find(aliases,std::string_view(out[i]),&Alias::llama);
     if (found!=std::end(aliases)) out[i]=found->ours;
-    if (is_expert_cache_flag(out[i]) || is_penalty_flag(out[i]) || std::ranges::contains(valued,std::string_view(out[i]))) ++i;
+    if (is_advanced_flag(out[i]) || is_expert_cache_flag(out[i]) || is_penalty_flag(out[i]) || std::ranges::contains(valued,std::string_view(out[i]))) ++i;
   }
   return out;
 }
@@ -33,9 +34,16 @@ std::string_view cli_help() {
          "usage: zero -m FILE [-p TEXT | -cnv] [options]   answer one prompt, or chat (the default without -p)\n"
          "       zero serve -m FILE [options]              OpenAI-compatible server\n"
          "       zero bench -m FILE [options]              prompt and generation speed, as llama-bench\n"
+         "       zero bench --generate --help              compare speculative generation modes\n"
+         "       zero --inspect-model -m FILE             inspect a GGUF without loading weights\n"
+         "       zero download --repo OWNER/REPO --file PATH --output FILE [--revision REF]\n"
          "       zero split-experts -m FILE [--verify]     pack or verify routed experts beside the GGUF\n"
          "\n"
          "options of zero -m FILE (Qwen4):\n"
+         "        --preset FILE NAME  read defaults from the named INI section (also serve and bench)\n"
+         "        --fit              fit expert placement to available memory\n"
+         "        --fit-target MIB   fit with this much free memory reserved (default 2048)\n"
+         "        --fit-dry-run      report memory needs and exit before loading weights\n"
          "  -m,   --model FILE      the GGUF model; for a split model, its first file\n"
          "        --ple FILE        required: Q8_0 or BF16 engram table\n"
          "        --expert-cache-max-slots N       cache up to N experts per layer (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
@@ -48,6 +56,10 @@ std::string_view cli_help() {
          "  -n,   --predict N       at most N tokens per answer (default 256)\n"
          "  -c,   --ctx-size N      chat context in tokens (default 8192; every prompt)\n"
          "        --temp T          temperature (default 0 with -p, 0.7 in chat)\n"
+         "        --top-k K         keep the K highest logits (default 0, disabled)\n"
+         "        --min-p P         relative probability cutoff in [0,1] (default 0)\n"
+         "        --typical P --xtc-probability P --xtc-threshold P --samplers LIST\n"
+         "        --dry-multiplier N --dry-base N --dry-allowed-length N --dry-penalty-last-n N --dry-sequence-breaker STR\n"
          "        --top-p P         nucleus sampling (default 0.9)\n")+penalty_help+
          "  -s,   --seed N          sampling seed (default 0)\n"
          "        --trace LIST      report on stderr: startup (loading phases), prefill and decode (GPU time per kernel);\n"
@@ -60,6 +72,10 @@ std::string_view cli_help() {
          "                          same tokens restores the longest and processes only the rest\n"
          "        --prompt-cache-ro   use the cache file but never write it\n"
          "        --prompt-cache-all  save again after the answer (the next prompt must continue the conversation)\n"
+         "  --cache-disk DIR        persist evicted checkpoints (--cache-disk-max-size MiB, default 8192)\n"
+         "  --grammar-file FILE     constrain output to a GBNF grammar\n"
+         "  --grammar-depth N       optionally bound byte grammars to N active rules (1 to 64)\n"
+         "  --json-schema-file FILE constrain generated JSON to a schema\n"
          "  -cram, --cache-ram N    host memory for state checkpoints, MiB (default 2048; 0: none)\n"
          "  -ctxcp, --ctx-checkpoints N  the most checkpoints kept (default 32)\n"
          "        --draft           speculative decoding, at most --spec-draft-n-max N drafts per step (default 3).\n"

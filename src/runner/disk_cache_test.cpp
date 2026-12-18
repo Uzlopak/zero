@@ -1,0 +1,171 @@
+#include "runner/disk_cache.hpp"
+#include "core/test_support.hpp"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+using namespace zero;
+namespace fs=std::filesystem;
+using Tokens=std::vector<uint32_t>;
+constexpr uint64_t id=0x456789abcdef01;
+struct Scratch {
+  std::string path;
+  Scratch() {
+    char name[]="/tmp/zero-disk-cache-XXXXXX";
+    test_require(mkdtemp(name)!=nullptr,"temporary directory");
+    path=name;
+  }
+  ~Scratch() { std::error_code ec;fs::remove_all(path,ec); }
+};
+std::shared_ptr<Checkpoint> sample(uint32_t token) {
+  auto entry=std::make_shared<Checkpoint>();
+  entry->tokens={1,token,3};
+  auto segment=std::make_shared<Segment>();
+  segment->to=3;
+  segment->rows.push_back(test_value(HostBytes::create(32)));
+  std::ranges::fill(segment->rows[0].span(),7);
+  entry->segments.push_back(segment);
+  entry->whole.push_back(test_value(HostBytes::create(256)));
+  std::ranges::fill(entry->whole[0].span(),uint8_t(token));
+  return entry;
+}
+std::vector<fs::path> files(const std::string& path) {
+  std::vector<fs::path> result;
+  for (const auto& entry:fs::directory_iterator(path))
+    if (entry.path().extension()==".qzc") result.push_back(entry.path());
+  return result;
+}
+void private_directory() {
+  Scratch root;
+  const auto path=root.path+"/disk";
+  test_require(!DiskCache::create(path,0),"zero cap");
+  auto cache=test_value(DiskCache::create(path,10000));
+  test_require(!DiskCache::create(path,10000),"a shared directory cannot have two writers");
+  struct stat st{};
+  test_require(!stat(path.c_str(),&st) && (st.st_mode&0777)==0700,"private directory");
+  cache.reset();
+  const auto staged=path+"/.zero-stage-fQ1z3B.tmp.23Jj4Q";
+  std::ofstream(staged)<<"interrupted";
+  chmod(staged.c_str(),0600);
+  fs::create_symlink(staged,path+"/zero-0000000000000000-Q89jPP.qzc");
+  cache=test_value(DiskCache::create(path,10000));
+  test_require(!fs::exists(staged) && fs::is_symlink(path+"/zero-0000000000000000-Q89jPP.qzc"),
+               "interrupted private stage removed without following symlinks");
+  cache.reset();
+  fs::create_directory_symlink(path,root.path+"/link");
+  test_require(!DiskCache::create(root.path+"/link",10000),"symlink is rejected");
+  test_require(!chmod(path.c_str(),0755) && !DiskCache::create(path,10000),"shared permissions rejected");
+}
+void transfer() {
+  Scratch root;
+  auto cache=test_value(DiskCache::create(root.path,10000));
+  auto a=sample(2);
+  const Tokens input{1,2,3,4};
+  cache->remember(id,a);
+  test_require(test_value(cache->find(id,input,0))==a,"another slot can use immutable RAM");
+  test_require(!test_value(cache->find(id,a->tokens,0)),"proper prefix only");
+  test_require(!test_value(cache->find(id,input,3)),"skip past usable live state");
+  test_require(!test_value(cache->find(id+1,input,0)),"other layout excluded");
+  test_ok(cache->spill(id,*a));
+  a->whole[0].data()[0]=99;
+  a->segments[0]->rows[0].data()[0]=100;
+  a.reset();
+  auto hit=test_value(cache->find(id,input,0));
+  test_require(hit && hit->whole[0].data()[0]==2 && hit->segments[0]->rows[0].data()[0]==7,
+               "the writer has independent rows and recurrent state");
+  cache.reset();
+  const auto saved=files(root.path);
+  struct stat st{};
+  test_require(saved.size()==1 && !stat(saved[0].c_str(),&st) && (st.st_mode&0777)==0600,"private file on shutdown");
+  cache=test_value(DiskCache::create(root.path,10000));
+  unsigned allocations=0;
+  const HostAlloc reject=[&](size_t)->Result<std::shared_ptr<uint8_t>> {
+    ++allocations;
+    return failure("out of memory",ErrorCode::internal);
+  };
+  test_require(!test_value(cache->find(id,Tokens{1,8,3,4},0,reject)) && !allocations,"edited prompt reads no payload");
+  test_require(!test_value(cache->find(id+1,input,0,reject)) && !allocations,"identity rejected before allocations");
+  test_require(!cache->find(id,input,0,reject) && allocations==1,"failed allocation is recoverable");
+  test_require(bool(test_value(cache->find(id,input,0))),"restart and retry");
+  { std::fstream f(saved[0],std::ios::in|std::ios::out|std::ios::binary);f.seekp(-27,std::ios::end);f.put(char(0xaa)); }
+  test_require(!test_value(cache->find(id,input,0)),"same-length corruption must miss");
+  test_ok(cache->spill(id,*sample(2)));
+  test_ok(cache->flush());
+  test_require(bool(test_value(cache->find(id,input,0))),"can replace invalidated data");
+  fs::resize_file(files(root.path).front(),20);
+  cache.reset();
+  cache=test_value(DiskCache::create(root.path,10000));
+  test_require(!test_value(cache->find(id,input,0)),"truncated file ignored after restart");
+}
+void eviction() {
+  Scratch root;
+  const auto path=root.path;
+  std::ofstream(path+"/unrelated")<<"keep";
+  auto cache=test_value(DiskCache::create(path,10000));
+  test_ok(cache->spill(id,*sample(2)));
+  test_ok(cache->flush());
+  const auto bytes=fs::file_size(files(path).front());
+  cache.reset();
+  cache=test_value(DiskCache::create(path,2*bytes));
+  test_ok(cache->spill(id,*sample(3)));
+  test_ok(cache->flush());
+  test_require(bool(test_value(cache->find(id,Tokens{1,2,3,4},0))),"touch oldest");
+  test_ok(cache->spill(id,*sample(4)));
+  test_ok(cache->flush());
+  test_require(files(path).size()==2 && !test_value(cache->find(id,Tokens{1,3,3,4},0)),"LRU eviction");
+  test_require(bool(test_value(cache->find(id,Tokens{1,2,3,4},0))),"touched entry survived");
+  test_require(fs::exists(path+"/unrelated"),"unrelated file preserved");
+  cache.reset();
+  cache=test_value(DiskCache::create(path,bytes-1));
+  test_ok(cache->spill(id,*sample(5)));
+  test_ok(cache->flush());
+  test_require(files(path).empty(),"oversized singletons skipped and smaller cap honored on restart");
+  auto pending=sample(1);
+  pending->segments[0]->rows.clear();
+  test_require(!cache->spill(id,*pending),"worker may never fetch GPU rows");
+}
+
+void disk_only() {
+  Scratch root;
+  CheckpointStore no_ram({0,0});
+  auto cache=test_value(DiskCache::create(root.path,16u<<20));
+  auto prefix=sample(2);
+  no_ram.add(prefix);
+  cache->remember(id,prefix);
+  test_ok(cache->spill(id,*prefix));
+  prefix.reset();
+  test_ok(cache->flush());
+  const Tokens input{1,2,3,4,5};
+  test_require(!no_ram.find(input) && bool(test_value(cache->find(id,input,0))),"disk-only lookup");
+  auto longer=sample(2);
+  longer->tokens.push_back(4);
+  longer->segments[0]->to=4;
+  longer->whole[0]=test_value(HostBytes::create(5u<<20));
+  std::ranges::fill(longer->whole[0].span(),7);
+  test_ok(cache->spill(id,*longer));
+  test_ok(cache->flush());
+  auto hit=test_value(cache->find(id,input,0));
+  test_require(hit && hit->tokens==longer->tokens,"longest matching state");
+  test_require(!test_value(cache->find(id,input,3)),"one token cannot pay for a five MiB restore");
+  test_require(!test_value(cache->find(id,input,0,{},1)),"no headroom for a restore");
+  for (const auto& file:files(root.path))
+    if (fs::file_size(file)>(5u<<20)) fs::resize_file(file,50);
+  hit=test_value(cache->find(id,input,0));
+  test_require(hit && hit->tokens.size()==3,"corrupt long entry falls back to intact boundary");
+  cache.reset();
+  cache=test_value(DiskCache::create(root.path,16u<<20));
+  hit=test_value(cache->find(id,Tokens{1,2,3,9,10},0));
+  test_require(hit && hit->tokens.size()==3,"edited tool reply can reuse a prior checkpoint");
+}
+}
+int main() {
+  private_directory();
+  transfer();
+  eviction();
+  disk_only();
+  return 0;
+}

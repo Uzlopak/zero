@@ -35,23 +35,42 @@ fixture::Fixture vocabulary() {
 struct Model {
   Tokens tokens, picks, drafted_step;
   std::vector<size_t> prefills;
+  bool active=false,fail_grammar=false;
+  size_t configurations=0,constrained_steps=0,unselected=0;
+  Status set_grammar(const ByteGrammar*,const Tokenizer* tokenizer) {
+    if (!tokenizer || fail_grammar) return failure("missing grammar support",ErrorCode::unsupported);
+    ++configurations;
+    return {};
+  }
+  void constraint_selection(bool on) { active=on; }
+  Status prefill_only(std::span<const uint32_t> input,size_t) {
+    if (active) return failure("constraint active before the final prompt token");
+    tokens.insert(tokens.end(),input.begin(),input.end());
+    unselected+=input.size();
+    return {};
+  }
   size_t at=0;
   int resets=0;
   size_t position() const { return tokens.size(); }
   void reset() { tokens.clear(); ++resets; }
   Status prefill(std::span<const uint32_t> input) {
+    if (active) ++constrained_steps;
     prefills.push_back(input.size());
     time("chunk_kernel");
     tokens.insert(tokens.end(),input.begin(),input.end());
     return {};
   }
-  Status forward(uint32_t token) { tokens.push_back(token); ++at; time("step_kernel"); return {}; }
+  Status forward(uint32_t token) {
+    if (active) ++constrained_steps;
+    tokens.push_back(token); ++at; time("step_kernel"); return {};
+  }
   Result<int32_t> selected() const {
     if (at>=picks.size()) return failure("the model ran out of choices",ErrorCode::internal);
     return int32_t(picks[at]);
   }
   // One verified step: the pending token and all but the last of the returned ones enter the sequence.
   Result<Tokens> speculate(uint32_t pending) {
+    if (active) ++constrained_steps;
     tokens.push_back(pending);
     tokens.insert(tokens.end(),drafted_step.begin(),drafted_step.end()-1);
     return drafted_step;
@@ -117,6 +136,45 @@ void split_character(const Tokenizer& tokenizer) {
   test_require(bool(turn.stats) && turn.emitted==std::vector<std::string>({"\xc3\xbc"}),"a split character is emitted whole");
 }
 
+void constrained(const Tokenizer& tokenizer) {
+  ChatSessionOptions options;
+  options.constraint.program=std::make_shared<const ByteGrammar>();
+  options.constraint.validate=[](std::string_view text)->Status {
+    if (text!="ab") return failure("incomplete answer",ErrorCode::validation);
+    return {};
+  };
+  Model model;
+  ChatSession<Model> session{tokenizer,model,options,plain,64};
+  model.choose({kA,kB,kImEnd});
+  const auto first=run(session,"aba");
+  test_require(first.stats && first.emitted==std::vector<std::string>{"ab"} && model.unselected==2 &&
+      model.constrained_steps==3 && !model.active,"gate only the final prompt token and decode, then validate once");
+  options.draft=true;
+  model.choose({kA});
+  model.drafted_step={kB,kImEnd};
+  test_require(run(session,"a").stats && model.configurations==2 && model.constrained_steps==5 && !model.active,
+      "reset grammar per turn and constrain speculative verification");
+  options.max_tokens=1;
+  const auto truncated=run(session,"b");
+  test_require(!truncated.stats && truncated.emitted.empty() && !model.active,"no partial JSON on truncation");
+  options.constraint.validate={};
+  const auto unfinished=run(session,"b");
+  test_require(!unfinished.stats && unfinished.emitted.empty(),"GBNF requires a grammar-approved end token");
+  options.max_tokens=4;
+  const auto complete=run(session,"b");
+  test_require(complete.stats && complete.emitted==std::vector<std::string>{"ab"},"GBNF reply with a valid end");
+  model.fail_grammar=true;
+  test_require(!run(session,"b").stats && !model.active,"propagate grammar failure");
+  Model filters;
+  options.constraint={};
+  options.max_tokens=1;
+  options.filters=true;
+  filters.choose({kA});
+  ChatSession<Model> filtered{tokenizer,filters,options,plain,64};
+  test_require(run(filtered,"ab").stats && filters.constrained_steps==1 && !filters.active,
+      "filters without a grammar still enable constrained selection");
+}
+
 void limits(const Tokenizer& tokenizer) {
   Model model;
   ChatSessionOptions options;
@@ -172,6 +230,34 @@ struct Kept : Model {
     return size_t(0);
   }
 };
+
+void disk_cache(const Tokenizer& tokenizer) {
+  struct Disk : Kept {
+    std::vector<size_t> lookups;
+    Status save_state(const std::string&) { return {}; }
+    Result<size_t> load_state(const std::string&,std::span<const uint32_t> input) {
+      tokens={input.front()};
+      return 1;
+    }
+    Result<size_t> restore_checkpoint(std::span<const uint32_t> input,size_t beyond) {
+      lookups.push_back(beyond);
+      return Kept::restore_checkpoint(input,beyond);
+    }
+  };
+  for (const bool file:{false,true}) {
+    Disk model;
+    model.saved.push_back({kA,kB});
+    ChatSessionOptions options;
+    options.prompt_cache={file?"prefix":"",true,false,true};
+    ChatSession<Disk> session{tokenizer,model,options,plain,64};
+    model.choose({kImEnd});
+    const auto turn=[&] { return test_value(session.turn("abba",[](std::string_view)->Status {return {};})); };
+    test_require(turn().prefill_tokens==2 && model.lookups==std::vector<size_t>{file?1u:0u},
+        "cold disk lookup starts beyond the prompt cache prefix");
+    test_require(model.saved.back()==Tokens({kA,kB,kB}) && !model.resets,"keep a new disk checkpoint without drafting");
+    test_require(turn().prefill_tokens==6 && model.lookups.size()==1,"a warm conversation uses its existing prefix");
+  }
+}
 
 void overshoot_with_checkpoints(const Tokenizer& tokenizer) {
   ChatSessionOptions options;
@@ -248,10 +334,12 @@ int main() {
   const auto file=test_value(vocabulary().open());
   const auto tokenizer=test_value(Tokenizer::create(file));
   conversation(tokenizer);
+  constrained(tokenizer);
   split_character(tokenizer);
   limits(tokenizer);
   overshoot(tokenizer);
   overshoot_with_checkpoints(tokenizer);
+  disk_cache(tokenizer);
   traced(tokenizer);
   graphs(tokenizer);
 }

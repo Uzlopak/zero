@@ -1,3 +1,4 @@
+#include "runner/disk_cache.hpp"
 #include "serve/backend_qwen4.hpp"
 
 #include "ze/kernels.hpp"
@@ -37,6 +38,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   engine.context = std::min(config.context, options.context ? options.context : Qwen4Ze::default_positions);
   Qwen4ZeOptions gpu;
   gpu.positions = engine.context;
+  gpu.adaptive=options.synthetic_rates.empty();
   gpu.draft = parsed.draft;
   gpu.expert_activity = options.expert_activity;
   gpu.dflash2 = parsed.drafter;
@@ -51,8 +53,13 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.expert_cache_read_threads = parsed.expert_cache_read_threads;
   if (!options.parallel||options.parallel>8) return failure("--parallel must be from 1 to 8");
   gpu.paged_state=options.parallel>1;
+  if (!parsed.cache_disk.empty()) {
+    ZERO_ASSIGN(cache,DiskCache::create(parsed.cache_disk,uint64_t(parsed.cache_disk_mib)<<20));
+    gpu.disk_cache=std::move(cache);
+  }
   gpu.checkpoints = {parsed.checkpoints, (size_t(parsed.cache_ram_mib) << 20)/options.parallel};
   ZERO_ASSIGN(runner, Qwen4Ze::create(files->file, keep->engram, ze_kernel_directory(), gpu));
+  if (!options.synthetic_rates.empty()) ZERO_CHECK(runner->install_synthetic(options.synthetic_rates,options.synthetic_seed));
   engine.experts = runner->expert_activity();
   engine.expert_loads = runner->expert_load_metrics();
   const bool speculating = parsed.draft || !parsed.drafter.empty() || parsed.ngram;
@@ -63,6 +70,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   engine.named_effort = true;  // its template takes xhigh, high, low or off
   for (uint32_t slot=1;slot<options.parallel;++slot) {
     ZERO_ASSIGN(sequence,runner->new_sequence());
+    if (!options.synthetic_rates.empty()) ZERO_CHECK(sequence->install_synthetic(options.synthetic_rates,options.synthetic_seed+slot));
     engine.sequences.push_back(std::make_unique<RunnerModel<Qwen4Ze>>(keep,std::move(sequence),speculating?parsed.drafts:0u,&*files->tokenizer));
   }
   engine.info["sequences"]=std::to_string(options.parallel);

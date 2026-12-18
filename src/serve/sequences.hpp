@@ -11,6 +11,7 @@ namespace zero::serve {
 // A leased slot has one request owner; inactive slots retain their conversation for prefix reuse.
 class SequenceSlots {
  public:
+  SequenceSlots() = default;
   SequenceSlots(ServeModel&,std::span<const std::unique_ptr<ServeModel>>,uint32_t,
       std::function<bool(int32_t)>,PromptCache,MessageStarts,uint32_t draft_rows=0);
   class Lease {
@@ -22,6 +23,7 @@ class SequenceSlots {
     ~Lease();
     const double queue_ms;
     void progress(const Generation&, uint32_t processed);
+    void clear_progress();
     void decoded(uint32_t count, bool thinking) {
       auto& slot = *owner_->slots_[index_];
       slot.decode.store({count, thinking}, std::memory_order_relaxed);
@@ -34,6 +36,8 @@ class SequenceSlots {
   };
   [[nodiscard]] Lease acquire(std::span<const uint32_t> prompt, const std::string& id,
                               const std::function<void(size_t)>& queued);
+  // Administrative operations never wait for a busy slot.
+  [[nodiscard]] std::optional<Lease> control(size_t id);
   std::string slots_json();
   std::string queue_json();
   [[nodiscard]] Status save();

@@ -19,6 +19,7 @@ class TaggedParser : public ReplyParser {
  public:
   TaggedParser(ToolSchemas schemas, bool reasoning, bool parallel)
       : schemas_(std::move(schemas)), mode_(reasoning ? Mode::reasoning : Mode::content), parallel_(parallel) {}
+  bool in_reasoning() const override { return mode_==Mode::reasoning; }
 
   Result<ReplyDelta> push(int32_t, std::string_view piece) override {
     held_ += piece;
@@ -127,7 +128,8 @@ std::string StopFilter::push(std::string_view text) {
   held_ += text;
   size_t at = std::string::npos, keep = 0;
   for (const auto& stop : stops_) {
-    at = std::min(at, held_.find(stop));
+    const auto found=held_.find(stop);
+    if (found<at) { at=found; matched_=stop; }
     keep = std::max(keep, partial(held_, stop));
   }
   if (at != std::string::npos) {

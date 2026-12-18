@@ -36,6 +36,7 @@
 
 namespace zero {
 class ExpertFile;
+class DiskCache;
 struct Qwen4ZeOptions {
   std::string model_path,expert_cache_unpacked_path;
   uint32_t positions=0;   // the KV caches' length; 0: Qwen4Ze::default_positions (at most the model's context)
@@ -64,6 +65,7 @@ struct Qwen4ZeOptions {
                                 // MTP block (exclusive with draft); sets taps, drafts is 1 to 3 as for the block
   uint32_t ngram=0;             // with dflash2: draft from an earlier repeat of the last this many tokens (ngram.cpp); 0: off
   CheckpointLimits checkpoints;  // the sequence's checkpoints in host memory (checkpoint())
+  std::shared_ptr<DiskCache> disk_cache;  // optional, shared by sibling sequences
   std::vector<uint32_t> taps;   // DFlash 2 taps (taps.hpp): the trunk layers whose next attention read is kept per position
   uint32_t max_expert_cache=0;  // resident by default, otherwise maximum device slots per trunk layer
   uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
@@ -109,7 +111,13 @@ class Qwen4Ze {
   [[nodiscard]] Status forward(uint32_t token) { return prefill_impl({&token,1},0,true,true); }
   [[nodiscard]] Result<int32_t> selected() const;
   [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed, PenaltyParams penalties={});
+  [[nodiscard]] Status install_synthetic(std::span<const double>,uint64_t seed);
+  [[nodiscard]] Status set_filters(const SamplingFilters&,const Tokenizer*);
+  std::span<const TokenProbability> probabilities(uint32_t row) const {
+    return grammar_?grammar_->probabilities(row):std::span<const TokenProbability>{};
+  }
   [[nodiscard]] Status set_grammar(const ByteGrammar*, const Tokenizer*);
+  [[nodiscard]] Status force_token(std::optional<uint32_t>,const Tokenizer*);
   void constraint_selection(bool on) { grammar_select_ = on; }
   // Copies of device memory, for checking: the last logits, and with `trace` the
   // residual after `layer` of the last token. Valid until the next call.
@@ -137,6 +145,7 @@ class Qwen4Ze {
   // returns to the longest whose tokens are a proper prefix of `input` and more than `beyond`, and gives their
   // number (0: none, the sequence untouched).
   [[nodiscard]] Status checkpoint(bool end=false);
+  [[nodiscard]] Status flush_disk_cache();
   // Host memory checkpoints leave free for everything else: the oldest go, or none is kept, rather than take it.
   void set_checkpoint_reserve(uint64_t bytes) { reserve_=bytes; }
   [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond=0);
@@ -193,13 +202,15 @@ class Qwen4Ze {
   [[nodiscard]] Result<Qwen4ZeAttn::Qsa> indexer(const std::string& prefix, bool gated);
   // How the state buffer `name` splits by position, and a hash of what a saved sequence depends on.
   StateRows state_rows(const std::string& name, size_t size) const noexcept;
-  uint64_t state_identity() const noexcept;
+  [[nodiscard]] Result<uint64_t> state_identity() const;
+  uint64_t source_identity_=0;
   // The sequence as a checkpoint, its rows shared with those taken or restored before, and back.
   [[nodiscard]] Result<std::shared_ptr<const Checkpoint>> capture(bool end);
   // The buffers kept entire: the recurrent ones and, with the MTP block, its residual.
   std::vector<std::pair<const void*,size_t>> whole_buffers() const;
   // Once the buffers exist: checkpoints_ takes its bytes from host allocations.
   void keep_checkpoints_in_host_memory();
+  [[nodiscard]] Status keep_checkpoint(std::shared_ptr<const Checkpoint> entry);
   // KV rows stay in the state until something would overwrite them. rewind() is that moment for the positions from
   // `position` on: it copies out what checkpoints still share there and takes those segments off live_.
   [[nodiscard]] Status rewind(size_t position);
@@ -255,6 +266,7 @@ class Qwen4Ze {
   std::shared_ptr<ExpertFile> expert_file_;
   uint32_t positions_=0, layers_=0;
   std::shared_ptr<ZeContext> context_;
+  std::optional<ZeBuffer> synthetic_;
   std::shared_ptr<Qwen4ZeWeights> weights_;
   static constexpr size_t expert_stride=256;  // max(256 experts, 8 rows * 16 choices * 2 words)
   std::shared_ptr<ExpertActivity> activity_;
@@ -302,8 +314,9 @@ class Qwen4Ze {
   Qwen4DraftThreshold threshold_;
   // Verify trunks by width - 2: the selected token and 1 .. options.drafts drafts.
   std::unique_ptr<Qwen4ZeGrammar> grammar_;
+  [[nodiscard]] Status prepare_grammar(const Tokenizer*);
   std::optional<ZeGate> grammar_sample_gate_;
-  std::array<std::optional<ZeBatch>,2> grammar_batches_;
+  std::array<std::optional<ZeBatch>,Qwen4ZeGrammar::variants> grammar_batches_;
   std::string kernel_directory_;
   bool grammar_select_ = false;
   std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;

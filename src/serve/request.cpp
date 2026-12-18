@@ -1,4 +1,5 @@
 #include "serve/request.hpp"
+#include "serve/advanced_request.hpp"
 #include "serve/constrained_history.hpp"
 #include "serve/json.hpp"
 #include "serve/tool_schema.hpp"
@@ -40,7 +41,7 @@ std::optional<Element> field(Element object, std::string_view key) {
   return parsed;
 }
 
-[[nodiscard]] Status parse_common(Element root, ApiRequest& request, const RequestDefaults& defaults) {
+[[nodiscard]] Status parse_common(Element root, ApiRequest& request, const RequestDefaults& defaults,bool chat=true) {
   request.sampling = defaults.sampling;
   ZERO_ASSIGN(temperature, number(root, "temperature", 0, 2));
   if (temperature) request.sampling.temperature = *temperature;
@@ -72,16 +73,42 @@ std::optional<Element> field(Element object, std::string_view key) {
   // Options that would change the reply must not be ignored silently, unless the server was asked to.
   const bool ignore = defaults.ignore_unsupported;
   if (const auto n = number(root, "n", 1, 1); !n) return std::unexpected(n.error());
-  ZERO_ASSIGN(logprobs, boolean(root, "logprobs", false));
-  if (logprobs && !ignore) return failure("logprobs is not supported");
-  if (const auto bias = field(root, "logit_bias")) {
+  auto& filters=request.sampling.filters;
+  ZERO_CHECK(parse_advanced(root,filters));
+  ZERO_ASSIGN(k,number(root,"top_k",0,UINT32_MAX));
+  if (k && std::trunc(*k)!=*k) return failure("top_k must be an integer");
+  if (k) filters.top_k=uint32_t(*k);
+  ZERO_ASSIGN(minimum,number(root,"min_p",0,1));
+  if (minimum) filters.min_p=*minimum;
+  const auto report=field(root,"logprobs");
+  if (!chat && report && report->is_number()) {
+    ZERO_ASSIGN(count,number(root,"logprobs",0,20));
+    if (std::trunc(*count)!=*count || field(root,"top_logprobs")) return failure("expected one integer logprobs count");
+    filters.logprobs=true;
+    filters.top_logprobs=uint32_t(*count);
+  } else {
+    ZERO_ASSIGN(logprobs,boolean(root,"logprobs",false));
+    filters.logprobs=logprobs;
+  }
+  ZERO_ASSIGN(alternatives,number(root,"top_logprobs",0,20));
+  if (alternatives && (!filters.logprobs || std::trunc(*alternatives)!=*alternatives))
+    return failure("top_logprobs requires logprobs and an integer from 0 to 20");
+  if (alternatives) filters.top_logprobs=uint32_t(*alternatives);
+  if (const auto bias=field(root,"logit_bias")) {
     Object entries;
-    if (!ignore && (bias->get(entries) || entries.size())) return failure("logit_bias is not supported");
+    if (bias->get(entries)) return failure("logit_bias must be an object");
+    for (const auto [key,value]:entries) {
+      ZERO_ASSIGN(id,parse_number<uint32_t>(key,"logit_bias token ID"));
+      double adjustment;
+      if (value.get(adjustment) || !(adjustment>=-100 && adjustment<=100) ||
+          !filters.bias.emplace(id,float(adjustment)).second)
+        return failure("logit_bias needs unique token IDs and adjustments from -100 to 100");
+    }
   }
   if (const auto format = field(root, "response_format")) {
     std::string_view type;
-    if (!ignore && ((*format)["type"].get(type) || (type != "text" && type != "json_schema")))
-      return failure("response_format supports text and json_schema");
+    if (!ignore && ((*format)["type"].get(type) || (type != "text" && type != "json_schema" && type != "json_object")))
+      return failure("response_format supports text, json_object and json_schema");
   }
   if (const auto stop = field(root, "stop")) {
     std::string_view one;
@@ -229,6 +256,19 @@ std::string effort_name(std::string_view given, double value) {
     return failure("the request body must be a JSON object");
   return {};
 }
+
+[[nodiscard]] Status parse_text_options(Element root, ApiRequest& request, const RequestDefaults& defaults) {
+  ZERO_CHECK(parse_common(root,request,defaults,false));
+  if (field(root,"reasoning_budget")) return failure("reasoning_budget requires chat/completions");
+  ZERO_ASSIGN(continuing,boolean(root,"continue_final_message",false));
+  if (continuing) return failure("continue_final_message requires chat/completions");
+  if (const auto format=field(root,"response_format")) {
+    std::string_view type;
+    if (!(*format)["type"].get(type) && (type=="json_schema" || type=="json_object"))
+      return failure("JSON Schema formatting requires chat/completions");
+  }
+  return {};
+}
 }
 
 Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaults& defaults) {
@@ -241,15 +281,33 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
   if (root["messages"].get(messages) || !messages.size()) return failure("messages must be a nonempty array");
   ZERO_ASSIGN(parallel, boolean(root, "parallel_tool_calls", true));
   request.parallel_tool_calls = parallel;
+  ZERO_ASSIGN(continuing,boolean(root,"continue_final_message",false));
   std::string effort;
-  ZERO_ASSIGN(enabled, thinking(root, defaults.thinking, defaults.named_effort, effort));
+  ZERO_ASSIGN(enabled, thinking(root, defaults.thinking && !continuing, defaults.named_effort, effort));
   request.thinking = enabled;
+  if (const auto budget=field(root,"reasoning_budget")) {
+    int64_t n;
+    if (budget->get(n) || n < -1 || n > UINT32_MAX) return failure("reasoning_budget must be -1 or a nonnegative token count");
+    request.sampling.reasoning_budget=n;
+  }
   ZERO_CHECK(prepare_constraints(body,request,defaults));
+  if (continuing && (enabled || request.grammar || !request.tools_json.empty()))
+    return failure("continue_final_message requires a plain answer without thinking, tools or structured output");
   std::string json = "{\"messages\":[";
   bool first = true, seen_user = false;
+  size_t remaining=messages.size();
   for (auto value : messages) {
     std::string_view role, suffix;
     if (value["role"].get(role)) return failure("each message needs a role");
+    if (--remaining==0 && continuing) {
+      std::string_view text;
+      if (first || role!="assistant" || value["content"].get(text) || text.empty() ||
+          field(value,"tool_calls") || field(value,"function_call") || field(value,"reasoning_content") ||
+          field(value,"reasoning") || field(value,"tool_call_id"))
+        return failure("continue_final_message needs history followed by a nonempty plain assistant message");
+      request.assistant_prefix=text;
+      break;
+    }
     if (first && !request.format_instruction.empty()) {
       if (role=="system" || role=="developer") suffix=request.format_instruction;
       else { json+="{\"role\":\"system\",\"content\":"+json_quote(request.format_instruction)+"}"; first=false; }
@@ -286,14 +344,40 @@ Result<ApiRequest> parse_completion_request(std::string_view body, const Request
   Element root;
   ZERO_CHECK(parse_root(parser, body, root));
   ApiRequest request;
-  ZERO_CHECK(parse_common(root, request, defaults));
-  if (const auto format=field(root,"response_format")) {
-    std::string_view type;
-    if (!(*format)["type"].get(type) && type=="json_schema") return failure("JSON Schema formatting requires chat/completions");
-  }
+  ZERO_CHECK(parse_text_options(root,request,defaults));
   std::string_view prompt;
   if (root["prompt"].get(prompt) || prompt.empty()) return failure("prompt must be a nonempty string");
   request.prompt = prompt;
+  return request;
+}
+
+Result<ApiRequest> parse_infill_request(std::string_view body, const RequestDefaults& defaults) {
+  simdjson::dom::parser parser;
+  Element root;
+  ZERO_CHECK(parse_root(parser,body,root));
+  ApiRequest request;
+  ZERO_CHECK(parse_text_options(root,request,defaults));
+  std::string_view prefix,suffix,prompt;
+  if (root["input_prefix"].get(prefix) || root["input_suffix"].get(suffix))
+    return failure("input_prefix and input_suffix must be strings");
+  if (const auto text=field(root,"prompt");text && text->get(prompt)) return failure("prompt must be a string");
+  if (const auto extra=field(root,"input_extra")) {
+    Array files;
+    if (extra->get(files) || files.size()) return failure("input_extra is unsupported",ErrorCode::unsupported);
+  }
+  if (const auto predict=field(root,"n_predict")) {
+    int64_t n;
+    if (field(root,"max_tokens") || field(root,"max_completion_tokens"))
+      return failure("use only one infill token limit");
+    if (predict->get(n) || n < -1 || n==0 || n>UINT32_MAX)
+      return failure("n_predict must be -1 or a positive token count");
+    request.sampling.max_tokens=n==-1?0:uint32_t(n);
+  }
+  request.input_prefix=prefix;
+  request.input_suffix=suffix;
+  request.prompt=prompt;
+  for (const auto* marker:{"<|fim_prefix|>","<|fim_suffix|>","<|fim_middle|>","<|fim_pad|>","<|endoftext|>"})
+    request.stop.emplace_back(marker);
   return request;
 }
 }

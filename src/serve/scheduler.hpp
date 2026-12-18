@@ -51,7 +51,9 @@ class SequenceScheduler {
 class ScheduledModel final:public ServeModel {
  public:
   ScheduledModel(ServeModel& model,SequenceScheduler& scheduler):model_(model),scheduler_(scheduler) {}
+  std::span<const TokenProbability> probabilities(uint32_t row) const override { return model_.probabilities(row); }
   [[nodiscard]] Status configure(const SamplingParams& p) override { auto t=scheduler_.turn();return model_.configure(p); }
+  [[nodiscard]] Status force_token(std::optional<uint32_t> id) override {auto t=scheduler_.turn();return model_.force_token(id);}
   [[nodiscard]] Status constrain(const ByteGrammar* p) override { auto t=scheduler_.turn();return model_.constrain(p); }
   [[nodiscard]] Status feed(std::span<const uint32_t> p,size_t following) override {
     scheduler_.inactive(&model_);

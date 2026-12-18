@@ -23,7 +23,7 @@ Status Qwen4ZeVerify::initialize_segments(std::span<const SegmentSpec> specs) {
     std::memcpy(s.step.mapped(),values,sizeof(values));std::memcpy(s.commit.mapped(),values,sizeof(values));
     ZERO_ASSIGN(dense,ZeGate::create(context_));s.dense=std::move(dense);
     ZERO_ASSIGN(sparse,ZeGate::create(context_,false,qwen4_qsa_gate_slots));s.sparse=std::move(sparse);
-    ZERO_ASSIGN(sample,ZeGate::create(context_));s.sample=std::move(sample);
+    ZERO_ASSIGN(sample,ZeGate::create(context_,false,16*(Qwen4ZeGrammar::variants+1)));s.sample=std::move(sample);
     first+=s.count;segments_.push_back(std::move(s));
   }
   return {};
@@ -41,7 +41,7 @@ Status Qwen4ZeVerify::record_segment_sample(uint32_t index) {
   for(size_t i=0;i<std::size(source);++i) {
     ZERO_ASSIGN(v,view(*source[i].first,size_t(s.first)*source[i].second,size_t(s.count)*source[i].second));s.selection[i]=v;
   }
-  ZERO_ASSIGN(batch,ZeBatch::create(context_,24));s.sampling.emplace(std::move(batch));
+  ZERO_ASSIGN(batch,ZeBatch::create(context_,32));s.sampling.emplace(std::move(batch));
   ZERO_CHECK(qwen4_record_sample(*s.sampling,kernels_.at("sample").kernel,
       {*s.selection[0],*s.selection[2],*s.selection[3],*s.selection[4],*s.selection[5]},
       c_.vocab,true,nullptr,nullptr,s.count));
@@ -55,11 +55,11 @@ Status Qwen4ZeVerify::run_joint(std::span<const SegmentRun> runs,const std::func
     auto& s=segments_[i];const auto& r=runs[i];
     if(r.tokens.size()!=s.count||(!r.draws.empty()&&r.draws.size()!=s.count))return failure("invalid segment rows/draws");
     s.sampled=!r.draws.empty();s.constrained=r.grammar&&r.grammar->enabled();
-    s.counted=s.constrained&&r.grammar->counted();
-    auto& selection=s.grammar[s.counted];
+    s.variant=s.constrained?r.grammar->variant():0u;
+    auto& selection=s.grammar[s.variant];
     if(s.constrained&&s.grammar_owner&&s.grammar_owner!=r.grammar)return failure("joint grammar owner changed");
     if(s.constrained&&!selection) {
-      ZERO_ASSIGN(batch,ZeBatch::create(context_,24));
+      ZERO_ASSIGN(batch,ZeBatch::create(context_,32));
       ZERO_CHECK(r.grammar->record(batch,{*s.selection[0],*s.selection[1],*s.selection[2],*s.selection[3],
         *s.selection[4],*s.selection[5],*s.selection[6]},s.count,s.sample));
       ZERO_CHECK(batch.prepare());selection.emplace(std::move(batch));s.grammar_owner=r.grammar;
@@ -87,7 +87,7 @@ Status Qwen4ZeVerify::run_joint(std::span<const SegmentRun> runs,const std::func
       ZERO_CHECK(s.penalty_batch->run(profile!=nullptr));
       ZERO_CHECK(collect_batch(*s.penalty_batch,profile));
     }
-    ZeBatch* selection=s.constrained?&*s.grammar[s.counted]:s.sampled?&*s.sampling:nullptr;
+    ZeBatch* selection=s.constrained?&*s.grammar[s.variant]:s.sampled?&*s.sampling:nullptr;
     if(selection) {
       std::optional<DispatchTrace::Scope> stage;
       if(auto* trace=profile?DispatchTrace::current():nullptr)

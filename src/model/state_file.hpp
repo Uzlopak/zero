@@ -5,6 +5,8 @@
 #include "core/status.hpp"
 
 #include <fstream>
+#include <cstdio>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -26,7 +28,7 @@ class Qwen4StateWriter {
  private:
   Qwen4StateWriter() = default;
   std::string path_, temporary_;
-  std::ofstream out_;
+  std::unique_ptr<std::FILE, int (*)(std::FILE*)> out_{nullptr, &std::fclose};
   uint32_t sections_=0, begun_=0;
   uint64_t remaining_=0;
   bool finished_=false;

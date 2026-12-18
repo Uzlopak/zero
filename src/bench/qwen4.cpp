@@ -4,6 +4,7 @@
 #include "ze/kernels.hpp"
 #include "runner/ze.hpp"
 #include "runner/prefill.hpp"
+#include "text/tokenizer.hpp"
 
 namespace zero {
 Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
@@ -33,6 +34,11 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   if (o.expert_activity) m.settings.emplace_back("expert_activity","on");
   ZERO_ASSIGN(capture,inference_bench_metric_stream(m));
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
+  if (o.filters.enabled()) {
+    ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
+    ZERO_CHECK(model->set_filters(o.filters,&tokenizer));
+    model->constraint_selection(true);
+  }
   m.expert_cache_file=model->expert_cache_file();
   m.context_capacity=capacity; m.vocab=policy.vocab; m.bos=policy.bos;
   m.backend="Level Zero";
@@ -42,6 +48,7 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
       "generation step; no CPU logit scan";
   if(o.temperature>0)m.logits="GPU temperature/top-p sampling after the last prompt token of each logical batch and "
       "every generation step; synthetic inputs remain fixed; no CPU logit scan";
+  if (o.filters.enabled()) m.logits+=". GPU filters active on fixed inputs";
   m.synchronization="the host waits for every submission; prompts run in chunks of 1024 to 8 tokens, approximate, the "
       "last chunk ending at the batch's last token; the first (length mod 8) tokens use exact decode arithmetic";
   if (o.max_expert_cache) m.synchronization+=". During decode, only expert cache misses require additional host waits";

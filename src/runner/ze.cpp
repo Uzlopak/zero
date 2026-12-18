@@ -1,5 +1,6 @@
 // Creation, the memory check and per-token execution of the Level Zero Qwen4.
 #include "runner/ze.hpp"
+#include "runner/identity.hpp"
 #include "runner/expert_file.hpp"
 #include "model/ple_hash.hpp"
 #include "core/memory.hpp"
@@ -49,6 +50,7 @@ Qwen4Ze::Qwen4Ze(const GgufFile& file, const Qwen4Engram& engram, Qwen4Config co
 Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwen4Engram& engram,
     const std::string& directory, const Qwen4ZeOptions& requested) {
   Qwen4ZeOptions options=requested;
+  ZERO_ASSIGN(identity,checkpoint_source_identity(file.descriptor(),engram.file().descriptor(),options.dflash2));
   if (!options.dflash2.empty()) {   // the drafter names the layers whose taps it reads
     Dflash2Config drafter;
     ZERO_CHECK(dflash2_read_config(options.dflash2+"/config.json",drafter));
@@ -73,6 +75,7 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
     config.indexer_top_k=options.qsa;
   }
   auto model=std::unique_ptr<Qwen4Ze>(new Qwen4Ze(file,engram,std::move(config),options));
+  model->source_identity_=identity;
   model->positions_=std::min(options.positions?options.positions:default_positions,model->c_.context);
   model->layers_=options.layers?options.layers:model->c_.layers;
   if (model->layers_>model->c_.layers) return failure("Qwen4: too many layers requested");
@@ -111,6 +114,7 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   }
   if (options.trace) model->residuals_.resize(model->layers_);
   ZERO_CHECK(model->initialize(directory));
+  ZERO_CHECK(model->state_identity());
   model->keep_checkpoints_in_host_memory();
   LoadingProgress::ready();
   return model;
@@ -240,6 +244,7 @@ Status Qwen4Ze::select() {
 }
 
 Result<Qwen4Penalties*> Qwen4Ze::penalty_history(uint32_t rows) {
+  if (grammar_) ZERO_CHECK(grammar_->advanced_history(tokens_,rows));
   if (!penalties_.enabled()) return nullptr;
   ZERO_CHECK(penalty_state_->update(tokens_,rows,penalties_));
   return penalty_state_.get();

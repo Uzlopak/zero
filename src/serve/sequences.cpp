@@ -31,10 +31,14 @@ SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, co
     queue_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waiting_.front().since).count();
     waiting_.pop_front();
   }
-  size_t best=slots_.size(),score=0;
+  size_t best=slots_.size(),score=0,restore=0;
   for (size_t i=0;i<slots_.size();++i) if (!slots_[i]->busy) {
+    const auto pending=slots_[i]->session->restore_match(prompt);
     const auto match=slots_[i]->session->prefix_match(prompt);
-    if (best==slots_.size()||match>score||(match==score&&slots_[i]->used<slots_[best]->used)) { best=i;score=match; }
+    if (best==slots_.size() || pending>restore || (pending==restore &&
+        (match>score || (match==score && slots_[i]->used<slots_[best]->used)))) {
+      best=i;score=match;restore=pending;
+    }
   }
   slots_[best]->busy=true;slots_[best]->used=++uses_;
   auto& slot = *slots_[best];
@@ -45,6 +49,21 @@ SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, co
   slot.decode.store({}, std::memory_order_relaxed);
   ready_.notify_all();
   return Lease(*this,best,queue_ms);
+}
+std::optional<SequenceSlots::Lease> SequenceSlots::control(size_t id) {
+  const std::lock_guard lock(mutex_);
+  if (id>=slots_.size() || slots_[id]->busy) return {};
+  auto& slot=*slots_[id];
+  slot.busy=true;
+  slot.request="slot-control";
+  return Lease(*this,id,0);
+}
+void SequenceSlots::Lease::clear_progress() {
+  const std::lock_guard lock(owner_->mutex_);
+  auto& slot=*owner_->slots_[index_];
+  slot.total=slot.cached=slot.processed=0;
+  slot.start.reset();
+  slot.decode.store({},std::memory_order_relaxed);
 }
 SequenceSlots::Lease::~Lease() {
   if (!owner_)return;

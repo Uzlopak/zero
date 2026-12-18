@@ -3,6 +3,7 @@
 // model gives position(), reset(), prefill(), forward(), selected() and
 // set_sampling(), and optionally speculate().
 #include "cli/model_chat.hpp"
+#include "cli/schema.hpp"
 #include "cli/trace_report.hpp"
 #include "core/dispatch_trace.hpp"
 #include "core/penalties.hpp"
@@ -24,7 +25,7 @@ using ChatPrompt=Result<std::vector<uint32_t>>(*)(const Tokenizer&, std::string_
 // after the answer, so the file holds the answer too: the next prompt must continue the conversation).
 struct PromptCache {
   std::string_view file;
-  bool read_only=false, all=false;
+  bool read_only=false, all=false, disk=false;
 };
 
 struct ChatSessionOptions {
@@ -38,6 +39,8 @@ struct ChatSessionOptions {
   const char* drafter="mtp";  // names the drafted tokens in the chat footer
   bool trace_prefill=false, trace_decode=false;  // --trace: GPU time per kernel for each turn
   std::string graph_dir{};  // --trace-graph: where each traced phase's flowchart goes; empty: none
+  CliConstraint constraint{};
+  bool filters=false;
 };
 
 // Bytes of a trailing, still incomplete UTF-8 sequence.
@@ -56,19 +59,6 @@ concept PromptCached = requires(Model& model, const std::string& path, std::span
   { model.load_state(path,tokens) } -> std::same_as<Result<size_t>>;
 };
 
-template <class Model>
-[[nodiscard]] Status restore_prompt(Model& model, const PromptCache& cache, std::span<const uint32_t> input,
-                                    std::vector<uint32_t>& held, std::ostream& notes) {
-  if constexpr (PromptCached<Model>) {
-    if (cache.file.empty() || model.position()!=0) return {};
-    ZERO_ASSIGN(restored,model.load_state(std::string(cache.file),input));
-    if (!restored) return {};
-    held.assign(input.begin(),input.begin()+std::ptrdiff_t(restored));
-    notes<<"prompt cache: "<<restored<<" of "<<input.size()<<" prompt tokens restored\n";
-  }
-  return {};
-}
-
 // A model that keeps checkpoints of its state (runner/checkpoints.hpp): its recurrent state cannot step back.
 template <class Model>
 concept Checkpointed = requires(Model& model, std::span<const uint32_t> tokens) {
@@ -76,16 +66,47 @@ concept Checkpointed = requires(Model& model, std::span<const uint32_t> tokens) 
   { model.restore_checkpoint(tokens,size_t(0)) } -> std::same_as<Result<size_t>>;
 };
 
+template <class Model>
+[[nodiscard]] Status restore_prompt(Model& model, const PromptCache& cache, std::span<const uint32_t> input,
+                                    std::vector<uint32_t>& held, std::ostream& notes) {
+  if (model.position()!=0) return {};
+  size_t restored=0;
+  if constexpr (PromptCached<Model>) {
+    if (!cache.file.empty()) {
+      ZERO_ASSIGN(loaded,model.load_state(std::string(cache.file),input));
+      restored=loaded;
+    }
+  }
+  if constexpr (Checkpointed<Model>) {
+    if (cache.disk) {
+      const auto beyond=model.position();
+      ZERO_ASSIGN(longer,model.restore_checkpoint(input,beyond));
+      if (longer && longer<=beyond) return failure("checkpoint does not extend the restored prefix",ErrorCode::internal);
+      if (longer) restored=longer;
+    }
+  }
+  if (!restored) return {};
+  if (restored>=input.size()) return failure("cached state must be a proper prompt prefix",ErrorCode::internal);
+  held.assign(input.begin(),input.begin()+std::ptrdiff_t(restored));
+  notes<<"prompt cache: "<<restored<<" of "<<input.size()<<" prompt tokens restored\n";
+  return {};
+}
+
 // `keep`: a checkpoint before the prompt's last token, for a turn that may run past what the next one can use.
 template <class Model>
 [[nodiscard]] Status prefill_prompt(Model& model, const PromptCache& cache, std::span<const uint32_t> rest,
-                                    std::ostream& notes, bool keep=false, bool penalized=false) {
+                                    std::ostream& notes, bool keep=false, bool penalized=false, bool constrained=false) {
+  const auto select=[&](std::span<const uint32_t> ids)->Status {
+    if constexpr (requires { model.constraint_selection(true); })
+      if (constrained) model.constraint_selection(true);
+    return model.prefill(ids);
+  };
   // The saved prefix has its own DFlash2 exact tail, just as in prefill(ids).
   // With penalties, skip its unused selection so cache hits and cold runs use the same draw.
   const auto prefix=[&]() -> Status {
     const auto ids=rest.first(rest.size()-1);
     if constexpr (requires { model.prefill_only(ids,0); })
-      if (penalized) return model.prefill_only(ids,0);
+      if (penalized || constrained) return model.prefill_only(ids,0);
     return model.prefill(ids);
   };
   if constexpr (PromptCached<Model>) {
@@ -93,20 +114,24 @@ template <class Model>
       ZERO_CHECK(prefix());
       if (const Status saved=model.save_state(std::string(cache.file));!saved)
         notes<<"prompt cache: not saved: "<<saved.error().message<<'\n';
-      ZERO_CHECK(model.prefill(rest.last(1)));
-      return {};
+      return select(rest.last(1));
     }
   }
   if constexpr (Checkpointed<Model>) {
-    if (keep && rest.size()>=2) {
+    if ((keep || cache.disk) && rest.size()>=2) {
       ZERO_CHECK(prefix());
       ZERO_CHECK(model.checkpoint(true));
-      ZERO_CHECK(model.prefill(rest.last(1)));
-      return {};
+      return select(rest.last(1));
     }
   }
-  ZERO_CHECK(model.prefill(rest));
-  return {};
+  // An exact DFlash2 tail can split a long prefill. Only the final row may advance the grammar.
+  if constexpr (requires { model.prefill_only(rest,1); }) {
+    if (constrained && rest.size()>=2) {
+      ZERO_CHECK(model.prefill_only(rest.first(rest.size()-1),1));
+      return select(rest.last(1));
+    }
+  }
+  return select(rest);
 }
 
 // With --prompt-cache-all, after an answer: the sequence as it stands, answer included.
@@ -172,7 +197,7 @@ struct ChatSession {
   std::vector<uint32_t> held{};
   std::ostream* trace_out=&std::cerr;  // where --trace reports go
 
-  Result<ChatTurnStats> turn(std::string_view user, const ChatStream& emit) {
+  [[nodiscard]] Result<ChatTurnStats> turn(std::string_view user, const ChatStream& emit) {
     using clock=std::chrono::steady_clock;
     const auto seconds=[](clock::duration d) { return std::chrono::duration<double>(d).count(); };
     std::vector<uint32_t> input=history;
@@ -194,11 +219,27 @@ struct ChatSession {
       size_t resumed=0;
       if constexpr (Checkpointed<Model>) {
         ZERO_ASSIGN(restored,model.restore_checkpoint(input,size_t(0)));
+        if (restored && restored>=input.size()) return failure("invalid checkpoint prefix",ErrorCode::internal);
         resumed=restored;
       }
       if (!resumed) model.reset();
     }
     held=input;
+    const bool constrained=options.constraint.program || options.filters;
+    if (constrained) {
+      if constexpr (requires { model.set_grammar(options.constraint.program.get(),&tokenizer);
+                               model.constraint_selection(true); model.prefill_only(std::span<const uint32_t>{},1); }) {
+        ZERO_CHECK(model.set_grammar(options.constraint.program.get(),&tokenizer));
+      } else return failure("this model cannot constrain generation",ErrorCode::unsupported);
+    }
+    struct Selection {
+      Model& model;
+      bool enabled;
+      ~Selection() {
+        if constexpr (requires { model.constraint_selection(false); })
+          if (enabled) model.constraint_selection(false);
+      }
+    } selection{model,constrained};
     ChatTurnStats stats;
     stats.prefill_tokens=input.size()-model.position();
     std::optional<DispatchTrace> graph;
@@ -206,7 +247,7 @@ struct ChatSession {
     start_trace(model,options.trace_prefill);
     const auto started=clock::now();
     ZERO_CHECK(prefill_prompt(model,options.prompt_cache,std::span<const uint32_t>(input).subspan(model.position()),std::cerr,
-                              options.draft,options.penalties.enabled()));
+                              options.draft,options.penalties.enabled(),constrained));
     const auto prompted=clock::now();
     finish_trace(model,options.trace_prefill,"prefill",stats.prefill_tokens,seconds(prompted-started),*trace_out,graph,options.graph_dir);
     if (options.trace_decode && !options.graph_dir.empty()) graph.emplace();
@@ -223,11 +264,13 @@ struct ChatSession {
           ended=true; stats.finish=ChatFinish::stop; break;
         }
         answer.push_back(int32_t(token));
-        ZERO_ASSIGN(decoded,tokenizer.decode(answer));
-        const size_t complete=decoded.size()-incomplete_utf8(decoded);
-        if (complete>printed) {
-          ZERO_CHECK(emit(std::string_view(decoded).substr(printed,complete-printed)));
-          printed=complete;
+        if (!options.constraint.program) {
+          ZERO_ASSIGN(decoded,tokenizer.decode(answer));
+          const size_t complete=decoded.size()-incomplete_utf8(decoded);
+          if (complete>printed) {
+            ZERO_CHECK(emit(std::string_view(decoded).substr(printed,complete-printed)));
+            printed=complete;
+          }
         }
         if (answer.size()==limit) break;
       }
@@ -249,6 +292,11 @@ struct ChatSession {
     stats.prefill_seconds=seconds(prompted-started);
     stats.decode_seconds=seconds(clock::now()-prompted);
     finish_trace(model,options.trace_decode,"decode",stats.decode_tokens,stats.decode_seconds,*trace_out,graph,options.graph_dir);
+    if (options.constraint.program) {
+      ZERO_ASSIGN(decoded,tokenizer.decode(answer));
+      ZERO_CHECK(options.constraint.finish(decoded,stats.finish==ChatFinish::stop));
+      ZERO_CHECK(emit(decoded));
+    }
     history=std::move(input);
     history.insert(history.end(),answer.begin(),answer.end());
     ZERO_CHECK(save_sequence(model,options.prompt_cache,std::cerr));

@@ -12,6 +12,7 @@
 #include "model/config.hpp"
 #include "model/engram.hpp"
 #include "runner/kernel.hpp"
+#include "runner/grammar.hpp"
 #include "runner/penalties.hpp"
 #include "speculation/taps.hpp"
 #include "runner/weights.hpp"
@@ -27,7 +28,7 @@
 #include <string>
 
 namespace zero {
-class Qwen4ZeGrammar;
+
 class Qwen4ZeVerify {
  public:
   static constexpr uint32_t max_width=8;
@@ -89,8 +90,8 @@ class Qwen4ZeVerify {
     ZeBuffer step,commit;
     ZeGate dense,sparse,sample;
     std::optional<ZeBatch> sampling,penalty_batch;
-    std::array<std::optional<ZeBatch>,2> grammar;
-    bool counted=false;
+    std::array<std::optional<ZeBatch>,Qwen4ZeGrammar::variants> grammar;
+    uint32_t variant=0;
     Qwen4ZeGrammar* grammar_owner=nullptr;
     bool sampled=false,constrained=false;
     std::array<const ZeBuffer*,7> selection{};
@@ -103,7 +104,7 @@ class Qwen4ZeVerify {
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   std::optional<ZeBatch> trunk_, commit_, penalty_batch_, penalty_sample_;
-  std::array<std::optional<ZeBatch>,2> grammar_batches_;
+  std::array<std::optional<ZeBatch>,Qwen4ZeGrammar::variants> grammar_batches_;
   Qwen4ZeGrammar* grammar_owner_=nullptr;
   // step_: the run's {position, tokens, epsilon, rope_base}, then the same for each token alone; commit_step_:
   // {position, accepted, ...}. picks_: 64 bytes per row, its greedy choice and then the sampler's state

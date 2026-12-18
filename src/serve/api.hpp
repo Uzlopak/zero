@@ -6,6 +6,7 @@
 #include "serve/reply.hpp"
 #include "serve/sequences.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -18,11 +19,15 @@
 
 namespace zero { class ExpertActivity; }
 namespace zero::serve {
+class SlotDirectory;
 // Everything the API needs from a loaded model.
 struct ServeEngine {
   std::string model_id, chat_template;
+  std::optional<int32_t> reasoning_end;
+  std::optional<std::array<int32_t,3>> fim_tokens;
   std::function<Result<std::vector<int32_t>>(std::string_view)> tokenize;
-  uint32_t context = 0;
+  std::function<Result<std::string>(std::span<const int32_t>)> detokenize;
+  uint32_t context = 0, vocabulary = 0;
   bool fill_empty_assistant = true;
   bool named_effort = false;  // see RequestDefaults
   PromptCache cache;          // --prompt-cache, for a model that can save its state
@@ -49,6 +54,9 @@ class Responder {
   virtual bool send(int status, std::string_view type, std::string_view body) = 0;
   virtual bool begin_stream() = 0;
   virtual bool event(std::string_view data) = 0;  // one server-sent event
+  virtual bool named_event(std::string_view, std::string_view data) { return event(data); }
+  virtual void prompt_tokens(uint32_t) {}
+  virtual void stop_sequence(std::string_view) {}
   virtual void end_stream() = 0;
   // False once the client has left; must not block.
   virtual bool alive() { return true; }
@@ -61,6 +69,8 @@ struct ApiOptions {
   bool ignore_unsupported = false;  // --ignore-unsupported, see RequestDefaults
   bool constrain_tools = false;  // force GPU constraints for automatic tool calling
   uint32_t draft_budget = 0;     // experimental rows shared over ready decode turns; 0: configured draft widths
+  std::vector<std::string> api_keys{};
+  std::shared_ptr<SlotDirectory> slot_directory{};
 };
 // Independent sequence leases; GPU work interleaves at completed prefill/decode calls.
 class ServeApi {
@@ -72,6 +82,11 @@ class ServeApi {
   // Saves the sequence to the prompt cache file once no reply is running.
   [[nodiscard]] Status save_cache();
  private:
+  friend class IdleServer;
+  bool handle_control(const HttpCall&, Responder&);
+  void handle_model(const HttpCall&, Responder&);
+  explicit ServeApi(const ServeApi&,size_t idle_slots);
+  size_t idle_slots_=0;
   static void reject(Responder&, int status, std::string_view message, std::string_view code = {});
   void tokenize(const HttpCall&, Responder&);
   void metadata(bool props, Responder&) const;

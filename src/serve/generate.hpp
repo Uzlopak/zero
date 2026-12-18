@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -14,6 +15,7 @@
 
 namespace zero::serve {
 class ServeModel;
+class SlotFile;
 struct ModelStep { ServeModel* model;uint32_t token,maximum;bool drafts; };
 // Drafts verified and accepted: since a model was created, or for one request.
 struct Speculation {
@@ -43,6 +45,10 @@ struct CheckpointUse {
 class ServeModel {
  public:
   virtual ~ServeModel() = default;
+  virtual std::span<const TokenProbability> probabilities(uint32_t) const { return {}; }
+  [[nodiscard]] virtual Status force_token(std::optional<uint32_t>) {
+    return failure("this model cannot force a closing token",ErrorCode::unsupported);
+  }
   // Sampling for the selections that follow; temperature 0 is greedy.
   [[nodiscard]] virtual Status configure(const SamplingParams&) = 0;
   // Configuration is uploaded before generation; no CPU matcher runs per token.
@@ -108,6 +114,7 @@ struct Generation {
   Start start = Start::fresh;
   bool snapshot_taken = false;  // the prompt left a checkpoint
   size_t checkpoints = 0, checkpoint_bytes = 0;  // what the model keeps after the request
+  uint32_t decode_passes=0;
 };
 // Returns false to end the reply early.
 using TokenSink = std::function<Result<bool>(int32_t)>;
@@ -124,9 +131,15 @@ class Session {
         message_starts_(std::move(message_starts)) {}
   // Writes the model's sequence to the prompt cache file; nothing without one or before a request.
   [[nodiscard]] Status save();
+  [[nodiscard]] Result<size_t> save_slot(const std::string& path);
+  [[nodiscard]] Result<size_t> erase_slot();
+  void restore_slot(std::shared_ptr<const SlotFile> file) { pending_=std::move(file); }
+  size_t restore_match(std::span<const uint32_t> prompt) const;
   // `wanted`, when given, is asked before each prompt chunk.
   [[nodiscard]] Result<Generation> run(std::span<const uint32_t> prompt, const SamplingParams&, const TokenSink&,
-                                       const std::function<bool()>& wanted = {}, const PromptProgress& progress = {});
+                                       const std::function<bool()>& wanted = {}, const PromptProgress& progress = {},
+                                       const std::function<bool()>& in_reasoning = {});
+  std::span<const TokenProbability> probabilities() const { return model_.probabilities(output_row_); }
   uint32_t context() const { return context_; }
   size_t prefix_match(std::span<const uint32_t> prompt) const {
     if (dirty_) return 0;
@@ -136,13 +149,17 @@ class Session {
   }
  private:
   [[nodiscard]] Result<Generation> generate(std::span<const uint32_t>, const SamplingParams&, const TokenSink&,
-                                            const std::function<bool()>& wanted, const PromptProgress& progress);
+                                            const std::function<bool()>& wanted, const PromptProgress& progress,
+                                            const std::function<bool()>& in_reasoning);
+  uint32_t output_row_=0;
   ServeModel& model_;
   const uint32_t context_;
   std::function<bool(int32_t)> is_stop_;
   PromptCache cache_;
   MessageStarts message_starts_;
   bool restore_tried_ = false;  // the file is read for the first request only
+  bool cold_start_=false;
+  std::shared_ptr<const SlotFile> pending_;
   std::chrono::steady_clock::time_point first_token_{};  // when the running request selected its first token
   std::vector<uint32_t> consumed_;  // the tokens the model's state holds
   bool dirty_ = false;

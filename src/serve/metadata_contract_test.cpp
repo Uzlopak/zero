@@ -124,8 +124,8 @@ void routing() {
       "normal JSON content-type parameters");
   for(const auto method:{"GET","PUT","OPTIONS","DELETE"})
     test_require(call(api,"/v1/chat/completions",method).status==405,"unsupported completion methods");
-  for(const auto path:{"/completion","/detokenize","/embedding","/v1/embeddings",
-      "/reranking","/v1/responses","/lora-adapters","/infill"})
+  for(const auto path:{"/completion","/embedding","/v1/embeddings",
+      "/reranking","/lora-adapters"})
     test_require(call(api,path,"POST").status==404,"unimplemented API is rejected explicitly");
   ApiOptions network;network.local_only=false;ServeApi remote(fake_engine(),network);
   test_require(call(remote,"/health","GET",{},"model.internal:8080").status==200,"configured network mode accepts its Host");

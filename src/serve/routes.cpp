@@ -1,4 +1,6 @@
 #include "serve/api.hpp"
+#include "serve/slot_control.hpp"
+#include "serve/protocol.hpp"
 #include "serve/json.hpp"
 
 #include <charconv>
@@ -31,66 +33,113 @@ bool json_content(std::string_view type) {
 }
 }
 
-void ServeApi::handle(const HttpCall& call, Responder& out) {
+bool ServeApi::handle_control(const HttpCall& call, Responder& out) {
+  const auto refuse = [&](int code, std::string_view message, std::string_view detail = {}) {
+    reject(out, code, message, detail);
+    return true;
+  };
   // Apply Host validation before public assets as well as protected API routes.
-  if (options_.local_only && !loopback_host(call.host)) return reject(out, 403, "unexpected Host header");
-  const bool chat = call.path == "/v1/chat/completions", text = call.path == "/v1/completions";
+  if (options_.local_only && !loopback_host(call.host)) return refuse(403, "unexpected Host header");
+  const bool chat = protocol_path(call.path) || call.path == "/v1/chat/completions" ||
+                    call.path == "/v1/chat/completions/count_tokens" || call.path == "/apply-template";
+  const bool text = call.path == "/v1/completions" || call.path=="/infill";
+  const bool control = options_.slot_directory && call.path.starts_with("/slots/");
   const bool health = call.path == "/health", models = call.path == "/v1/models", props = call.path == "/props", metrics = call.path == "/metrics";
-  const bool tokens = call.path == "/tokenize", slots = call.path == "/slots", queue = call.path == "/queue";
+  const bool tokens = call.path == "/tokenize" || call.path == "/detokenize";
+  const bool slots = call.path == "/slots", queue = call.path == "/queue";
   const bool requests = call.path == "/requests", activity = call.path == "/experts";
   const bool tools = call.path == "/tools", lookup = call.path == "/v1/streams/lookup";
-  if (!chat && !text && !health && !models && !props && !metrics && !tokens && !activity && !requests && !slots && !queue && !tools && !lookup) {
-    if (call.method == "GET" && out.asset(call.path)) return;
-    return reject(out, 404, "unknown route");
+  if (!control && !chat && !text && !health && !models && !props && !metrics && !tokens && !activity && !requests && !slots && !queue && !tools && !lookup) {
+    if (call.method == "GET" && out.asset(call.path)) return true;
+    return refuse(404, "unknown route");
   }
-  if (call.method != (chat || text || tokens || lookup ? "POST" : "GET")) return reject(out, 405, "method not allowed");
+  if (call.method != (control || chat || text || tokens || lookup ? "POST" : "GET")) return refuse(405, "method not allowed");
   if (health) {
-    out.send(200, "application/json", "{\"status\":\"ok\"}");
-    return;
+    out.send(200, "application/json", idle_slots_ ? R"({"status":"ok","sleeping":true})" : R"({"status":"ok"})");
+    return true;
   }
-  if (!options_.api_key.empty() && !same_secret(call.authorization, "Bearer " + options_.api_key))
-    return reject(out, 401, "missing or wrong API key", "invalid_api_key");
-  if (activity) return experts(out);
+  if (!options_.api_key.empty() || !options_.api_keys.empty()) {
+    bool valid = !options_.api_key.empty() && same_secret(call.authorization, "Bearer " + options_.api_key);
+    for (const auto& key : options_.api_keys) valid |= !key.empty() && same_secret(call.authorization, "Bearer " + key);
+    if (!valid) return refuse(401, "missing or wrong API key", "invalid_api_key");
+  }
+  if (control && options_.api_key.empty() && options_.api_keys.empty()) return refuse(403,"slot control requires authentication");
+  if (activity) {
+    experts(out);
+    return true;
+  }
   if (requests) {
     out.send(200, "application/json", metrics_.requests_json());
-    return;
+    return true;
   }
   if (tools) {
     out.send(200, "application/json", "[]");
-    return;
+    return true;
   }
   if (metrics) {
     auto body=metrics_.render(engine_.model_id,engine_.context,read_device_stats(),engine_.expert_loads.get());
+    body+="# HELP zero_sleeping No model is currently available for immediate inference.\n# TYPE zero_sleeping gauge\nzero_sleeping ";
+    body+=idle_slots_ ? "1\n" : "0\n";
     const auto joint=slots_.joint_stats();
     body+="# HELP zero_joint_batches_total Shared target passes across sequences.\n# TYPE zero_joint_batches_total counter\nzero_joint_batches_total "+std::to_string(joint.batches)+
       "\n# HELP zero_joint_sequences_total Sequence steps in shared target passes.\n# TYPE zero_joint_sequences_total counter\nzero_joint_sequences_total "+std::to_string(joint.sequences)+"\n";
     out.send(200,"text/plain; version=0.0.4",body);
-    return;
+    return true;
   }
   if (slots || queue) {
     out.send(200, "application/json", queue ? slots_.queue_json() : slots_.slots_json());
-    return;
+    return true;
   }
-  if (props || models) return metadata(props, out);
+  if (props || models) {
+    metadata(props, out);
+    return true;
+  }
   if (!json_content(call.content_type))
-    return reject(out, 415, "Content-Type must be application/json");
+    return refuse(415, "Content-Type must be application/json");
   if (lookup) {
     simdjson::dom::parser parser;
     simdjson::dom::array ids;
     if (parser.parse(call.body)["conversation_ids"].get(ids))
-      return reject(out, 400, "conversation_ids must be an array");
+      return refuse(400, "conversation_ids must be an array");
     for (auto id : ids)
-      if (!id.is_string()) return reject(out, 400, "conversation_ids must contain strings");
+      if (!id.is_string()) return refuse(400, "conversation_ids must contain strings");
     // Disconnected requests are cancelled, so there is never a session to resume.
     out.send(200, "application/json", "[]");
-    return;
+    return true;
   }
-  if (tokens) return tokenize(call, out);
-  complete(call, out, chat);
+  return false;
+}
+
+void ServeApi::handle(const HttpCall& call, Responder& out) {
+  if (!handle_control(call, out)) handle_model(call, out);
+}
+
+void ServeApi::handle_model(const HttpCall& call, Responder& out) {
+  if (options_.slot_directory && call.path.starts_with("/slots/")) return slot_control(slots_,*options_.slot_directory,call,out);
+  if (call.path == "/tokenize" || call.path == "/detokenize") return tokenize(call, out);
+  if (protocol_path(call.path)) return serve_protocol(call, out, [this](const HttpCall& request, Responder& response) {
+    complete(request, response, true);
+  });
+  complete(call, out, call.path != "/v1/completions" && call.path!="/infill");
 }
 
 void ServeApi::tokenize(const HttpCall& call, Responder& out) {
   simdjson::dom::parser parser;
+  if (call.path=="/detokenize") {
+    if (!engine_.detokenize) return reject(out,400,"detokenization unavailable");
+    simdjson::dom::array list;
+    if (parser.parse(call.body)["tokens"].get(list)) return reject(out,400,"tokens must be an array");
+    std::vector<int32_t> ids;
+    for (const auto value:list) {
+      uint64_t id;
+      if (value.get(id) || id>INT32_MAX) return reject(out,400,"invalid token ID");
+      ids.push_back(int32_t(id));
+    }
+    const auto content=engine_.detokenize(ids);
+    if (!content) return reject(out,400,content.error().message);
+    out.send(200,"application/json","{\"content\":"+json_quote(*content)+"}");
+    return;
+  }
   std::string_view content;
   if (parser.parse(call.body)["content"].get(content)) return reject(out, 400, "content must be a string");
   if (!engine_.tokenize) return reject(out, 400, "tokenization unavailable");
@@ -121,9 +170,10 @@ void ServeApi::metadata(bool props, Responder& out) const {
   const auto limit = std::to_string(s.max_tokens ? int64_t(s.max_tokens) : -1);
   const auto caps = engine_.named_effort ? R"({"reasoning_effort_levels":["low","high","xhigh"]})" : "{}";
   out.send(200, "application/json", "{\"role\":\"model\",\"model_alias\":" + id +
-      ",\"total_slots\":" + std::to_string(slots_.size()) + ",\"chat_template\":" + json_quote(engine_.chat_template) +
+      ",\"total_slots\":" + std::to_string(idle_slots_ ? idle_slots_ : slots_.size()) + ",\"chat_template\":" + json_quote(engine_.chat_template) +
       ",\"chat_template_caps\":" + caps + ",\"default_generation_settings\":{\"n_ctx\":" + context +
       ",\"params\":{\"temperature\":" + std::to_string(s.temperature) + ",\"top_p\":" + std::to_string(s.top_p) +
+      std::format(R"(,"top_k":{},"min_p":{},"reasoning_budget":{})",s.filters.top_k,s.filters.min_p,s.reasoning_budget) +
       std::format(R"(,"repeat_penalty":{},"repeat_last_n":{},"presence_penalty":{},"frequency_penalty":{})",
           p.repeat_penalty, p.repeat_last_n, p.presence_penalty, p.frequency_penalty) +
       ",\"n_predict\":" + limit + ",\"max_tokens\":" + limit + ",\"reasoning\":" + (options_.thinking ? "true" : "false") +

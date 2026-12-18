@@ -16,6 +16,11 @@ Result<ApiRequest> request(std::string_view fields) {
   return parse_chat_request("{\"messages\":[{\"role\":\"user\",\"content\":\"work\"}]," + std::string(fields) + "}", {});
 }
 void formats() {
+  const auto object=test_value(request(R"("response_format":{"type":"json_object"})"));
+  test_require(object.grammar && grammar_accepts(*object.grammar,R"({"a":1})") &&
+      !grammar_accepts(*object.grammar,"[]"),"JSON object response requires an object");
+  test_require(!parse_completion_request(R"({"prompt":"x","response_format":{"type":"json_object"}})",{}),
+      "raw text endpoint cannot apply chat constraints");
   const auto json = test_value(request(R"("response_format":{"type":"json_schema","json_schema":{"name":"result","strict":true,
     "schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}}})"));
   test_require(json.grammar && json.response_schema && json.constraint_reply == ApiRequest::ConstraintReply::json,

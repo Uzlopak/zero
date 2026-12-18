@@ -1,7 +1,9 @@
 // OpenAI-compatible server over one loaded model.
 #include "cli/cli.hpp"
 #include "cli/expert_options.hpp"
+#include "cli/fit.hpp"
 #include "cli/penalty_help.hpp"
+#include "serve/slot_control.hpp"
 #include "core/penalties.hpp"
 #include "core/kv_cache_type.hpp"
 #include "core/loading_progress.hpp"
@@ -11,6 +13,8 @@
 #include "serve/cli.hpp"
 #include "serve/fake.hpp"
 #include "serve/http.hpp"
+#include "serve/idle.hpp"
+#include "serve/api_keys.hpp"
 #include "source_identity.hpp"
 #include "core/terminal.hpp"
 
@@ -32,12 +36,19 @@ void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--parallel N] [--draft-budget N] [--expert-activity] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--constrain-tools] [--draft [--spec-draft-n-max N]]\n"
+    "       [--api-key KEY] [--temp T] [--top-p P] [--top-k N] [--min-p P] [-n N] [--think] [--ignore-unsupported] [--constrain-tools] [--draft [--spec-draft-n-max N]]\n"
     "       --ple FILE [--expert-cache-max-slots N] [--expert-cache-idle-timeout SEC]\n"
     "       [--expert-cache-memory-reserve-mib N] [--expert-cache-read-threads N]\n"
     "       [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n"
     "       [--prompt-cache FILE [--prompt-cache-all]]\n"
+    "       [--preset FILE NAME] [--fit] [--fit-target MIB] [--fit-dry-run]\n"
+    "       [--typical P] [--xtc-probability P] [--xtc-threshold P] [--samplers LIST]\n"
+    "       [--dry-multiplier N] [--dry-base N] [--dry-allowed-length N] [--dry-penalty-last-n N] [--dry-sequence-breaker STR]\n"
+    "       [--slot-save-path DIR] (requires an API key)\n"
+    "       [--api-key-file FILE] [--sleep-idle-seconds N]\n"
+    "       [--reasoning-budget N]  limit thinking tokens when enabled (-1 unrestricted, 0 closes immediately)\n"
     "       [--mcp-origin ORIGIN]  allow a browser MCP destination such as https://tools.example (repeatable)\n"
+    "       [--cache-disk DIR [--cache-disk-max-size MIB]]  private cache, default limit 8192 MiB\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
     "  --ple FILE                      Qwen4 engram table in Q8_0 or BF16 format\n"
     "  --expert-cache-max-slots N       cache up to N experts per layer with --parallel 1 (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
@@ -49,7 +60,7 @@ constexpr std::string_view usage =
 // The flags that only Qwen4 models take; the loader reads them with the Qwen4 command-line parser.
 bool qwen4_flag(std::string_view flag) {
   return flag == "--ple" || flag == "--model-draft" || flag == "--spec-type" || flag == "--spec-ngram-size-n" ||
-         is_expert_cache_flag(flag) || flag == "--cache-ram" ||
+         is_expert_cache_flag(flag) || flag == "--cache-ram" || flag == "--cache-disk" || flag == "--cache-disk-max-size" ||
          flag == "--ctx-checkpoints" || is_kv_cache_type_flag(flag);
 }
 
@@ -59,9 +70,10 @@ struct Options {
   McpOrigins mcp_origins;
   std::string host = "127.0.0.1", alias;
   uint16_t port = 8080;
-  bool fake = false;
+  uint32_t idle_seconds=0;
+  bool fake = false, fit = false;
   bool trace_startup = false;
-  std::string trace_graph;
+  std::string trace_graph,slot_path;
 };
 
 Result<Options> parse(int argc, char** argv) {
@@ -70,6 +82,15 @@ Result<Options> parse(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--fake") { options.fake = true; continue; }
+    if (flag=="--fit" || flag=="--fit-dry-run" || flag=="--fit-target") {
+      options.fit=true;
+      options.backend.qwen4.emplace_back(flag);
+      if (flag=="--fit-target") {
+        if (++i==argc) return failure("--fit-target needs a reserve in MiB");
+        options.backend.qwen4.emplace_back(argv[i]);
+      }
+      continue;
+    }
     if (flag == "--expert-activity") { options.backend.expert_activity = true; continue; }
     if (flag == "--ignore-unsupported") { options.api.ignore_unsupported = true; continue; }
     if (flag == "--constrain-tools") { options.api.constrain_tools = true; continue; }
@@ -79,6 +100,16 @@ Result<Options> parse(int argc, char** argv) {
     if (i + 1 == argc) return failure(std::string(flag) + " needs a value\n" + std::string(usage) + penalty_help);
     const std::string_view value = argv[++i];
     if (flag == "--model") options.backend.gguf = value;
+    else if (flag=="--reasoning-budget") {
+      ZERO_ASSIGN(n,parse_number<int64_t>(value,flag));
+      if (n < -1 || n > UINT32_MAX) return failure("invalid reasoning budget");
+      options.api.sampling.reasoning_budget=n;
+    }
+    else if (is_advanced_flag(flag)) { ZERO_CHECK(set_advanced_flag(options.api.sampling.filters.advanced,flag,value)); }
+    else if (flag=="--slot-save-path") {
+      if (value.empty() || !options.slot_path.empty()) return failure("expected one --slot-save-path DIR");
+      options.slot_path=value;
+    }
     else if (is_penalty_flag(flag)) {
       ZERO_CHECK(penalties.set(options.api.sampling.penalties, flag, value));
     }
@@ -102,6 +133,16 @@ Result<Options> parse(int argc, char** argv) {
     else if (flag == "--host") options.host = value;
     else if (flag == "--alias") options.alias = value;
     else if (flag == "--api-key") options.api.api_key = value;
+    else if (flag=="--api-key-file") {
+      if (!options.api.api_keys.empty()) return failure("duplicate --api-key-file");
+      ZERO_ASSIGN(keys,read_api_keys(std::string(value)));
+      options.api.api_keys=std::move(keys);
+    }
+    else if (flag=="--sleep-idle-seconds") {
+      ZERO_ASSIGN(seconds,parse_number<int64_t>(value,flag));
+      if (seconds < -1 || seconds > UINT32_MAX) return failure("invalid idle timeout");
+      options.idle_seconds=seconds>0?uint32_t(seconds):0;
+    }
     else if (flag == "--mcp-origin") {
 #ifdef ZERO_WEB_UI
       ZERO_CHECK(options.mcp_origins.add(value));
@@ -125,6 +166,13 @@ Result<Options> parse(int argc, char** argv) {
       ZERO_ASSIGN(temperature, parse_number<double>(value, "--temp"));
       if (!(temperature >= 0 && temperature <= 2)) return failure(std::format("--temp must be from 0 to 2: {}", temperature));
       options.api.sampling.temperature = temperature;
+    } else if (flag=="--top-k") {
+      ZERO_ASSIGN(k,parse_number<uint32_t>(value,flag));
+      options.api.sampling.filters.top_k=k;
+    } else if (flag=="--min-p") {
+      ZERO_ASSIGN(p,parse_number<double>(value,flag));
+      if (!(p>=0 && p<=1)) return failure("--min-p must be between 0 and 1");
+      options.api.sampling.filters.min_p=p;
     } else if (flag == "--top-p") {
       ZERO_ASSIGN(top_p, parse_number<double>(value, "--top-p"));
       if (!(top_p > 0 && top_p <= 1)) return failure(std::format("--top-p must be in (0, 1]: {}", top_p));
@@ -133,17 +181,21 @@ Result<Options> parse(int argc, char** argv) {
   }
   if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage) + penalty_help);
   if (options.fake && options.backend.expert_activity) return failure("--expert-activity requires a Qwen4 model");
+  if (options.fake && options.fit) return failure("--fit requires a Qwen4 model");
   if (!options.trace_graph.empty() && !options.trace_startup) return failure("--trace-graph needs --trace startup");
   if (options.backend.prompt_cache_all && options.backend.prompt_cache.empty())
     return failure("--prompt-cache-all needs --prompt-cache FILE");
   if (options.host == "[::1]") options.host = "::1";
   options.api.local_only = options.host == "127.0.0.1" || options.host == "::1" || options.host == "localhost";
-  if (!options.api.local_only && options.api.api_key.empty())
-    return failure("--api-key is required to listen beyond this computer");
+  if (!options.api.local_only && options.api.api_key.empty() && options.api.api_keys.empty())
+    return failure("--api-key or --api-key-file is required to listen beyond this computer");
+  if (!options.slot_path.empty() && options.api.api_key.empty() && options.api.api_keys.empty())
+    return failure("--slot-save-path requires --api-key or --api-key-file");
+  ZERO_CHECK(options.api.sampling.filters.advanced.validate());
   return options;
 }
 
-Status run(const Options& options) {
+[[nodiscard]] Result<ServeEngine> load(const Options& options) {
   ServeEngine engine;
   if (options.fake) engine = fake_engine(options.backend.context ? options.backend.context : 8192,options.backend.parallel);
   else {
@@ -173,9 +225,11 @@ Status run(const Options& options) {
   if (!options.alias.empty()) engine.model_id = options.alias;
   engine.info["commit"] = ZERO_SOURCE_REVISION;
   engine.info["tree"] = ZERO_SOURCE_TREE;
-  const auto model = engine.model_id;
-  const auto context = engine.context;
-  ServeApi api(std::move(engine), options.api);
+  return engine;
+}
+
+template<class Api>
+[[nodiscard]] Status serve(Api& api,const Options& options,std::string_view model,uint32_t context) {
 #ifdef ZERO_WEB_UI
   const AssetHandler assets{serve_asset,options.mcp_origins};
 #else
@@ -193,20 +247,52 @@ Status run(const Options& options) {
   server.reset();
   return {};
 }
+
+Status run(Options& options,std::span<const char* const> original) {
+  if (options.fit) {
+    auto& backend=options.backend;
+    std::vector<const char*> args{"zero","--model",backend.gguf.c_str()};
+    for (const auto& value:backend.qwen4) args.push_back(value.c_str());
+    ZERO_ASSIGN(parsed,parse_cli(int(args.size()),args.data()));
+    if (backend.context) parsed.context=backend.context;
+    ZERO_ASSIGN(done,apply_memory_fit(parsed,backend.parallel,original));
+    if (done) return {};
+    if (!parsed.expert_slots_explicit)
+      backend.qwen4.insert(backend.qwen4.end(),{"--expert-cache-max-slots",std::to_string(parsed.max_expert_cache)});
+    if (!parsed.explicit_reserve_mib)
+      backend.qwen4.insert(backend.qwen4.end(),{"--expert-cache-memory-reserve-mib",std::to_string(parsed.expert_cache_memory_reserve_mib)});
+  }
+  if (!options.slot_path.empty()) {
+    ZERO_ASSIGN(directory,SlotDirectory::create(options.slot_path));
+    options.api.slot_directory=std::move(directory);
+  }
+  ZERO_ASSIGN(engine,load(options));
+  const auto model=engine.model_id;
+  const auto context=engine.context;
+  auto initial=std::make_unique<ServeApi>(std::move(engine),options.api);
+  if (!options.idle_seconds) return serve(*initial,options,model,context);
+  IdleServer idle(std::move(initial),[&]()->Result<std::unique_ptr<ServeApi>> {
+    ZERO_ASSIGN(reloaded,load(options));
+    return std::make_unique<ServeApi>(std::move(reloaded),options.api);
+  },std::chrono::seconds(options.idle_seconds));
+  return serve(idle,options,model,context);
+}
 }
 
-int zero::run_serve_cli(int argc, char** argv) {
+int zero::run_serve_cli(int argc, char** argv, const char* executable) {
   if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
     std::cout << usage << penalty_help;
     return 0;
   }
   zero::CliArguments arguments(argc, argv);
-  const auto options = parse(argc, arguments.argv());
+  auto options = parse(argc, arguments.argv());
   if (!options) {
     std::cerr << "zero serve: " << options.error().message << '\n';
     return 2;
   }
-  const auto status = run(*options);
+  std::vector<const char*> original{executable};
+  original.insert(original.end(),arguments.argv(),arguments.argv()+argc);
+  const auto status = run(*options,original);
   if (!status) {
     std::cerr << "zero serve: " << status.error().message << '\n';
     return 1;

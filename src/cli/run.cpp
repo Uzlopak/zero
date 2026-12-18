@@ -1,10 +1,14 @@
 // Qwen4 ChatML with thinking off, on Level Zero.
+#include "runner/disk_cache.hpp"
 #include "cli/run.hpp"
 #include "cli/chat_session.hpp"
+#include "cli/gbnf.hpp"
+#include "cli/schema.hpp"
 #include "core/dispatch_trace.hpp"
 #include "core/startup_trace.hpp"
 #include "core/loading_progress.hpp"
 #include "cli/options.hpp"
+#include "cli/fit.hpp"
 #include "ze/kernels.hpp"
 #include "runner/ze.hpp"
 #include <iostream>
@@ -63,6 +67,7 @@ Status generate(const CliOptions& o) {
   ZERO_ASSIGN(engram,Qwen4Engram::open(o.engram,config));
   opening.finish();
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
+  ZERO_ASSIGN(constraint,o.grammar_file.empty()?load_cli_schema(o.json_schema_file):load_cli_grammar(o.grammar_file,o.grammar_depth,&tokenizer));
   // Sparse attention keeps each token's cost bounded; the KV caches take -c positions.
   const uint32_t context=std::min(config.context,o.context);
   Qwen4ZeOptions gpu;
@@ -78,10 +83,15 @@ Status generate(const CliOptions& o) {
   gpu.eviction_idle_seconds=o.eviction_idle_seconds;
   gpu.expert_cache_memory_reserve_mib=o.expert_cache_memory_reserve_mib;
   gpu.expert_cache_read_threads=o.expert_cache_read_threads;
+  if (!o.cache_disk.empty()) {
+    ZERO_ASSIGN(cache,DiskCache::create(o.cache_disk,uint64_t(o.cache_disk_mib)<<20));
+    gpu.disk_cache=std::move(cache);
+  }
   gpu.checkpoints={o.checkpoints,size_t(o.cache_ram_mib)<<20};
   LoadingBar loading(std::cerr,is_terminal(stderr));
   StartupScope creating("Create model");
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
+  ZERO_CHECK(model->set_filters(o.filters,&tokenizer));
   creating.finish();
   loading_phase.reset();
   if (trace) {
@@ -95,15 +105,23 @@ Status generate(const CliOptions& o) {
   }
   const char* drafter=!o.drafter.empty()?(o.ngram?"ngram+dflash2":"dflash2"):o.draft?(o.ngram?"ngram+mtp":"mtp"):"ngram";
   return converse({o.prompt,o.chat,o.draft||!o.drafter.empty()||o.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,
-                   o.penalties,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all},drafter,
-                   o.trace.prefill,o.trace.decode,o.trace.graph_dir},tokenizer,*model,prompt,
+                   o.penalties,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all,!o.cache_disk.empty()},drafter,
+                   o.trace.prefill,o.trace.decode,o.trace.graph_dir,std::move(constraint),o.filters.enabled()},tokenizer,*model,prompt,
                   context);
 }
 }
 
+static Status run_model(int argc,char** argv) {
+  ZERO_ASSIGN(options,parse_cli(argc,argv));
+  if (options.fit) {
+    ZERO_ASSIGN(done,apply_memory_fit(options,1,{argv,size_t(argc)}));
+    if (done) return {};
+  }
+  return generate(options);
+}
+
 int run_cli(int argc, char** argv) {
-  const auto options=parse_cli(argc,argv);
-  const Status status=options?generate(*options):Status{std::unexpected(options.error())};
+  const Status status=run_model(argc,argv);
   if (status) return 0;
   std::cerr<<"zero: "<<status.error().message<<'\n';
   return 1;

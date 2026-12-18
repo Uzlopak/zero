@@ -44,6 +44,14 @@ void options() {
       "duplicate MTP option accepted");
   const auto sampled=parse({"-m","m","--temp","0.7","--top-p","1","--seed","123"});
   test_require(sampled.temperature==0.7 && sampled.top_p==1 && sampled.seed==123,"sampling options lost");
+  const auto filtered=parse({"-m","m","--dry-multiplier","0.8","--top-k","40","--min-p","0.1",
+      "--xtc-probability","0.2","--seed","123","--samplers","min_p,top_k","-o","json"});
+  test_require(filtered.filters.top_k==40 && filtered.filters.min_p==.1 && filtered.filters.advanced.seed==123 &&
+               filtered.filters.advanced.dry_multiplier==.8,"replay GPU sampling filters on fixed inputs");
+  std::ostringstream settings;
+  write_inference_bench(settings,filtered,{},{});
+  test_require(settings.str().contains(R"("dry_multiplier":0.8)") && settings.str().contains(R"("samplers":["min_p","top_k")"),
+               "benchmark JSON preserves filter settings");
   const auto defaults=parse({"--model","model"});
   test_require(!defaults.penalties.enabled(),"unexpected default penalty");
   auto invalid=defaults;
@@ -117,6 +125,14 @@ void execution() {
   test_require(!run_inference_bench(o,{3,3},f),"invalid BOS accepted");
 }
 void qwen_options() {
+  const auto filtered=parse({"-m","m","--dry-multiplier","0.8","--top-k","40","--min-p","0.1",
+      "--xtc-probability","0.2","--seed","123","--samplers","min_p,top_k","-o","json"});
+  test_require(filtered.filters.top_k==40 && filtered.filters.min_p==.1 && filtered.filters.advanced.seed==123 &&
+               filtered.filters.advanced.dry_multiplier==.8,"replay GPU sampling filters on fixed inputs");
+  std::ostringstream settings;
+  write_inference_bench(settings,filtered,{},{});
+  test_require(settings.str().contains(R"("dry_multiplier":0.8)") && settings.str().contains(R"("samplers":["min_p","top_k")"),
+               "benchmark JSON preserves filter settings");
   const auto defaults=parse({"-m","m"});
   test_require(!defaults.ubatch_set,"ubatch must default to the architecture choice");
   const auto o=parse({"-m","m","-ub","16"});
