@@ -19,6 +19,8 @@
 | [joint-decoding.md](joint-decoding.md) | Packed NVFP4 correctness, shared-pass counters and two-request throughput |
 | [disk-cache.md](disk-cache.md) | Bounded disk checkpoints, eviction and restart behavior |
 | [ram-ttft.md](ram-ttft.md) | Cold, same-slot and cross-slot time to first token with two and four concurrent requests |
+| [Multi-agent cache implementation plan](multi-agent-cache.md) | Route returning agents, share KV prefixes and benchmark more conversations than execution slots |
+| [Level Zero page sharing on Arc 140T](kv-alias.md) | Driver limits, GPU correctness checks and costs of sharing versus copying a prefix |
 | [cache-identity.md](cache-identity.md) | When saved state is compatible with a model and engram |
 | [idle.md](idle.md) | Release a loaded model and wake it on demand |
 | [cli-schema.md](cli-schema.md) | JSON Schema and recursive GBNF constraints in the CLI |
