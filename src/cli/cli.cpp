@@ -16,7 +16,7 @@ constexpr Alias aliases[]{{"-m","--model"},{"-p","--prompt"},{"-n","--predict"},
     {"-cram","--cache-ram"},{"-ctxcp","--ctx-checkpoints"},{"-np","--parallel"}};
 // Options followed by a value. A new one must be listed here.
 constexpr std::string_view valued[]{
-    "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--host",
+    "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--mmproj","--image","--host",
     "--port","--api-key","--api-key-file","--slot-save-path","--fit-target","--reasoning-budget","--top-k","--min-p","--mcp-origin","--alias","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
     "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-disk","--cache-disk-max-size","--json-schema-file","--grammar-file","--grammar-depth","--cache-ram","--ctx-checkpoints","--parallel","--draft-budget"};
 }
@@ -46,6 +46,8 @@ std::string_view cli_help() {
          "        --fit-dry-run      report memory needs and exit before loading weights\n"
          "  -m,   --model FILE      the GGUF model; for a split model, its first file\n"
          "        --ple FILE        required: Q8_0 or BF16 engram table\n"
+         "        --mmproj FILE     Qwen4 vision projector GGUF (requires mtmd build)\n"
+         "        --image FILE      attach a PNG or JPEG to the first user turn (repeatable)\n"
          "        --expert-cache-max-slots N       cache up to N experts per layer (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
          "        --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
          "        --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"

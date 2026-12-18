@@ -46,13 +46,16 @@ int main(int argc, char** argv) {
   {
     // Alternate which 256-channel block contributes in each eight-route tile.
     // The second block doubles d. Each eight-row group has its own high scale.
-    constexpr uint32_t rows=256, active=73, padded=80;
+    constexpr uint32_t rows=256, padded=96;
+    static_assert(qwen4_q4k_f16_groups(32)==1 && qwen4_q4k_f16_groups(33)==2);
     std::vector<uint8_t> raw(rows*2*144), packed(raw.size());
     for (uint32_t row=0;row<rows;++row) for (uint32_t block=0;block<2;++block) {
       auto* p=raw.data()+(row*2+block)*144;
       p[1]=block?0x40:0x3c;
+      p[3]=0x3c;  // dmin = 1, with distinct low and high four-subblock minima.
+      std::fill_n(p+8,4,2);
       std::fill_n(p+4,4,1);
-      std::fill_n(p+12,4,2+row/8%4);
+      std::fill_n(p+12,4,0x32+row/8%4);
       std::fill_n(p+16,128,0x31);
     }
     test_ok(qwen4_ze_interleave_q4k(raw,rows,width,packed));
@@ -60,22 +63,25 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> order(padded);
     for (uint32_t tile=0;tile<padded/8;++tile)
       std::fill_n(x.data()+tile*8*width+tile%2*8*256,8*256,0x3c00);
-    for (uint32_t i=0;i<active;++i) order[i]=active-1-i;
-    const auto inputs=upload(x), weights=upload(packed), ids=upload(order);
-    const auto count=upload(std::vector{active}), start=upload(std::vector{0u});
-    std::vector<float> result(padded*rows,-1.f);
-    auto output=upload(result);
-    auto batch=test_value(ZeBatch::create(*context,1));
-    test_ok(batch.add("alternating blocks",down.kernel,{2,1,1},{64,1,1},
-        {inputs,weights,count,ids,start,output,u(width),u(rows),u(padded)}));
-    test_ok(batch.prepare());
-    test_ok(batch.run());
-    test_ok(context->copy(result.data(),output.mapped(),output.size()));
-    for (uint32_t i=0;i<padded;++i) for (uint32_t row=0;row<rows;++row) {
-      const auto slot=i<active?order[i]:i;
-      // Each scale covers two pairs of 32 ones and 32 threes.
-      const float want=i<active?float(256*(3+row/8%4)*(1+i/8%2)):-1.f;
-      test_require(result[slot*rows+row]==want,"Q4_K block or route tile mismatch");
+    const auto inputs=upload(x), weights=upload(packed), start=upload(std::vector{0u});
+    for (const uint32_t active:{1u,8u,9u,16u,17u,24u,25u,32u,33u,65u,73u,81u,89u}) {
+      for (uint32_t i=0;i<active;++i) order[i]=active-1-i;
+      const auto ids=upload(order), count=upload(std::vector{active});
+      const uint32_t groups=qwen4_q4k_f16_groups(active);
+      std::vector<float> result(padded*rows,-1.f);
+      auto output=upload(result);
+      auto batch=test_value(ZeBatch::create(*context,1));
+      test_ok(batch.add("alternating blocks",down.kernel,{groups,1,1},{64,1,1},
+          {inputs,weights,count,ids,start,output,u(width),u(rows),u(padded)}));
+      test_ok(batch.prepare());
+      test_ok(batch.run());
+      test_ok(context->copy(result.data(),output.mapped(),output.size()));
+      for (uint32_t i=0;i<padded;++i) for (uint32_t row=0;row<rows;++row) {
+        const auto slot=i<active?order[i]:i;
+        // Each half contributes 128 values to its minimum term.
+        const float want=i<active?float(256*(3+row/8%4)*(1+i/8%2))-128.f*(2+3):-1.f;
+        test_require(result[slot*rows+row]==want,"Q4_K block or route tile mismatch");
+      }
     }
   }
   std::mt19937 rng(61);

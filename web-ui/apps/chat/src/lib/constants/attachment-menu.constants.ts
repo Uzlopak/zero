@@ -58,7 +58,11 @@ const FILE_ITEMS: AttachmentMenuItem[] = [
 ];
 
 export const ATTACHMENT_FILE_ITEMS = ZERO_UI
-	? FILE_ITEMS.filter((item) => item.enabledWhen === AttachmentItemEnabledWhen.ALWAYS)
+	? FILE_ITEMS.filter(
+			(item) =>
+				item.enabledWhen === AttachmentItemEnabledWhen.ALWAYS ||
+				item.id === AttachmentMenuItemId.IMAGES
+		)
 	: FILE_ITEMS;
 
 /**

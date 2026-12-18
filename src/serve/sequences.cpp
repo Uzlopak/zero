@@ -16,7 +16,7 @@ SequenceSlots::SequenceSlots(ServeModel& first,std::span<const std::unique_ptr<S
   add(first);for (const auto& model:others)add(*model);
 }
 SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, const std::string& id,
-                                            const std::function<void(size_t)>& queued) {
+                                            const std::function<void(size_t)>& queued,const VisionIdentity* image) {
   std::unique_lock lock(mutex_);
   double queue_ms = 0;
   const auto available = [&] { return std::ranges::any_of(slots_, [](const auto& slot){return !slot->busy;}); };
@@ -33,8 +33,8 @@ SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, co
   }
   size_t best=slots_.size(),score=0,restore=0;
   for (size_t i=0;i<slots_.size();++i) if (!slots_[i]->busy) {
-    const auto pending=slots_[i]->session->restore_match(prompt);
-    const auto match=slots_[i]->session->prefix_match(prompt);
+    const auto pending=image?0:slots_[i]->session->restore_match(prompt);
+    const auto match=slots_[i]->session->prefix_match(prompt,image);
     if (best==slots_.size() || pending>restore || (pending==restore &&
         (match>score || (match==score && slots_[i]->used<slots_[best]->used)))) {
       best=i;score=match;restore=pending;

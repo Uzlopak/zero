@@ -78,6 +78,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     return failure("Qwen4: tokens or positions out of range");
   ZERO_CHECK(weights_->commit_state(tokens_.size()+tokens.size()));
   const auto failed=[&](Status status) { failed_=!status; return status; };
+  if (vision_) return failed(vision_prefill(tokens,select_last));
   const bool packed=packed_trunk()!=nullptr;
   // Leading remainders and optional exact tails commit every row and select only at the call boundary.
   const auto exact_rows=[&](std::span<const uint32_t> rows,bool select_end)->Status {

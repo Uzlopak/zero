@@ -4,6 +4,7 @@
 #include "core/penalties.hpp"
 #include "serve/json_schema.hpp"
 #include "core/grammar.hpp"
+#include "model/projector.hpp"
 
 #include <cstdint>
 #include <map>
@@ -37,10 +38,12 @@ struct RequestDefaults {
   bool ignore_unsupported = false;  // options the server cannot honour (not n above 1) are dropped, not rejected
   bool constrain_tools = false;  // opt in when a client sends only ordinary automatic tool calls
   ToolConstraintCache* tool_cache = nullptr;
+  bool vision = false;
 };
 struct ApiRequest {
   enum class ConstraintReply { native, json, tool };
   std::string template_json;  // chat: the request the chat template renders
+  std::vector<ImageBytes> images;
   std::string prompt;         // completions: raw text
   std::string assistant_prefix;  // literal text of an explicitly continued assistant turn
   std::string input_prefix, input_suffix;  // /infill: text surrounding the insertion
@@ -60,6 +63,7 @@ struct ApiRequest {
   std::optional<uint64_t> seed;
   bool stream = false, return_progress = false, include_usage = false, thinking = false;
 };
+[[nodiscard]] Result<ImageBytes> image_data_url(std::string_view);
 [[nodiscard]] Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaults&);
 [[nodiscard]] Result<ApiRequest> parse_completion_request(std::string_view body, const RequestDefaults&);
 [[nodiscard]] Result<ApiRequest> parse_infill_request(std::string_view body, const RequestDefaults&);

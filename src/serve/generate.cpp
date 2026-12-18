@@ -38,15 +38,15 @@ Result<std::vector<uint32_t>> ServeModel::draft(uint32_t pending,uint32_t maximu
 
 Result<Generation> Session::generate(std::span<const uint32_t> prompt, const SamplingParams& params,
                                      const TokenSink& emit, const std::function<bool()>& wanted, const PromptProgress& progress,
-                                     const std::function<bool()>& in_reasoning) {
+                                     const std::function<bool()>& in_reasoning,bool vision) {
   if (dirty_) {
     ZERO_CHECK(model_.rewind(0));
     consumed_.clear();
     dirty_ = false;
   }
   Start start = consumed_.empty() ? Start::fresh : Start::extended;
-  bool automatic=!std::exchange(cold_start_,false);
-  if (restore_match(prompt)) {
+  bool automatic=!std::exchange(cold_start_,false) && !vision;
+  if (!vision && restore_match(prompt)) {
     // Keep the descriptor open through load_state. A file with an incompatible identity or checksum is a cold miss.
     const auto file=std::exchange(pending_,{});
     restore_tried_=true;
@@ -57,7 +57,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     consumed_.assign(prompt.begin(),prompt.begin()+std::ptrdiff_t(loaded));
     start=loaded?Start::file:Start::fresh;
   }
-  if (!cache_.file.empty() && !restore_tried_ && consumed_.empty()) {
+  if (!vision && !cache_.file.empty() && !restore_tried_ && consumed_.empty()) {
     restore_tried_ = true;
     ZERO_ASSIGN(restored, model_.load_state(cache_.file, prompt));
     if (restored >= prompt.size()) return failure("cached state must be a proper prompt prefix", ErrorCode::internal);
@@ -95,7 +95,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   const auto rest = prompt.subspan(common);
   const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
-  const auto starts = message_starts_ ? message_starts_(prompt) : std::vector<size_t>{};
+  const auto starts = !vision && message_starts_ ? message_starts_(prompt) : std::vector<size_t>{};
   const size_t mark = message_place(starts);
   // Where the last message begins, the state is kept so that an edited or replaced last message goes on from there.
   // The piece is split there, unless a continued sequence already passed the rounded place: then it is kept at the
@@ -126,14 +126,14 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       return result;
     }
     size_t take = std::min(prompt.size() - at, chunk);
-    // The last token goes alone, so that a later read of this prompt is split there the same way.
-    if (at + 1 < prompt.size()) take = std::min(take, prompt.size() - 1 - at);
+    // Text checkpoints end before the final token. Vision can select directly from the last batch.
+    if (!vision && at + 1 < prompt.size()) take = std::min(take, prompt.size() - 1 - at);
     if (split > at) take = std::min(take, split - at);
     const auto part = prompt.subspan(at, take);
     at += take;
     if (at == prompt.size()) {
       // A long prompt keeps its state before the last token, so a repeat or a branch need not read it again.
-      if (rest.size() >= snapshot_prompt) {
+      if (!vision && rest.size() >= snapshot_prompt) {
         ZERO_CHECK(model_.checkpoint(true));
         result.snapshot_taken = true;
       }
@@ -145,7 +145,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       // Only the last message can be the prompt's tail.
       ZERO_CHECK(model_.feed(part, at <= mark ? SIZE_MAX : prompt.size() - at));
       consumed_.insert(consumed_.end(), part.begin(), part.end());
-      if (at == split || at - kept >= place_period) {
+      if (!vision && (at == split || at - kept >= place_period)) {
         ZERO_CHECK(model_.checkpoint(false));
         result.snapshot_taken = true;
         kept = at;
@@ -174,6 +174,12 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       return result;
     }
     if (next == drafted.size()) {
+      if (vision && !result.decode_passes) {
+        // Rendering a previous reply can change its tokenization. KV is
+        // append-only, so only recurrent state needs a backup at this point.
+        ZERO_ASSIGN(saved,model_.keep_vision());
+        visual_end_=saved?prompt.size():0;
+      }
       ++result.decode_passes;
       next = 0;
       // Verification commits all accepted rows. Leave the first selection
@@ -199,12 +205,12 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
 }
 
 Status Session::save() {
-  if (cache_.file.empty() || consumed_.empty() || dirty_) return {};
+  if (visual_ || cache_.file.empty() || consumed_.empty() || dirty_) return {};
   return model_.save_state(cache_.file);
 }
 
 Result<size_t> Session::save_slot(const std::string& path) {
-  if (dirty_ || consumed_.empty()) return failure("slot has no usable sequence",ErrorCode::validation);
+  if (visual_ || dirty_ || consumed_.empty()) return failure("slot has no usable sequence",ErrorCode::validation);
   ZERO_CHECK(model_.save_state(path));
   return consumed_.size();
 }
@@ -214,6 +220,8 @@ Result<size_t> Session::erase_slot() {
   dirty_=true;
   ZERO_CHECK(model_.rewind(0));
   consumed_.clear();
+  visual_.reset();
+  visual_end_=0;
   pending_.reset();
   restore_tried_=true;
   cold_start_=true;
@@ -227,12 +235,30 @@ size_t Session::restore_match(std::span<const uint32_t> prompt) const {
 
 Result<Generation> Session::run(std::span<const uint32_t> prompt, const SamplingParams& params, const TokenSink& emit,
                                 const std::function<bool()>& wanted, const PromptProgress& progress,
-                                     const std::function<bool()>& in_reasoning) {
+                                     const std::function<bool()>& in_reasoning,const VisionPrompt* vision) {
   if (prompt.empty() || prompt.size() >= context_) return failure("the prompt does not fit the context");
   const auto start = std::chrono::steady_clock::now();
   first_token_ = {};
   const auto drafts = model_.speculation();
-  auto result = generate(prompt, params, emit, wanted, progress, in_reasoning);
+  // A slot owns both KV and recurrent state. Only extend it when all
+  // previous rows, including visual positions and image contents, match.
+  const size_t match=vision?prefix_match(prompt,&vision->identity):0;
+  if (match && match<consumed_.size()) {
+    dirty_=true;
+    ZERO_CHECK(model_.restore_vision(match));
+    consumed_.resize(match);
+    dirty_=false;
+  } else if (vision && !match) {
+    ZERO_CHECK(erase_slot());
+    ZERO_CHECK(model_.set_vision(*vision));
+    visual_=vision->identity;
+  } else if (!vision && visual_) {
+    auto pending=std::move(pending_);
+    ZERO_CHECK(erase_slot());
+    pending_=std::move(pending);
+  }
+  auto result = generate(prompt, params, emit, wanted, progress, in_reasoning,vision!=nullptr);
+  if (vision && (!result || result->interrupted || (wanted && !wanted()))) ZERO_CHECK(erase_slot());
   const auto end = std::chrono::steady_clock::now();
   if (result) {
     const auto first = first_token_ == std::chrono::steady_clock::time_point{} ? end : first_token_;

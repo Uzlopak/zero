@@ -166,33 +166,56 @@ std::optional<Element> field(Element object, std::string_view key) {
   return out + "]";
 }
 
-[[nodiscard]] Status message_content(Element value, std::string_view role) {
+[[nodiscard]] Status message_content(Element value, std::string_view role, bool vision,
+                                     std::vector<ImageBytes>& images, std::string& normalized) {
   const auto content = field(value, "content");
   if (!content) return role == "assistant" ? Status{} : failure("message content is missing");
   if (content->is_string()) return {};
   Array parts;
   if (content->get(parts)) return failure("message content must be text or text parts");
+  const size_t before=images.size();
   for (auto part : parts) {
     if (part.is_string()) continue;
     std::string_view type, text;
     const auto error = part["type"].get(type);
+    if (!error && type=="image_url") {
+      if (!vision) return failure("image_url requires a server started with --mmproj");
+      if (role!="user" || part["image_url"]["url"].get(text) || images.size()>=max_images)
+        return failure("expected up to eight user image_url parts with a url");
+      ZERO_ASSIGN(data,image_data_url(text));
+      images.push_back(std::move(data));
+      continue;
+    }
     if ((error != simdjson::NO_SUCH_FIELD && (error || (type != "text" && type != "input_text"))) ||
         part["text"].get(text)) return failure("chat requests support text content parts");
+  }
+  if (before!=images.size()) {
+    normalized="[";
+    for (auto part:parts) {
+      if (normalized.size()>1) normalized+=',';
+      std::string_view type,text;
+      if (!part["type"].get(type) && type=="image_url") normalized+=R"({"type":"image"})";
+      else if (!part["text"].get(text)) normalized+="{\"type\":\"text\",\"text\":"+json_quote(text)+"}";
+      else normalized+=simdjson::minify(part);
+    }
+    normalized+=']';
   }
   return {};
 }
 
 [[nodiscard]] Result<std::string> message(Element value, std::string_view role, const RequestDefaults& defaults,
-                                          std::string_view suffix) {
+                                          std::string_view suffix, std::vector<ImageBytes>& images) {
   Object fields;
   if (value.get(fields)) return failure("each message must be an object");
-  ZERO_CHECK(message_content(value, role));
+  std::string normalized;
+  ZERO_CHECK(message_content(value, role, defaults.vision, images, normalized));
   std::string out = "{\"role\":" + json_quote(role == "developer" ? "system" : role);
   bool content=false;
   for (auto [key, item] : fields) {
     if (key == "role" || item.is_null()) continue;
     out += "," + json_quote(key) + ":";
-    if (key == "content" && !suffix.empty()) {
+    if (key=="content" && !normalized.empty()) out+=normalized;
+    else if (key == "content" && !suffix.empty()) {
       content=true;
       std::string_view text;
       if (!item.get(text)) out+=json_quote(std::string(text)+"\n\n"+std::string(suffix));
@@ -319,7 +342,7 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
         json+=",{\"role\":\"system\",\"content\":"+json_quote(request.followup_instruction)+"}";
       seen_user=true;
     }
-    ZERO_ASSIGN(rendered, message(value, role, defaults, suffix));
+    ZERO_ASSIGN(rendered, message(value, role, defaults, suffix, request.images));
     if (!first) json += ',';
     first = false;
     json += rendered;

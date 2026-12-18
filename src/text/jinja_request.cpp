@@ -98,6 +98,7 @@ using Type = simdjson::dom::element_type;
         if (part.is_string()) continue;
         std::string_view type, text;
         const auto err = part["type"].get(type);
+        if (!err && type=="image" && role=="user") continue;
         if ((err != simdjson::NO_SUCH_FIELD && (err || (type != "text" && type != "input_text"))) ||
             part["text"].get(text)) return failure("chat requests support text content parts");
       }

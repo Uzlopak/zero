@@ -33,6 +33,8 @@ struct ServeEngine {
   PromptCache cache;          // --prompt-cache, for a model that can save its state
   std::map<std::string, std::string> info;  // labels of zero_build_info
   std::unique_ptr<ServeModel> model;
+  std::shared_ptr<Projector> projector;
+  bool vision=false;  // Also advertised by the unloaded idle server.
   std::vector<std::unique_ptr<ServeModel>> sequences;  // additional independent sequences sharing the loaded weights
   std::function<Result<ChatRequest>(const std::string& json)> encode_chat;
   std::function<Result<std::vector<int32_t>>(std::string_view)> encode_text;

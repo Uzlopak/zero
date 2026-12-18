@@ -90,7 +90,7 @@ Effort: **S** < 1 day, **M** 1-3 days, **L** a week or more. "Src" names where t
 | C8 | Prefill progress bar during long prompts (N/M, ETA) | P1 | S | inferzero, llama.cpp | needs S4; pp is ~300-400 tok/s so a 8k prompt takes 20+ s and a silent UI looks hung |
 | C9 | Branching by edit/regenerate (tree of replies) | P1 | in A / L in B | llama.cpp | cheap only through option A |
 | C10 | [Browser tools and MCP](server.md#browser-tools-and-mcp) | Implemented | M | llama.cpp, inferzero | Each execution needs approval. The browser connects to permitted MCP origins and returns tool results to the model. |
-| C11 | Image / PDF / text attachments | P2 | in A | llama.cpp, inferzero | Qwen4 vision is not in zero; text and PDF-as-text only, images disabled via `/props` modalities |
+| C11 | Image / PDF / text attachments | P2 | in A | llama.cpp, inferzero | [PNG and JPEG](mmproj.md) enabled by `/props` with `--mmproj`. Text and PDF text extraction remain available |
 | C12 | KaTeX math, Mermaid diagrams | P2 | in A / M in B | llama.cpp, Strata | |
 | C13 | Queue-and-steer (type while it answers) | P2 | M | inferzero | needs S8 and cancel-and-continue; a single GPU stream makes steering a restart of the reply |
 | C14 | Light/dark, mobile layout, PWA, keyboard shortcuts | P2 | in A / S in B | llama.cpp | |

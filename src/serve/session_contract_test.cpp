@@ -46,6 +46,19 @@ struct Cached final : Counter {
   std::optional<size_t> file_count,checkpoint_count;
   std::vector<std::vector<uint32_t>> snapshots;
   size_t loads=0;
+  std::vector<float> installed;
+  [[nodiscard]] Status set_vision(const VisionPrompt& plan) override {
+    test_require(state.empty(),"images must begin with a clean sequence");
+    installed.push_back(plan.embeddings.front());
+    return {};
+  }
+  std::vector<uint32_t> recurrent;
+  [[nodiscard]] Result<bool> keep_vision() override { recurrent=state;return true; }
+  [[nodiscard]] Status restore_vision(size_t end) override {
+    test_require(end==recurrent.size(),"restore exactly the saved recurrent boundary");
+    state=recurrent;
+    return {};
+  }
   bool file_error=false;
   Result<size_t> load_state(const std::string&,std::span<const uint32_t> prompt) override {
     ++loads;if(file_error)return failure("corrupt cache",ErrorCode::validation);
@@ -61,6 +74,60 @@ struct Cached final : Counter {
     return best;
   }
 };
+void image_isolation() {
+  Cached model;
+  model.file_count=2;
+  model.snapshots={{1,2}};
+  Session session(model,16,[](int32_t){return false;},{"memory",false});
+  const std::vector<uint32_t> tokens{1,2,3,4};
+  SamplingParams params;
+  params.max_tokens=1;
+  VisionPrompt image;
+  const TokenSink collect=[](int32_t)->Result<bool>{return true;};
+  image.identity.spans={{1,1,1}};
+  image.identity.images={{23},{24}};
+  const std::vector<uint32_t> longer{1,2,3,4,5,6};
+  image.embeddings={1.f};
+  const auto run=[&](const auto& prompt) {
+    return test_value(session.run(prompt,params,collect,{},{},{},&image)).cached_tokens;
+  };
+  test_require(!run(tokens) && run(longer)==4 && model.installed.size()==1 && model.state==longer,
+      "reuse complete visual history including recurrent state");
+  test_require(!session.prefix_match(longer) && !session.save_slot("unused"),"never publish image state as text");
+  test_require(!run(tokens),"shorter visual prompts must start fresh");
+  std::reverse(image.identity.images.begin(),image.identity.images.end());
+  test_require(!run(longer),"same shape and different image order must miss");
+  test_require(!run(tokens),"rewind to shorter history");
+  image.identity.spans[0].start=2;
+  test_require(!run(longer),"different image placement must miss");
+  test_value(session.erase_slot());
+  test_require(!run(tokens),"slot erasure forgets media");
+  auto edit=longer;
+  edit[1]=7;
+  test_require(!run(edit),"edits before the image must miss");
+  test_value(session.erase_slot());
+  params.max_tokens=2;
+  test_require(!run(tokens),"first visual answer");
+  params.max_tokens=1;
+  auto retokenized=longer;
+  retokenized[4]=50;
+  test_require(run(retokenized)==4 && model.state==retokenized,"replay a retokenized assistant response");
+  model.installed.clear();
+  for(float color:{1.f,2.f}) {
+    image.embeddings={color};
+    image.identity.images={{uint8_t(color)}};
+    const auto result=test_value(session.run(tokens,params,collect,{},{},{},&image));
+    test_require(!result.cached_tokens && model.state==tokens && !session.save_slot("unused"),
+        "image requests must bypass token-only state");
+  }
+  const TokenSink error=[](int32_t)->Result<bool>{return failure("disconnected");};
+  test_require(!session.run(tokens,params,error,{},{},{},&image) && model.state.empty(),"failed image cleanup");
+  const auto cancelled=test_value(session.run(tokens,params,collect,[]{return false;},{},{},&image));
+  test_require(cancelled.interrupted && model.state.empty() && !model.loads &&
+      model.installed==std::vector<float>{1,2,2,2},"cancellation must discard image state");
+  test_require(!test_value(session.run(tokens,params,collect)).cached_tokens && model.state==tokens,
+      "text after image starts fresh");
+}
 void budgets() {
   for(uint32_t context:{8u,16u})for(uint32_t width:{0u,1u,3u,7u})for(uint32_t prompt_size:{1u,3u,context-1})
     for(uint32_t limit:{0u,1u,2u,20u}) {
@@ -112,4 +179,4 @@ void cache() {
   test_value(invalid.run(a,params,collect));test_require(corrupt.state==a&&corrupt.loads==1,"failed cache is not retried on every request");
 }
 }
-int main(){capped_fallback();cache();budgets();std::cout<<"96 scalar/draft budget combinations, cache switching and restore recovery passed\n";}
+int main(){image_isolation();capped_fallback();cache();budgets();std::cout<<"96 scalar/draft budget combinations, cache switching and restore recovery passed\n";}

@@ -39,6 +39,21 @@ int main() {
   test_require(!plan(7,0,512,1024).prefix,"short prompts retain their last-token selection");
   test_require(accepted(1,4096,8),"a one-layer graph was refused");
   test_require(accepted(40,1,1),"packed decode needs a single live row");
+  const auto padded=Qwen4ZePrefill::projection_width;
+  test_require(padded(1)==8 && padded(8)==8 && padded(9)==16 && padded(338)==344 &&
+               padded(1023)==1024 && padded(1024)==1024,"round only the partial projection tile");
+  for (uint32_t n=1;n<8;++n) {
+    test_require(Qwen4ZePrefill::vision_width(328,n,512)==n,"batch every live tail row");
+    test_require(Qwen4ZePrefill::vision_width(2051,n,512)==n,"a wholly sparse tail can batch");
+    test_require(Qwen4ZePrefill::vision_width(0,328+n,512)==328+n,"merge a dense visual remainder");
+    test_require(Qwen4ZePrefill::vision_width(2051,8+n,512)==8+n,"merge a sparse visual remainder");
+    test_require(Qwen4ZePrefill::vision_width(2043,8+n,512)==8,"keep the last dense tile dense");
+  }
+  test_require(Qwen4ZePrefill::vision_width(2042,10,512)==8,"split before a tail crossing the sparse gate");
+  test_require(Qwen4ZePrefill::vision_width(2044,10,512)==10,"keep the original sparse tile and tail together");
+  test_require(Qwen4ZePrefill::vision_width(0,1023,512)==1023,"merge up to the scratch limit");
+  test_require(Qwen4ZePrefill::vision_width(2048,7,512)==3,"stop before sparse attention starts");
+  test_require(Qwen4ZePrefill::vision_width(2050,2,512)==1,"keep attention gates separate");
   test_require(Qwen4ZePrefill::single_batch(1,false) && Qwen4ZePrefill::single_batch(8,true) &&
                !Qwen4ZePrefill::single_batch(8,false),"only decode and streaming record the whole trunk together");
   const auto row=Qwen4ZePrefill::gdn_dispatch(1);

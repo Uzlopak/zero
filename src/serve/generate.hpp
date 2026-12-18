@@ -46,6 +46,10 @@ struct CheckpointUse {
 class ServeModel {
  public:
   virtual ~ServeModel() = default;
+  [[nodiscard]] virtual Status set_vision(const VisionPrompt&) { return failure("this model does not support images",ErrorCode::unsupported); }
+  // Per-slot recurrent backup for a visual prompt. Never use a token-only cache for this.
+  [[nodiscard]] virtual Result<bool> keep_vision() { return false; }
+  [[nodiscard]] virtual Status restore_vision(size_t) { return failure("no visual prompt backup"); }
   virtual std::span<const TokenProbability> probabilities(uint32_t) const { return {}; }
   [[nodiscard]] virtual Status force_token(std::optional<uint32_t>) {
     return failure("this model cannot force a closing token",ErrorCode::unsupported);
@@ -139,19 +143,21 @@ class Session {
   // `wanted`, when given, is asked before each prompt chunk.
   [[nodiscard]] Result<Generation> run(std::span<const uint32_t> prompt, const SamplingParams&, const TokenSink&,
                                        const std::function<bool()>& wanted = {}, const PromptProgress& progress = {},
-                                       const std::function<bool()>& in_reasoning = {});
+                                       const std::function<bool()>& in_reasoning = {},const VisionPrompt* vision=nullptr);
   std::span<const TokenProbability> probabilities() const { return model_.probabilities(output_row_); }
   uint32_t context() const { return context_; }
-  size_t prefix_match(std::span<const uint32_t> prompt) const {
-    if (dirty_) return 0;
+  size_t prefix_match(std::span<const uint32_t> prompt,const VisionIdentity* image=nullptr) const {
+    if (dirty_ || bool(image)!=visual_.has_value()) return 0;
+    if (image && (image->images.empty() || *visual_!=*image)) return 0;
     size_t n=0;
     while (n<consumed_.size()&&n<prompt.size()&&consumed_[n]==prompt[n])++n;
-    return n;
+    if (!image || (n==consumed_.size() && n<prompt.size())) return n;
+    return visual_end_<=n && visual_end_<prompt.size()?visual_end_:0;
   }
  private:
   [[nodiscard]] Result<Generation> generate(std::span<const uint32_t>, const SamplingParams&, const TokenSink&,
                                             const std::function<bool()>& wanted, const PromptProgress& progress,
-                                            const std::function<bool()>& in_reasoning);
+                                            const std::function<bool()>& in_reasoning,bool vision);
   uint32_t output_row_=0;
   ServeModel& model_;
   const uint32_t context_;
@@ -163,6 +169,8 @@ class Session {
   std::shared_ptr<const SlotFile> pending_;
   std::chrono::steady_clock::time_point first_token_{};  // when the running request selected its first token
   std::vector<uint32_t> consumed_;  // the tokens the model's state holds
+  std::optional<VisionIdentity> visual_;
+  size_t visual_end_=0;
   bool dirty_ = false;
 };
 }

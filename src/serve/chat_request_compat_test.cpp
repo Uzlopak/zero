@@ -25,6 +25,27 @@ ApiTestResponse send(ServeApi& api,std::string_view messages,bool stream,uint32_
   return response;
 }
 void invalid_shapes() {
+  const std::string image=R"({"messages":[{"role":"user","content":[{"type":"text","text":"first"},{"type":"image_url","image_url":{"url":"data:image/png;base64,QUJDRA=="}},{"type":"text","text":"last"}]}]})";
+  test_require(!parse_chat_request(image,{}),"image without a projector");
+  RequestDefaults vision; vision.vision=true;
+  auto parsed=test_value(parse_chat_request(image,vision));
+  test_require(parsed.images==std::vector<std::vector<uint8_t>>{{65,66,67,68}} && !parsed.template_json.contains("QUJD") &&
+      parsed.template_json.contains(R"({"type":"image"})"),"image content is split from template input");
+  for(const char* url:{"http://example.org/a.png","file:///etc/hosts","data:image/png;base64,AB==","data:image/png;base64,!!!!"}) {
+    auto bad=image; bad.replace(bad.find("data:"),std::string_view("data:image/png;base64,QUJDRA==").size(),url);
+    test_require(!parse_chat_request(bad,vision),"unsafe or malformed image URL");
+  }
+  auto assistant=image;
+  assistant.replace(assistant.find("user"),4,"assistant");
+  test_require(!parse_chat_request(assistant,vision),"only the user can supply images");
+  std::string many=R"({"messages":[{"role":"user","content":[)";
+  for(size_t i=0;i<max_images+1;++i) {
+    if (i) many+=',';
+    many+=R"({"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AQID"}})";
+    if(i+1==max_images) test_require(test_value(parse_chat_request(many+"]}]}",vision)).images.size()==max_images,
+        "image count at the limit");
+  }
+  test_require(!parse_chat_request(many+"]}]}",vision),"image count above the limit");
   constexpr std::array invalid{
     std::string_view("null"),std::string_view(R"("string")"),std::string_view("[123]"),std::string_view("[{}]"),
     std::string_view(R"([{"role":123}])"),std::string_view(R"([{"role":"system","content":123}])"),

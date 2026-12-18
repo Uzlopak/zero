@@ -9,6 +9,10 @@ using namespace zero;
 int main(int argc,char** argv) {
   test_require(argc==2,"expected kernel directory");
   auto ctx=test_value(ZeContext::create());
+  const auto rank=test_value(Qwen4ZeKernel::load(*ctx,argv[1],"vision_expert_rank"));
+  const auto& rank_info=rank.kernel.info();
+  test_require(rank_info.registers==128 && rank_info.subgroup_size==8 && !rank_info.spill_bytes &&
+               !rank_info.private_bytes && !rank_info.local_bytes,"visual cache rank kernel resources");
   for (const char* name:{"expert_plan","expert_fill","expert_lists"}) {
     auto module=test_value(Qwen4ZeKernel::load(*ctx,argv[1],name));
     const auto& info=module.kernel.info();
@@ -222,5 +226,45 @@ int main(int argc,char** argv) {
     std::ranges::copy(std::array{1u,2u,0u,0u,3u,4u,0u,0u},routes.data<uint32_t>());
     test_ok(verify.run());
     for (unsigned i:{1u,2u,3u,4u}) check(1,i,i,false);
+
+    // A one-row packed pass can omit the overflow projections even on a cold
+    // cache with only enough slots for the selected experts.
+    auto minimal=test_value(ExpertCache::create(*ctx,argv[1],c,1,c.experts_used,fill,disabled,place));
+    auto single=test_value(ZeBatch::create(*ctx,4,true));
+    test_ok(minimal->record(single,0,counts,0));
+    test_ok(minimal->split(single,counts,starts,order,8));
+    test_ok(single.prepare());
+    for (uint32_t other:{11u,7u,7u}) {
+      auto* lists=counts.data<uint32_t>();
+      std::fill_n(lists,16,0u);
+      lists[2]=lists[other]=1;
+      test_ok(single.run());
+      test_require(std::all_of(lists,lists+16,[](auto x){return !x;}) && lists[16]==1 && lists[17]==1,
+                   "single row overflowed minimum expert cache");
+      const auto* slots=order.data<uint32_t>()+16*8;
+      test_require((slots[0]==2 && slots[8]==other) || (slots[0]==other && slots[8]==2),
+                   "single row lost a cached route");
+    }
+    // Rank the most recent row first, breaking ties by frequency. Even with
+    // two slots the earlier active expert must still reach overflow scratch.
+    auto scores=test_value(ZeBuffer::create(*ctx,16*4));
+    auto visual=test_value(ZeBatch::create(*ctx,5,true));
+    test_ok(visual.add("vision_expert_rank",rank.kernel,{16,1,1},{8,1,1},
+        {counts,order,scores,ZeArg::u32(8),ZeArg::u32(1)}));
+    test_ok(minimal->record(visual,0,scores,0));
+    test_ok(minimal->split(visual,counts,starts,order,8));
+    test_ok(visual.prepare());
+    auto* lengths=counts.data<uint32_t>();
+    std::fill_n(lengths,16,0u);
+    lengths[0]=4;lengths[9]=2;lengths[15]=1;
+    auto* entries=order.data<uint32_t>();
+    std::ranges::copy(std::array{0u,2u,4u,6u},entries);
+    entries[9*8]=3;entries[9*8+1]=14;entries[15*8]=15;
+    test_ok(visual.run());
+    const auto* priority=scores.data<uint32_t>();
+    test_require(priority[1]==0 && priority[9]>priority[15] && priority[15]>priority[0],
+                 "incorrect visual expert priorities");
+    test_require(lengths[0]==4 && !lengths[9] && !lengths[15] && lengths[16]+lengths[17]==3,
+                 "priority changed list lengths or displaced the latest row");
   }
 }

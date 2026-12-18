@@ -35,7 +35,7 @@ class SequenceSlots {
     size_t index_;
   };
   [[nodiscard]] Lease acquire(std::span<const uint32_t> prompt, const std::string& id,
-                              const std::function<void(size_t)>& queued);
+                              const std::function<void(size_t)>& queued,const VisionIdentity* image=nullptr);
   // Administrative operations never wait for a busy slot.
   [[nodiscard]] std::optional<Lease> control(size_t id);
   std::string slots_json();

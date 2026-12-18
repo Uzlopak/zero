@@ -3,6 +3,7 @@
 // The Qwen4 trunk on Level Zero; FP32 or NVFP4 KV, independent sequence state.
 // The CPU reads engram rows and optional expert misses. Sampling runs on the GPU.
 #include "model/config.hpp"
+#include "model/vision.hpp"
 #include <array>
 #include "runner/checkpoints.hpp"
 #include "runner/expert_activity.hpp"
@@ -80,7 +81,7 @@ class Qwen4Ze {
   // rows together. Results keep input order and each sequence's scalar RNG path.
   struct BatchStep { Qwen4Ze* sequence;uint32_t pending,maximum;bool prompt=false; };
   [[nodiscard]] static Result<DecodeBatch> speculate_batch(std::span<const BatchStep>);
-  const void* sequence_group() const { return options_.trace||layers_!=c_.layers?nullptr:group_.get(); }
+  const void* sequence_group() const { return vision_||options_.trace||layers_!=c_.layers?nullptr:group_.get(); }
   static constexpr uint32_t default_positions=8192;
   // The GGUF and the engram are borrowed and must outlive the model. Fails
   // before loading if the weights would not fit in available memory.
@@ -104,6 +105,9 @@ class Qwen4Ze {
   std::string device_description() const { return context_->name()+" deviceID="+std::to_string(context_->device_id()); }
   size_t position() const { return tokens_.size(); }
   void reset();
+  [[nodiscard]] Status set_vision(const VisionPrompt&);
+  [[nodiscard]] Result<bool> keep_vision();
+  [[nodiscard]] Status restore_vision(size_t end);
   // `following`: more tokens of the same prompt that later calls bring (options.dflash2_exact_tail counts from its end).
   [[nodiscard]] Status prefill(std::span<const uint32_t> tokens, size_t following=0);
   // Advance prompt state without selecting a token or consuming a sampling draw.
@@ -150,8 +154,8 @@ class Qwen4Ze {
   // Host memory checkpoints leave free for everything else: the oldest go, or none is kept, rather than take it.
   void set_checkpoint_reserve(uint64_t bytes) { reserve_=bytes; }
   [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond=0);
-  size_t checkpoint_count() const { return checkpoints_.entries().size(); }
-  size_t checkpoint_bytes() const { return checkpoints_.bytes(); }
+  size_t checkpoint_count() const { return checkpoints_.entries().size()+size_t(visual_backup_.end!=0); }
+  size_t checkpoint_bytes() const { return checkpoints_.bytes()+visual_backup_.bytes; }
   // The prompt cache: save_state writes the checkpoints and the sequence as it stands to `path`. load_state adds
   // the file's checkpoints, when this model and these options wrote it, and restores as restore_checkpoint does
   // from nothing.
@@ -304,6 +308,14 @@ class Qwen4Ze {
   // graphs stay in chunks_ and never displace these dynamically recorded widths.
   PromptGraphs<Qwen4ZeVerify,3> prefixes_;
   PromptGraphs<Qwen4ZePrefill,3> combined_;
+  VisionBuffers vision_inputs_;
+  bool vision_=false;
+  struct VisualBackup {
+    std::vector<HostBytes> buffers;
+    size_t end=0,bytes=0;
+  } visual_backup_;
+  PromptGraphs<Qwen4ZePrefill,3> vision_graphs_;
+  [[nodiscard]] Status vision_prefill(std::span<const uint32_t>,bool select_last);
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;
   std::optional<ZeBatch> sample_nucleus_,sample_categorical_;

@@ -33,7 +33,8 @@ class ExpertCache final : private ZeBatchResource {
   [[nodiscard]] static Result<std::unique_ptr<ExpertCache>> create(ZeContext&,const std::string& directory,
       const Qwen4Config&,uint32_t layers,uint32_t capacity,Fill,ExpertCachePolicy policy={},Place place={});
   bool direct() const { return bool(place_); }
-  // rows=0: packed prompt counts. Otherwise input contains rows of [ids, weights].
+  // With rows=0 each expert has a priority (normally its count), zero if idle.
+  // Otherwise input contains rows of [ids, weights].
   [[nodiscard]] Status record(ZeBatch&,uint32_t layer,const ZeBuffer& input,uint32_t rows);
   // After tiling, put cached lists in the second half of these buffers, in
   // slot order. Leave only overflow in the first half, in logical order.

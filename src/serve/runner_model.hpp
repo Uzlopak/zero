@@ -13,6 +13,21 @@ class RunnerModel : public ServeModel {
   // `keep` holds what the runner borrows (the mapped GGUF, the tokenizer, the engram).
   RunnerModel(std::shared_ptr<void> keep, std::unique_ptr<Runner> runner, uint32_t draft, const Tokenizer* tokenizer = nullptr)
       : keep_(std::move(keep)), runner_(std::move(runner)), draft_(draft), tokenizer_(tokenizer) {}
+  [[nodiscard]] Status set_vision(const VisionPrompt& input) override {
+    if constexpr (requires { runner_->set_vision(input); }) return runner_->set_vision(input);
+    else return ServeModel::set_vision(input);
+  }
+  [[nodiscard]] Result<bool> keep_vision() override {
+    if constexpr (requires { runner_->keep_vision(); }) return runner_->keep_vision();
+    else return false;
+  }
+  [[nodiscard]] Status restore_vision(size_t end) override {
+    if constexpr (requires { runner_->restore_vision(end); }) {
+      ZERO_CHECK(runner_->restore_vision(end));
+      position_=uint32_t(end);
+      return {};
+    } else return ServeModel::restore_vision(end);
+  }
   Status force_token(std::optional<uint32_t> id) override {
     if constexpr (requires { runner_->force_token(id,tokenizer_); }) return runner_->force_token(id,tokenizer_);
     else return ServeModel::force_token(id);

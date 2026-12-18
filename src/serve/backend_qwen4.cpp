@@ -34,6 +34,11 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
 
   ServeEngine engine;
   engine.context = std::min(config.context, options.context ? options.context : Qwen4Ze::default_positions);
+  if (!parsed.mmproj.empty()) {
+    ZERO_ASSIGN(projector,Projector::open(parsed.mmproj,options.gguf,files->file,config,*files->tokenizer,engine.context));
+    engine.projector=std::move(projector);
+    engine.vision=true;
+  }
   Qwen4ZeOptions gpu;
   gpu.positions = engine.context;
   gpu.adaptive=options.synthetic_rates.empty();

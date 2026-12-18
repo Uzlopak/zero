@@ -11,6 +11,7 @@
 #include "core/status.hpp"
 
 #include <string>
+#include <vector>
 
 namespace zero {
 // --trace LIST: what to report on stderr. startup: time and memory per loading phase; prefill and decode: GPU time
@@ -30,6 +31,8 @@ struct CliOptions {
   PenaltyParams penalties{};
   SamplingFilters filters{};
   std::string engram;
+  std::string mmproj;
+  std::vector<std::string> images;
   std::string expert_cache_unpacked_path;
   uint32_t max_expert_cache=0;    // maximum disk-backed expert slots per layer, 0 keeps all experts resident
   bool fit=false, fit_dry_run=false, expert_slots_explicit=false;

@@ -16,6 +16,58 @@ ApiTestResponse post(ServeApi& api,std::string path,std::string body) {
   api.handle({"POST",std::move(path),"","application/json","localhost",std::move(body)},out);
   return out;
 }
+struct TestProjector final:Projector {
+  size_t inspected=0,encoded=0;
+  [[nodiscard]] Result<VisionPrompt> prepare(std::span<const int32_t> tokens,std::span<const ImageBytes> images,bool encode) override {
+    test_require(images.size()==1 && images.front()==ImageBytes{1,2,3},"image bytes must reach projector once");
+    const VisionGrid grid{2,2};
+    ZERO_ASSIGN(plan,vision_prompt(tokens,{'[','*',']'},{&grid,1},32));
+    if(encode) {
+      ++encoded;
+      plan.embeddings={1,2,3,4};
+    } else ++inspected;
+    return plan;
+  }
+};
+struct ImageModel final:ServeModel {
+  bool installed=false;
+  [[nodiscard]] Status configure(const SamplingParams&) override { return {}; }
+  [[nodiscard]] Status set_vision(const VisionPrompt& input) override {
+    installed=input.embeddings==std::vector<float>{1,2,3,4};
+    return {};
+  }
+  [[nodiscard]] Status feed(std::span<const uint32_t>,size_t) override {
+    return failure("short visual prompts must fit one selection");
+  }
+  [[nodiscard]] Result<int32_t> select(std::span<const uint32_t> input) override {
+    test_require(installed && input.size()==6 && input[4]=='*' && input.back()==']',"select with projected rows");
+    return 'Y';
+  }
+  [[nodiscard]] Status rewind(uint32_t) override { installed=false;return {}; }
+};
+void images() {
+  auto engine=fake_engine(32);
+  auto projector=std::make_shared<TestProjector>();
+  engine.projector=projector;
+  engine.vision=true;
+  engine.model=std::make_unique<ImageModel>();
+  engine.encode_chat=[](const std::string& json)->Result<ChatRequest> {
+    test_require(json.contains(R"({"type":"image"})") && !json.contains("AQID"),"no payload in template");
+    ChatRequest request;
+    request.tokens={'[','*',']'};
+    return request;
+  };
+  ServeApi api(std::move(engine),{});
+  const auto body=R"({"max_tokens":1,"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AQID"}}]}]})";
+  const auto count=post(api,"/v1/chat/completions/count_tokens",body);
+  test_require(count.status==200 && count.body.contains(R"("prompt_tokens":6)"),"count expanded pads");
+  const auto inspect=post(api,"/apply-template",body);
+  test_require(inspect.body==R"({"prompt":"[****]"})" && projector->inspected==2 && !projector->encoded,
+      "inspection must skip the encoder");
+  const auto reply=post(api,chat,body);
+  test_require(reply.status==200 && test_value(reply.reply()).content=="Y" && projector->encoded==1 &&
+      reply.body.contains(R"("prompt_tokens":6)"),"generation encodes once and agrees with inspection");
+}
 void continuation() {
   ApiOptions options;
   options.thinking=true;
@@ -66,4 +118,4 @@ void literal_prefix() {
       std::ranges::count(rendered.tokens,*tokenizer.special_id("<|im_end|>"))==1,"ordinary assistant text cannot inject control tokens");
 }
 }
-int main() { continuation();literal_prefix(); }
+int main() { images();continuation();literal_prefix(); }

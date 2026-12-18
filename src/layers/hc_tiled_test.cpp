@@ -4,8 +4,10 @@
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 
 using namespace zero;
 int main(int argc,char** argv) {
@@ -51,6 +53,45 @@ int main(int argc,char** argv) {
   const auto u=[](uint32_t value){ return ZeArg::u32(value); };
   const auto f=[](float value){ return ZeArg::f32(value); };
   auto inject=upload(qwen4_test_noise(rng,size_t(capacity)*n,1.f));
+  const auto sum=load("moe_sum"),fused=load("moe_hc_pack");
+  const auto& fi=fused.kernel.info();
+  test_require(fi.registers==128 && fi.subgroup_size==8 && fi.local_bytes==256,"unexpected MoE pack resources");
+  auto shared_values=qwen4_test_noise(rng,size_t(capacity)*width,1.f);
+  const auto experts=upload(qwen4_test_noise(rng,size_t(capacity)*8*width,2.f));
+  auto slots=qwen4_test_noise(rng,size_t(capacity)*16,0.3f);
+  auto gates=qwen4_test_noise(rng,size_t(capacity)*16,5.f);
+  gates[16]=120.f;
+  gates[32]=-120.f;
+  gates[48]=-65.f;
+  // A numerator equal to the gate denominator must divide to exactly one.
+  // Cover adjacent FP32 values around the GPU exponential and suppress routed terms.
+  auto initial=residual_values;
+  for (uint32_t t=4;t<capacity;t+=2) {
+    std::fill_n(initial.begin()+t*wide,wide,0.f);
+    std::fill_n(slots.begin()+t*16+8,8,0.f);
+    const uint32_t bits=std::bit_cast<uint32_t>(1.f+std::exp(-gates[t*16]));
+    for (uint32_t j=0;j<9;++j) shared_values[t*width+j]=std::bit_cast<float>(bits+j-4);
+  }
+  const auto shared=upload(shared_values),routes=upload(slots),gate=upload(gates);
+  for (uint32_t m:{1u,8u,17u,128u}) {
+    auto x=upload(initial),ref=upload(initial);
+    auto norms=filled(capacity*streams),want_norms=filled(capacity*streams);
+    auto products=filled(capacity*wide),want_products=filled(capacity*wide);
+    auto intermediate=filled(capacity*width);
+    auto batch=test_value(ZeBatch::create(*context,3));
+    test_ok(batch.add("sum",sum.kernel,{width/128,m,1},{128,1,1},
+        {shared,gate,experts,routes,intermediate,u(width),u(8)}));
+    test_ok(batch.add("pack",pack.kernel,{m*streams,1,1},{128,1,1},
+        {ref,weight,want_products,want_norms,intermediate,inject,f(1e-6f),u(1)}));
+    test_ok(batch.add("fused",fused.kernel,{m,1,1},{128,1,1},
+        {x,weight,products,norms,shared,inject,gate,experts,routes,f(1e-6f)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    const auto at=" for "+std::to_string(m)+" tokens";
+    test_require(read(x)==read(ref),"MoE residual or guard changed"+at);
+    test_require(read(products)==read(want_products),"MoE products or guard changed"+at);
+    test_require(read(norms)==read(want_norms),"MoE norms or guard changed"+at);
+  }
   for (uint32_t m:{8u,16u,24u,32u,40u,48u,56u,64u,72u,128u}) {
     auto x=upload(residual_values),ref=upload(residual_values);
     auto norms=filled(capacity*streams),want_norms=filled(capacity*streams);

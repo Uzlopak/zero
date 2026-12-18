@@ -51,6 +51,7 @@ constexpr std::string_view usage =
     "       [--cache-disk DIR [--cache-disk-max-size MIB]]  private cache, default limit 8192 MiB\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
     "  --ple FILE                      Qwen4 engram table in Q8_0 or BF16 format\n"
+    "  --mmproj FILE                   enable image_url data URLs with a Qwen4 vision projector\n"
     "  --expert-cache-max-slots N       share up to N cached experts per layer across slots (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
     "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
     "  --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"
@@ -59,7 +60,7 @@ constexpr std::string_view usage =
 
 // The flags that only Qwen4 models take; the loader reads them with the Qwen4 command-line parser.
 bool qwen4_flag(std::string_view flag) {
-  return flag == "--ple" || flag == "--model-draft" || flag == "--spec-type" || flag == "--spec-ngram-size-n" ||
+  return flag == "--ple" || flag == "--mmproj" || flag == "--model-draft" || flag == "--spec-type" || flag == "--spec-ngram-size-n" ||
          is_expert_cache_flag(flag) || flag == "--cache-ram" || flag == "--cache-disk" || flag == "--cache-disk-max-size" ||
          flag == "--ctx-checkpoints" || is_kv_cache_type_flag(flag);
 }
@@ -180,6 +181,8 @@ Result<Options> parse(int argc, char** argv) {
     } else return failure("unknown option " + std::string(flag) + "\n" + std::string(usage) + penalty_help);
   }
   if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage) + penalty_help);
+  if (options.fake && std::ranges::find(options.backend.qwen4,"--mmproj")!=options.backend.qwen4.end())
+    return failure("--mmproj requires a Qwen4 model");
   if (options.fake && options.backend.expert_activity) return failure("--expert-activity requires a Qwen4 model");
   if (options.fake && options.fit) return failure("--fit requires a Qwen4 model");
   if (!options.trace_graph.empty() && !options.trace_startup) return failure("--trace-graph needs --trace startup");

@@ -1,6 +1,7 @@
 // Qwen4 ChatML with thinking off, on Level Zero.
 #include "runner/disk_cache.hpp"
 #include "cli/run.hpp"
+#include "cli/qwen4_prompt.hpp"
 #include "cli/chat_session.hpp"
 #include "cli/gbnf.hpp"
 #include "cli/schema.hpp"
@@ -11,6 +12,8 @@
 #include "cli/fit.hpp"
 #include "ze/kernels.hpp"
 #include "runner/ze.hpp"
+#include "model/projector.hpp"
+#include <fstream>
 #include <iostream>
 
 #include <filesystem>
@@ -19,38 +22,6 @@
 
 namespace zero {
 namespace {
-// The model's template with reasoning effort "off": a system line says so, and
-// the answer starts after an empty think block.
-Result<std::vector<uint32_t>> prompt(const Tokenizer& tokenizer, std::string_view user, bool first) {
-  std::vector<uint32_t> ids;
-  const auto special=[&](std::string_view piece)->Status {
-    const auto id=tokenizer.special_id(piece);
-    if (!id) return failure("tokenizer lacks "+std::string(piece));
-    ids.push_back(uint32_t(*id));
-    return {};
-  };
-  const auto text=[&](std::string_view value)->Status {
-    ZERO_ASSIGN(encoded,tokenizer.encode(value));
-    ids.insert(ids.end(),encoded.begin(),encoded.end());
-    return {};
-  };
-  if (first) {
-    ZERO_CHECK(special("<|im_start|>"));
-    ZERO_CHECK(text("system\nReasoning effort is set to off."));
-    ZERO_CHECK(special("<|im_end|>"));
-    ZERO_CHECK(text("\n"));
-  }
-  ZERO_CHECK(special("<|im_start|>"));
-  ZERO_CHECK(text("user\n"+std::string(user)));
-  ZERO_CHECK(special("<|im_end|>"));
-  ZERO_CHECK(text("\n"));
-  ZERO_CHECK(special("<|im_start|>"));
-  ZERO_CHECK(text("assistant\n"));
-  ZERO_CHECK(special("<think>"));
-  ZERO_CHECK(special("</think>"));
-  return ids;
-}
-
 Status generate(const CliOptions& o) {
   std::optional<StartupTrace> trace;
   if (!o.trace.graph_dir.empty()) {
@@ -67,6 +38,20 @@ Status generate(const CliOptions& o) {
   ZERO_ASSIGN(engram,Qwen4Engram::open(o.engram,config));
   opening.finish();
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
+  std::shared_ptr<Projector> projector;
+  std::vector<ImageBytes> images;
+  if (!o.mmproj.empty()) {
+    if (o.images.empty() || o.images.size()>max_images) return failure("--mmproj needs one to eight --image files");
+    for (const auto& path:o.images) {
+      std::ifstream in(path,std::ios::binary|std::ios::ate);
+      const auto bytes=in.tellg();
+      if (bytes<=0 || bytes>std::streamoff(max_image_bytes)) return failure("cannot read image or exceeds 16 MiB: "+path);
+      auto& image=images.emplace_back(size_t(bytes));
+      if (!in.seekg(0).read(reinterpret_cast<char*>(image.data()),bytes)) return failure("failed reading "+path,ErrorCode::io);
+    }
+    ZERO_ASSIGN(loaded,Projector::open(o.mmproj,o.gguf,file,config,tokenizer,std::min(config.context,o.context)));
+    projector=std::move(loaded);
+  }
   ZERO_ASSIGN(constraint,o.grammar_file.empty()?load_cli_schema(o.json_schema_file):load_cli_grammar(o.grammar_file,o.grammar_depth,&tokenizer));
   // Sparse attention keeps each token's cost bounded; the KV caches take -c positions.
   const uint32_t context=std::min(config.context,o.context);
@@ -104,9 +89,17 @@ Status generate(const CliOptions& o) {
     trace.reset();
   }
   const char* drafter=!o.drafter.empty()?(o.ngram?"ngram+dflash2":"dflash2"):o.draft?(o.ngram?"ngram+mtp":"mtp"):"ngram";
+  const ChatPrompt encode=[&](const Tokenizer& tok,std::string_view user,bool first)->Result<std::vector<uint32_t>> {
+    ZERO_ASSIGN(ids,qwen4_prompt(tok,user,first,first?images.size():0));
+    if (!first || !projector) return ids;
+    const std::vector<int32_t> input(ids.begin(),ids.end());
+    ZERO_ASSIGN(plan,projector->prepare(input,images,true));
+    ZERO_CHECK(model->set_vision(plan));
+    return std::vector<uint32_t>(plan.tokens.begin(),plan.tokens.end());
+  };
   return converse({o.prompt,o.chat,o.draft||!o.drafter.empty()||o.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,
                    o.penalties,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all,!o.cache_disk.empty()},drafter,
-                   o.trace.prefill,o.trace.decode,o.trace.graph_dir,std::move(constraint),o.filters.enabled()},tokenizer,*model,prompt,
+                   o.trace.prefill,o.trace.decode,o.trace.graph_dir,std::move(constraint),o.filters.enabled()},tokenizer,*model,encode,
                   context);
 }
 }

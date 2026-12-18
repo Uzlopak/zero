@@ -1,8 +1,10 @@
 import { defineConfig } from '@playwright/test';
 
+const vision = Boolean(process.env.ZERO_MMPROJ);
 const baseURL = 'http://127.0.0.1:18551';
 export default defineConfig({
 	testDir: 'tests/zero-live',
+	testIgnore: vision ? ['**/agentic.spec.ts', '**/recovery.spec.ts'] : '**/vision.spec.ts',
 	workers: 1,
 	reporter: 'line',
 	timeout: 240000,
@@ -16,8 +18,11 @@ export default defineConfig({
 	webServer: {
 		command:
 			'exec "${ZERO_BINARY:-../../../build/zero}" serve -m "${ZERO_MODEL:?Set ZERO_MODEL}" ' +
-			'--ple "${ZERO_PLE:?Set ZERO_PLE}" --host 127.0.0.1 --port 18551 -c 8192 --temp 0 -n 384 ' +
-			'--draft --expert-cache-max-slots 80 --constrain-tools --mcp-origin http://127.0.0.1:18552',
+			'--ple "${ZERO_PLE:?Set ZERO_PLE}" --host 127.0.0.1 --port 18551 --temp 0 ' +
+			(vision
+				? '-c 1024 -n 16 --expert-cache-max-slots 16 --mmproj "${ZERO_MMPROJ}"'
+				: '-c 8192 -n 384 ' +
+					'--draft --expert-cache-max-slots 80 --constrain-tools --mcp-origin http://127.0.0.1:18552'),
 		url: baseURL + '/health',
 		timeout: 120000
 	}

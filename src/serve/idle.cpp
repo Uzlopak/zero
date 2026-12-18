@@ -7,6 +7,7 @@ namespace zero::serve {
 // active sessions own mapped model files and must go away together with device allocations.
 ServeApi::ServeApi(const ServeApi& api,size_t idle_slots):idle_slots_(idle_slots),options_(api.options_) {
   engine_.context=api.engine_.context;
+  engine_.vision=api.engine_.vision;
   engine_.fim_tokens=api.engine_.fim_tokens;
   engine_.named_effort=api.engine_.named_effort;
   engine_.model_id=api.engine_.model_id;

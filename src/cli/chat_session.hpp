@@ -13,13 +13,14 @@
 #include <algorithm>
 #include <chrono>
 #include <concepts>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <span>
 
 namespace zero {
 // Encodes a user message with the generation prompt; `first` opens a conversation.
-using ChatPrompt=Result<std::vector<uint32_t>>(*)(const Tokenizer&, std::string_view user, bool first);
+using ChatPrompt=std::function<Result<std::vector<uint32_t>>(const Tokenizer&, std::string_view user, bool first)>;
 
 // llama.cpp's --prompt-cache FILE, --prompt-cache-ro (use the file, never write it) and --prompt-cache-all (save again
 // after the answer, so the file holds the answer too: the next prompt must continue the conversation).

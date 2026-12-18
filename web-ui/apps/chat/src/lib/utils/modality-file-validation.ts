@@ -3,9 +3,14 @@
  * Ensures only compatible file types are processed based on model capabilities
  */
 
+import { ZERO_UI } from '#lib/constants/app.constants.ts';
 import { FileTypeCategory } from '#lib/enums/index.ts';
 import type { ModalityCapabilities } from '#lib/types/index.ts';
 import { getFileTypeCategory } from '#lib/utils/index.ts';
+
+function supportsImage(mimeType: string | undefined) {
+	return !ZERO_UI || mimeType === 'image/png' || mimeType === 'image/jpeg';
+}
 
 /** Whether the model takes a file of this type: images, audio and video need its modality. */
 export function isFileTypeSupportedByModel(
@@ -14,7 +19,7 @@ export function isFileTypeSupportedByModel(
 ): boolean {
 	switch (mimeType ? getFileTypeCategory(mimeType) : null) {
 		case FileTypeCategory.IMAGE:
-			return capabilities.hasVision;
+			return capabilities.hasVision && supportsImage(mimeType);
 		case FileTypeCategory.AUDIO:
 			return capabilities.hasAudio;
 		case FileTypeCategory.VIDEO:
@@ -54,6 +59,9 @@ export function filterFilesByModalities(
 				if (!hasVision) {
 					isSupported = false;
 					reason = 'Images require a vision-capable model';
+				} else if (!supportsImage(file.type)) {
+					isSupported = false;
+					reason = 'Attach a PNG or JPEG image';
 				}
 
 				break;

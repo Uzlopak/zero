@@ -80,7 +80,7 @@ target_sources(zero_core PRIVATE
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
   src/format/safetensors.cpp src/core/parallel.cpp src/format/read_ahead.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/preset.cpp src/cli/options.cpp src/cli/model_sampler.cpp
   src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp
-  src/model/config.cpp src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
+  src/model/config.cpp src/model/vision.cpp src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
 target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
 target_link_libraries(zero_core PUBLIC rapidyaml)
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
@@ -110,7 +110,7 @@ add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 # OpenAI-compatible server. The core and HTTP layer are testable without a device.
 include(cmake/Civetweb.cmake)
 add_library(zero_serve STATIC src/serve/json.cpp src/serve/json_schema.cpp src/serve/json_document.cpp src/serve/grammar.cpp src/serve/constraints.cpp
-  src/serve/tool_schema.cpp src/serve/request.cpp src/serve/constrained_history.cpp src/serve/reply.cpp src/serve/reply_call.cpp
+  src/serve/tool_schema.cpp src/serve/request.cpp src/serve/image.cpp src/serve/constrained_history.cpp src/serve/reply.cpp src/serve/reply_call.cpp
   src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/sequences.cpp src/serve/scheduler.cpp src/serve/joint_schedule.cpp src/serve/model_trace.cpp src/serve/draft_budget.cpp src/serve/metrics.cpp src/serve/experts.cpp src/serve/request_history.cpp src/serve/device.cpp src/serve/gpu_sensors.cpp src/serve/api.cpp src/serve/routes.cpp src/serve/fake.cpp src/serve/mcp_origins.cpp src/serve/http.cpp)
 target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson zero_schema)
 add_executable(logprobs_test src/serve/logprobs_test.cpp)
@@ -611,6 +611,7 @@ zero_ze_kernel(dense_proj_q8_m8)
 zero_ze_kernel(hc_down_q8_m8)
 zero_ze_kernel(hc_down_q8_m32)
 zero_ze_kernel(hc_pack_f32)
+zero_ze_kernel(moe_hc_pack)
 zero_ze_kernel(moe_iq4xs_m8)
 zero_ze_kernel(dense_q5k_m8)
 zero_ze_kernel(mtp_join_m)
@@ -716,7 +717,8 @@ add_test(NAME qwen4_ze_hc_layout COMMAND qwen4_ze_hc_layout_test
 set_tests_properties(qwen4_ze_hc_layout PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_hc_tiled_test src/layers/hc_tiled_test.cpp)
 target_link_libraries(qwen4_ze_hc_tiled_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_hc_tiled_test ze_kernel_hc_pack_f32 ze_kernel_hc_down_q8_m32 ze_kernel_hc_down_q8 ze_kernel_hc_combine)
+add_dependencies(qwen4_ze_hc_tiled_test ze_kernel_hc_pack_f32 ze_kernel_hc_down_q8_m32 ze_kernel_hc_down_q8 ze_kernel_hc_combine
+  ze_kernel_moe_sum ze_kernel_moe_hc_pack)
 add_test(NAME qwen4_ze_hc_tiled COMMAND qwen4_ze_hc_tiled_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc_tiled PROPERTIES RUN_SERIAL TRUE)
 
@@ -1017,7 +1019,7 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_q16_pack ze_kernel_q8_xmx_row ze_kernel_q8_xmx_verify ze_kernel_q8_xmx_a16 ze_kernel_attn_merge_q16_compact ze_kernel_gdn_out_q16
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join_m ze_kernel_dense_q5k_m8
   ze_kernel_hc_down_q8_m8 ze_kernel_hc_up_q6k_m8 ze_kernel_dense_proj_q8_m8 ze_kernel_gdn_accept ze_kernel_ple_conv_m
-  ze_kernel_hc_down_q8_m32 ze_kernel_hc_pack_f32
+  ze_kernel_hc_down_q8_m32 ze_kernel_hc_pack_f32 ze_kernel_moe_hc_pack
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m8 ze_kernel_screen ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m8 ze_kernel_moe_q4k_m8
   ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_row
@@ -1137,8 +1139,56 @@ foreach(unit IN ITEMS loading_progress file_read startup_trace dispatch_trace)
   add_test(NAME ${unit} COMMAND ${unit}_test)
 endforeach()
 
+add_executable(vision_test src/model/vision_test.cpp)
+target_link_libraries(vision_test PRIVATE zero_core)
+add_test(NAME vision COMMAND vision_test)
+add_executable(projection_batch_test src/model/projection_batch_test.cpp)
+target_link_libraries(projection_batch_test PRIVATE zero_core)
+add_test(NAME projection_batch COMMAND projection_batch_test)
+foreach(kernel IN ITEMS vision_embed vision_attn_prep vision_qsa_keys vision_expert_rank)
+  zero_ze_kernel(${kernel})
+  add_dependencies(qwen4_ze ze_kernel_${kernel})
+endforeach()
+add_executable(vision_gpu_test src/runner/vision_test.cpp)
+target_link_libraries(vision_gpu_test PRIVATE zero_ze)
+add_dependencies(vision_gpu_test ze_kernel_vision_embed ze_kernel_vision_attn_prep ze_kernel_vision_qsa_keys)
+add_test(NAME vision_gpu COMMAND vision_gpu_test ${CMAKE_BINARY_DIR}/ze)
+set_tests_properties(vision_gpu PROPERTIES RUN_SERIAL TRUE)
+
+set(ZERO_LLAMA_CPP_DIR "" CACHE PATH "llama.cpp source with a GPU-enabled mtmd build for --mmproj")
+target_sources(qwen4_ze PRIVATE src/model/projector.cpp src/runner/vision.cpp)
+if(ZERO_LLAMA_CPP_DIR)
+  add_executable(vision_check EXCLUDE_FROM_ALL src/runner/vision_check.cpp)
+  target_link_libraries(vision_check PRIVATE qwen4_ze)
+  add_executable(vision_quality_test EXCLUDE_FROM_ALL src/runner/vision_quality_test.cpp src/runner/vision_calls.cpp)
+  target_link_libraries(vision_quality_test PRIVATE qwen4_ze)
+  target_link_options(vision_quality_test PRIVATE "LINKER:--wrap=mtmd_helper_bitmap_init_from_buf,--wrap=mtmd_encode_chunk,--wrap=zeModuleCreate")
+  add_custom_target(check_vision_quality
+    COMMAND bash ${CMAKE_SOURCE_DIR}/tests/vision/check.sh ${CMAKE_BINARY_DIR} ${ZERO_LLAMA_CPP_DIR}/tools/mtmd/test-1.jpeg
+    DEPENDS vision_quality_test zero USES_TERMINAL VERBATIM)
+  add_executable(vision_prepare_bench EXCLUDE_FROM_ALL src/bench/vision_prepare.cpp)
+  target_link_libraries(vision_prepare_bench PRIVATE qwen4_ze)
+  add_executable(vision_inference_bench EXCLUDE_FROM_ALL src/bench/vision_inference.cpp)
+  target_link_libraries(vision_inference_bench PRIVATE qwen4_ze)
+  set_source_files_properties(src/model/projector.cpp PROPERTIES COMPILE_DEFINITIONS ZERO_MTMD)
+  foreach(target IN ITEMS qwen4_ze vision_quality_test)
+    target_include_directories(${target} SYSTEM PRIVATE ${ZERO_LLAMA_CPP_DIR}/tools/mtmd
+      ${ZERO_LLAMA_CPP_DIR}/include ${ZERO_LLAMA_CPP_DIR}/ggml/include)
+  endforeach()
+  foreach(lib IN ITEMS mtmd llama ggml ggml-base)
+    unset(zero_${lib} CACHE)
+    find_library(zero_${lib} NAMES ${lib} PATHS "${ZERO_LLAMA_CPP_DIR}/build/bin" NO_DEFAULT_PATH REQUIRED)
+    target_link_libraries(qwen4_ze PRIVATE ${zero_${lib}})
+  endforeach()
+endif()
+
 include(cmake/TestRuntime.cmake)
 
 # zero loads its kernels from ze/ next to it at run time: building it alone must assemble every runtime kernel.
 get_property(ze_kernels GLOBAL PROPERTY zero_ze_kernels)
 add_dependencies(zero ${ze_kernels})
+if(TARGET vision_check)
+  add_dependencies(vision_check ${ze_kernels})
+  add_dependencies(vision_quality_test ${ze_kernels})
+  add_dependencies(vision_inference_bench ${ze_kernels})
+endif()

@@ -34,7 +34,9 @@ Run the upstream npm build and the CMake frontend build one at a time.
   SVG mark and PWA manifest identify the Zero build.
 - The settings registry and keys, attachment menu, voice hook and chat form
   hide unsupported controls. Text files and PDF text extraction remain available.
-  The server supplies the initial sampling values through `/props`.
+  The server supplies the initial sampling values and vision capability through
+  `/props`. The Zero greeting and attachment menu follow that capability.
+  Image validation limits uploads to PNG and JPEG for [mmproj](../docs/mmproj.md).
 - The model properties store uses the advertised reasoning levels and falls back
   to Zero's three named presets for numeric effort. The chat store and settings
   types carry an optional seed. The request adapter and API types restrict the
@@ -93,6 +95,18 @@ A second workflow rejects a retired ID, accepts a replacement and records
 a simulated hold. The test reloads the tab, resumes from the saved receipt
 and checks that the status is correct and exactly one hold was placed.
 Playwright saves screenshots in its test output.
+
+### Live Qwen4 vision tests
+
+With the [vision build](../docs/mmproj.md), set `ZERO_MMPROJ` to select
+the image tests on port 18551. These run without drafting. Unset the variable
+to run the agent suite.
+
+```sh
+ZERO_MODEL=/path/to/model.gguf ZERO_PLE=/path/to/engram.gguf_file \
+  ZERO_MMPROJ=/path/to/mmproj-F16.gguf \
+  npx --no-install playwright test -c playwright.zero-live.config.ts
+```
 
 ## Refreshing the pin
 

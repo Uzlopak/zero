@@ -10,6 +10,12 @@ Result<CliOptions> parse(std::vector<const char*> arguments) {
 }
 }
 int main() {
+  const auto vision=test_value(parse({"--model","m","--ple","e","--mmproj","v","--image","a","--image","b","--prompt","hi"}));
+  test_require(vision.mmproj=="v" && vision.images==std::vector<std::string>{"a","b"},"image order");
+  test_require(!parse({"--model","m","--ple","e","--image","a","--prompt","hi"}),"missing projector");
+  test_require(!parse({"--model","m","--ple","e","--mmproj","a","--mmproj","b"}),"duplicate projector");
+  test_require(!parse({"--model","m","--ple","e","--mmproj","v","--image","i","--draft"}),"vision with draft");
+  test_require(!parse({"--model","m","--ple","e","--mmproj","v","--image","i","--prompt-cache","c"}),"unsafe image cache");
   // The chat options (llama.cpp's names); --ple is required, so each case carries it.
   for (const char* old:{"--gguf","--max-tokens","--context"})
     test_require(!parse({"--model","m","--ple","e","--prompt","hi",old,"1"}),"a former spelling was accepted");

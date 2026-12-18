@@ -162,7 +162,8 @@ void ServeApi::metadata(bool props, Responder& out) const {
   if (!props) {
     out.send(200, "application/json", "{\"object\":\"list\",\"data\":[{\"id\":" + id +
         ",\"object\":\"model\",\"owned_by\":\"zero\",\"context_length\":" + context +
-        ",\"architecture\":{\"input_modalities\":[\"text\"],\"output_modalities\":[\"text\"]},\"max_model_len\":" + context + "}]}");
+        ",\"architecture\":{\"input_modalities\":[\"text\"" + (engine_.vision?",\"image\"":"") +
+        "],\"output_modalities\":[\"text\"]},\"max_model_len\":" + context + "}]}");
     return;
   }
   const auto& s = options_.sampling;
@@ -177,6 +178,7 @@ void ServeApi::metadata(bool props, Responder& out) const {
       std::format(R"(,"repeat_penalty":{},"repeat_last_n":{},"presence_penalty":{},"frequency_penalty":{})",
           p.repeat_penalty, p.repeat_last_n, p.presence_penalty, p.frequency_penalty) +
       ",\"n_predict\":" + limit + ",\"max_tokens\":" + limit + ",\"reasoning\":" + (options_.thinking ? "true" : "false") +
-      "}},\"modalities\":{\"vision\":false,\"audio\":false,\"video\":false},\"build_info\":\"zero\"}");
+      "}},\"modalities\":{\"vision\":" + (engine_.vision?"true":"false") +
+      ",\"audio\":false,\"video\":false},\"build_info\":\"zero\"}");
 }
 }

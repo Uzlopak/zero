@@ -14,6 +14,11 @@ inline constexpr uint32_t qwen4_shared_embedding=1u<<31;
 constexpr uint32_t qwen4_q16_pack_groups(uint32_t rows,uint32_t k) {
   return (rows*k+511)/512;
 }
+// moe_top selects each expert at most once per token. The second X group
+// of moe_q4k_f16 starts at entry 32 and alternates chunks with the first.
+constexpr uint32_t qwen4_q4k_f16_groups(uint32_t live) {
+  return live<=32?1u:2u;
+}
 // Bytes of a 256-value block as the kernels read it: Q6_K is padded from 210 to
 // 212 so every block starts on a dword.
 [[nodiscard]] Result<size_t> qwen4_ze_block_bytes(GgufType);

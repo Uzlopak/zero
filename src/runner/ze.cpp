@@ -137,6 +137,15 @@ void Qwen4Ze::reset() {
 }
 
 void Qwen4Ze::clear_sequence() {
+  visual_backup_={};
+  // Recorded lists capture device addresses. Keep at most one chunk of
+  // image storage across requests and discard failed submissions.
+  if (vision_ && (failed_ || options_.max_expert_cache ||
+      vision_inputs_.embeddings.size()>size_t(chunks_.front()->capacity())*c_.hidden*sizeof(float))) {
+    vision_graphs_={};
+    vision_inputs_={};
+  }
+  vision_=false;
   bool cleared=true;
   for (const ZeBuffer* buffer:recurrent_)
     cleared=bool(context_->fill_zero(buffer->mapped(),buffer->size())) && cleared;

@@ -242,9 +242,12 @@ the background worker returns to the initial binding size without a new batch.
    routers, shared experts, the output head and any MTP block stay resident.
 2. [The planner](../shaders/qwen4/moe/expert_plan.cl) looks up the current
    choices on the GPU. It protects hits, ranks remaining slots by least recent
-   use and gives more frequent prompt misses first choice. One slot holds all
-   three projections. Decode uses physical indices for weight access and keeps
-   the original route order and weights for the sum.
+   use and normally gives more frequent prompt misses first choice.
+   [Image prompts](mmproj.md#expert-residency-after-image-prefill) rank misses
+   by the last row that selected them, then by frequency. This leaves experts
+   from the question available for generation. One slot holds all three
+   projections. Decode uses physical indices for weight access and keeps the
+   original route order and weights for the sum.
 3. [A conditional jump](../src/ze/conditional.cpp) skips the request and response
    on an all-hit layer. A miss publishes the layer, missing IDs and destination
    slots together. If those slots need more pages, the GPU skips the rest of

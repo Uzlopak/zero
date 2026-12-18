@@ -24,6 +24,7 @@
 #include <vector>
 
 namespace zero {
+struct VisionBuffers { ZeBuffer positions,embeddings; };
 class Qwen4ZePrefill {
  public:
   // Widest first so narrower graphs can borrow the first graph's scratch buffers.
@@ -52,7 +53,7 @@ class Qwen4ZePrefill {
     return result;
   }
   uint32_t capacity() const { return capacity_; }
-  const uint32_t width;  // one live decode token or a multiple of eight
+  const uint32_t width;  // live rows, including short visual tails
   static constexpr bool single_batch(uint32_t tokens,bool streaming) {
     return tokens==1 || streaming;
   }
@@ -62,11 +63,25 @@ class Qwen4ZePrefill {
   static constexpr GdnDispatch gdn_dispatch(uint32_t tokens) {
     return tokens==1?GdnDispatch{"gdn_decode",4}:GdnDispatch{"gdn_prefill",1};
   }
-  // One verification graph opens the same attention gate for all its rows.
+  // One graph opens the same attention gate for all its rows.
   static constexpr uint32_t exact_width(uint32_t start,uint32_t count,uint32_t blocks) {
     uint32_t width=std::min(count,Qwen4ZeVerify::max_width);
     while (width>1 && qwen4_qsa_selects_at(start,blocks)!=qwen4_qsa_selects_at(start+width-1,blocks)) --width;
     return width;
+  }
+  // Only projection scratch is tiled. The step used for KV and recurrent
+  // state must still describe the live rows, including a partial last tile.
+  static constexpr uint32_t projection_width(uint32_t live) {
+    return (live+7u)&~7u;
+  }
+  // A full tile run uses its last row's attention gate. Append the partial
+  // tile only if doing so preserves that gate and every tail row's gate.
+  static constexpr uint32_t vision_width(uint32_t start,uint32_t count,uint32_t blocks) {
+    const uint32_t full=count/8*8;
+    if (!full) return exact_width(start,count,blocks);
+    if (full<count && qwen4_qsa_selects_at(start+full-1,blocks)!=qwen4_qsa_selects_at(start+count-1,blocks))
+      return full;
+    return count;
   }
   // With DFlash 2 the prompt's last `tail` tokens use decode arithmetic for exact taps. How many
   // of a call's `count` tokens those are, when `following` more of the prompt come after the call.
@@ -76,7 +91,7 @@ class Qwen4ZePrefill {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,
-      bool qsa_pair=true);  // wider: lends its activation buffers; nvfp4: the
+      bool qsa_pair=true, const VisionBuffers* vision=nullptr);  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
   // What create() refuses before loading anything.
   [[nodiscard]] static Status check(const Qwen4Config&, uint32_t layers, uint32_t positions, uint32_t width,
@@ -100,6 +115,7 @@ class Qwen4ZePrefill {
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;
   const Qwen4ZeTaps* taps_=nullptr;
+  const VisionBuffers* vision_=nullptr;
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
   std::vector<ZeBatch> batches_;

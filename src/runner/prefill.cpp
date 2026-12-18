@@ -30,10 +30,21 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
 
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, const Qwen4Engram& engram, uint32_t positions,
-    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair) {
-  ZERO_CHECK(check(config,layers,positions,width,wider));
+    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair, const VisionBuffers* vision) {
+  const uint32_t tile=vision && width>1?projection_width(width):width;
+  ZERO_CHECK(check(config,layers,positions,tile,wider));
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
   p->taps_=taps;
+  p->vision_=vision;
+  if (vision) {
+    if (nvfp4 || config.rope_dims!=64) return failure("unsupported vision attention configuration");
+    ZERO_ASSIGN(overlay,Qwen4ZeKernel::load(context,directory,"vision_embed"));
+    p->kernels_.emplace("vision_embed",std::move(overlay));
+    if (width>1 && weights.experts() && std::has_single_bit(config.experts_used)) {
+      ZERO_ASSIGN(rank,Qwen4ZeKernel::load(context,directory,"vision_expert_rank"));
+      p->kernels_.emplace("vision_expert_rank",std::move(rank));
+    }
+  }
   p->ple_decoder_=qwen4_ple_decoder(engram.type());
   p->qsa_pair_=qsa_pair && nvfp4 && width>=128;
   if (width==Qwen4ZeVerify::max_width) {
@@ -62,10 +73,15 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
        "f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
-    const auto binary=p->qsa_pair_ && std::string_view(name)=="qsa_score" ? "qsa_score_nvfp4_pair"
+    const auto binary=vision && (std::string_view(name)=="attn_prep" || std::string_view(name)=="qsa_keys") ? "vision_"+std::string(name)
+        : p->qsa_pair_ && std::string_view(name)=="qsa_score" ? "qsa_score_nvfp4_pair"
         : qwen4_kv_kernel(name,nvfp4);
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,binary.c_str()));
     p->kernels_.emplace(name,std::move(kernel));
+  }
+  if (width>=128 && !weights.experts() && config.experts_used==8) {
+    ZERO_ASSIGN(fused,Qwen4ZeKernel::load(context,directory,"moe_hc_pack"));
+    p->kernels_.emplace("moe_hc_pack",std::move(fused));
   }
   p->row_bytes_=size_t(config.ple.heads())*engram.row_bytes();
   if (weights.experts() && weights.captures_experts()) {
@@ -87,7 +103,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   p->stride_=std::max(1u,positions/config.pool);
 
   // Allow a short tail to share the largest graph even in a tight context.
-  p->capacity_=wider?wider->capacity():std::max(std::max(8u,width),std::min({positions/8*8,width+64,widths.front()}));
+  p->capacity_=wider?wider->capacity():std::max(projection_width(width),std::min({positions/8*8,tile+64,widths.front()}));
   const size_t m=p->capacity_, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
   const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner, vh=config.value_heads;
   const size_t lists=config.experts*(weights.experts()?2u:1u);
@@ -117,6 +133,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     const bool stateful=buffer=="q" || buffer=="partials" || buffer=="cells"
         || buffer=="x16_tiles" || buffer=="slot_tiles" || buffer=="outputs"
         || buffer=="mixed" || buffer=="x16" || buffer=="x16lo" || buffer=="wide16"
+        || buffer=="shared" || buffer=="gate_sum" || buffer=="routes"
         || buffer=="key_normed" || buffer=="residual" || buffer=="norms" || buffer=="block" || buffer=="low";
     if (stateful && count*4>UINT32_MAX)
       return failure("Qwen4: prefill buffer "+std::string(name)+" must stay under 4 GB for the stateful kernels");
@@ -148,12 +165,16 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/128,width,1},
           {128,1,1},{p->ids_,ZeArg(*table).reads(table->size()/config.vocab*width),*p->buffers_.at("residual"),
            ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)}));
+    if (!i && vision)
+      ZERO_CHECK(p->batches_.back().add("vision_embed",p->kernels_.at("vision_embed").kernel,{config.hidden/128,width,1},
+          {128,1,1},{*p->buffers_.at("residual"),vision->embeddings,vision->positions,p->step_,
+          ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count)}));
     ZERO_CHECK(p->record_layer(p->batches_.back(),i,layers));
     if (!together || i+1==layers) ZERO_CHECK(p->batches_.back().prepare());
   }
   const float epsilon=config.epsilon, base=config.rope_base;
   for (uint32_t at=0;at<width+2;++at) {
-    const uint32_t tokens=at==0?width:at<=width?1:std::max(8u,width);
+    const uint32_t tokens=at==0?width:at<=width?1:projection_width(width);
     const uint32_t values[4]{0,tokens,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)};
     std::memcpy(p->step_.data<uint8_t>()+at*16,values,sizeof values);
   }
@@ -188,9 +209,9 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   // A streaming graph shares a single request loop across layers, including
   // on all-hit runs where only completion wakes the host.
   if (!profile) return batches_.size()==1?batches_.front().run():ZeBatch::run_all(batches_);
-  // A single resident token selects distinct experts. The direct path
-  // skips list construction, so counts would belong to a previous layer.
-  const bool single=width==1 && !w_.experts();
+  // A single token selects distinct experts. Direct row projections leave
+  // counts untouched, and a streamed row always uses the cached planes.
+  const bool single=width==1;
   if (!single && !counts_.size()) {
     ZERO_ASSIGN(counts,ZeBuffer::create(context_,buffers_.at("counts")->size()));
     counts_=std::move(counts);
@@ -209,7 +230,7 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
       counts=counts_.data<uint32_t>();
     }
     uint64_t listed=c_.experts_used;
-    uint32_t bound=c_.experts;
+    uint32_t bound=single && w_.experts()?w_.experts()->capacity():c_.experts;
     bool cached=false;
     for (size_t i=0;i<times.dispatch_ms.size();++i) {
       const std::string& name=batch.name(i);

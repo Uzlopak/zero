@@ -77,6 +77,13 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   bool lookup_off=false;  // --spec-ngram-size-n 0 was passed
   for (int i=0;i<argc;++i) {
     const std::string_view flag=argv[i];
+    if (flag=="--mmproj" || flag=="--image") {
+      if (++i==argc || !*argv[i]) return failure(std::string(flag)+" needs a file");
+      if (flag=="--image") o.images.emplace_back(argv[i]);
+      else if (!o.mmproj.empty()) return failure("duplicate --mmproj");
+      else o.mmproj=argv[i];
+      continue;
+    }
     if (flag=="--ple") {
       if (i+1==argc) return failure("--ple needs a file");
       o.engram=argv[++i];
@@ -216,6 +223,10 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   if (!o.expert_cache_unpacked_path.empty() && !o.max_expert_cache && (!o.fit || o.expert_slots_explicit))
     return failure("--expert-cache-unpacked-path requires a positive --expert-cache-max-slots");
   ZERO_CHECK(parse_chat(o,rest));
+  if (!o.images.empty() && o.mmproj.empty()) return failure("--image requires --mmproj FILE");
+  if (!o.images.empty() && (!o.prompt_cache.empty() || !o.cache_disk.empty())) return failure("image prompts cannot use persistent prompt caches");
+  if (!o.mmproj.empty() && (o.draft || !o.drafter.empty() || o.ngram || o.kv==KvCacheType::nvfp4))
+    return failure("--mmproj requires FP32 KV and speculation disabled");
   ZERO_CHECK(o.filters.advanced.validate());
   o.filters.advanced.seed=o.seed;
   if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (Q8_0 or BF16)");

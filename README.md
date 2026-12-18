@@ -59,6 +59,10 @@ Omit `-p` for interactive chat. Use `/reset` to clear the conversation and
 `/exit` to quit. If the full model does not fit, add
 `--expert-cache-max-slots 64` to either command.
 
+For PNG and JPEG input, see [Qwen4 vision and mmproj](docs/mmproj.md).
+The optional build supports `--mmproj FILE --image FILE` in terminal chat
+and image attachments in the API and browser.
+
 ### Control repetition
 
 To discourage reuse of tokens from the last 64 inputs, including the prompt, run

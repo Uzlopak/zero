@@ -9,6 +9,12 @@ build/zero serve -m MODEL.gguf --ple ENGRAM.gguf_file  # http://127.0.0.1:8080/v
 Options include `--host`, `--port`, `-c`, `--parallel` (`-np`), `--alias`, `--api-key`, `--temp`, `--top-p`,
 `-n`, `--think`, `--constrain-tools`, [repetition penalties](#repetition-penalties) and the Qwen4 flags of `zero --help`.
 
+For [PNG and JPEG input](mmproj.md), build with `ZERO_LLAMA_CPP_DIR` and start
+the server with `--mmproj FILE`. User messages on `/v1/chat/completions` can
+include inline `image_url` parts. The embedded UI enables image attachments
+when `/props` advertises vision. The 8 MiB request limit includes base64 and
+conversation history.
+
 For OpenCode, see [the project setup and coding-task checks](agentic.md).
 
 Common flags mirror llama.cpp names, but this is a subset: supported values and

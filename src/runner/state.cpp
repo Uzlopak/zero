@@ -244,6 +244,7 @@ Status Qwen4Ze::apply(const Checkpoint& saved) {
 }
 
 Status Qwen4Ze::checkpoint(bool end) {
+  if (vision_) return {};
   if (failed_ || tokens_.empty()) return {};
   if (!options_.disk_cache && (!checkpoints_.limits().bytes || !checkpoints_.limits().count)) return {};
   // One that alone exceeds the limit would not be kept: its rows are not copied, or held, either.
@@ -332,6 +333,7 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
 }
 
 Status Qwen4Ze::save_state(const std::string& path) {
+  if (vision_) return failure("cannot save image state in a token-only cache");
   ZERO_ASSIGN(identity,state_identity());
   ZERO_ASSIGN(current,capture(true));
   ZERO_CHECK(keep_checkpoint(current));

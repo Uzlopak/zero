@@ -23,6 +23,11 @@ void metadata() {
                props.contains("enable_thinking") && props.contains("reasoning_effort_levels") &&
                props.contains("xhigh") && props.contains(R"("max_tokens":-1)"), "UI capabilities");
   test_require(get(api, "/v1/models").contains(R"("input_modalities":["text"])"), "text only");
+  auto capable=fake_engine();
+  capable.vision=true;
+  ServeApi vision(std::move(capable),{});
+  test_require(get(vision,"/props").contains(R"("vision":true)") &&
+      get(vision,"/v1/models").contains(R"("input_modalities":["text","image"])"),"image capabilities agree");
   ApiTestResponse tokens;
   api.handle({"POST","/tokenize","","application/json","localhost",R"({"content":"abc"})"},tokens);
   test_require(tokens.status == 200 && tokens.body == R"({"tokens":[97,98,99]})", "no synthetic answer token");

@@ -1,0 +1,98 @@
+#include "runner/ze.hpp"
+#include "core/memory.hpp"
+#include <algorithm>
+
+namespace zero {
+Status Qwen4Ze::set_vision(const VisionPrompt& input) {
+  static_assert(sizeof(VisionPosition)==16);
+  if (!tokens_.empty() || vision_ || options_.draft || dflash_ || options_.ngram || options_.nvfp4_kv ||
+      chunks_.empty() || options_.trace || layers_!=c_.layers)
+    return failure("image input needs a fresh Qwen4 sequence with FP32 KV and no speculation");
+  if (input.positions.size()!=positions_ || input.tokens.size()>=positions_ || input.embeddings.empty() ||
+      input.embeddings.size()%c_.hidden || input.embeddings.size()>UINT32_MAX)
+    return failure("invalid Qwen4 image embeddings");
+  size_t rows=0;
+  for (size_t i=0;i<input.positions.size();++i) {
+    const auto row=input.positions[i].row;
+    if (row && (row!=++rows || i>=input.tokens.size() || uint32_t(input.tokens[i])!=c_.ple.image))
+      return failure("image row does not match the PLE token");
+  }
+  if (rows!=input.embeddings.size()/c_.hidden) return failure("image row count mismatch");
+  const auto upload=[&](ZeBuffer& buffer,const auto& values)->Status {
+    const size_t bytes=std::span(values).size_bytes();
+    if (buffer.size()<bytes) {
+      vision_graphs_={};
+      buffer={};
+      ZERO_ASSIGN(storage,ZeBuffer::create(*context_,bytes,ZeMemory::device_unfilled));
+      buffer=std::move(storage);
+    }
+    return context_->copy(buffer.mapped(),values.data(),bytes);
+  };
+  // Even when the graph width matches, replace the whole position map
+  // and every referenced embedding before making the request active.
+  ZERO_CHECK(upload(vision_inputs_.positions,input.positions));
+  ZERO_CHECK(upload(vision_inputs_.embeddings,input.embeddings));
+  vision_=true;
+  return {};
+}
+
+Result<bool> Qwen4Ze::keep_vision() {
+  if (!vision_ || failed_ || tokens_.empty()) return failure("no visual sequence to keep");
+  visual_backup_={};
+  const auto limits=checkpoints_.limits();
+  if (checkpoints_.entries().size()>=limits.count) return false;
+  const auto whole=whole_buffers();
+  size_t bytes=0;
+  std::vector<size_t> sizes;
+  for (const auto& buffer:whole) {
+    sizes.push_back(buffer.second);
+    bytes+=buffer.second;
+  }
+  if (bytes>limits.bytes || checkpoints_.bytes()>limits.bytes-bytes) return false;
+  const auto free=available_memory();
+  if (!free || *free<bytes+reserve_) return false;
+  auto buffers=host_block(sizes,checkpoints_.memory());
+  if (!buffers) return false;
+  for (size_t i=0;i<whole.size();++i)
+    ZERO_CHECK(context_->copy((*buffers)[i].data(),whole[i].first,whole[i].second));
+  visual_backup_={std::move(*buffers),tokens_.size(),bytes};
+  return true;
+}
+
+Status Qwen4Ze::restore_vision(size_t end) {
+  if (!vision_ || !end || failed_ || end!=visual_backup_.end || end>tokens_.size())
+    return failure("no matching visual prompt backup");
+  size_t i=0;
+  for (const auto& [name,buffer]:weights_->states()) {
+    if (state_rows(name,buffer->size()).row) continue;
+    if (i>=visual_backup_.buffers.size() || visual_backup_.buffers[i].size()!=buffer->size())
+      return failure("invalid visual prompt backup",ErrorCode::internal);
+    ZERO_CHECK(context_->copy(buffer->mapped(),visual_backup_.buffers[i++].data(),buffer->size()));
+  }
+  tokens_.resize(end);
+  if (penalty_state_) penalty_state_->rewind(end);
+  selected_=false;
+  return {};
+}
+
+// Use the same position map for prompt chunks and single-token decoding. The
+// text-only verification and decode graphs use physical slots for RoPE.
+Status Qwen4Ze::vision_prefill(std::span<const uint32_t> tokens,bool select_last) {
+  selected_=false;
+  while (!tokens.empty()) {
+    const auto n=uint32_t(std::min<size_t>(tokens.size(),chunks_.front()->capacity()));
+    const uint32_t width=Qwen4ZePrefill::vision_width(uint32_t(tokens_.size()),n,qsa_blocks());
+    ZERO_ASSIGN(graph,vision_graphs_.get(width,[&] {
+      return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
+          width,chunks_.front().get(),false,nullptr,false,&vision_inputs_);
+    }));
+    ZERO_CHECK(chunk(*graph,tokens.first(width)));
+    tokens=tokens.subspan(width);
+    if (tokens.empty() && select_last) {
+      ZERO_CHECK(adopt(*graph));
+      return select();
+    }
+  }
+  return {};
+}
+}

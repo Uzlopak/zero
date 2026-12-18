@@ -69,7 +69,7 @@ Status ServeApi::save_cache() {
 
 void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   const RequestDefaults defaults{options_.sampling, options_.thinking, engine_.fill_empty_assistant, engine_.named_effort,
-      options_.ignore_unsupported, options_.constrain_tools, &tool_cache_};
+      options_.ignore_unsupported, options_.constrain_tools, &tool_cache_, bool(engine_.projector)};
   const bool infill=call.path=="/infill";
   auto request = chat ? parse_chat_request(call.body, defaults) :
       infill ? parse_infill_request(call.body,defaults) : parse_completion_request(call.body, defaults);
@@ -93,6 +93,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   };
   if (!present()) return;
   ChatRequest encoded;
+  std::optional<VisionPrompt> vision;
   {
     // Rendering is shared CPU setup; each leased sequence owns all generation state.
     const std::lock_guard lock(generating_);
@@ -105,6 +106,14 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
       if (!tokens) return reject(out, 400, tokens.error().message);
       encoded.tokens = std::move(*tokens);
     }
+  }
+  if (!request->images.empty()) {
+    const bool encode=call.path!="/v1/chat/completions/count_tokens" && call.path!="/apply-template";
+    auto prepared=engine_.projector->prepare(encoded.tokens,request->images,encode);
+    if (!prepared) return reject(out,prepared.error().code==ErrorCode::internal?500:400,prepared.error().message);
+    vision.emplace(std::move(*prepared));
+    vision->identity.images=std::move(request->images);
+    encoded.tokens=vision->tokens;
   }
   if (call.path=="/v1/chat/completions/count_tokens") {
     const size_t count=encoded.tokens.size();
@@ -157,7 +166,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     out.end_stream();
   };
   metrics_.queued();
-  auto lease=slots_.acquire(prompt, id, queue_event);
+  auto lease=slots_.acquire(prompt, id, queue_event,vision?&vision->identity:nullptr);
   const double waited=since(arrived);
   metrics_.started();
   struct Turn {
@@ -245,7 +254,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     const bool single_call = !request->parallel_tool_calls && !delta.calls.empty();
     ZERO_CHECK(deliver(std::move(delta), false));
     return alive && present() && !cancelled_ && !stops.stopped() && !single_call;
-  }, [&] { return present() && !cancelled_; }, progress, [&] {return parser->in_reasoning();});
+  }, [&] { return present() && !cancelled_; }, progress, [&] {return parser->in_reasoning();},vision?&*vision:nullptr);
   Status status;
   if (generation) {
     const auto use=slots_.checkpoint_use();

@@ -44,6 +44,8 @@ ctest --test-dir build --output-on-failure
 
 Keep routine tests free of benchmark timing loops, warmups, and L2 eviction. Use [the `zero bench` commands](docs/inference-benchmark.md) for performance acceptance. Collect profiler traces in separate runs. Use the same harness, fixtures, and timing settings for baseline and candidate comparisons.
 
+Benchmark text and image inference only with **all experts resident in unified RAM** before timing starts. Use `--expert-cache-max-slots 0` (the default) for both baseline and candidate. Verify that benchmark JSON reports `runtime.max_expert_cache_slots_per_layer` as 0 and `runtime.expert_cache_file` as null. This keeps lazy expert loading, SSD reads and eviction out of prefill and generation measurements. If the model does not fit, report the memory shortfall instead of switching to streaming. An uncached image means a fresh image and prompt with the model weights already resident.
+
 Accept a performance change only on unprofiled throughput (`zero bench`, for both pp and tg), measured against the baseline in repeated runs. Profiled per-kernel times locate costs and screen candidates, but a GPU-time gain under `--profile` on one prompt may not carry over: check it with `zero bench` before reporting or keeping it.
 
 ## Parallel implementation
