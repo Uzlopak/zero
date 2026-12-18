@@ -70,6 +70,7 @@ class Qwen4ZeWeights {
   [[nodiscard]] Status read_ahead(const std::string& prefix);
 
  private:
+  friend struct CacheInspection;
   friend class Qwen4Ze;
   void page_state(size_t positions,size_t blocks,size_t pool) { positions_=positions;blocks_=blocks;pool_=pool; }
   Qwen4ZeWeights(ZeContext&, const GgufFile&, size_t staging, ZeArena&& arena, ZeArena&& weights);

@@ -6,7 +6,9 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::new_sequence() const {
   // State and prompt scratch still cost memory; weight sharing never justifies unchecked allocation.
   ZERO_ASSIGN(free,available_memory());
   const uint64_t screen=options_.draft&&options_.screen?Qwen4ZeScreen::device_bytes(c_.vocab,c_.hidden):0;
-  if (free<(uint64_t(2)<<30)+screen) return failure("not enough memory for another sequence",ErrorCode::unsupported);
+  const auto required=(uint64_t(2)<<30)+screen;
+  if (free<required) return failure("not enough memory for another sequence: short by "+
+      std::to_string(required-free)+" bytes",ErrorCode::unsupported);
   auto options=options_;options.paged_state=true;
   auto child=std::unique_ptr<Qwen4Ze>(new Qwen4Ze(file_,engram_,c_,options));
   child->source_identity_=source_identity_;

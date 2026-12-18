@@ -28,8 +28,10 @@ Status ZePagedMemory::grow(size_t bytes,bool clear) {
   const size_t wanted=bytes+std::min(padding,reserved_-bytes);
   ZERO_ASSIGN(free,available_memory());
   constexpr uint64_t spare=uint64_t(1)<<30;
-  if (free<wanted-committed_ || free-(wanted-committed_)<spare)
-    return failure("not enough memory to grow a paged buffer",ErrorCode::unsupported);
+  const auto growth=wanted-committed_;
+  if (free<growth || free-growth<spare)
+    return failure("not enough memory to grow a paged buffer: short by "+
+        std::to_string(growth+spare-free)+" bytes",ErrorCode::unsupported);
   while (committed_<wanted) {
     // Bound the unused tail of a retained mapping after a large prompt fill.
     const size_t count=std::min(clear?granule_:4*granule_,wanted-committed_);

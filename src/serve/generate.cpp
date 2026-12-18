@@ -1,3 +1,4 @@
+#include "serve/session_trace.hpp"
 #include "serve/generate.hpp"
 #include "serve/slot_control.hpp"
 
@@ -88,6 +89,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   result.prompt_tokens = uint32_t(prompt.size());
   result.cached_tokens = uint32_t(common);
   result.start = start;
+  if(auto* trace=CacheTrace::current) trace->restored=CacheTrace::Clock::now();
   if (progress && !progress(result, result.cached_tokens)) {
     result.interrupted = true;
     return result;
@@ -97,6 +99,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   ZERO_CHECK(model_.configure(params));
   const auto starts = !vision && message_starts_ ? message_starts_(prompt) : std::vector<size_t>{};
   const size_t mark = message_place(starts);
+  if(auto* trace=CacheTrace::current) trace->message_start=last_message(starts);
   // Where the last message begins, the state is kept so that an edited or replaced last message goes on from there.
   // The piece is split there, unless a continued sequence already passed the rounded place: then it is kept at the
   // message's start itself. One resumed at the place is not: a cold read is not split at the start.
@@ -257,7 +260,19 @@ Result<Generation> Session::run(std::span<const uint32_t> prompt, const Sampling
     ZERO_CHECK(erase_slot());
     pending_=std::move(pending);
   }
-  auto result = generate(prompt, params, emit, wanted, progress, in_reasoning,vision!=nullptr);
+  auto* trace=SessionTrace::active;
+  if(trace) {
+    trace->previous=consumed_.size();
+    trace->visual=vision!=nullptr;
+    trace->input.assign(prompt.begin(),prompt.end());
+  }
+  TokenSink observed;
+  if(trace && trace->observe) observed=[&](int32_t id)->Result<bool> {
+    ZERO_ASSIGN(keep,trace->observe(id));
+    ZERO_ASSIGN(sent,emit(id));
+    return keep && sent;
+  };
+  auto result = generate(prompt, params, observed?observed:emit, wanted, progress, in_reasoning,vision!=nullptr);
   if (vision && (!result || result->interrupted || (wanted && !wanted()))) ZERO_CHECK(erase_slot());
   const auto end = std::chrono::steady_clock::now();
   if (result) {
@@ -275,6 +290,7 @@ Result<Generation> Session::run(std::span<const uint32_t> prompt, const Sampling
     const auto kept = model_.checkpoint_use();
     result->checkpoints = kept.count;
     result->checkpoint_bytes = kept.bytes;
+    if(trace) trace->result=*result;
   }
   // After a failure the model's state is unknown: start over next time.
   if (!result) dirty_ = true;

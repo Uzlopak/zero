@@ -1,0 +1,74 @@
+#include "bench/agent_inspect.hpp"
+#include "runner/ze.hpp"
+#include "serve/runner_model.hpp"
+#include <format>
+#include <set>
+
+namespace zero {
+Result<CacheInspection> CacheInspection::bind(serve::ServeEngine& engine) {
+  CacheInspection out;
+  auto it=engine.info.find("max_expert_cache_slots_per_layer");
+  if(it==engine.info.end() || it->second!="0" || !engine.expert_loads || engine.expert_loads->cache_loads)
+    return failure("replay requires resident experts");
+  for(size_t i=0;i<=engine.sequences.size();++i) {
+    auto* model=dynamic_cast<serve::RunnerModel<Qwen4Ze>*>(i?engine.sequences[i-1].get():engine.model.get());
+    if(!model || !model->runner_) return failure("replay requires a Qwen4 runner");
+    auto* runner=model->runner_.get();
+    if(engine.expert_loads->loaded!=uint64_t(runner->layers_)*runner->c_.experts)
+      return failure("some experts are missing");
+    out.runners.push_back(runner);
+  }
+  ZERO_CHECK(out.resident());
+  return out;
+}
+Status CacheInspection::resident() const {
+  for(const auto* r:runners) if(r->options_.max_expert_cache || !r->expert_cache_file().empty() ||
+      r->profiling_ || r->expert_reads().requests || r->expert_reads().experts)
+    return failure("profiling or expert I/O invalidated the run");
+  return {};
+}
+Result<std::span<const float>> CacheInspection::logits(size_t slot) const {
+  if(slot>=runners.size()) return failure("invalid diagnostic slot");
+  return runners[slot]->logits();
+}
+Status CacheInspection::memory(std::ostream& out) const {
+  std::set<const Checkpoint*> entries;
+  std::set<const Segment*> segments,pinned;
+  uint64_t logical=0,unique=0,pin=0,committed=0,reserved=0,pages=0,metadata=0;
+  uint64_t kv_pages=0;
+  for(const auto* r:runners) {
+    std::set<const ZeBuffer*> kv;
+    for(const auto& [name,buffer]:r->weights_->states())
+      if(name.ends_with(".keys") || name.ends_with(".values")) kv.insert(buffer);
+    for(const auto& item:r->weights_->paged_) {
+      const auto page=item.memory->page_size();
+      committed+=item.memory->committed();
+      reserved+=((item.memory->buffer().size()+page-1)/page)*page;
+      pages+=item.memory->committed()/item.memory->page_size();
+      if(kv.contains(&item.memory->buffer())) kv_pages+=item.memory->committed()/page;
+    }
+    for(const auto& entry:r->checkpoints_.entries()) {
+      logical+=entry->bytes();
+      if(!entries.insert(entry.get()).second) continue;
+      metadata+=sizeof(Checkpoint)+entry->tokens.capacity()*sizeof(uint32_t)+
+          entry->segments.capacity()*sizeof(std::shared_ptr<Segment>)+entry->whole.capacity()*sizeof(HostBytes);
+      for(const auto& block:entry->whole) unique+=block.size();
+      for(const auto& segment:entry->segments) segments.insert(segment.get());
+    }
+    for(const auto& s:r->live_) {
+      segments.insert(s.get());pinned.insert(s.get());
+    }
+  }
+  for(const auto* segment:segments) {
+    metadata+=sizeof(Segment)+segment->rows.capacity()*sizeof(HostBytes);
+    for(const auto& b:segment->rows) {
+      unique+=b.size();
+      if(pinned.contains(segment)) pin+=b.size();
+    }
+  }
+  if(pin>unique || committed>reserved) return failure("inconsistent checkpoint accounting");
+  out<<std::format(R"({{"kind":"cache","logical_bytes":{},"unique_host_bytes":{},"live_pinned_host_bytes":{},"checkpoint_metadata_bytes":{},"paged_state_reserved_bytes":{},"paged_state_committed_bytes":{},"state_pages":{},"kv_pages":{}}})",
+                    logical,unique,pin,metadata,reserved,committed,pages,kv_pages)<<'\n';
+  return {};
+}
+}

@@ -1,3 +1,4 @@
+#include "core/cache_trace.hpp"
 #include "core/memory.hpp"
 #include "runner/disk_cache.hpp"
 #include "runner/ze.hpp"
@@ -90,9 +91,17 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
     }
     if (source!=&CheckpointMetrics::local) ZERO_CHECK(keep_checkpoint(found));
   }
+  auto* trace=CacheTrace::current;
+  if(trace) trace->lookup_ms=CacheTrace::elapsed(start);
   if (!found) return size_t(0);
   size_t copied=0;
   ZERO_CHECK(apply(*found,&copied));
+  if(trace) {
+    trace->apply_ms=CacheTrace::elapsed(start)-trace->lookup_ms;
+    trace->copied=copied;
+    trace->source=source==&CheckpointMetrics::local?"local":source==&CheckpointMetrics::shared?"shared":
+                  source==&CheckpointMetrics::pending?"pending":"disk";
+  }
   if (auto* metrics=options_.checkpoint_metrics.get()) {
     const auto elapsed=std::chrono::steady_clock::now()-start;
     (metrics->*source).record(copied,uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));

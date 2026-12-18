@@ -187,6 +187,7 @@ class Qwen4Ze {
   [[nodiscard]] RouteLog route_log() const;
 
  private:
+  friend struct CacheInspection;
   // Expert placement changes weight lookup, not the projection arithmetic.
   // Verification borrows the eight-row graph's kernels and scratch in both modes.
   Qwen4ZePrefill* packed_trunk() const {

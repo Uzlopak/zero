@@ -1,3 +1,4 @@
+#include "core/cache_trace.hpp"
 // Qwen4Ze's checkpoints and prompt cache: copies of its state in host memory (checkpoints.hpp) and in a file.
 #include "core/memory.hpp"
 #include "runner/identity.hpp"
@@ -238,6 +239,8 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied) {
 }
 
 Status Qwen4Ze::checkpoint(bool end) {
+  auto* trace=CacheTrace::current;
+  const auto started=trace?CacheTrace::Clock::now():CacheTrace::Clock::time_point{};
   if (vision_) return {};
   if (failed_ || tokens_.empty()) return {};
   if (!options_.disk_cache && (!checkpoints_.limits().bytes || !checkpoints_.limits().count)) return {};
@@ -248,6 +251,7 @@ Status Qwen4Ze::checkpoint(bool end) {
     bytes+=rows.row?qwen4_state_range(rows,0,tokens_.size(),buffer->size()).bytes:buffer->size();
   }
   if (!options_.disk_cache && bytes>checkpoints_.limits().bytes) {
+    if(trace) {trace->miss="size_limit";trace->capture_ms+=CacheTrace::elapsed(started);}
     live_.clear();
     return {};
   }
@@ -255,9 +259,11 @@ Status Qwen4Ze::checkpoint(bool end) {
   if (!made) {
     // No memory for a copy: no checkpoint, the sequence goes on.
     if (made.error().code==ErrorCode::level_zero) return std::unexpected(made.error());
+    if(trace) {trace->miss="capture_failed";trace->capture_ms+=CacheTrace::elapsed(started);}
     return {};
   }
   ZERO_CHECK(keep_checkpoint(*made));
+  if(trace) trace->capture_ms+=CacheTrace::elapsed(started);
   if (options_.disk_cache && (!checkpoints_.limits().count || (*made)->bytes()>checkpoints_.limits().bytes))
     live_.clear();
   return {};

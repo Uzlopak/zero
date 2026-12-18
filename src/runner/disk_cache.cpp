@@ -1,4 +1,5 @@
 #include "runner/disk_cache_files.hpp"
+#include "core/cache_trace.hpp"
 
 #include <algorithm>
 #include <condition_variable>
@@ -93,6 +94,9 @@ Status DiskCache::spill(uint64_t identity, const Checkpoint& entry, uint64_t hea
         return item.identity==identity && item.tokens==entry.tokens;
       })) return {};
   ZERO_ASSIGN(copy,snapshot(entry));
+  // There is one pending detached payload across all slots, even while the writer runs.
+  if(auto* trace=CacheTrace::current)
+    trace->disk_staging_bytes=std::max(trace->disk_staging_bytes,entry.bytes());
   state.model=identity;
   state.pending=std::move(copy);
   state.changed.notify_all();

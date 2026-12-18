@@ -119,6 +119,11 @@ fixtures. Use one line per workload and variant.
 
 ## 0. Establish the workload and controls
 
+See the [replay guide](agent-replay.md) for the opt-in targets, trace format,
+correctness checks and paired timing commands. The [row 0 results](agent-replay-results.md)
+record the GPU sweep, paired controls, cold comparisons and resident
+memory limits on the Arc 140T.
+
 Start with [the existing RAM benchmark](ram-ttft.md#method) and
 [`cache_ttft.cpp`](../src/bench/cache_ttft.cpp). Its 321-token prompts
 and forced slot rotation make cross-slot restoration easy to check. It

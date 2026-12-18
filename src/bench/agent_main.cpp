@@ -1,0 +1,103 @@
+#include "bench/agent_inspect.hpp"
+#include "bench/agent_memory.hpp"
+#include "serve/backend.hpp"
+#include "serve/slot_control.hpp"
+#include <format>
+#include <iostream>
+
+namespace zero::agent {
+namespace {
+#ifdef ZERO_AGENT_LEDGER
+constexpr bool diagnostics=true;
+#else
+constexpr bool diagnostics=false;
+#endif
+Status execute(int argc,char** argv) {
+  if(argc==5 && std::string_view(argv[1])=="--fixture") {
+    ZERO_ASSIGN(prefix,parse_number<uint32_t>(argv[3],"prefix"));
+    ZERO_ASSIGN(branches,parse_number<uint32_t>(argv[4],"branches"));
+    ZERO_ASSIGN(json,fixture(argv[2],prefix,branches));
+    ZERO_CHECK(parse_trace(json));
+    std::cout<<json<<'\n';
+    return {};
+  }
+  if(argc<6) return failure("expected --fixture NAME PREFIX BRANCHES or MODEL PLE SLOTS CONTEXT TRACE "
+                            "[--closed] [--ram MIB] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
+  ZERO_ASSIGN(slots,parse_number<uint32_t>(argv[3],"slots"));
+  ZERO_ASSIGN(context,parse_number<uint32_t>(argv[4],"context"));
+  if(!slots || slots>8 || !context) return failure("invalid slots or context");
+  const bool check=std::string_view(argv[5])=="--oracle";
+  bool closed=false;
+  uint32_t ram=2048;
+  std::string disk,projector,verify_dir;
+  Trace trace;
+  if(check) {
+    if(argc!=7 || slots!=2 || context<340 || !diagnostics) return failure("use the diagnostic binary for --oracle LOGITS with 2 slots");
+  } else {
+    ZERO_ASSIGN(json,read_trace(argv[5]));
+    ZERO_ASSIGN(parsed,parse_trace(json));trace=std::move(parsed);
+    for(int i=6;i<argc;++i) {
+      const std::string_view flag=argv[i];
+      if(flag=="--closed") closed=true;
+      else if(flag=="--ram" && i+1<argc) {
+        ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],"RAM MiB"));ram=n;
+      } else if(flag=="--disk" && i+1<argc) disk=argv[++i];
+      else if(flag=="--verify" && i+1<argc && diagnostics) verify_dir=argv[++i];
+      else if(flag=="--mmproj" && i+1<argc) projector=argv[++i];
+      else return failure("invalid replay option "+std::string(flag));
+    }
+  }
+  serve::ApiOptions api;
+  if(!verify_dir.empty()) {
+    ZERO_ASSIGN(directory,serve::SlotDirectory::create(verify_dir));
+    api.slot_directory=std::move(directory);
+    api.api_key="in-process-replay";
+  }
+  serve::BackendOptions options;
+  options.parallel=slots;options.context=context;options.gguf=argv[1];
+  const std::string kv=projector.empty()?"nvfp4":"f32";
+  options.qwen4={"--ple",argv[2],"-ctk",kv,"-ctv",kv,"--expert-cache-max-slots","0",
+                 "--cache-ram",std::to_string(ram),"--ctx-checkpoints","32"};
+  if(!disk.empty()) options.qwen4.insert(options.qwen4.end(),{"--cache-disk",disk});
+  if(!projector.empty()) options.qwen4.insert(options.qwen4.end(),{"--mmproj",projector});
+  ZERO_ASSIGN(engine,serve::load_engine(options));
+  if(engine.context!=context || engine.sequences.size()+1!=slots) return failure("backend changed workload dimensions");
+  ZERO_ASSIGN(inspection,CacheInspection::bind(engine));
+  auto metrics=engine.checkpoint_metrics;
+  auto loads=engine.expert_loads;
+  Replay replay(std::move(engine),!check && !trace.front().messages.empty(),std::move(api));
+  std::cout<<std::format(R"({{"kind":"runtime","slots":{},"context":{},"kv":"{}","ram_mib":{},"disk":{},"closed":{},"diagnostics":{},"runtime":{{"max_expert_cache_slots_per_layer":0,"expert_cache_file":null,"profiling":false}}}})",
+                         slots,context,kv,ram,!disk.empty(),closed,diagnostics)<<std::endl;
+  if(diagnostics) ledger().begin_wave();
+  if(check) {
+    ZERO_CHECK(oracle(replay,inspection,argv[6]));
+  } else if(!verify_dir.empty()) {
+    ZERO_CHECK(verify(replay,inspection,trace,verify_dir));
+  } else {
+    ZERO_ASSIGN(rows,replay.run(trace,closed,diagnostics));
+    ZERO_CHECK(inspection.resident());
+    if(loads->cache_loads) return failure("expert reads during replay");
+    ZERO_CHECK(report(trace,rows,replay.epoch,diagnostics));
+  }
+  if(diagnostics) {
+    ZERO_CHECK(inspection.memory(std::cout));
+    print_memory(std::cout,ledger().snapshot());
+    if(metrics) std::cout<<std::format(R"({{"kind":"checkpoints","local":{},"shared":{},"pending":{},"disk":{},"evictions":{},"disk_read_bytes":{},"disk_written_bytes":{}}})",
+      metrics->local.count.load(),metrics->shared.count.load(),metrics->pending.count.load(),metrics->disk.count.load(),
+      metrics->ram_evictions.load(),metrics->disk_read_bytes.load(),metrics->disk_written_bytes.load())<<'\n';
+  }
+  return inspection.resident();
+}
+}
+}
+int main(int argc,char** argv) {
+  auto status=zero::agent::execute(argc,argv);
+  if(!status) {std::cerr<<status.error().message<<'\n';return 1;}
+#ifdef ZERO_AGENT_LEDGER
+  const auto left=zero::agent::ledger().snapshot();
+  if(left.host || left.device || left.reserved || left.aliases) {
+    std::cerr<<"outstanding Level Zero allocations after engine shutdown\n";
+    return 1;
+  }
+#endif
+}

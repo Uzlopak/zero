@@ -1,5 +1,6 @@
 #include "runner/disk_cache.hpp"
 #include "core/test_support.hpp"
+#include "core/cache_trace.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -65,7 +66,11 @@ void transfer() {
   auto cache=test_value(DiskCache::create(root.path,10000));
   auto a=sample(2);
   const Tokens input{1,2,3,4};
+  CacheTrace trace;
+  CacheTrace::current=&trace;
   test_ok(cache->spill(id,*a));
+  CacheTrace::current=nullptr;
+  test_require(trace.disk_staging_bytes==a->bytes(),"one independent heap copy for the disk writer");
   a->whole[0].data()[0]=99;
   a->segments[0]->rows[0].data()[0]=100;
   a.reset();

@@ -1,3 +1,4 @@
+#include "core/cache_trace.hpp"
 #include "serve/sequences.hpp"
 #include "serve/json.hpp"
 #include <algorithm>
@@ -17,6 +18,8 @@ SequenceSlots::SequenceSlots(ServeModel& first,std::span<const std::unique_ptr<S
 }
 SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, const std::string& id,
                                             const std::function<void(size_t)>& queued,const VisionIdentity* image) {
+  auto* trace=CacheTrace::current;
+  if(trace) trace->ready=CacheTrace::Clock::now();
   std::unique_lock lock(mutex_);
   double queue_ms = 0;
   const auto available = [&] { return std::ranges::any_of(slots_, [](const auto& slot){return !slot->busy;}); };
@@ -48,6 +51,7 @@ SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, co
   slot.start.reset();
   slot.decode.store({}, std::memory_order_relaxed);
   ready_.notify_all();
+  if(trace) {trace->slot=best;trace->matched=score;trace->acquired=CacheTrace::Clock::now();}
   return Lease(*this,best,queue_ms);
 }
 std::optional<SequenceSlots::Lease> SequenceSlots::control(size_t id) {

@@ -5,7 +5,7 @@
 #include <memory>
 #include <optional>
 
-namespace zero { class Tokenizer; }
+namespace zero { class Tokenizer; struct CacheInspection; }
 namespace zero::serve {
 template <class Runner>
 class RunnerModel : public ServeModel {
@@ -192,6 +192,7 @@ class RunnerModel : public ServeModel {
   }
 
  private:
+  friend struct zero::CacheInspection;
   [[nodiscard]] Status begin_selection() {
     if (!pending_sampling_) return {};
     // Some runners sample during prompt-only prefill: restart once so cache reuse and chunking cannot shift output draws.

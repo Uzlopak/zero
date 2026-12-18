@@ -19,6 +19,7 @@
 #include <vector>
 
 namespace zero { class ExpertActivity; }
+namespace zero::agent { class Replay; }
 namespace zero::serve {
 class SlotDirectory;
 // Everything the API needs from a loaded model.
@@ -87,6 +88,7 @@ class ServeApi {
   [[nodiscard]] Status save_cache();
  private:
   friend class IdleServer;
+  friend class zero::agent::Replay;
   bool handle_control(const HttpCall&, Responder&);
   void handle_model(const HttpCall&, Responder&);
   explicit ServeApi(const ServeApi&,size_t idle_slots);
