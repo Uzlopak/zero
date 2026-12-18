@@ -19,10 +19,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     return batch.add(kernel,kernels_.at(kernel).kernel,grid,{128,1,1},args,wait);
   };
   const ZeArg run(step_,0);
-  // The eight-token Q8 projection covers eight output rows per group, the smaller one sixteen.
   const auto q8=[&](const char* name, const ZeArg& x, const ZeArg& words, const ZeArg& scales, const ZeArg& y,
                     uint32_t k, uint32_t n, bool wait=true) {
-    return batch.add(name,kernels_.at("dense_proj_q8_m").kernel,{m>4?(n+7)/8:(n+15)/16,1,1},{128,1,1},
+    return batch.add(name,kernels_.at("dense_proj_q8_m8").kernel,{(n+7)/8,1,1},{128,1,1},
         {x,words,scales,y,u(k),u(n),u(m)},wait);
   };
   const auto normed=[&](const ZeArg& in, const ZeBuffer& weight, const ZeArg& out) {
@@ -62,10 +61,10 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     if (rank!=256 || hidden%32) return failure("Qwen4: unsupported hyper-connection shape");
-    ZERO_CHECK(add("hc_down_q8_m",{(lows+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
+    ZERO_CHECK(add("hc_down_q8_m8",{(lows+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
         buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
     // Four SIMD8 subgroups per stream each project two columns of the same gate tile.
-    ZERO_CHECK(add("hc_up_q6k_m",{hidden/8,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
+    ZERO_CHECK(add("hc_up_q6k_m8",{hidden/8,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
         buffer("mixed"),u(hidden),u(lows),u(m)}));
     if(prefix.ends_with("hc_attn")) {
       if(!segments_.empty())ZERO_CHECK(joint_taps(batch,i));
@@ -100,7 +99,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(q8("gdn_beta",buffer("mixed"),*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
     ZERO_CHECK(q8("gdn_alpha",buffer("mixed"),ZeArg(*rates.words,size_t(vh)*hidden),
         ZeArg(*rates.scales,size_t(vh)*hidden/16),*alpha,hidden,vh,false));
-    ZERO_CHECK(add("dense_q5k_m",{(channels+inner+15)/16,1,1},{buffer("mixed"),*qkv,*input,buffer("z"),u(hidden),
+    ZERO_CHECK(add("dense_q5k_m8",{(channels+inner+15)/16,1,1},{buffer("mixed"),*qkv,*input,buffer("z"),u(hidden),
         u(channels+inner),u(channels),u(m)}));
     if (!segments_.empty()) {
       ZERO_ASSIGN(deltas,scratch(p+"deltas",size_t(m)*vh*state));
@@ -194,9 +193,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     if (kernels_.contains("moe_router_decode") && hidden==2048 && router_rows==(high|256u) && shared_rows==(high|1u)) {
       ZERO_CHECK(add("moe_router_decode",{17,m,1},{buffer("mixed"),*router,*shared_row,buffer("logits"),buffer("gate_sum")},false));
     } else {
-      ZERO_CHECK(add("moe_router_m",{(n+15)/16,1,1},{buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(router_rows),
+      ZERO_CHECK(add("moe_router_m8",{(n+15)/16,1,1},{buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(router_rows),
           u(n)},false));
-      ZERO_CHECK(batch.add("shared_router_m",kernels_.at("moe_router_m").kernel,{1,1,1},{128,1,1},{buffer("mixed"),
+      ZERO_CHECK(batch.add("shared_router_m",kernels_.at("moe_router_m8").kernel,{1,1,1},{128,1,1},{buffer("mixed"),
           *shared_row,buffer("gate_sum"),u(m),u(hidden),u(shared_rows),u(16)},false));
     }
     ZERO_CHECK(q8("shared_gate",buffer("mixed"),*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
@@ -242,12 +241,12 @@ Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
   // The head mixer as one-token decoding runs it (no inject rows, a Q8_0 up matrix and a separate mix).
   ZERO_CHECK(add("hc_norm",{streams*m,1,1},{buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),
       u(streams)},false));
-  ZERO_CHECK(add("hc_down_q8_m",{(rank+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
+  ZERO_CHECK(add("hc_down_q8_m8",{(rank+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
       buffer("norms"),u(hidden),u(rank),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
-  ZERO_CHECK(batch.add("hc_up",kernels_.at("dense_proj_q8_m").kernel,{m>4?(wide+7)/8:(wide+15)/16,1,1},{128,1,1},
+  ZERO_CHECK(batch.add("hc_up",kernels_.at("dense_proj_q8_m8").kernel,{(wide+7)/8,1,1},{128,1,1},
       {buffer("low"),*up.words,*up.scales,buffer("gate"),u(rank),u(wide),u(m)}));
   ZERO_CHECK(add("hc_mix",{m*hidden/128,1,1},{buffer("normed"),buffer("gate"),buffer("mixed"),u(hidden),u(streams)}));
-  ZERO_CHECK(batch.add("output",kernels_.at("dense_q6k_m").kernel,{(c_.vocab+15)/16,1,1},{128,1,1},
+  ZERO_CHECK(batch.add("output",kernels_.at("dense_q6k_m8").kernel,{(c_.vocab+15)/16,1,1},{128,1,1},
       {buffer("mixed"),*output,buffer("vocab_logits"),u(hidden),u(c_.vocab),u(m)}));
   // Grid Y selects a row: dependent passes stay separate, independent rows share a dispatch.
   const uint32_t tiles=(c_.vocab+1023)/1024;

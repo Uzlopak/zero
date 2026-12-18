@@ -6,7 +6,7 @@
 #include <span>
 
 namespace zero {
-// dense_q5k_m only. Bit 31 of the row count shares the first k/2 inputs across
+// dense_q5k_m8 only. Bit 31 of the row count shares the first k/2 inputs across
 // streams. Both halves must consist of whole 256-element blocks.
 inline constexpr uint32_t qwen4_shared_embedding=1u<<31;
 // Bytes of a 256-value block as the kernels read it: Q6_K is padded from 210 to

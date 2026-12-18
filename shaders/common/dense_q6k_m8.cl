@@ -1,6 +1,5 @@
-// dense_q6k_m for up to 8 tokens: the DFlash 2 drafter's head over its 7 rows in one pass over the matrix (dense_q6k_m takes 4, so
-// the matrix was read twice). A fork of dense_q6k_m with the same expressions in the same order, so each row's result is
-// bit-identical to dense_q6k_m's. x: m rows of k; y: m rows of n. Layout, lanes and grid as dense_q6k_m.
+// Verification and DFlash2 share one Q6_K head for up to eight rows. Each row
+// follows dense_q6k's accumulation order. x has m rows of k, y has m rows of n.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 #define TOKENS 8
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))

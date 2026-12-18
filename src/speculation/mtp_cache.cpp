@@ -3,15 +3,15 @@
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeMtpCache>> Qwen4ZeMtpCache::create(ZeContext& context,
     const std::string& directory,Qwen4ZeWeights& weights,const Qwen4Config& config,
-    const Qwen4ZeAttn& attention,uint32_t positions,const ZeKernel& join) {
+    const Qwen4ZeAttn& attention,uint32_t positions,const ZeKernel& join,const ZeKernel& dense) {
   constexpr uint32_t tile=Qwen4ZeAttn::cache_tile;
   if(config.hc_count!=4 || !config.hidden || config.hidden%256 || !config.hc_rank || config.hc_rank%256 ||
       config.hidden>UINT32_MAX/config.hc_count || config.head_dim!=256 || !config.kv_heads ||
       !positions || !config.pool ||
       uint64_t(tile)*2*config.hidden*config.hc_count*4>UINT32_MAX)
     return failure("Qwen4: unsupported MTP prefill geometry");
-  auto p=std::unique_ptr<Qwen4ZeMtpCache>(new Qwen4ZeMtpCache(weights,config,attention,positions,join));
-  for(const char* name:{"embed_q5k","dense_q5k_m8","hc_norm","hc_low","hc_mix"}) {
+  auto p=std::unique_ptr<Qwen4ZeMtpCache>(new Qwen4ZeMtpCache(weights,config,attention,positions,join,dense));
+  for(const char* name:{"embed_q5k","hc_norm","hc_low","hc_mix"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(kernel));
   }
@@ -40,7 +40,7 @@ Status Qwen4ZeMtpCache::record(ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer
     return batch.add(name,kernels_.at(name).kernel,grid,{128,1,1},args);
   };
   const auto dense=[&](ZeArg in,ZeArg weights,ZeArg out,uint32_t k,uint32_t n,uint32_t rows) {
-    return add("dense_q5k_m8",{(n+15)/16,1,1},
+    return batch.add("dense_q5k_m8",dense_,{(n+15)/16,1,1},{128,1,1},
         {in,weights,out,out,u(k),u(n),u(n),u(rows)});
   };
   const auto q5=[&](const std::string& name,uint32_t rows,uint32_t k) {

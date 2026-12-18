@@ -1,4 +1,3 @@
-// dense_q5k_m8: dense_q5k_m for up to 8 tokens (the same expressions in the same order, so each token's result is bit-identical); the verify trunk uses it above 4 tokens.
 // dense_q5k over m <= 8 tokens (the verify trunk): each block is decoded once into registers and multiplied
 // into every token's sum with dense_q5k's own expressions in its order, so each token's result is
 // bit-identical to a dense_q5k run on it alone. x: m rows of k. Rows below `split` go to y (m rows of split),
@@ -18,6 +17,9 @@ kernel void dense_q5k_m8(global const float* x, global const uchar* weights, glo
   const uint row = get_group_id(0) * 16 + get_sub_group_id(), lane = get_sub_group_local_id();
   if (row >= n) return;
   const uint blocks = k / 256;
+  // In MTP EH, all streams share the embedding half of the input.
+  const uint shared_blocks = (m >> 31) ? blocks / 2 : 0;
+  m &= 0x7fffffffu;
   global const uchar* block = weights + (size_t)row * blocks * 176;
   float sum[TOKENS] = {0.0f, 0.0f, 0.0f, 0.0f};
   #pragma nounroll
@@ -57,6 +59,7 @@ kernel void dense_q5k_m8(global const float* x, global const uchar* weights, glo
     #pragma unroll
     for (uint t = 1; t < TOKENS; ++t) {
       if (t >= m) break;
+      if (b < shared_blocks) { sum[t] = sum[0]; continue; }
       #pragma unroll
       for (uint j = 0; j < 8; ++j) xs[j] = vload4(0, x + (size_t)t * k + b * 256 + j * 32 + 4 * lane);
       #pragma unroll

@@ -1,4 +1,3 @@
-// moe_router_m8: moe_router_m for up to 8 tokens (the same expressions in the same order, so each token's result is bit-identical); the verify trunk uses it above 4 tokens.
 // ze-options:
 // Stateful addressing: x, w and y are each under 4 GB.
 // y[t * stride + row] = dot(w[row], x[t]) in FP32 for m <= 8 tokens: the verify trunk's expert router and

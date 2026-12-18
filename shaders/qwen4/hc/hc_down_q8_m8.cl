@@ -1,4 +1,3 @@
-// hc_down_q8_m8: hc_down_q8_m for up to 8 tokens (the same expressions in the same order, so each token's result is bit-identical); the verify trunk uses it above 4 tokens.
 // hc_down_q8 over m <= 8 tokens (the verify trunk): each row's int8 words and scales are loaded once per chunk
 // and multiplied into every token's sums with hc_down_q8's own expressions in its order, so each token's
 // results are bit-identical to hc_down_q8 run on it alone. x: m residuals of [STREAMS][width]; y: m rows of
@@ -29,8 +28,8 @@ kernel void hc_down_q8_m8(global const float* restrict x, global const float* re
     qrow[r] = words + (size_t)row * (k / 4);
     srow[r] = scales + (size_t)row * (k / 32);
   }
-  // One or two tokens: every stream's sums stay in registers and meet at the end (hc_down_q8_m's two-token
-  // form). Three or four: too many sums for that, so each stream's go to SLM as soon as they are final.
+  // Up to two tokens keep every stream in registers. Larger batches write each
+  // stream to SLM as soon as its sums are final.
   if (m <= 2) {
     // A single token reads its own residual twice: the second sums are computed and dropped.
     global const float* second = x + (size_t)(m > 1) * k;

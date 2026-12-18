@@ -1,4 +1,3 @@
-// hc_up_q6k_m8: hc_up_q6k_m for up to 8 tokens (the same expressions in the same order, so each token's result is bit-identical); the verify trunk uses it above 4 tokens.
 // ze-options:
 // Stateful addressing: weights, x, residual, w, norms and mixed are all under 4 GB.
 // hc_up_q6k over m <= 8 tokens (the verify trunk): each row's block is decoded once per pair and used for each

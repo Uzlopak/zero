@@ -230,7 +230,7 @@ both the busy experts and the many short tails.
   conflicts with state reads. Tokens still advance in sequence. Preserve the
   lane reduction tree and the rounding of state times decay before the fused
   update. Compare the final state as well as the visible output.
-* **[MTP draft projection](../shaders/qwen4/dense/dense_q5k_m/.text.dense_q5k_m.asm)**
+* **[MTP draft projection](../shaders/qwen4/dense/dense_q5k_m8/.text.dense_q5k_m8.asm)**
   (`7d6eba8`) shares one embedding across four residual streams. Compute its
   FP32 lane sums once, then continue each residual in its original order.
   The isolated projection fell from 0.201 to 0.098 ms. Separate-process
@@ -539,7 +539,7 @@ preserve the stored numbers exactly.
   Eight unprofiled samples per variant averaged 630.8 PP512 for 8 × 32,
   628.7 for the previous 32 × 32 and 626.0 for the revised 32 × 32.
   TG128 averaged 23.67, 23.67 and 23.68 respectively. Five-token
-  verification dispatches `hc_down_q8_m` separately.
+  verification dispatches `hc_down_q8_m8` separately.
 * **Separate the short-tile gain from the model result.** The 8 × 32
   port loaded four scales at a time, converted the aligned low byte
   of each Q8 word directly to FP32, and fetched the third stream while

@@ -15,6 +15,11 @@ L0:
 (W)     cmp (8|M0)    (lt)f0.1   null<1>:ud    r75.1<0;1,0>:ud   r2.1<0;1,0>:ud   {I@1}
 (~f0.1) goto (8|M0)                          L15968                  L15968                
 L176:
+// MTP EH sets bit 31 of m. The first k/512 blocks share stream zero's input.
+(W)     asr (1|M0) r122.0<1>:d r2.3<0;1,0>:d 31:w
+(W)     shr (1|M0) r122.1<1>:ud r2.0<0;1,0>:ud 9:w
+(W)     and (1|M0) r2.3<1>:ud r2.3<0;1,0>:ud 0x7FFFFFFF:ud
+(W)     and (1|M0) r122.0<1>:ud r122.0<0;1,0>:ud r122.1<0;1,0>:ud {I@2}
 (W)     shr (1|M0)               r75.0<1>:ud   r2.0<0;1,0>:ud    8:w              
 (W)     mov (8|M0)               r76.0<1>:w    0x76543210:v                              
 (W)     mul (1|M0)               acc0.0<1>:ud  r75.1<0;1,0>:ud   r75.0<0;1,0>:uw  {I@2}
@@ -179,7 +184,7 @@ L1256:
 (W)     mov (1|M0)               r2.6<1>:f     r7.5<0;1,0>:ud                   {I@3}
 (W)     shr (1|M0)               r7.4<1>:ud    r28.3<0;1,0>:ud   16:w               {F@2}
 (W)     shr (1|M0)               r7.6<1>:ud    r28.3<0;1,0>:ud   20:w              
-(W)     mov (1|M0)               f1.1<1>:uw    r120.8<0;1,0>:uw                
+(W)     cmp (8|M0) (lt)f1.1 null<1>:ud r76.5<0;1,0>:ud r122.0<0;1,0>:ud
         shr (8|M0)               r10.0<1>:ud   r22.0<1;1,0>:ud   4:w               {$4.dst}
         and (8|M0)               r11.0<1>:d    r22.0<1;1,0>:d    252645135:d              
         and (8|M0)               r5.0<1>:d     r10.0<1;1,0>:d    252645135:d               {I@2}
@@ -454,6 +459,8 @@ L1256:
         add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   acc1.0<1;1,0>:f 
         mad (8|M0)               acc1.0<1>:f   acc2.0<1;0>:f     r64.0<1;0>:f      r121.0<1>:f      {F@3}
         add (8|M0)               r78.0<1>:f    acc0.0<1;1,0>:f   acc1.0<1;1,0>:f 
+(W&f1.1) jmpi Lshared
+(W)     mov (1|M0) f1.1<1>:uw r120.8<0;1,0>:uw
 (~f1.1) goto (8|M0)                          L13384                  L13384                
 // Token t uses r10..41 and SBIDs 0..7 for odd t, r42..73 and SBIDs
 // 8..15 for even t. Each message covers 32 floats, four per SIMD8 lane.
@@ -1018,6 +1025,16 @@ L13400:
 L13488:
 (W)     mov (1|M0)               r76.4<1>:d    r2.0<0;1,0>:d                   
 (W)     jmpi                                 L1256                                
+Lshared:
+// Preserve the FP32 partial sums before each stream starts its own residual.
+        mov (8|M0) r79.0<1>:f r78.0<1;1,0>:f {F@1}
+        mov (8|M0) r80.0<1>:f r78.0<1;1,0>:f
+        mov (8|M0) r81.0<1>:f r78.0<1;1,0>:f
+        mov (8|M0) r82.0<1>:f r78.0<1;1,0>:f
+        mov (8|M0) r83.0<1>:f r78.0<1;1,0>:f
+        mov (8|M0) r84.0<1>:f r78.0<1;1,0>:f
+        mov (8|M0) r85.0<1>:f r78.0<1;1,0>:f
+(W)     jmpi L13400
 L13520:
         join (8|M0)                          L15968                                
 L13536:

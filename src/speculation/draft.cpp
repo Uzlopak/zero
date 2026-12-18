@@ -16,7 +16,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   auto& ze=*context_;
   ZERO_ASSIGN(join,Qwen4ZeKernel::load(ze,directory,"mtp_join_m"));
   mtp_join_.emplace(std::move(join));
-  ZERO_ASSIGN(dense,Qwen4ZeKernel::load(ze,directory,"dense_q5k_m"));
+  ZERO_ASSIGN(dense,Qwen4ZeKernel::load(ze,directory,"dense_q5k_m8"));
   dense_q5k_.emplace(std::move(dense));
   const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
     ZERO_ASSIGN(made,ZeBuffer::create(ze,bytes));
@@ -55,7 +55,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   ZERO_CHECK(decide(*draft_,0,draft_state_,nullptr));
   ZERO_CHECK(draft_->prepare());
   if(options_.draft_prefill) {
-    ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_,mtp_join_->kernel));
+    ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_,mtp_join_->kernel,dense_q5k_->kernel));
     draft_cache_=std::move(cache);
   }
   ZERO_ASSIGN(block,ZeBatch::create(ze,80));
@@ -133,8 +133,8 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
   ZERO_CHECK(head_->embed(batch,*io.ids,*table,*s.draft_embedding,hidden,1,c_.vocab));
   ZERO_CHECK(batch.add("mtp_join_m",mtp_join_->kernel,{c_.hc_count,1,1},{128,1,1},
       {*s.draft_embedding,chained?*s.draft_residual:*s.residual,*enorm,*hnorm,*s.joined,u(hidden),ZeArg::f32(c_.epsilon)}));
-  for (uint32_t t=0;t<c_.hc_count;t+=4) {
-    const uint32_t streams=std::min(4u,c_.hc_count-t);
+  for (uint32_t t=0;t<c_.hc_count;t+=8) {
+    const uint32_t streams=std::min(8u,c_.hc_count-t);
     const ZeArg out(*s.draft_residual,size_t(t)*hidden*4);
     ZERO_CHECK(batch.add("eh_proj",dense_q5k_->kernel,{(hidden+15)/16,1,1},{128,1,1},
         {ZeArg(*s.joined,size_t(t)*2*hidden*4),*eh,out,out,u(2*hidden),u(hidden),u(hidden),

@@ -1,9 +1,8 @@
-// dense_proj_q8_m8: dense_proj_q8_m for up to 8 tokens (the same expressions in the same order, so each token's result is bit-identical); the verify trunk uses it above 4 tokens.
 // dense_proj_q8 over m <= 8 tokens (the verify trunk): each panel's weights and scales are loaded once and
 // multiplied into every token's sums with dense_proj_q8's own chain in its order, so each token's result is
 // bit-identical to dense_proj_q8 run on it alone; that fixes the lane split and the subgroup of 16 too.
-// x: m rows of k; y: m rows of n. As dense_proj_q8: one subgroup of 16 per two output rows, eight subgroups =
-// 16 rows per group of 128; y[row] = sum over 16-byte int8 panels of dot(panel, x) * scale, one half scale per
+// x: m rows of k; y: m rows of n. Each logical subgroup of 16 handles one output row.
+// Eight rows per group of 128. y[row] = sum over 16-byte int8 panels of dot(panel, x) * scale, one half scale per
 // two consecutive panels. Weights: n rows of k int8 as words (panel * 4 + word); scales: one dword per two blocks.
 // Sum of a value over the 16 lanes in the fixed sum16 order (an inclusive scan,
 // read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
