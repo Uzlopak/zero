@@ -7,8 +7,10 @@ usage() {
 usage: scripts/build.sh [-DNAME=VALUE ...]
 
 Build zero and its assembled kernels (build/ze) in the repository's
-build/ directory. Defaults to Release; -D options override CMake settings.
-The script can be run from any working directory.
+build/ directory. Defaults to Release with the bundled web UI and mmproj
+using the GPU-enabled mtmd build in $HOME/workspace/llama.cpp. For SYCL,
+source /opt/intel/oneapi/setvars.sh before building and running zero.
+Run from any directory. Pass -D options to override the defaults.
 
 Environment:
   CMAKE_BUILD_PARALLEL_LEVEL  Build job count (default: available CPUs)
@@ -17,6 +19,8 @@ Examples:
   ./scripts/build.sh
   CMAKE_BUILD_PARALLEL_LEVEL=4 ./scripts/build.sh
   ./scripts/build.sh -DCMAKE_BUILD_TYPE=Debug
+  ./scripts/build.sh -DZERO_LLAMA_CPP_DIR=/path/to/llama.cpp
+  ./scripts/build.sh -DZERO_LLAMA_CPP_DIR= -DZERO_BUILD_WEB_UI=OFF
 EOF2
 }
 
@@ -29,7 +33,8 @@ for option in "$@"; do
 done
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-cmake -S "$repo" -B "$repo/build" -DCMAKE_BUILD_TYPE=Release "$@"
+cmake -S "$repo" -B "$repo/build" -DCMAKE_BUILD_TYPE=Release \
+  -DZERO_LLAMA_CPP_DIR="$HOME/workspace/llama.cpp" -DZERO_BUILD_WEB_UI=ON "$@"
 cmake --build "$repo/build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" --target zero
 
 printf '\nBuilt engine: %s/build/zero\n' "$repo"

@@ -1,11 +1,13 @@
 #pragma once
 #include "core/decode_batch.hpp"
+#include "core/restore_selector.hpp"
 // The Qwen4 trunk on Level Zero; FP32 or NVFP4 KV, independent sequence state.
 // The CPU reads engram rows and optional expert misses. Sampling runs on the GPU.
 #include "model/config.hpp"
 #include "model/vision.hpp"
 #include <array>
-#include "runner/checkpoints.hpp"
+#include "runner/checkpoint_pool.hpp"
+#include "ze/copy_batch.hpp"
 #include "runner/expert_activity.hpp"
 #include "runner/state_rows.hpp"
 #include "model/engram.hpp"
@@ -89,7 +91,7 @@ class Qwen4Ze {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4Ze>> create(const GgufFile&, const Qwen4Engram&,
       const std::string& kernel_directory, const Qwen4ZeOptions& = {});
   // Siblings share the context, immutable weights, expert cache and optional activity totals. Serialize their calls.
-  [[nodiscard]] Result<std::unique_ptr<Qwen4Ze>> new_sequence() const;
+  [[nodiscard]] Result<std::unique_ptr<Qwen4Ze>> new_sequence();
   std::shared_ptr<const ExpertActivity> expert_activity() const { return activity_; }
   std::shared_ptr<const ExpertLoadMetrics> expert_load_metrics() const {
     if (auto* cache=weights_->experts()) return cache->load_metrics();
@@ -154,9 +156,13 @@ class Qwen4Ze {
   [[nodiscard]] Status flush_disk_cache();
   // Host memory checkpoints leave free for everything else: the oldest go, or none is kept, rather than take it.
   void set_checkpoint_reserve(uint64_t bytes) { reserve_=bytes; }
-  [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond=0);
+  size_t shared_checkpoint(SharedCheckpointProbe& view) const;
+  [[nodiscard]] std::optional<size_t> local_checkpoint(std::span<const uint32_t> input) const;
+  [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond=0,
+                                                  const RestoreSelector& choose={});
   size_t checkpoint_count() const { return checkpoints_.entries().size()+size_t(visual_backup_.end!=0); }
   size_t checkpoint_bytes() const { return checkpoints_.bytes()+visual_backup_.bytes; }
+  [[nodiscard]] std::optional<size_t> pooled_checkpoint_bytes() const;
   // The prompt cache: save_state writes the checkpoints and the sequence as it stands to `path`. load_state adds
   // the file's checkpoints, when this model and these options wrote it, and restores as restore_checkpoint does
   // from nothing.
@@ -223,6 +229,7 @@ class Qwen4Ze {
   std::vector<std::pair<const void*,size_t>> whole_buffers() const;
   // Once the buffers exist: checkpoints_ takes its bytes from host allocations.
   void keep_checkpoints_in_host_memory();
+  void join_checkpoint_pool(std::shared_ptr<CheckpointPool> pool);
   [[nodiscard]] Status keep_checkpoint(std::shared_ptr<const Checkpoint> entry);
   // KV rows stay in the state until something would overwrite them. rewind() is that moment for the positions from
   // `position` on: it copies out what checkpoints still share there and takes those segments off live_.
@@ -314,6 +321,9 @@ class Qwen4Ze {
   PromptGraphs<Qwen4ZePrefill,3> combined_;
   VisionBuffers vision_inputs_;
   bool vision_=false;
+  std::shared_ptr<CheckpointPool> pool_;
+  size_t pool_slot_=0;
+  std::optional<CheckpointBudget::Reservation> visual_charge_;
   struct VisualBackup {
     std::vector<HostBytes> buffers;
     size_t end=0,bytes=0;
@@ -359,6 +369,10 @@ class Qwen4Ze {
   std::vector<const ZeBuffer*> recurrent_;      // cleared by reset
   std::vector<uint32_t> tokens_;
   CheckpointStore checkpoints_;
+  struct HostSpare { std::mutex mutex; ZeBuffer block; bool enabled=true; };
+  std::shared_ptr<HostSpare> spare_=std::make_shared<HostSpare>();
+  mutable ZeCopyBatch checkpoint_copies_;
+  uint64_t checkpoint_layout_=0;
   std::shared_ptr<CheckpointRegistry> registry_=std::make_shared<CheckpointRegistry>();
   uint64_t reserve_=uint64_t(1)<<30;
   std::vector<std::shared_ptr<Segment>> live_;  // the state's rows from position 0, as checkpoints share them

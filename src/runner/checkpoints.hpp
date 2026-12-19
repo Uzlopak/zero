@@ -2,10 +2,12 @@
 // A sequence's checkpoints in host memory, apart from the GPU. A recurrent state cannot step back, so each keeps the
 // whole of it; the KV rows of a sequence are only appended, so checkpoints of one share them, in segments.
 #include "core/status.hpp"
+#include "core/restore_selector.hpp"
 #include "core/checkpoint_metrics.hpp"
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -22,10 +24,13 @@ class HostBytes {
   [[nodiscard]] Result<HostBytes> slice(size_t offset, size_t size) const;
   uint8_t* data() const { return data_.get(); }
   size_t size() const { return size_; }
+  size_t backing_size() const { return backing_size_; }
   std::span<uint8_t> span() const { return {data_.get(), size_}; }
+  // Aliased slices of a host block share one owner, even at different offsets.
+  std::weak_ptr<const uint8_t> backing_owner() const { return data_; }
  private:
   std::shared_ptr<uint8_t> data_;
-  size_t size_=0;
+  size_t size_=0,backing_size_=0;
 };
 // Buffers of these sizes, back to back in one allocation.
 [[nodiscard]] Result<std::vector<HostBytes>> host_block(std::span<const size_t> sizes, const HostAlloc& alloc);
@@ -49,14 +54,23 @@ struct Checkpoint {
   bool materialized() const;
 };
 
-// Sibling runs are serialized. The slot stores alone own the retained snapshots.
+// Sibling runs are serialized, but admission can inspect published tokens
+// during a run. Only slot stores retain snapshots between requests.
 class CheckpointRegistry {
  public:
   using Entry=std::shared_ptr<const Checkpoint>;
   void remember(uint64_t identity,const Entry& entry);
   [[nodiscard]] Entry find(uint64_t identity,std::span<const uint32_t> input,size_t beyond) const;
+  size_t probe(uint64_t identity,SharedCheckpointProbe& view) const;
  private:
-  std::vector<std::pair<uint64_t,std::weak_ptr<const Checkpoint>>> entries_;
+  Entry lookup(uint64_t identity,std::span<const uint32_t> input,size_t beyond,SharedCheckpointProbe* view) const;
+  mutable std::mutex mutex_;
+  struct Publication {
+    uint64_t identity;
+    uint32_t first;
+    std::weak_ptr<const Checkpoint> checkpoint;
+  };
+  std::vector<Publication> entries_;
 };
 
 struct CheckpointLimits {
@@ -74,7 +88,7 @@ class CheckpointStore {
   void add(std::shared_ptr<const Checkpoint>);
   // The longest checkpoint whose tokens are a proper prefix of `input` and more than `beyond`; nullptr for none.
   // Every one on the input's path counts as used, the longest last.
-  [[nodiscard]] std::shared_ptr<const Checkpoint> find(std::span<const uint32_t> input, size_t beyond=0);
+  [[nodiscard]] std::shared_ptr<const Checkpoint> find(std::span<const uint32_t> input, size_t beyond=0, size_t* touched=nullptr);
   // Frees the least recently used one; false when there is none.
   bool evict();
   // Frees every checkpoint that shares these rows.
@@ -84,6 +98,7 @@ class CheckpointStore {
   const CheckpointLimits& limits() const { return limits_; }
 
  private:
+  friend class CheckpointPool;
   CheckpointLimits limits_;
   HostAlloc memory_;
   std::shared_ptr<CheckpointMetrics> metrics_;

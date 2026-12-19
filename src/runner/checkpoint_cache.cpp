@@ -30,15 +30,40 @@ Status Qwen4Ze::materialize(const Checkpoint& entry) const {
   return {};
 }
 
+void Qwen4Ze::join_checkpoint_pool(std::shared_ptr<CheckpointPool> pool) {
+  // A spare per idle slot would escape the group ceiling.
+  {
+    std::lock_guard lock(spare_->mutex);
+    spare_->enabled=false;
+    spare_->block={};
+  }
+  pool_=std::move(pool);
+  pool_slot_=pool_->attach(checkpoints_,[this](const Checkpoint& old) {
+    if (const auto& disk=options_.disk_cache)
+      report(disk->spill(checkpoint_layout_,old,cache_headroom(reserve_)));
+  });
+}
+
+std::optional<size_t> Qwen4Ze::pooled_checkpoint_bytes() const {
+  if (!pool_) return {};
+  const auto use=pool_->usage();
+  return use.realized+use.reserved+use.pending;
+}
+
 Status Qwen4Ze::keep_checkpoint(std::shared_ptr<const Checkpoint> entry) {
   const auto& disk=options_.disk_cache;
-  if (!disk && registry_.use_count()==1) {
+  if (!disk && !pool_) {
     checkpoints_.add(std::move(entry));
     return {};
   }
   ZERO_ASSIGN(identity,state_identity());
   ZERO_CHECK(materialize(*entry));
-  if (!entry->materialized() && disk) return {};
+  if (!entry->materialized()) return {};
+  if (pool_) {
+    if (pool_->add(pool_slot_,entry)) registry_->remember(identity,entry);
+    else if (disk) report(disk->spill(identity,*entry,cache_headroom(reserve_)));
+    return {};
+  }
   const auto before=disk?checkpoints_.entries():std::vector<CheckpointRegistry::Entry>{};
   checkpoints_.add(entry);
   const auto& kept=checkpoints_.entries();
@@ -67,15 +92,36 @@ Status Qwen4Ze::flush_disk_cache() {
   return result?flushed:result;
 }
 
-Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size_t beyond) {
+size_t Qwen4Ze::shared_checkpoint(SharedCheckpointProbe& view) const {
+  // Admission uses the layout verified at load. Restore checks the files again.
+  if (options_.disk_cache || registry_.use_count()==1) return 0;
+  return registry_->probe(checkpoint_layout_,view);
+}
+
+std::optional<size_t> Qwen4Ze::local_checkpoint(std::span<const uint32_t> input) const {
+  if (options_.disk_cache) return {};
+  size_t best=0;
+  auto lock=pool_?pool_->guard():std::unique_lock<std::mutex>{};
+  for (const auto& entry:checkpoints_.entries()) {
+    const auto n=entry->tokens.size();
+    if (n>best && n<input.size() && std::ranges::equal(entry->tokens,input.first(n)) && fits_state(*entry))
+      best=n;
+  }
+  return best;
+}
+
+Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size_t beyond,
+                                               const RestoreSelector& choose) {
   const auto start=std::chrono::steady_clock::now();
   auto source=&CheckpointMetrics::local;
-  auto found=checkpoints_.find(input,beyond);
+  auto found=pool_?pool_->find(pool_slot_,input,beyond):checkpoints_.find(input,beyond);
   if (found && !fits_state(*found)) found.reset();
+  CheckpointRegistry::Entry peer;
   if (registry_.use_count()>1 || options_.disk_cache) {
     ZERO_ASSIGN(identity,state_identity());
-    auto peer=registry_->find(identity,input,found?found->tokens.size():beyond);
-    if (peer && fits_state(*peer)) {
+    peer=registry_->find(identity,input,found?found->tokens.size():beyond);
+    if (peer && !fits_state(*peer)) peer.reset();
+    if (peer && options_.disk_cache) {
       found=std::move(peer);
       source=&CheckpointMetrics::shared;
     }
@@ -90,6 +136,22 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
       }
     }
     if (source!=&CheckpointMetrics::local) ZERO_CHECK(keep_checkpoint(found));
+  }
+  if (!options_.disk_cache) {
+    if (choose && (found || peer)) {
+      const auto local=found?found->tokens.size():0;
+      const auto shared=peer?peer->tokens.size():0;
+      ZERO_ASSIGN(selected,choose(local,shared));
+      if (selected && selected!=local && selected!=shared)
+        return failure("unavailable resume boundary",ErrorCode::internal);
+      if (selected!=shared) peer.reset();
+      if (!selected) found.reset();
+    }
+    if (peer) {
+      found=std::move(peer);
+      source=&CheckpointMetrics::shared;
+      ZERO_CHECK(keep_checkpoint(found));
+    }
   }
   auto* trace=CacheTrace::current;
   if(trace) trace->lookup_ms=CacheTrace::elapsed(start);
@@ -106,7 +168,8 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
     const auto elapsed=std::chrono::steady_clock::now()-start;
     (metrics->*source).record(copied,uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
   }
-  if (options_.disk_cache && (!checkpoints_.limits().count || found->bytes()>checkpoints_.limits().bytes))
+  if (pool_ && !std::ranges::contains(checkpoints_.entries(),found)) live_.clear();
+  else if (options_.disk_cache && (!checkpoints_.limits().count || found->bytes()>checkpoints_.limits().bytes))
     live_.clear();
   return found->tokens.size();
 }

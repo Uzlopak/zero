@@ -12,7 +12,7 @@ Replay::Replay(ServeEngine engine,bool chat,ApiOptions options):context_(engine.
   else {
     engine_=std::make_unique<ServeEngine>(std::move(engine));
     slots_=std::make_unique<SequenceSlots>(*engine_->model,engine_->sequences,context_,
-        engine_->is_stop,engine_->cache,engine_->message_starts);
+        engine_->is_stop,engine_->cache,engine_->message_starts,0,options.routing,options.resume_timing);
   }
 }
 Status Replay::request(const Turn& t,Row& row,size_t id,bool diagnostics) {

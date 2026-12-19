@@ -41,7 +41,7 @@ if [[ $# == 2 && $1 == --summarize ]]; then
   exit
 fi
 if (( $# < 6 )); then
-  echo "usage: $0 BASELINE_DIR CANDIDATE_DIR TRACE SLOTS CONTEXT OUTPUT_DIR [--closed] [--ram MIB] [--mmproj FILE]" >&2
+  echo "usage: $0 BASELINE_DIR CANDIDATE_DIR TRACE SLOTS CONTEXT OUTPUT_DIR [--routing-pair BEFORE AFTER] [--closed] [--ram MIB] [--mmproj FILE]" >&2
   exit 2
 fi
 : "${MODEL:?Set MODEL to the Qwen4 GGUF}" "${PLE:?Set PLE to its engram file}"
@@ -52,6 +52,18 @@ slots=$4
 context=$5
 out=$6
 shift 6
+before=token
+after=token
+if [[ ${1:-} == --routing-pair ]]; then
+  if (( $# < 3 )); then echo "expected two routing policies" >&2; exit 2; fi
+  before=$2; after=$3; shift 3
+  for policy in "$before" "$after"; do
+    case "$policy" in
+      token|longest|estimated) ;;
+      *) echo "expected token, longest or estimated routing" >&2; exit 2 ;;
+    esac
+  done
+fi
 mkdir -p "$out"
 run_dir=$(mktemp -d "$out/waves.XXXXXXXX")
 echo "$run_dir"
@@ -70,6 +82,10 @@ for wave in 0 1 2 3 4 5; do
     kernels="$build/ze"
     if [[ ! -d "$kernels" ]]; then kernels=${ZERO_KERNELS:?Set ZERO_KERNELS for builds without a ze directory}; fi
     command=("$build/qwen4_agent_replay" "$MODEL" "$PLE" "$slots" "$context" "$run_dir/trace.json" "$@")
+    policy=$before
+    if [[ $variant == candidate ]]; then policy=$after; fi
+    if [[ $policy == longest ]]; then command+=(--longest-usable); fi
+    if [[ $policy == estimated ]]; then command+=(--estimated-time); fi
     printf 'ZERO_KERNELS=%q ' "$kernels" > "$file.command"
     printf '%q ' "${command[@]}" >> "$file.command"
     printf '\n' >> "$file.command"

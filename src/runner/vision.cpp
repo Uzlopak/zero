@@ -39,6 +39,7 @@ Status Qwen4Ze::set_vision(const VisionPrompt& input) {
 Result<bool> Qwen4Ze::keep_vision() {
   if (!vision_ || failed_ || tokens_.empty()) return failure("no visual sequence to keep");
   visual_backup_={};
+  visual_charge_.reset();
   const auto limits=checkpoints_.limits();
   if (checkpoints_.entries().size()>=limits.count) return false;
   const auto whole=whole_buffers();
@@ -51,11 +52,18 @@ Result<bool> Qwen4Ze::keep_vision() {
   if (bytes>limits.bytes || checkpoints_.bytes()>limits.bytes-bytes) return false;
   const auto free=available_memory();
   if (!free || *free<bytes+reserve_) return false;
+  std::optional<CheckpointBudget::Reservation> charge;
+  if (pool_) {
+    auto held=pool_->reserve_visual(bytes);
+    if (!held) return false;
+    charge.emplace(std::move(*held));
+  }
   auto buffers=host_block(sizes,checkpoints_.memory());
   if (!buffers) return false;
   for (size_t i=0;i<whole.size();++i)
     ZERO_CHECK(context_->copy((*buffers)[i].data(),whole[i].first,whole[i].second));
   visual_backup_={std::move(*buffers),tokens_.size(),bytes};
+  if (charge) visual_charge_.emplace(std::move(*charge));
   return true;
 }
 

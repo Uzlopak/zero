@@ -134,6 +134,14 @@ class RunnerModel : public ServeModel {
     if constexpr (requires { runner_->checkpoint(end); }) return runner_->checkpoint(end);
     else return {};
   }
+  size_t shared_checkpoint(SharedCheckpointProbe& view) const override {
+    if constexpr (requires { runner_->shared_checkpoint(view); }) return runner_->shared_checkpoint(view);
+    return 0;
+  }
+  std::optional<size_t> local_checkpoint(std::span<const uint32_t> input) const override {
+    if constexpr (requires { runner_->local_checkpoint(input); }) return runner_->local_checkpoint(input);
+    return {};
+  }
   Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond) override {
     if constexpr (requires { runner_->restore_checkpoint(input, beyond); }) {
       ZERO_ASSIGN(restored, runner_->restore_checkpoint(input, beyond));
@@ -143,7 +151,16 @@ class RunnerModel : public ServeModel {
       return size_t(0);
     }
   }
+  Result<size_t> restore_routed(std::span<const uint32_t> input,size_t beyond,const RestoreSelector& choose) override {
+    if constexpr (requires { runner_->restore_checkpoint(input,beyond,choose); }) {
+      ZERO_ASSIGN(restored,runner_->restore_checkpoint(input,beyond,choose));
+      if(restored) position_=uint32_t(restored);
+      return restored;
+    } else return restore_checkpoint(input,beyond);
+  }
   CheckpointUse checkpoint_use() const override {
+    if constexpr (requires { runner_->pooled_checkpoint_bytes(); })
+      return {runner_->checkpoint_count(),runner_->checkpoint_bytes(),runner_->pooled_checkpoint_bytes()};
     if constexpr (requires { runner_->checkpoint_count(); runner_->checkpoint_bytes(); })
       return {runner_->checkpoint_count(), runner_->checkpoint_bytes()};
     else return {};

@@ -22,12 +22,13 @@ Status execute(int argc,char** argv) {
     return {};
   }
   if(argc<6) return failure("expected --fixture NAME PREFIX BRANCHES or MODEL PLE SLOTS CONTEXT TRACE "
-                            "[--closed] [--ram MIB] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
+                            "[--closed] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
   ZERO_ASSIGN(slots,parse_number<uint32_t>(argv[3],"slots"));
   ZERO_ASSIGN(context,parse_number<uint32_t>(argv[4],"context"));
   if(!slots || slots>8 || !context) return failure("invalid slots or context");
   const bool check=std::string_view(argv[5])=="--oracle";
-  bool closed=false;
+  bool closed=false,split_seeds=false;
+  auto routing=serve::ResumePolicy::token_match;
   uint32_t ram=2048;
   std::string disk,projector,verify_dir;
   Trace trace;
@@ -39,6 +40,11 @@ Status execute(int argc,char** argv) {
     for(int i=6;i<argc;++i) {
       const std::string_view flag=argv[i];
       if(flag=="--closed") closed=true;
+      else if(flag=="--split-seeds") split_seeds=true;
+      else if(flag=="--longest-usable" || flag=="--estimated-time") {
+        if(routing!=serve::ResumePolicy::token_match) return failure("select one routing policy");
+        routing=flag=="--longest-usable"?serve::ResumePolicy::longest_usable:serve::ResumePolicy::estimated_time;
+      }
       else if(flag=="--ram" && i+1<argc) {
         ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],"RAM MiB"));ram=n;
       } else if(flag=="--disk" && i+1<argc) disk=argv[++i];
@@ -48,6 +54,18 @@ Status execute(int argc,char** argv) {
     }
   }
   serve::ApiOptions api;
+  if(split_seeds && (verify_dir.empty() || slots!=2 || trace.size()<3 || !trace.front().messages.empty()))
+    return failure("--split-seeds needs two slots and a verified token trace with at least three turns");
+  api.routing=routing;
+  if(routing==serve::ResumePolicy::estimated_time) {
+    if(!projector.empty() || !disk.empty()) return failure("timing calibration requires RAM-only NVFP4 replay");
+    // Arc 140T experiment only. Interpolate the two row 1 transfer measurements.
+    constexpr double local=(3.733-3.279)/(8192-320);
+    constexpr double shared=(6.627-3.443)/(8192-320);
+    api.resume_timing=serve::ResumeTiming{.token_ms=1000/653.63,.local_ms=3.279-320*local,
+        .shared_ms=3.443-320*shared,.noise_ms=0.5,.local_per_token=local,.shared_per_token=shared,
+        .batch_width=8,.exact_ms=38,.selection_ms=46,.batch_setup_ms=100};
+  }
   if(!verify_dir.empty()) {
     ZERO_ASSIGN(directory,serve::SlotDirectory::create(verify_dir));
     api.slot_directory=std::move(directory);
@@ -72,7 +90,7 @@ Status execute(int argc,char** argv) {
   if(check) {
     ZERO_CHECK(oracle(replay,inspection,argv[6]));
   } else if(!verify_dir.empty()) {
-    ZERO_CHECK(verify(replay,inspection,trace,verify_dir));
+    ZERO_CHECK(verify(replay,inspection,trace,verify_dir,split_seeds));
   } else {
     ZERO_ASSIGN(rows,replay.run(trace,closed,diagnostics));
     ZERO_CHECK(inspection.resident());

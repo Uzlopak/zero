@@ -29,9 +29,8 @@ cmake -S "$LLAMA" -B "$LLAMA/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_COMPILER=icpx -DGGML_SYCL=ON -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TOOLS=ON
 cmake --build "$LLAMA/build" --target mtmd --parallel 4
 
-# Run from the Zero source root. Omit ZERO_BUILD_WEB_UI for CLI and HTTP only.
-CMAKE_BUILD_PARALLEL_LEVEL=4 ./scripts/build.sh \
-  -DZERO_LLAMA_CPP_DIR="$LLAMA" -DZERO_BUILD_WEB_UI=ON
+# Run from the Zero source root. The script uses $HOME/workspace/llama.cpp.
+CMAKE_BUILD_PARALLEL_LEVEL=4 ./scripts/build.sh
 
 MMPROJ="$MODEL_DIR/mmproj-F16.gguf"
 ./build/zero download --repo unsloth/Qwen4-35B-A3B-GGUF \
@@ -46,7 +45,9 @@ MMPROJ="$MODEL_DIR/mmproj-F16.gguf"
 
 Zero links `mtmd`, `llama`, `ggml` and `ggml-base` from `$LLAMA/build/bin`.
 Keep the SYCL and oneAPI runtime libraries available when running this build.
-Clear `ZERO_LLAMA_CPP_DIR` to return to a standalone build. The examples keep
+For another checkout, pass `-DZERO_LLAMA_CPP_DIR="$LLAMA"` to the build script.
+Pass `-DZERO_BUILD_WEB_UI=OFF` for CLI and HTTP only, or
+`-DZERO_LLAMA_CPP_DIR=` to disable vision. The examples keep
 all experts in unified RAM. Allow extra space for image input because the current
 `--fit` estimate excludes the projector and its scratch space.
 

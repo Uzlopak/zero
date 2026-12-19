@@ -11,9 +11,10 @@ struct CacheInspection {
   [[nodiscard]] Status resident() const;
   [[nodiscard]] Result<std::span<const float>> logits(size_t slot) const;
   [[nodiscard]] Status memory(std::ostream&) const;
+  [[nodiscard]] Status benchmark_transfers(uint32_t tokens,uint32_t repetitions) const;
 };
 namespace agent {
 [[nodiscard]] Status oracle(Replay&,const CacheInspection&,const std::string& path);
-[[nodiscard]] Status verify(Replay&,const CacheInspection&,const Trace&,const std::string& directory);
+[[nodiscard]] Status verify(Replay&,const CacheInspection&,const Trace&,const std::string& directory,bool split_seeds=false);
 }
 }

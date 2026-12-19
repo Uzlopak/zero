@@ -1,3 +1,4 @@
+#include "runner/checkpoint_pool.hpp"
 #include "runner/checkpoints.hpp"
 #include "core/test_support.hpp"
 
@@ -37,6 +38,69 @@ Tokens run(uint32_t count, uint32_t first=0) {
   return out;
 }
 
+void pooled() {
+  auto metrics=std::make_shared<CheckpointMetrics>();
+  CheckpointStore a({3,240},{},metrics),b({1,240},{},metrics);
+  CheckpointPool pool(240);
+  Tokens spills;
+  const auto left=pool.attach(a);
+  const auto right=pool.attach(b,[&](const Checkpoint& e){spills.push_back(e.tokens.front());});
+  auto make=[](uint32_t t){return checkpoint({t},{segment(0,1,20)});};
+  test_require(pool.add(left,make(1)) && pool.add(left,make(2)) && pool.usage().realized==240,
+               "a busy slot can borrow the full group budget");
+  {
+    auto entry=pool.find(left,Tokens{1,7},0);
+    test_require(entry && pool.add(right,entry) && pool.add(right,entry) &&
+                 pool.usage().realized==240 && b.entries().size()==1,"duplicate sibling restore charged once");
+  }
+  test_require(pool.add(left,make(3)) && !pool.find(left,Tokens{2,7},0) && metrics->ram_evictions==1,
+               "a local hit refreshed the global LRU");
+  test_require(pool.add(right,a.entries().back()) && b.entries().size()==1 && spills==Tokens{1} &&
+               pool.usage().realized==240,"per-slot eviction leaves the sibling owner charged");
+  test_require(pool.add(left,make(4)) && b.entries().front()->tokens==Tokens{3},"oldest membership across slots");
+  test_require(pool.add(left,make(5)) && b.entries().empty() && spills==Tokens{1,3} &&
+               pool.usage().realized==240,"evict across slots and spill through the owner");
+  test_require(!pool.add(left,checkpoint({7},{segment(0,1,20)},221)) && a.entries().size()==2,
+               "oversize admission cannot purge the cache");
+  pool.detach(right);
+  pool.detach(left);
+  test_require(!pool.usage().realized,"detach releases all store references");
+
+  auto shared=segment(0,1,20);
+  test_require(pool.attach(a)==left,"slot can be reused after detach");
+  test_require(pool.add(left,checkpoint({1},{shared},100,true)) &&
+               pool.add(left,checkpoint({1,2},{shared,segment(1,2,10)},100,true)) &&
+               a.entries().size()==1 && pool.usage().realized==130,"replace shorter ends before charging");
+  test_require(pool.add(left,checkpoint({1,3},{shared,segment(1,2,10)})) &&
+               pool.usage().realized==240,"common segment charged once");
+  pool.detach(left);
+  test_require(pool.usage().realized==20,"live rows charged until their last owner leaves");
+  shared.reset();
+  auto part=segment(0,1,100);
+  part->rows.front()=test_value(part->rows.front().slice(5,2));
+  CheckpointStore single;
+  const auto id=pool.attach(single);
+  test_require(pool.add(id,checkpoint({1},{part})) && pool.usage().realized==200,
+               "a two-byte slice retains its entire allocation");
+  pool.detach(id);
+  // A visual backup can't be evicted to make room for a text capture.
+  CheckpointPool mixed(240);
+  CheckpointStore text({1,240});
+  auto index=mixed.attach(text);
+  auto visual=test_value(mixed.reserve_visual(120));
+  test_require(mixed.add(index,make(6)) && !mixed.add(index,checkpoint({7},{segment(0,1,21)})) &&
+               text.entries().size()==1 && text.entries().front()->tokens==Tokens{6},
+               "reject before evicting when a visual reservation makes a candidate impossible");
+  visual.cancel();
+  auto overlap=segment(0,1,110);
+  overlap->rows.push_back(test_value(overlap->rows.front().slice(10,100)));
+  test_require(mixed.add(index,checkpoint({9},{overlap})) && mixed.usage().realized==210,
+               "overlapping slices fit when their unique backing fits");
+  mixed.detach(index);
+  CheckpointPool off(0);
+  test_require(!off.add(off.attach(a),make(1)) && a.entries().empty(),"zero RAM keeps no entries");
+}
+
 void registry() {
   CheckpointRegistry ram;
   auto metrics=std::make_shared<CheckpointMetrics>();
@@ -57,9 +121,22 @@ void registry() {
                "longest proper immutable prefix");
   test_require(!ram.find(27,input,8) && !ram.find(28,input,0) && !ram.find(27,run(9,1),0),
                "respect live state, layout and token identity");
+  {
+    const auto unrelated=run(9,1);
+    SharedCheckpointProbe miss(unrelated);
+    const auto owners=longer.use_count();
+    test_require(ram.probe(27,miss)==0 && longer.use_count()==owners,"an unrelated prompt pins no snapshots");
+    SharedCheckpointProbe view(input),shorter{std::span(input).first(8)};
+    test_require(ram.probe(27,view)==8 && ram.probe(27,shorter)==4,"proper shared prefix for each admission");
+    test_require(ram.probe(28,view)==0,"shared admission isolates layouts");
+    CheckpointRegistry other;
+    test_require(other.probe(27,shorter)==0,"different registries cannot reuse a probe");
+  }
   short_entry.reset();longer.reset();
   test_require(owner.bytes()==280 && owner.evict() && owner.evict() && !ram.find(27,input,0),
                "the registry never pins evicted bytes");
+  SharedCheckpointProbe after(input);
+  test_require(ram.probe(27,after)==0,"next admission cannot see evicted or lazy checkpoints");
   test_require(!owner.evict() && metrics->ram_evictions==2,"only successful RAM evictions count");
 }
 
@@ -170,6 +247,11 @@ void file() {
   longer->draft_position=7;
   longer->end=true;
   store.add(longer);
+  CheckpointPool group(200000);
+  CheckpointStore sibling;
+  const auto here=group.attach(store),there=group.attach(sibling);
+  test_require(here!=there && group.add(there,checkpoint({9},{segment(0,1,25)})),
+               "a sibling has its own entries during a named save");
   test_ok(write_checkpoints(path,42,store.entries()));
   test_require(std::filesystem::file_size(path)<150000,"a shared segment is written once");
   CheckpointStore back;
@@ -197,6 +279,7 @@ void file() {
 }
 }
 int main() {
+  pooled();
   registry();
   blocks();
   finding();

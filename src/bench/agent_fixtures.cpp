@@ -1,5 +1,6 @@
 #include "bench/agent_trace.hpp"
 #include "serve/json.hpp"
+#include <algorithm>
 #include <format>
 
 namespace zero::agent {
@@ -48,7 +49,18 @@ Result<std::string> fixture(std::string_view name,uint32_t prefix,uint32_t branc
   };
   auto after=[](size_t i){return ",\"after\":"+std::to_string(i);};
   auto parent=[](size_t i){return ",\"parent\":"+std::to_string(i);};
-  if(name=="fork" || name=="cold-fork") {
+  if(name=="route" || name=="switch") {
+    const auto match=prefix+(name=="route"?std::max(64u,prefix/3):1u);
+    if(branches!=2 || match>131072-16) return failure("routing needs two slots and room for both suffixes");
+    auto advanced=tokens(match,0,name=="switch"?0u:1u);
+    if(name=="switch") {
+      advanced.pop_back();
+      advanced+=",3001]";
+    }
+    add(0,tokens(prefix),"",1);
+    add(1,std::move(advanced),",\"arrival_ms\":15",1);
+    add(2,tokens(match,0,2),parent(0)+after(1));
+  } else if(name=="fork" || name=="cold-fork") {
     const bool warm=name=="fork";
     if(warm) add(0,tokens(prefix,0,10));
     for(unsigned i=1;i<=branches;++i) add(i,tokens(prefix,0,i),warm?parent(0)+after(0):"");

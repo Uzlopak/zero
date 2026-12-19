@@ -16,6 +16,7 @@ Qwen4Ze::~Qwen4Ze() {
     if (const Status saved=flush_disk_cache();!saved)
       std::cerr<<"disk cache: "<<saved.error().message<<std::endl;
   }
+  if (pool_) pool_->detach(pool_slot_);
   if(group_)std::erase_if(group_->entries,[&](const auto& entry){
     return std::ranges::any_of(entry.key,[&](const auto& p){return p.first==reinterpret_cast<uintptr_t>(this);});
   });

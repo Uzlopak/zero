@@ -14,7 +14,7 @@ Result<HostBytes> HostBytes::create(size_t size, const HostAlloc& alloc) {
     out.data_=std::shared_ptr<uint8_t>(new (std::nothrow) uint8_t[size],std::default_delete<uint8_t[]>());
     if (!out.data_) return failure("no host memory for "+std::to_string(size)+" bytes",ErrorCode::internal);
   }
-  out.size_=size;
+  out.size_=out.backing_size_=size;
   return out;
 }
 
@@ -23,6 +23,7 @@ Result<HostBytes> HostBytes::slice(size_t offset, size_t size) const {
   HostBytes out;
   out.data_=std::shared_ptr<uint8_t>(data_,data_.get()+offset);
   out.size_=size;
+  out.backing_size_=backing_size_;
   return out;
 }
 
@@ -61,17 +62,40 @@ bool Checkpoint::materialized() const {
 
 void CheckpointRegistry::remember(uint64_t identity,const Entry& entry) {
   if (!entry || !entry->materialized()) return;
-  std::erase_if(entries_,[](const auto& item) { return item.second.expired(); });
-  for (const auto& [model,weak]:entries_)
-    if (model==identity && weak.lock()==entry) return;
-  entries_.emplace_back(identity,entry);
+  const std::lock_guard lock(mutex_);
+  std::erase_if(entries_,[](const auto& item) { return item.checkpoint.expired(); });
+  const auto token=entry->tokens.front();
+  for (const auto& [model,first,weak]:entries_)
+    if (model==identity && first==token && weak.lock()==entry) return;
+  entries_.push_back({identity,token,entry});
 }
 
 CheckpointRegistry::Entry CheckpointRegistry::find(uint64_t identity,std::span<const uint32_t> input,size_t beyond) const {
+  return lookup(identity,input,beyond,nullptr);
+}
+
+size_t CheckpointRegistry::probe(uint64_t identity,SharedCheckpointProbe& view) const {
+  if (view.group_!=this || view.identity_!=identity) {
+    const auto best=lookup(identity,view.input_,0,&view);
+    view.group_=this;
+    view.identity_=identity;
+    view.boundary_=best?best->tokens.size():0;
+  }
+  return view.boundary_;
+}
+
+CheckpointRegistry::Entry CheckpointRegistry::lookup(uint64_t identity,std::span<const uint32_t> input,
+                                                     size_t beyond,SharedCheckpointProbe* view) const {
+  if (input.empty()) return {};
+  const std::lock_guard lock(mutex_);
   Entry best;
-  for (const auto& [model,weak]:entries_) {
-    if (model!=identity) continue;
+  for (const auto& [model,first,weak]:entries_) {
+    if (model!=identity || first!=input.front()) continue;
+    if (view && view->readers_.empty()) view->readers_.reserve(entries_.size());
     auto entry=weak.lock();
+    // Concurrent eviction can leave this reader as the last owner of a
+    // Level Zero host allocation, even for an unrelated prefix.
+    if (entry && view) view->readers_.push_back(entry);
     if (!entry || entry->tokens.size()<=beyond || entry->tokens.size()>=input.size()) continue;
     if (!std::ranges::equal(entry->tokens,input.first(entry->tokens.size()))) continue;
     beyond=entry->tokens.size();
@@ -116,7 +140,7 @@ void CheckpointStore::add(std::shared_ptr<const Checkpoint> added) {
   while (entries_.size()>limits_.count || bytes()>limits_.bytes) evict();
 }
 
-std::shared_ptr<const Checkpoint> CheckpointStore::find(std::span<const uint32_t> input, size_t beyond) {
+std::shared_ptr<const Checkpoint> CheckpointStore::find(std::span<const uint32_t> input, size_t beyond, size_t* touched) {
   std::vector<std::shared_ptr<const Checkpoint>> path;
   std::erase_if(entries_,[&](const auto& entry) {
     const auto& tokens=entry->tokens;
@@ -127,6 +151,7 @@ std::shared_ptr<const Checkpoint> CheckpointStore::find(std::span<const uint32_t
   });
   std::ranges::sort(path,{},[](const auto& entry) { return entry->tokens.size(); });
   entries_.insert(entries_.end(),path.begin(),path.end());
+  if (touched) *touched=path.size();
   if (path.empty() || path.back()->tokens.size()<=beyond) return {};
   return path.back();
 }

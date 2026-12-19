@@ -58,7 +58,7 @@ void ServeApi::reject(Responder& out, int status, std::string_view message, std:
 
 ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
     : engine_(std::move(engine)), options_(std::move(options)),
-      slots_(*engine_.model,engine_.sequences,engine_.context,engine_.is_stop,engine_.cache,engine_.message_starts,options_.draft_budget),
+      slots_(*engine_.model,engine_.sequences,engine_.context,engine_.is_stop,engine_.cache,engine_.message_starts,options_.draft_budget,options_.routing,options_.resume_timing),
       call_prefix_(call_prefix()) {
   metrics_.set_info(engine_.info);
 }

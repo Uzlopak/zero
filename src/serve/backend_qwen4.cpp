@@ -62,7 +62,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
     ZERO_ASSIGN(cache,DiskCache::create(parsed.cache_disk,uint64_t(parsed.cache_disk_mib)<<20,gpu.checkpoint_metrics));
     gpu.disk_cache=std::move(cache);
   }
-  gpu.checkpoints = {parsed.checkpoints, (size_t(parsed.cache_ram_mib) << 20)/options.parallel};
+  gpu.checkpoints = {parsed.checkpoints, size_t(parsed.cache_ram_mib) << 20};
   ZERO_ASSIGN(runner, Qwen4Ze::create(files->file, keep->engram, ze_kernel_directory(), gpu));
   if (!options.synthetic_rates.empty()) ZERO_CHECK(runner->install_synthetic(options.synthetic_rates,options.synthetic_seed));
   engine.experts = runner->expert_activity();

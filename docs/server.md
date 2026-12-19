@@ -137,8 +137,9 @@ as their token counts grow. They retain their allocated pages for reuse; unused
 262144-token capacity is not physically allocated per slot at startup. Sequence
 state, prompt workspaces and draft buffers still cost additional memory. Startup
 and cache growth check available memory and return errors if room runs out;
-they never reduce context or change precision. The checkpoint RAM budget is
-divided among slots. Completed RAM checkpoints are reusable across slots,
+they never reduce context or change precision. Slots share one checkpoint RAM
+budget and eviction order. Each slot keeps its own entry limit and save file.
+Completed RAM checkpoints are reusable across slots,
 including while their owner is busy. This works without `--cache-disk`.
 See [checkpoint metrics](disk-cache.md#verify-reuse) for restore sources,
 latency, bytes and evictions. `--prompt-cache FILE` uses FILE for slot 0 and FILE.slotN
@@ -164,8 +165,9 @@ in FILE: the first request restores the longest saved one it continues, and the 
 
 ## Optional embedded browser assets
 
-The default build serves the API only and returns 404 for `/`. To include the
-[Zero chat client](../web-ui/VENDOR.md), enable the source build. Install Node
+`scripts/build.sh` embeds the [Zero chat client](../web-ui/VENDOR.md) by default.
+A fresh direct CMake build serves the API only and returns 404 for `/` unless
+you enable the client as shown below. Install Node
 22.18 or newer, npm, gzip and the zlib development files. The first build runs
 `npm ci` with the checked-in lockfile and needs registry access or a populated
 cache. The resulting executable runs without Node or a separate asset directory.

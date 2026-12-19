@@ -22,3 +22,35 @@ foreach(api IN ITEMS MemAllocHost MemAllocDevice MemAllocShared MemFree VirtualM
     VirtualMemMap VirtualMemUnmap CommandListAppendMemoryCopy CommandListAppendMemoryFill CommandQueueSynchronize)
   target_link_options(qwen4_agent_diagnostics PRIVATE "LINKER:--wrap=ze${api}")
 endforeach()
+
+add_executable(qwen4_checkpoint_bench EXCLUDE_FROM_ALL src/bench/checkpoint_transfers.cpp)
+target_link_libraries(qwen4_checkpoint_bench PRIVATE agent_backend)
+target_link_options(qwen4_checkpoint_bench PRIVATE LINKER:--wrap=zeCommandListAppendMemoryCopy
+  LINKER:--wrap=zeCommandQueueExecuteCommandLists LINKER:--wrap=zeCommandQueueSynchronize)
+
+# Policy experiments stay out of the server until their individual acceptance runs.
+foreach(policy IN ITEMS resume_cost checkpoint_placement session_id growth_reservations eviction_policy)
+  add_executable(${policy}_test src/serve/${policy}_test.cpp src/serve/${policy}.cpp)
+  add_test(NAME ${policy} COMMAND ${policy}_test)
+endforeach()
+foreach(policy IN ITEMS checkpoint_budget prefix_index kv_copy_range kv_write_plan)
+  add_executable(${policy}_test src/runner/${policy}_test.cpp src/runner/${policy}.cpp)
+  add_test(NAME ${policy} COMMAND ${policy}_test)
+endforeach()
+target_sources(checkpoint_budget_test PRIVATE src/runner/checkpoints.cpp)
+target_sources(prefix_index_test PRIVATE src/runner/checkpoints.cpp)
+target_link_options(session_id_test PRIVATE LINKER:--wrap=getrandom)
+target_link_libraries(growth_reservations_test PRIVATE Threads::Threads)
+
+add_executable(waiting_prefix_test src/serve/waiting_prefix_test.cpp src/serve/waiting_prefix.cpp)
+add_test(NAME waiting_prefix COMMAND waiting_prefix_test)
+add_executable(kv_write_transaction_test src/runner/kv_write_transaction_test.cpp
+  src/runner/kv_write_transaction.cpp src/runner/kv_write_plan.cpp)
+add_test(NAME kv_write_transaction COMMAND kv_write_transaction_test)
+add_executable(vision_cache_identity_test src/model/vision_cache_identity_test.cpp src/model/vision_cache_identity.cpp)
+target_link_libraries(vision_cache_identity_test PRIVATE zero_core)
+add_test(NAME vision_cache_identity COMMAND vision_cache_identity_test)
+add_executable(resume_routing_test src/serve/resume_routing_test.cpp)
+target_link_libraries(resume_routing_test PRIVATE zero_serve)
+target_link_options(resume_routing_test PRIVATE LINKER:--wrap=_Znwm)
+add_test(NAME resume_routing COMMAND resume_routing_test)

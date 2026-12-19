@@ -114,7 +114,8 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   }
   if (options.trace) model->residuals_.resize(model->layers_);
   ZERO_CHECK(model->initialize(directory));
-  ZERO_CHECK(model->state_identity());
+  ZERO_ASSIGN(layout,model->state_identity());
+  model->checkpoint_layout_=layout;
   model->keep_checkpoints_in_host_memory();
   LoadingProgress::ready();
   return model;
@@ -138,6 +139,7 @@ void Qwen4Ze::reset() {
 
 void Qwen4Ze::clear_sequence() {
   visual_backup_={};
+  visual_charge_.reset();
   // Recorded lists capture device addresses. Keep at most one chunk of
   // image storage across requests and discard failed submissions.
   if (vision_ && (failed_ || options_.max_expert_cache ||

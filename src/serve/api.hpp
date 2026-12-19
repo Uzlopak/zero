@@ -73,6 +73,8 @@ struct ApiOptions {
   bool local_only = true;  // bound to loopback: refuse foreign Host names
   bool ignore_unsupported = false;  // --ignore-unsupported, see RequestDefaults
   bool constrain_tools = false;  // force GPU constraints for automatic tool calling
+  ResumePolicy routing=ResumePolicy::token_match;
+  std::optional<ResumeTiming> resume_timing{};
   uint32_t draft_budget = 0;     // experimental rows shared over ready decode turns; 0: configured draft widths
   std::vector<std::string> api_keys{};
   std::shared_ptr<SlotDirectory> slot_directory{};

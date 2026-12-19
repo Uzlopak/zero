@@ -2,6 +2,7 @@
 #include "core/test_support.hpp"
 #include <algorithm>
 #include <set>
+#include <span>
 
 using namespace zero;
 using namespace zero::agent;
@@ -27,6 +28,20 @@ int main() {
     const auto json=test_value(fixture(name,320,4));
     test_require(json==test_value(fixture(name,320,4)) && !test_value(parse_trace(json)).empty(),"stable trace");
   }
+  for (const auto prefix:{160u,3000u}) {
+    const auto routes=test_value(parse_trace(test_value(fixture("route",prefix,2))));
+    const size_t match=prefix==160?224:4000;
+    test_require(routes.size()==3 && routes[0].tokens.size()==prefix && routes[0].limit==1 &&
+      routes[1].limit==1 && routes[2].parent==0 && routes[2].after==1 &&
+      std::ranges::equal(routes[0].tokens,std::span(routes[2].tokens).first(prefix)) &&
+      size_t(std::ranges::mismatch(routes[1].tokens,routes[2].tokens).in1-routes[1].tokens.begin())==match,
+      "the advanced slot matches more tokens than the live extension");
+  }
+  const auto cost=test_value(parse_trace(test_value(fixture("switch",255,2))));
+  test_require(cost[0].tokens.size()==255 && cost[1].tokens.size()==257 && cost[2].tokens.size()==272 &&
+    std::ranges::equal(std::span(cost[1].tokens).first(256),std::span(cost[2].tokens).first(256)) &&
+    cost[1].tokens.back()!=cost[2].tokens[256],"a checkpoint buys just one more reusable token");
+  test_require(!fixture("route",131072,2) && !fixture("switch",255,1),"routing trace bounds");
   const auto fork=test_value(parse_trace(test_value(fixture("fork",320,2))));
   const auto edges=test_value(parse_trace(test_value(fixture("boundaries",320,2))));
   test_require(edges.front().tokens.size()==255 && edges.back().tokens.size()==8193 &&

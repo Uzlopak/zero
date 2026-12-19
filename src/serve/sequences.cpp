@@ -6,20 +6,25 @@
 
 namespace zero::serve {
 SequenceSlots::SequenceSlots(ServeModel& first,std::span<const std::unique_ptr<ServeModel>> others,uint32_t context,
-    std::function<bool(int32_t)> stop,PromptCache cache,MessageStarts starts,uint32_t draft_rows):scheduler_(draft_rows) {
+    std::function<bool(int32_t)> stop,PromptCache cache,MessageStarts starts,uint32_t draft_rows,ResumePolicy routing,
+    std::optional<ResumeTiming> timing)
+    :scheduler_(draft_rows),routing_(routing),timing_(routing==ResumePolicy::estimated_time?timing:std::nullopt) {
+  if(routing_==ResumePolicy::estimated_time && !timing_) routing_=ResumePolicy::token_match;
   const auto add=[&](ServeModel& model) {
-    auto slot=std::make_unique<Slot>(model,scheduler_);
+    auto slot=std::make_unique<Slot>(model,scheduler_,timing_);
     auto file=cache;
     if (!file.file.empty()&&!slots_.empty()) file.file+=".slot"+std::to_string(slots_.size());
     slot->session=std::make_unique<Session>(slot->model,context,stop,std::move(file),starts);
     slots_.push_back(std::move(slot));
   };
   add(first);for (const auto& model:others)add(*model);
+  if(routing_!=ResumePolicy::token_match) candidates_.reserve(3*slots_.size());
 }
 SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, const std::string& id,
                                             const std::function<void(size_t)>& queued,const VisionIdentity* image) {
   auto* trace=CacheTrace::current;
   if(trace) trace->ready=CacheTrace::Clock::now();
+  SharedCheckpointProbe shared(prompt);  // Readers must outlive the lock.
   std::unique_lock lock(mutex_);
   double queue_ms = 0;
   const auto available = [&] { return std::ranges::any_of(slots_, [](const auto& slot){return !slot->busy;}); };
@@ -35,12 +40,50 @@ SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, co
     waiting_.pop_front();
   }
   size_t best=slots_.size(),score=0,restore=0;
+  bool probe=!image && !prompt.empty() && routing_!=ResumePolicy::token_match;
+  // With one destination only restore needs to compare boundaries. Diagnostics
+  // also sample admission to measure changes before the scheduler turn.
+  if(probe && !trace)
+    probe=std::ranges::count_if(slots_,[](const auto& slot){return !slot->busy;})>1;
+  auto& candidates=candidates_;
+  candidates.clear();
+  bool reusable=false;
   for (size_t i=0;i<slots_.size();++i) if (!slots_[i]->busy) {
     const auto pending=image?0:slots_[i]->session->restore_match(prompt);
     const auto match=slots_[i]->session->prefix_match(prompt,image);
+    if(pending) probe=false;
+    if(probe) {
+      const auto view=slots_[i]->session->boundaries(prompt,match,shared);
+      if(!view) probe=false;
+      else {
+        const auto live=view->live;
+        reusable=reusable || live || view->local || view->shared;
+        candidates.push_back({i,live?ResumeSource::live:ResumeSource::cold,match,live,{},slots_[i]->used});
+        if(view->local>live)
+          candidates.push_back({i,ResumeSource::local,std::max(match,view->local),view->local,{},slots_[i]->used});
+        if(view->shared>std::max(live,view->local))
+          candidates.push_back({i,ResumeSource::shared,std::max(match,view->shared),view->shared,{},slots_[i]->used});
+      }
+    }
     if (best==slots_.size() || pending>restore || (pending==restore &&
         (match>score || (match==score && slots_[i]->used<slots_[best]->used)))) {
       best=i;score=match;restore=pending;
+    }
+  }
+  // The scheduler rechecks the winning slot's alternatives before restore.
+  if(probe && (reusable || trace)) {
+    if(timing_) for(auto& c:candidates) c.costs=timing_->costs(c.source,c.usable,prompt.size());
+    const auto route=choose_resume(candidates,prompt.size(),routing_,timing_?timing_->noise_ms:0);
+    if(route && *route) {
+      const auto& choice=candidates[(**route).index];
+      if(reusable) {
+        best=choice.slot;
+        score=slots_[best]->session->prefix_match(prompt);
+      }
+      if(trace) {
+        trace->predicted_cached=choice.usable;
+        trace->predicted_ms=(**route).estimated_cost;
+      }
     }
   }
   slots_[best]->busy=true;slots_[best]->used=++uses_;
@@ -124,7 +167,10 @@ Status SequenceSlots::save() {
 CheckpointUse SequenceSlots::checkpoint_use() const {
   CheckpointUse out;
   for (const auto& slot:slots_) {
-    const auto use=slot->model.checkpoint_use();out.count+=use.count;out.bytes+=use.bytes;
+    const auto use=slot->model.checkpoint_use();
+    out.count+=use.count;
+    if (use.pooled_bytes) out.bytes=*use.pooled_bytes;
+    else out.bytes+=use.bytes;
   }
   return out;
 }

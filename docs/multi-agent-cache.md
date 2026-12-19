@@ -248,6 +248,9 @@ test wave. A higher cache hit rate alone cannot pass a row.
 
 ## 1. Batch checkpoint transfers
 
+See the [transfer benchmark and results](checkpoint-transfers.md) for
+the phase timings and correctness checks.
+
 Zero's [immediate command list](../src/ze/context.cpp) is synchronous.
 [Capture, materialization and restore](../src/runner/state.cpp) issue a
 copy per region. Adapt the [Basalt transfer loop in the granit checkout](https://github.com/jesdga95/basalt/blob/007731b70f02ef0e036abf8fd9b6dc5301442f4c/src/core/checkpoint_transfer.cpp#L65-L101)
@@ -277,6 +280,13 @@ latency for same-slot and rotated requests, plus the delay to another
 active decoder. Keep the simpler route for small transfers if it wins.
 
 ## 2. Route by expected resume time
+
+Row 2 is complete as an opt-in implementation. The [final comparisons](resume-routing.md#final-comparisons)
+cover the Arc timing profile, shared checkpoint revalidation and the
+unrelated-request investigation. The original p95 TTFT gap fell from
+104 to 16 ms and changed direction across run orders. Fixed arrivals
+improved in both orders. Keep token matching as the default and control.
+The ten-agent workflow still showed variable duplicate cold prefill.
 
 Start with [slot selection](../src/serve/sequences.cpp),
 [`Session::prefix_match`](../src/serve/generate.hpp) and
@@ -312,30 +322,35 @@ holding the admission mutex. Keep lookups cheap on unrelated prompts.
 
 ## 3. Pool the checkpoint RAM budget
 
-Move the byte limit out of the division by `options.parallel` in
-[backend setup](../src/serve/backend_qwen4.cpp). Give the sequence group
-one budget and one eviction order. Keep the existing per-slot
-`--ctx-checkpoints` entry limit, named files and restore source metrics.
-A local reference to a sibling's entry must not charge its buffers again.
-Keep slot membership explicit so saving one slot never exports the whole
-group. Preserve single-slot lazy capture and zero-budget behavior.
+Row 3 is complete. Use the [accepted pooled build](checkpoint-pool.md#decision)
+as the row 4 baseline. Keep the four-turn solo control in future comparisons
+to track fresh-process latency. Qwen4 now
+shares one `--cache-ram` limit and one LRU order across sibling sequences.
+[Backend setup](../src/serve/backend_qwen4.cpp) passes the full limit.
+The [pool](../src/runner/checkpoint_pool.cpp) preserves each slot's
+`--ctx-checkpoints` count, named files and restore source. A busy slot
+can use spare capacity from idle siblings. Solo capture stays lazy.
 
-Implement accounting first in [checkpoint tests](../src/runner/checkpoints_test.cpp).
-Track unique backing blocks, whole buffers, overlapping segments and
-reservations for pending copies. Distinguish bytes promised from bytes
-allocated. Reserve before publication, reconcile actual size and release
-on failure. Evicting a reference frees only bytes with no remaining owner.
-Avoid counting live KV as checkpoint RAM. Account for retained device
-pages separately in row 6b and include both in the memory guard.
+The [budget](../src/runner/checkpoint_budget.cpp) charges shared backing
+once, including aliased slices, and accounts for reservations before
+publication. Pooled runners release their individual spare blocks.
+[Budget tests](../src/runner/checkpoint_budget_test.cpp) and
+[store tests](../src/runner/checkpoints_test.cpp) cover pending copies,
+pinning, replacement, cross-slot eviction, named exports, visual
+reservations and allocation failure. Retained device pages still need
+separate accounting in row 6b.
 
-Start with global LRU. Test duplicate restores, a stale weak entry,
-replacement of a shorter end checkpoint, siblings sharing segments,
-a pinned oldest entry and a failed allocation. Preserve disk-only mode.
-Compare the same total byte budget on balanced and skewed workloads.
-Measure unique bytes, eviction rate, checkpoints skipped for size,
-replayed tokens, capture cost and time to first token for short agents.
+The skewed 144 MiB case avoided 319 prompt evaluations on return in
+all ten measured pairs. One 96 MiB pool can retain only one of those
+two histories. The [memory comparison](checkpoint-pool.md#correctness-and-memory)
+records the cost of captures when neither history survives to reuse.
 
 ## 4. Place recurrent checkpoints where agents return
+
+The [standalone placement rules](../src/serve/checkpoint_placement.cpp)
+and [their tests](../src/serve/checkpoint_placement_test.cpp) exercise
+complete boundaries, late forks and optional tail snapshots. They leave
+the server's capture schedule unchanged.
 
 Keep linear lookup and the current [capture schedule](../src/serve/generate.cpp)
 as the control. At each boundary, record both the matching KV extent and
@@ -373,6 +388,15 @@ Keep an extra checkpoint only when later reuse justifies its cost.
 
 ## 5. Find shared prefixes and deduplicate cold prefill
 
+The [standalone prefix index](../src/runner/prefix_index.cpp) borrows
+token spans from weakly referenced checkpoints. Its [tests](../src/runner/prefix_index_test.cpp)
+compare lookup with an independent linear scan across 30,000-token prefixes.
+The caller still needs to scope each index to compatible state and verify
+model-specific layout. The [waiting-request selector](../src/serve/waiting_prefix.cpp)
+and [its tests](../src/serve/waiting_prefix_test.cpp) choose the earliest
+eligible producer from an immutable FIFO view. The live registry still
+uses linear lookup and the queue still admits each cold request separately.
+
 First compare [the current linear registry](../src/runner/checkpoints.cpp)
 with a compressed token-prefix tree over the same snapshots. Partition by
 [model and state identity](cache-identity.md). Store spans of immutable
@@ -406,6 +430,11 @@ matches, producer cancellation and an unrelated request behind the group.
 Measure evaluated tokens, first and last child TTFT and unrelated queue time.
 
 ## 6a. Establish the private-copy baseline
+
+The [range calculation](../src/runner/kv_copy_range.cpp) and
+[its tests](../src/runner/kv_copy_range_test.cpp) cover exact byte counts
+and split rows in both allocations. Pinning, device copies and branch
+benchmarks still need integration with the runner.
 
 Start with two plain-text slots and a completed parent. Use the existing
 [sequence allocations](../src/runner/sequence_weights.cpp) and the batched
@@ -529,6 +558,14 @@ state and GPU work per token. Follow the [engine rules](../AGENTS.md).
 
 ## 7. Make copy-on-write transactional
 
+The [write planner](../src/runner/kv_write_plan.cpp) and
+[its tests](../src/runner/kv_write_plan_test.cpp) calculate replacement
+capacity and exact copy spans for an entire set of writes. The
+[transaction coordinator](../src/runner/kv_write_transaction.cpp) and
+[failure-injection tests](../src/runner/kv_write_transaction_test.cpp)
+cover rollback, failed-drain quarantine and retry. The GPU allocator
+and dispatcher still need to implement the backend contract.
+
 Adapt [Strata's page planner](https://github.com/Niko1221/Strata/blob/51c71e19b53e8628e2c54809a497d2d75525a7c5/engine/include/strata/core/shared_kv_plan.hpp#L76-L180).
 Separate ownership and allocation decisions from device execution.
 Use a pure host-side planner for ownership and allocation bookkeeping.
@@ -589,6 +626,12 @@ reset. Charge unused backing to the budget and release it under pressure.
 
 ## 8. Reserve growth capacity before admission
 
+The [reservation ledger](../src/serve/growth_reservations.cpp) and
+[its tests](../src/serve/growth_reservations_test.cpp) cover competing
+claims, conversion to committed bytes, cancellation and shortfalls.
+The caller supplies deduplicated incremental growth. Prediction, FIFO
+admission and wakeups still need scheduler integration.
+
 Adapt [vLLM's reserved blocks and admission watermark](https://github.com/vllm-project/vllm/blob/de5288c690f70872de0bf3be58e6498661351c51/vllm/v1/core/kv_cache_manager.py#L645-L737)
 to Zero's unified RAM accounting. A free execution slot can still lack
 memory for the next prompt. Start by logging what each admission would
@@ -623,6 +666,11 @@ growth estimates, failed allocations and unused reserved bytes. Recheck
 that reservations drain to zero after reset and unload.
 
 ## 9. Park conversations between turns
+
+The [session ID helper](../src/serve/session_id.cpp) and
+[its tests](../src/serve/session_id_test.cpp) cover optional UUIDv4
+validation, normalization and generation. Request parsing, ownership
+and conversation parking still need integration.
 
 An execution slot already returns to the server when a request finishes.
 Preserve that behavior. Retain a resumable conversation independently of
@@ -677,6 +725,11 @@ and stream state. Keep it outside this turn-boundary design.
 
 ## 10. Reclaim memory and preserve persistence
 
+The [standalone eviction selector](../src/serve/eviction_policy.cpp) and
+[its tests](../src/serve/eviction_policy_test.cpp) compare four separate
+ranking rules using caller-supplied costs and reclaimable bytes. Live
+group accounting, measurement and disk persistence remain unchanged.
+
 Use global LRU as the control. Reclaim unused pooled mappings and idle
 tails that can safely be rebuilt. Compare each policy below independently
 against the same trace, memory limit and capture schedule.
@@ -728,6 +781,12 @@ unrelated sibling. Keep the existing server trust model and private file
 permissions. Do not expose another conversation through cache inspection.
 
 ## 11. Define multimodal cache interfaces
+
+The [standalone visual lease](../src/model/vision_cache_identity.cpp)
+and [its tests](../src/model/vision_cache_identity_test.cpp) check
+configuration identity, ordered image bytes, positions, complete rows
+and buffer lifetime through eviction and cancellation. The current mtmd
+path still needs integration and performance checks.
 
 **During the cache project**, exercise the existing mtmd implementation
 through [VisionPrompt and VisionIdentity](../src/model/vision.hpp) and

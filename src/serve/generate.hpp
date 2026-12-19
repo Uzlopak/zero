@@ -1,5 +1,6 @@
 #pragma once
 #include "core/decode_batch.hpp"
+#include "core/restore_selector.hpp"
 #include "serve/request.hpp"
 #include "core/status.hpp"
 #include "core/grammar.hpp"
@@ -39,6 +40,7 @@ using MessageStarts = std::function<std::vector<size_t>(std::span<const uint32_t
 // What a model keeps of its checkpoints.
 struct CheckpointUse {
   size_t count = 0, bytes = 0;
+  std::optional<size_t> pooled_bytes={};
 };
 
 // One sequence of a loaded model. Tokens are selected by the model itself, on
@@ -87,11 +89,19 @@ class ServeModel {
   // returns to the longest whose tokens are a proper prefix of `input` and more than `beyond` (the number of tokens,
   // 0: nothing restored and the state is untouched). A model without them keeps these.
   [[nodiscard]] virtual Status checkpoint(bool end) { (void)end; return {}; }
+  // Idle owner only. A missing value keeps the backend's original routing.
+  // Never schedule work, touch files or update cache recency in this probe.
+  virtual size_t shared_checkpoint(SharedCheckpointProbe&) const { return 0; }
+  virtual std::optional<size_t> local_checkpoint(std::span<const uint32_t>) const { return {}; }
   // Drafts verified and accepted since the model was created (0 for a model that does not draft).
   virtual Speculation speculation() const { return {}; }
   [[nodiscard]] virtual Result<size_t> restore_checkpoint(std::span<const uint32_t>, size_t beyond) {
     (void)beyond;
     return size_t(0);
+  }
+  [[nodiscard]] virtual Result<size_t> restore_routed(std::span<const uint32_t> input,size_t beyond,
+                                                       const RestoreSelector&) {
+    return restore_checkpoint(input,beyond);
   }
   virtual CheckpointUse checkpoint_use() const { return {}; }
   // The prompt cache: the sequence state saved to a file, and restored from it when its tokens are a proper prefix
@@ -140,6 +150,16 @@ class Session {
   [[nodiscard]] Result<size_t> erase_slot();
   void restore_slot(std::shared_ptr<const SlotFile> file) { pending_=std::move(file); }
   size_t restore_match(std::span<const uint32_t> prompt) const;
+  struct Boundaries { size_t live,local,shared; };
+  std::optional<Boundaries> boundaries(std::span<const uint32_t> prompt,size_t matched,
+                                        SharedCheckpointProbe& shared) const {
+    if (visual_ || cold_start_) return Boundaries{};
+    if (!cache_.file.empty() && !restore_tried_ && (dirty_ || consumed_.empty())) return {};
+    const auto local=model_.local_checkpoint(prompt);
+    if (!local) return {};
+    const auto live=!dirty_ && matched==consumed_.size() && matched<prompt.size()?matched:0;
+    return Boundaries{live,*local,model_.shared_checkpoint(shared)};
+  }
   // `wanted`, when given, is asked before each prompt chunk.
   [[nodiscard]] Result<Generation> run(std::span<const uint32_t> prompt, const SamplingParams&, const TokenSink&,
                                        const std::function<bool()>& wanted = {}, const PromptProgress& progress = {},

@@ -69,6 +69,9 @@ bitwise match against the same text IDs from a cleared slot.
 
 ### Paired timing
 
+See [row 2 routing](resume-routing.md) for the `route` and `switch` fixtures,
+`--split-seeds` correctness checks and `--routing-pair` comparisons.
+
 The [comparison script](../scripts/bench_agent_replay.sh) expects two build
 directories containing the timing executable. It snapshots a trace and
 alternates process order, with fresh model and cache state for each wave.

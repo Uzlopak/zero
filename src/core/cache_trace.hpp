@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace zero {
@@ -11,6 +12,8 @@ struct CacheTrace {
   using Clock=std::chrono::steady_clock;
   Clock::time_point ready{},acquired{},restored{};
   size_t slot=SIZE_MAX,matched=0,copied=0;
+  std::optional<size_t> predicted_cached;
+  std::optional<double> predicted_ms;
   size_t disk_staging_bytes=0,message_start=0;
   double lookup_ms=0,apply_ms=0,capture_ms=0;
   std::string_view source="none",miss="";

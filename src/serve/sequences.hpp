@@ -1,5 +1,6 @@
 #pragma once
 #include "serve/scheduler.hpp"
+#include "serve/resume_cost.hpp"
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -13,7 +14,8 @@ class SequenceSlots {
  public:
   SequenceSlots() = default;
   SequenceSlots(ServeModel&,std::span<const std::unique_ptr<ServeModel>>,uint32_t,
-      std::function<bool(int32_t)>,PromptCache,MessageStarts,uint32_t draft_rows=0);
+      std::function<bool(int32_t)>,PromptCache,MessageStarts,uint32_t draft_rows=0,
+      ResumePolicy routing=ResumePolicy::token_match,std::optional<ResumeTiming> timing={});
   class Lease {
    public:
     Lease(SequenceSlots& owner,size_t i,double wait):queue_ms(wait),owner_(&owner),index_(i) {}
@@ -56,9 +58,12 @@ class SequenceSlots {
     struct Decode { uint32_t count; bool thinking; };
     std::atomic<Decode> decode{};
     uint64_t used=0;
-    Slot(ServeModel& m,SequenceScheduler& s):model(m,s) {}
+    Slot(ServeModel& m,SequenceScheduler& s,std::optional<ResumeTiming> timing):model(m,s,timing) {}
   };
   SequenceScheduler scheduler_;
+  ResumePolicy routing_=ResumePolicy::token_match;
+  std::optional<ResumeTiming> timing_;
+  std::vector<ResumeCandidate> candidates_;  // Scratch shared by admissions under mutex_.
   std::vector<std::unique_ptr<Slot>> slots_;
   std::mutex mutex_;
   std::condition_variable ready_;

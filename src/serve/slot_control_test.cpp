@@ -45,6 +45,7 @@ struct MemoryModel final : ServeModel {
     state.resize(n);
     return {};
   }
+  std::optional<size_t> local_checkpoint(std::span<const uint32_t>) const override { return 0; }
   Result<size_t> restore_checkpoint(std::span<const uint32_t>,size_t) override { ++automatic;return 0; }
   Status save_state(const std::string& path) override {
     ZERO_ASSIGN(writer,Qwen4StateWriter::create(path,123,state,2));
@@ -133,6 +134,7 @@ void controls() {
   auto other=std::make_unique<MemoryModel>();
   auto& second=*other;
   parallel.sequences[0]=std::move(other);
+  options.routing=ResumePolicy::longest_usable;
   ServeApi siblings(std::move(parallel),options);
   test_require(prompt(siblings,"abc-more").status==200 &&
                post(siblings,"/slots/1?action=restore",R"({"filename":"moved.bin"})").status==200 &&

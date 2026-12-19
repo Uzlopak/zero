@@ -1,5 +1,6 @@
 #pragma once
 #include "serve/generate.hpp"
+#include "serve/resume_cost.hpp"
 #include "serve/draft_budget.hpp"
 #include <condition_variable>
 #include <mutex>
@@ -50,7 +51,8 @@ class SequenceScheduler {
 
 class ScheduledModel final:public ServeModel {
  public:
-  ScheduledModel(ServeModel& model,SequenceScheduler& scheduler):model_(model),scheduler_(scheduler) {}
+  ScheduledModel(ServeModel& model,SequenceScheduler& scheduler,std::optional<ResumeTiming> timing={})
+      :model_(model),scheduler_(scheduler),timing_(timing) {}
   std::span<const TokenProbability> probabilities(uint32_t row) const override { return model_.probabilities(row); }
   [[nodiscard]] Status set_vision(const VisionPrompt& p) override { auto t=scheduler_.turn();return model_.set_vision(p); }
   [[nodiscard]] Result<bool> keep_vision() override { auto t=scheduler_.turn();return model_.keep_vision(); }
@@ -81,8 +83,21 @@ class ScheduledModel final:public ServeModel {
     return model_.draft(p,t.draft_limit(std::min(maximum,model_.draft_width())));
   }
   [[nodiscard]] Status checkpoint(bool end) override { auto t=scheduler_.turn();return model_.checkpoint(end); }
+  size_t shared_checkpoint(SharedCheckpointProbe& view) const override {
+    return model_.shared_checkpoint(view);
+  }
+  std::optional<size_t> local_checkpoint(std::span<const uint32_t> p) const override {
+    return model_.local_checkpoint(p);
+  }
   [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> p,size_t beyond) override {
-    auto t=scheduler_.turn();return model_.restore_checkpoint(p,beyond);
+    auto t=scheduler_.turn();
+    if(!timing_) return model_.restore_checkpoint(p,beyond);
+    const auto choose=[&](size_t local,size_t shared) {
+      return select_restore(p.size(),beyond,local,shared,*timing_);
+    };
+    // Restore invokes the selector synchronously. Borrow it to avoid a
+    // heap allocation on every scheduler turn, including misses.
+    return model_.restore_routed(p,beyond,std::cref(choose));
   }
   [[nodiscard]] Result<size_t> load_state(const std::string& path,std::span<const uint32_t> p) override {
     auto t=scheduler_.turn();return model_.load_state(path,p);
@@ -94,5 +109,6 @@ class ScheduledModel final:public ServeModel {
  private:
   ServeModel& model_;
   SequenceScheduler& scheduler_;
+  std::optional<ResumeTiming> timing_;
 };
 }

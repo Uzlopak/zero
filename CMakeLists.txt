@@ -109,7 +109,7 @@ add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 
 # OpenAI-compatible server. The core and HTTP layer are testable without a device.
 include(cmake/Civetweb.cmake)
-add_library(zero_serve STATIC src/serve/json.cpp src/serve/json_schema.cpp src/serve/json_document.cpp src/serve/grammar.cpp src/serve/constraints.cpp
+add_library(zero_serve STATIC src/serve/resume_cost.cpp src/serve/json.cpp src/serve/json_schema.cpp src/serve/json_document.cpp src/serve/grammar.cpp src/serve/constraints.cpp
   src/serve/tool_schema.cpp src/serve/request.cpp src/serve/image.cpp src/serve/constrained_history.cpp src/serve/reply.cpp src/serve/reply_call.cpp
   src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/sequences.cpp src/serve/scheduler.cpp src/serve/joint_schedule.cpp src/serve/model_trace.cpp src/serve/draft_budget.cpp src/serve/metrics.cpp src/serve/experts.cpp src/serve/request_history.cpp src/serve/device.cpp src/serve/gpu_sensors.cpp src/serve/api.cpp src/serve/routes.cpp src/serve/fake.cpp src/serve/mcp_origins.cpp src/serve/http.cpp)
 target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson zero_schema)
@@ -241,6 +241,7 @@ add_executable(serve_runner_model_test src/serve/runner_model_test.cpp)
 target_link_libraries(serve_runner_model_test PRIVATE zero_serve)
 add_test(NAME serve_runner_model COMMAND serve_runner_model_test)
 add_test(NAME agentic_fixture COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/check_agentic_fixture.sh)
+add_test(NAME build_script COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/build_test.sh)
 
 # GCC reports a false null dereference inside simdjson's inlined array access.
 set_source_files_properties(src/serve/serve_test.cpp
@@ -258,6 +259,8 @@ set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/paged.cpp src/ze
 set(zero_ze_batch_sources src/ze/batch.cpp src/ze/conditional.cpp src/ze/batch_record.cpp src/ze/batch_run.cpp src/ze/batch_times.cpp src/ze/gate.cpp)
 set(zero_ze_metric_sources src/ze/metrics.cpp src/ze/metrics_read.cpp src/ze/metric_queries.cpp src/ze/metric_group.cpp)
 add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/paged.cpp src/ze/dma_page.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/zebin_section.cpp ${zero_ze_metric_sources} ${zero_ze_batch_sources} src/ze/metric_stream.cpp src/ze/metric_stream_read.cpp src/ze/metric_window.cpp)
+target_sources(zero_ze PRIVATE src/ze/copy_batch.cpp)
+set_property(SOURCE src/ze/copy_batch.cpp APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
 set_property(SOURCE src/ze/metrics.cpp src/ze/metric_group.cpp APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
 target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER} zero_core)  # zero_core: the startup trace
 add_dependencies(zero_ze no_exceptions_policy)
@@ -378,6 +381,12 @@ add_test(NAME ze_arena COMMAND ze_arena_test)
 add_executable(ze_copier_test src/ze/copier_test.cpp)
 target_link_libraries(ze_copier_test PRIVATE zero_ze)
 add_test(NAME ze_copier COMMAND ze_copier_test)
+add_executable(ze_copy_batch_test src/ze/copy_batch_test.cpp)
+target_link_libraries(ze_copy_batch_test PRIVATE zero_ze)
+target_link_options(ze_copy_batch_test PRIVATE LINKER:--wrap=zeCommandListAppendMemoryCopy
+  LINKER:--wrap=zeCommandQueueExecuteCommandLists LINKER:--wrap=zeCommandQueueSynchronize)
+add_test(NAME ze_copy_batch COMMAND ze_copy_batch_test)
+set_tests_properties(ze_copy_batch PROPERTIES RUN_SERIAL TRUE TIMEOUT 30)
 add_executable(ze_kernels_test src/ze/kernels_test.cpp)
 target_link_libraries(ze_kernels_test PRIVATE zero_ze)
 add_test(NAME ze_kernels COMMAND ze_kernels_test)
@@ -556,6 +565,7 @@ target_include_directories(qwen4_state_file_test PRIVATE src)
 add_dependencies(qwen4_state_file_test no_exceptions_policy)
 add_test(NAME qwen4_state_file COMMAND qwen4_state_file_test)
 add_executable(qwen4_checkpoints_test src/runner/checkpoints_test.cpp src/runner/checkpoints.cpp
+    src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp
     src/runner/checkpoint_file.cpp src/model/state_file.cpp)
 target_include_directories(qwen4_checkpoints_test PRIVATE src)
 add_dependencies(qwen4_checkpoints_test no_exceptions_policy)
@@ -963,6 +973,7 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 target_sources(qwen4_ze PRIVATE src/runner/fit.cpp src/runner/fit_model.cpp src/cli/fit.cpp)
 target_sources(qwen4_ze PRIVATE src/runner/identity.cpp src/runner/checkpoint_cache.cpp src/runner/disk_cache.cpp src/runner/disk_cache_files.cpp
+    src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp
   src/speculation/synthetic.cpp)
 target_link_libraries(qwen4_ze PUBLIC Threads::Threads)
 add_executable(grammar_stack_test src/runner/stack_test.cpp src/cli/gbnf.cpp)

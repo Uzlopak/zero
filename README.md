@@ -16,10 +16,21 @@ with Cargo, and Intel's Level Zero headers, loader, GPU driver, and `ocloc`.
 The first build downloads pinned dependencies. The default kernel target is
 `arl-h` (Arc 140T).
 
+`scripts/build.sh` includes the web UI and image input by default. Install
+Node.js 22.18 or newer, npm, gzip and the zlib development files. Build
+[llama.cpp with GPU-enabled mtmd](docs/mmproj.md#build-and-run) in
+`$HOME/workspace/llama.cpp` or pass `-DZERO_LLAMA_CPP_DIR=/path/to/llama.cpp`.
+For SYCL, initialize oneAPI in each shell used to build or run Zero.
+
 ```sh
+source /opt/intel/oneapi/setvars.sh
 CMAKE_BUILD_PARALLEL_LEVEL=4 ./scripts/build.sh
 ./build/zero --help
 ```
+
+For a text-only build without llama.cpp, pass `-DZERO_LLAMA_CPP_DIR=`.
+To skip the web UI and its dependencies, pass `-DZERO_BUILD_WEB_UI=OFF`.
+You can combine both options.
 
 The Release build produces `build/zero` and assembles the kernels into
 `build/ze/`. If you move the executable, keep `ze/` beside it or set
@@ -60,7 +71,7 @@ Omit `-p` for interactive chat. Use `/reset` to clear the conversation and
 `--expert-cache-max-slots 64` to either command.
 
 For PNG and JPEG input, see [Qwen4 vision and mmproj](docs/mmproj.md).
-The optional build supports `--mmproj FILE --image FILE` in terminal chat
+The vision build supports `--mmproj FILE --image FILE` in terminal chat
 and image attachments in the API and browser.
 
 ### Control repetition
@@ -152,12 +163,8 @@ listener behind a TLS reverse proxy.
 
 ### Optional browser UI
 
-The default build serves the API only. With Node.js 22.18 or newer, npm,
-gzip, and the zlib development files installed, rebuild and restart the server.
-
-```sh
-CMAKE_BUILD_PARALLEL_LEVEL=4 ./scripts/build.sh -DZERO_BUILD_WEB_UI=ON
-```
+The build script embeds the browser UI. When configuring a fresh build
+directly with CMake, pass `-DZERO_BUILD_WEB_UI=ON` to include it.
 
 Open [Chat](http://127.0.0.1:8080/) or the [Statistics console](http://127.0.0.1:8080/console).
 The [server guide](docs/server.md) covers authentication, parallel requests,

@@ -35,8 +35,12 @@ Status CacheInspection::memory(std::ostream& out) const {
   std::set<const Checkpoint*> entries;
   std::set<const Segment*> segments,pinned;
   uint64_t logical=0,unique=0,pin=0,committed=0,reserved=0,pages=0,metadata=0;
-  uint64_t kv_pages=0;
+  uint64_t kv_pages=0,spare=0;
   for(const auto* r:runners) {
+    {
+      std::lock_guard lock(r->spare_->mutex);
+      spare+=r->spare_->block.size();
+    }
     std::set<const ZeBuffer*> kv;
     for(const auto& [name,buffer]:r->weights_->states())
       if(name.ends_with(".keys") || name.ends_with(".values")) kv.insert(buffer);
@@ -66,9 +70,13 @@ Status CacheInspection::memory(std::ostream& out) const {
       if(pinned.contains(segment)) pin+=b.size();
     }
   }
+  const auto* pool=runners.empty()?nullptr:runners.front()->pool_.get();
+  const auto use=pool?pool->usage():CheckpointBudget::Usage{};
+  if (pool && (use.realized!=unique || spare || use.realized+use.pending+use.reserved>runners.front()->options_.checkpoints.bytes))
+    return failure("pooled checkpoint accounting differs from retained storage");
   if(pin>unique || committed>reserved) return failure("inconsistent checkpoint accounting");
-  out<<std::format(R"({{"kind":"cache","logical_bytes":{},"unique_host_bytes":{},"live_pinned_host_bytes":{},"checkpoint_metadata_bytes":{},"paged_state_reserved_bytes":{},"paged_state_committed_bytes":{},"state_pages":{},"kv_pages":{}}})",
-                    logical,unique,pin,metadata,reserved,committed,pages,kv_pages)<<'\n';
+  out<<std::format(R"({{"kind":"cache","logical_bytes":{},"unique_host_bytes":{},"live_pinned_host_bytes":{},"checkpoint_metadata_bytes":{},"paged_state_reserved_bytes":{},"paged_state_committed_bytes":{},"state_pages":{},"kv_pages":{},"spare_bytes":{},"pool_realized_bytes":{},"pool_reserved_bytes":{},"pool_pending_bytes":{}}})",
+                    logical,unique,pin,metadata,reserved,committed,pages,kv_pages,spare,use.realized,use.reserved,use.pending)<<'\n';
   return {};
 }
 }

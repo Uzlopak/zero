@@ -46,8 +46,13 @@ Use a trusted location outside any served static files.
   The size must be positive and requires `--cache-disk`. Leave space for
   one temporary file while the next checkpoint is written.
 - `--cache-ram MIB` defaults to 2048 MiB shared across server slots.
-  `--ctx-checkpoints N` defaults to 32 entries per slot. Set either to zero
-  for disk-only caching. Capturing and restoring still need working memory.
+  A busy slot can use the full budget. Restoring a sibling's checkpoint
+  adds a local reference and charges its backing storage only once.
+  Eviction removes the least recently used references across slots until
+  enough storage is free. A shared buffer stays charged until its last
+  owner releases it.
+- `--ctx-checkpoints N` defaults to 32 entries per slot. Set the count or RAM
+  limit to zero for disk-only caching. Capturing and restoring still need working memory.
 - `--prompt-cache FILE` remains a separate explicit save file. Its size falls
   outside the directory limit. See [server behavior](server.md#behaviour).
 
