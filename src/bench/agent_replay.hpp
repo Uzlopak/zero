@@ -21,7 +21,8 @@ class Replay {
  public:
   Replay(serve::ServeEngine engine,bool chat,serve::ApiOptions options={});
   [[nodiscard]] Status clear_slots();
-  [[nodiscard]] Result<Rows> run(const Trace&,bool closed,bool diagnostics);
+  [[nodiscard]] Status restart_slots();
+  [[nodiscard]] Result<Rows> run(const Trace&,bool closed,bool diagnostics,bool rendezvous=false);
   [[nodiscard]] Status request(const Turn&,Row&,size_t id,bool diagnostics,
                                serve::SequenceSlots::Lease* admitted=nullptr);
   [[nodiscard]] Status verify_pair(const Trace&,Rows&);

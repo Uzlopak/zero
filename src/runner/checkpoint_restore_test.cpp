@@ -24,6 +24,71 @@ ze_result_t ZE_APICALL __wrap_zeCommandListAppendMemoryCopy(ze_command_list_hand
 
 namespace zero {
 struct CheckpointRestoreTest {
+  static void split(GgufFile& file,const Qwen4Engram& engram,Qwen4Config config) {
+    config.kv_heads=2;
+    Qwen4Ze runner(file,engram,config,{});
+    runner.context_=test_value(ZeContext::create());
+    runner.initialize_group();
+    runner.layers_=config.layers;
+    auto& context=*runner.context_;
+    runner.weights_=test_value(Qwen4ZeWeights::create(context,file));
+    runner.positions_=16;
+    auto& weights=*runner.weights_;
+    constexpr size_t stride=288;
+    auto* k=test_value(weights.state("blk.0.keys",16*stride));
+    auto* v=test_value(weights.state("blk.0.values",16*stride));
+    (void)test_value(weights.state("blk.0.memory",64));
+    const auto write=[&](size_t n,uint8_t pattern) {
+      std::vector<uint8_t> bytes(n*stride,pattern);
+      for (auto* b:{k,v}) test_ok(context.copy(b->mapped(),bytes.data(),bytes.size()));
+    };
+    write(5,42);
+    auto first=std::make_shared<Segment>();
+    first->device=test_value(KvPrefix::capture(runner.context_,runner.group_,runner.checkpoint_layout_,
+        weights.states(),16,2,5,runner.checkpoint_copies_));
+    first->device_bytes=first->device->bytes();
+    first->to=5;
+    test_ok(runner.fetch_rows(*first));
+    runner.bind_prefix(first);
+    runner.tokens_.resize(8);
+    write(3,13);
+    auto nested=test_value(runner.capture(false,{.fork=true}));
+    test_ok(runner.materialize(*nested));
+    test_require(runner.fits_state(*nested) && nested->segments.size()==2 &&
+                 nested->segments.back()->from==5,"fork shares root and copies only private tail");
+    auto invalid=*nested;
+    invalid.segments[0].reset();
+    test_require(!runner.apply(invalid) && runner.position()==8,"reject missing prefix before mutation");
+    std::vector<std::shared_ptr<const Checkpoint>> saves{nested,nested};
+    test_ok(runner.host_snapshots(saves));
+    test_require(saves[0]->segments.front()==saves[1]->segments.front() &&
+                 !saves[0]->segments.front()->device && first->device,"host export preserves shared root");
+    const auto check=[&] {
+      std::vector<uint8_t> bytes(8*stride),expected(bytes.size(),13);
+      std::fill_n(expected.begin(),5*stride,42);
+      for (auto* b:{k,v}) {
+        test_ok(context.copy(bytes.data(),b->mapped(),bytes.size()));
+        test_require(bytes==expected,"private restore composes prefix and tail");
+      }
+    };
+    test_ok(runner.ensure_private_layout());
+    test_require(!runner.bound_prefix_ && runner.position()==8,"scalar fallback must detach");
+    check();
+    const auto contiguous=test_value(runner.capture(false));
+    test_require(!contiguous->segments.front()->device,"private recapture must not rebind the detached root");
+    runner.reset();
+    write(8,99);
+    fail_copy=true;
+    auto failed=runner.apply(*nested);
+    fail_copy=false;
+    test_require(!failed && !runner.position() && !runner.bound_prefix_,"failed attach resets destination");
+    test_ok(runner.apply(*nested));
+    check();
+    runner.reset();
+    write(8,99);
+    test_ok(runner.apply(*saves.front()));
+    check();
+  }
   static void run() {
     Qwen4Config config{};
     config.ple.width=32;
@@ -32,6 +97,7 @@ struct CheckpointRestoreTest {
     auto engram=test_value(Qwen4Engram::open(path,config));
     std::remove(path.c_str());
     GgufFile file;
+    split(file,engram,config);
     Qwen4Ze runner(file,engram,config,{});
     runner.context_=test_value(ZeContext::create());
     auto& context=*runner.context_;

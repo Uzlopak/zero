@@ -40,14 +40,17 @@ int main() {
   test_require(weights->committed()>=5u<<20 && weights->buffer().mapped()==start,"failed to remap weights");
   auto memory=test_value(ZePagedMemory::create(*ctx,5u<<20));
   const auto* address=memory->buffer().mapped();
+  test_require(!memory->first_mapping_bytes(),"no retained range before first commit");
   test_require(memory->committed()==0&&memory->buffer().size()==5u<<20,"reservation allocates no physical pages");
   test_ok(memory->commit(1));
+  const auto initial=memory->committed();
   test_require(memory->committed()>=1&&memory->committed()<memory->buffer().size(),"bounded initial backing");
   std::array<uint32_t,4> read{},values{1,2,3,4};
   test_ok(ctx->copy(read.data(),address,sizeof(read)));
   test_require(read==std::array<uint32_t,4>{},"new pages are zeroed");
   test_ok(ctx->copy(memory->buffer().mapped(),values.data(),sizeof(values)));
   test_ok(memory->commit((3u<<20)+17));
+  test_require(memory->first_mapping_bytes()==initial,"growth changed the first mapping");
   test_require(memory->buffer().mapped()==address,"growing preserves graph addresses");
   test_ok(ctx->copy(read.data(),address,sizeof(read)));
   test_require(read==values,"growth preserves earlier rows");
@@ -58,4 +61,6 @@ int main() {
   test_require(memory->committed()==committed,"backing never shrinks implicitly");
   test_require(!memory->commit(memory->buffer().size()+1)&&memory->committed()==committed,"past capacity preserves backing");
   test_ok(memory->commit(memory->buffer().size()));
+  test_ok(memory->trim(1));
+  test_require(memory->committed()==initial,"trim must preserve exactly the first mapping");
 }

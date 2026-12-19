@@ -1,6 +1,6 @@
 #pragma once
-// A sequence's checkpoints in host memory, apart from the GPU. A recurrent state cannot step back, so each keeps the
-// whole of it; the KV rows of a sequence are only appended, so checkpoints of one share them, in segments.
+// Each checkpoint holds a full recurrent snapshot. Append-only KV rows
+// can share host segments or a single immutable device prefix.
 #include "core/status.hpp"
 #include "core/restore_selector.hpp"
 #include "core/checkpoint_metrics.hpp"
@@ -38,10 +38,14 @@ class HostBytes {
 
 // Rows are copied out only before something would overwrite them: until then `rows` is empty, the GPU state holds
 // them, and `pending` is their size.
+class KvPrefix;
 struct Segment {
   uint32_t from=0, to=0;
   std::vector<HostBytes> rows;
   size_t pending=0;
+  // For a published fork, attention slots in rows are empty. All other state is host-backed.
+  std::shared_ptr<const KvPrefix> device;
+  size_t device_bytes=0;
   size_t bytes() const;
 };
 

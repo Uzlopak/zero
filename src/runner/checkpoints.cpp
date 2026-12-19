@@ -43,7 +43,7 @@ Result<std::vector<HostBytes>> host_block(std::span<const size_t> sizes, const H
 
 size_t Segment::bytes() const {
   if (rows.empty()) return pending;
-  size_t total=0;
+  size_t total=device_bytes;
   for (const auto& buffer:rows) total+=buffer.size();
   return total;
 }

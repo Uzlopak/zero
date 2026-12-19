@@ -4,8 +4,8 @@ The [runner](../src/runner/state.cpp) can restore a completed parent's
 attention keys and values directly into another slot's private buffers.
 The [isolated benchmark](../src/bench/private_copy.cpp) compares both
 paths. The [replay harness](agent-replay.md) selects direct copies with
-`--device-kv-copy`. Server requests use row 5 shared prefill and host
-restores.
+`--device-kv-copy`. Row 6a used shared prefill with host restores.
+[Row 6b](split-kv.md) keeps this path for short or ineligible forks.
 
 The parent publishes a weak reference to its append-only device rows.
 A [copy pin](../src/runner/kv_copy_source.cpp) requires the same context,

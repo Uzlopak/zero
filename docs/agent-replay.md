@@ -8,6 +8,12 @@ the current server default for eligible multi-slot text requests. The fork
 oracle and explicit routing and placement flags exercise alternatives.
 KV precision and inference arithmetic stay fixed for each comparison.
 
+For [shared NVFP4 prefixes](split-kv.md), run
+`scripts/bench_split_kv.sh waves` to compare private and shared KV with
+the same prefill policy. The replay-only `--force-shared-kv` flag includes
+prefixes smaller than the first mapping for parity tests and tuning.
+It cannot be combined with `--device-kv-copy`.
+
 The [results](agent-replay-results.md) include the 320-token fork,
 long-context sweep, ten-agent workload and isolated throughput controls.
 

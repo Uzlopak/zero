@@ -19,7 +19,8 @@ void report(const Status& status) {
 }
 
 Status Qwen4Ze::materialize(const Checkpoint& entry) const {
-  // Only the owning sequence may copy live rows. Once registered, sibling slots can read this immutable host state.
+  // Only the owning sequence may copy live rows. Published host rows
+  // and any attached device prefix are immutable for all siblings.
   size_t need=0;
   for (const auto& segment:entry.segments) if (segment->rows.empty()) need+=segment->pending;
   if (need && need>cache_headroom(reserve_)) return {};

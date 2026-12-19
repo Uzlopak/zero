@@ -186,7 +186,7 @@ Result<const ZeBuffer*> Qwen4ZeWeights::state(const std::string& name, size_t by
     // Level Zero binds pointer arguments while recording: establish device backing before that binding.
     ZERO_CHECK(memory->commit(std::min<size_t>(bytes,1)));
     buffer=&memory->buffer();
-    paged_.push_back({rows,std::move(memory)});
+    paged_.push_back({rows,std::move(memory),KvCopyPin::attention(name)});
   } else { ZERO_ASSIGN(made,zeros(bytes));buffer=made; }
   named_[name]=buffer;
   states_.emplace_back(name,buffer);

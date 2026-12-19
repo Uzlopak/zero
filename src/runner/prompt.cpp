@@ -76,6 +76,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
   if (tokens.empty() || tokens.size()>positions_-tokens_.size() ||
       std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c_.vocab; }))
     return failure("Qwen4: tokens or positions out of range");
+  ZERO_CHECK(ensure_private_layout());
   ZERO_CHECK(weights_->commit_state(tokens_.size()+tokens.size()));
   const auto failed=[&](Status status) { failed_=!status; return status; };
   if (vision_) return failed(vision_prefill(tokens,select_last));
@@ -126,7 +127,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     }
     ZERO_CHECK(failed(exact_rows(tokens.subspan(i,remainder-i),false)));
     i=remainder;
-    const Qwen4ZePrefill* last=nullptr;
+    Qwen4ZePrefill* last=nullptr;
     if (plan.combined) {
       auto graph=combined_.get(plan.combined,[&] {
         return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
@@ -137,8 +138,17 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
       if (const Status status=chunk(**graph,tokens.subspan(i));!status) return failed(status);
     } else for (const auto& graph:chunks_)
       for (;tokens.size()-i>=graph->width;i+=graph->width) {
-        if (const Status status=chunk(*graph,tokens.subspan(i,graph->width));!status) return failed(status);
         last=graph.get();
+        if (bound_prefix_) {
+          auto split=split_chunks_.get(graph->width,[&] {
+            return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
+                graph->width,chunks_.front().get(),true,nullptr,options_.qsa_pair);
+          });
+          if (!split) return failed(std::unexpected(split.error()));
+          last=*split;
+        }
+        if (const Status status=chunk(*last,tokens.subspan(i,graph->width));!status)
+          return failed(status);
       }
     if (!select_last) return {};
     if (!draft_block_) ZERO_CHECK(failed(adopt(*last)));

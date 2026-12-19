@@ -27,6 +27,9 @@ void CacheInspection::index_layout() const {
 void CacheInspection::enable_device_kv_copy() const {
   for (auto* runner:runners) runner->device_kv_copy_=true;
 }
+void CacheInspection::force_shared_kv() const {
+  for (auto* runner:runners) runner->options_.share_kv=KvSharing::always;
+}
 Status CacheInspection::resident() const {
   for(const auto* r:runners) if(r->options_.max_expert_cache || !r->expert_cache_file().empty() ||
       r->profiling_ || r->expert_reads().requests || r->expert_reads().experts)
@@ -41,7 +44,7 @@ Status CacheInspection::memory(std::ostream& out) const {
   std::set<const Checkpoint*> entries;
   std::set<const Segment*> segments,pinned;
   uint64_t logical=0,unique=0,pin=0,committed=0,reserved=0,pages=0,metadata=0;
-  uint64_t kv_pages=0,spare=0;
+  uint64_t kv_pages=0,spare=0,device=0,bound=0,mixed=0;
   for(const auto* r:runners) {
     {
       std::lock_guard lock(r->spare_->mutex);
@@ -60,6 +63,7 @@ Status CacheInspection::memory(std::ostream& out) const {
     for(const auto& entry:r->checkpoints_.entries()) {
       logical+=entry->bytes();
       if(!entries.insert(entry.get()).second) continue;
+      if (!entry->segments.empty() && entry->segments.front()->device) ++mixed;
       metadata+=sizeof(Checkpoint)+entry->tokens.capacity()*sizeof(uint32_t)+
           entry->segments.capacity()*sizeof(std::shared_ptr<Segment>)+entry->whole.capacity()*sizeof(HostBytes);
       for(const auto& block:entry->whole) unique+=block.size();
@@ -68,9 +72,15 @@ Status CacheInspection::memory(std::ostream& out) const {
     for(const auto& s:r->live_) {
       segments.insert(s.get());pinned.insert(s.get());
     }
+    if (r->bound_prefix_) {
+      segments.insert(r->bound_prefix_.get());
+      pinned.insert(r->bound_prefix_.get());
+      ++bound;
+    }
   }
   for(const auto* segment:segments) {
     metadata+=sizeof(Segment)+segment->rows.capacity()*sizeof(HostBytes);
+    device+=segment->device_bytes;
     for(const auto& b:segment->rows) {
       unique+=b.size();
       if(pinned.contains(segment)) pin+=b.size();
@@ -78,11 +88,12 @@ Status CacheInspection::memory(std::ostream& out) const {
   }
   const auto* pool=runners.empty()?nullptr:runners.front()->pool_.get();
   const auto use=pool?pool->usage():CheckpointBudget::Usage{};
-  if (pool && (use.realized!=unique || spare || use.realized+use.pending+use.reserved>runners.front()->options_.checkpoints.bytes))
+  if (pool && (use.realized!=unique+device || spare || use.realized+use.pending+use.reserved>runners.front()->options_.checkpoints.bytes))
     return failure("pooled checkpoint accounting differs from retained storage");
   if(pin>unique || committed>reserved) return failure("inconsistent checkpoint accounting");
-  out<<std::format(R"({{"kind":"cache","logical_bytes":{},"unique_host_bytes":{},"live_pinned_host_bytes":{},"checkpoint_metadata_bytes":{},"paged_state_reserved_bytes":{},"paged_state_committed_bytes":{},"state_pages":{},"kv_pages":{},"spare_bytes":{},"pool_realized_bytes":{},"pool_reserved_bytes":{},"pool_pending_bytes":{}}})",
-                    logical,unique,pin,metadata,reserved,committed,pages,kv_pages,spare,use.realized,use.reserved,use.pending)<<'\n';
+  out<<std::format(R"({{"kind":"cache","logical_bytes":{},"unique_host_bytes":{},"live_pinned_host_bytes":{},"checkpoint_metadata_bytes":{},"paged_state_reserved_bytes":{},"paged_state_committed_bytes":{},"state_pages":{},"kv_pages":{},"spare_bytes":{},"pool_realized_bytes":{},"pool_reserved_bytes":{},"pool_pending_bytes":{},"shared_kv_bytes":{},"shared_kv_slots":{},"mixed_checkpoints":{},"host_checkpoints":{}}})",
+                    logical,unique,pin,metadata,reserved,committed,pages,kv_pages,spare,use.realized,use.reserved,use.pending,
+                    device,bound,mixed,entries.size()-mixed)<<'\n';
   return {};
 }
 }

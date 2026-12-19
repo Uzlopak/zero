@@ -1,8 +1,10 @@
-// attn_prep_nvfp4 against attn_prep and the CPU store of kv_nvfp4.hpp: the same three tokens at position 5.
+#include "layers/attn.hpp"
+// attn_prep_nvfp4 against attn_prep and the CPU store of kv_nvfp4.hpp: the same nine tokens at position 5.
 // Its queries equal attn_prep's bit for bit; each key and value row it stores is, byte for byte, attn_prep's FP32
 // row rounded to BF16 and stored on the CPU. The values carry the edge cases (code midpoints, BF16 ties, NaN,
 // infinity, zeros, clamped and tied scales) and random magnitudes from 2^-14 to 2^10; positions before 5 stay 0.
 #include "reference/kv_nvfp4.hpp"
+#include "layers/split_kv.hpp"
 #include "runner/kernel.hpp"
 #include "core/test_support.hpp"
 #include "ze/batch.hpp"
@@ -16,7 +18,7 @@
 
 namespace {
 using namespace zero;
-constexpr uint32_t kv=2, heads=16, width=256, rope=64, position=5, tokens=3, rows=(position+tokens)*kv;
+constexpr uint32_t kv=2, heads=16, width=256, rope=64, position=5, tokens=9, rows=(position+tokens)*kv;
 constexpr size_t row_bytes=qwen4_nvfp4_bytes(width);
 
 template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& values) {
@@ -59,7 +61,7 @@ std::vector<float> values(std::mt19937& rng) {
 
 int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_kv_test KERNEL_DIR");
-  auto context=test_value(ZeContext::create());
+  std::shared_ptr<ZeContext> context=test_value(ZeContext::create());
   auto plain=test_value(Qwen4ZeKernel::load(*context,argv[1],"attn_prep"));
   auto quantized=test_value(Qwen4ZeKernel::load(*context,argv[1],"attn_prep_nvfp4"));
   test_require(quantized.kernel.info().spill_bytes==0,"attn_prep_nvfp4 spills");
@@ -110,6 +112,38 @@ int main(int argc, char** argv) {
   };
   check("key",keys,keys4);
   check("value",vals,vals4);
+  // Keep the absolute RoPE positions 5..13 while writing private rows 1..9.
+  constexpr uint32_t boundary=position-1, capacity=tokens+2;
+  auto group=std::make_shared<int>();
+  auto allocate=[&](uint32_t n) {return test_value(Nvfp4Rows::create(context,group,kv,n));};
+  auto fork=test_value(SplitKv::attach(allocate(boundary),boundary,allocate(capacity)));
+  auto split=test_value(Nvfp4Attention::create(*context,argv[1]));
+  test_require(qwen4_split_query_tile(7)==1 && qwen4_split_query_tile(8)==8,"group eight query heads for prefill");
+  for (uint32_t count:{1u,7u,8u,tokens}) {
+    step.data<uint32_t>()[1]=count;
+    auto split_q=zeros(*context,q.size());
+    auto append=test_value(ZeBatch::create(*context,1));
+    test_ok(split.prepare(append,fork,qg,q_w,k_w,split_q,k,v,step,count,rope));
+    test_ok(append.prepare());
+    const size_t stride=kv*row_bytes;
+    std::vector<uint8_t> poison(capacity*stride,0x7f), got(poison.size());
+    for (auto start:{position,0u,position+capacity}) {
+      step.data<uint32_t>()[0]=start;
+      for (auto* buf:{&fork.tail().keys(),&fork.tail().values()})
+        test_ok(context->copy(buf->mapped(),poison.data(),poison.size()));
+      test_ok(append.run());
+      if (start==position) test_require(!std::memcmp(q.mapped(),split_q.mapped(),size_t(count)*heads*width*4),"absolute RoPE");
+      const auto verify=[&](const ZeBuffer& tail,const ZeBuffer& contiguous) {
+        auto want=poison;
+        if (start==position)
+          std::memcpy(want.data()+stride,contiguous.data<uint8_t>()+position*stride,count*stride);
+        test_ok(context->copy(got.data(),tail.mapped(),got.size()));
+        test_require(got==want,"writes stay within private tail");
+      };
+      verify(fork.tail().keys(),keys4);
+      verify(fork.tail().values(),vals4);
+    }
+  }
   // The edge cases reached the store: the first value row's NaN and infinite groups have NaN scales.
   const auto* first=vals4.data<uint8_t>()+size_t(position)*kv*row_bytes;
   test_require(first[128+2]==0x7F && first[128+3]==0x7F && first[128+4]==0x01 && first[128+8]==0x7E,

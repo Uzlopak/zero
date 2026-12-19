@@ -16,6 +16,8 @@ struct Qwen4ZeAttnShape { uint32_t hidden, heads, kv_heads, rope_dims; };
 inline constexpr uint32_t qwen4_attn_segments=32;
 // Tokens a prefill attention dispatch takes at most: its partial sums are the largest per-token buffer.
 inline constexpr uint32_t qwen4_attn_slice=256;
+// Group query heads once enough tokens are available to keep the smaller grid busy.
+inline constexpr uint32_t qwen4_split_query_tile(uint32_t tokens) { return tokens>=8?8:1; }
 // The QSA indexer's geometry: four heads of 128, blocks of four positions.
 inline constexpr uint32_t qwen4_qsa_heads=4, qwen4_qsa_width=128, qwen4_qsa_block=4;
 // Dwords of a token's QSA cell row (qsa_select): the count, then up to `blocks` blocks and the tail.

@@ -107,6 +107,8 @@ class ZeBatch {
   [[nodiscard]] Status on_miss(const ZeBuffer& hit, std::function<Status()> service,
                                std::function<bool()> needs_idle={});
   [[nodiscard]] Status use(ZeBatchResource&);
+  // Keep captured storage alive through every replay and the final queue drain.
+  [[nodiscard]] Status retain(const ZeContext&,std::shared_ptr<const void> storage);
   // Dispatches added while a gate is set launch indirectly through it; nullptr ends.
   // Record a GPU producer outside the gate, then set_gate() after every write to rearm its flush.
   void set_gate(ZeGate* gate) { gate_ = gate; flush_gate_ = gate && gate->on_gpu; }

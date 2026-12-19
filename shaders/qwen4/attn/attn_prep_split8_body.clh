@@ -1,0 +1,69 @@
+  const uint token=get_group_id(1);
+  const uint position=step[0],tokens=step[1];
+  if(token>=tokens||position<boundary||tokens>capacity||position-boundary>capacity-tokens)return;
+  // A query work-group shares normalization weights and RoPE angles across eight heads.
+  // Each KV work-group still packs exactly one key and one value.
+  const uint block=get_group_id(0);
+  const bool query=block<heads/8;
+  const uint start=query?block*8:(block-heads/8);
+  const uint num=query?8:1;
+  const uint pitch=query?width*2:width;
+  const uint source=(token*(query?heads:kv)+start)*pitch;
+  const uint lane=get_local_id(0), sublane=get_sub_group_local_id(),first=lane-sublane;
+  const uint at=position+token, half_dims=rope/2;
+  const float epsilon=as_float(step[2]), rope_base=as_float(step[3]);
+  const float inverse_dims=native_recip((float)rope);
+  // Logical subgroup 16 spans two SIMD8 halves. The eight subgroup sums
+  // of a head occupy consecutive SLM words, in the scalar reduction order.
+  local float partial[8][8];
+  float low[8],high[8],scale[8];
+  #pragma unroll
+  for(uint j=0;j<8;++j) if(j<num){
+    low[j]=pick_block(query,qg,k,source+j*pitch+first);
+    high[j]=pick_block(query,qg,k,source+j*pitch+first+128);
+  }
+  #pragma unroll
+  for(uint j=0;j<8;++j) if(j<num){
+    float sum=sum16(fma(low[j],low[j],high[j]*high[j]));
+    if(sublane==0)partial[j][get_sub_group_id()]=sum;
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+  #pragma unroll
+  for(uint j=0;j<8;++j) if(j<num){
+    float total=0;
+    #pragma unroll
+    for(uint s=0;s<8;++s)total+=partial[j][s];
+    scale[j]=native_rsqrt(total*native_recip((float)width)+epsilon);
+  }
+  #pragma unroll
+  for(uint offset=0;offset<256;offset+=128){
+    const uint i=lane+offset;
+    float weight=pick_block(query,q_w,k_w,i-sublane);
+    float result[8];
+    #pragma unroll
+    for(uint j=0;j<8;++j)if(j<num) result[j]=(offset?high[j]:low[j])*scale[j]*weight;
+    if(i<rope){
+      const uint pair=i<half_dims?i:i-half_dims,other=i<half_dims?i+half_dims:i-half_dims;
+      const float angle=(float)at*native_exp2((-2.0f*(float)pair*inverse_dims)*native_log2(rope_base));
+      const bool aligned=(half_dims&15u)==0;
+      const float weight_other=aligned?pick_block(query,q_w,k_w,other-sublane):pick(query,q_w,k_w,other);
+      const float c=native_cos(angle),s=native_sin(angle);
+      #pragma unroll
+      for(uint j=0;j<8;++j) if(j<num){
+        const uint p=source+j*pitch+other;
+        const float raw=aligned?pick_block(query,qg,k,p-sublane):pick(query,qg,k,p);
+        const float partner=raw*scale[j]*weight_other;
+        result[j]=result[j]*c+(i<half_dims?-partner:partner)*s;
+      }
+    }
+    #pragma unroll
+    for(uint j=0;j<8;++j) if(j<num){
+      if(query)intel_sub_group_block_write((global uint*)(q+(token*heads+start+j)*width+i-sublane),as_uint(result[j]));
+      else {
+        const uint row=((at-boundary)*kv+start+j)*144;
+        store(result[j],keys,row,i);
+        store(rd(v,source+j*pitch+i-sublane),values,row,i);
+      }
+    }
+  }
+}

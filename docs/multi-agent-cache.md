@@ -478,6 +478,20 @@ up to a page boundary.
 
 ## 6b. Share a stable prefix with private tails
 
+Row 6b is complete on the installed driver. In the [final four-agent
+comparison](split-kv.md#four-agents-sharing-30000-tokens), a 30,000-token
+prefix reduced committed state from 1,520 to 880 MiB. Median workflow
+time fell from 57.826 to 57.459 seconds. All five measured pairs matched
+output IDs, finish reasons and cache boundaries.
+
+Compatible RAM-only NVFP4 text forks share an immutable
+device allocation when a private mapping can be released. At two KV heads
+and 2 MiB per mapping the threshold is 7,282 tokens. Shorter forks still
+prefill once and use the row 6a private restore. The append, dense and
+sparse kernels use hand-scheduled Xe assembly. Reproduce the comparisons
+with [bench_split_kv.sh](../scripts/bench_split_kv.sh). Proceed to row 7
+on this path. Row 6c remains optional.
+
 Use the installed driver and ordinary device allocations. Keep one
 immutable range per eligible buffer at one stable address in the same
 device, context and sequence group. Transfer ownership of the completed

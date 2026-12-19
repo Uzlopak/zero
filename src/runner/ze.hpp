@@ -42,6 +42,7 @@
 namespace zero {
 class ExpertFile;
 class DiskCache;
+enum class KvSharing { disabled, release_pages, always };
 struct Qwen4ZeOptions {
   std::string model_path,expert_cache_unpacked_path;
   uint32_t positions=0;   // the KV caches' length; 0: Qwen4Ze::default_positions (at most the model's context)
@@ -55,6 +56,7 @@ struct Qwen4ZeOptions {
   bool qsa_pair=true;     // exact two-query NVFP4 score tiles in prefill; false: one-query oracle
   bool nvfp4_kv=false;    // the KV cache as NVFP4 rows (qwen4_kv_row_bytes), 144 bytes a head row instead of 1 KB
   bool paged_state=false; // fixed cache addresses, device pages added as this sequence grows
+  KvSharing share_kv=KvSharing::disabled;
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
   uint32_t drafts=1;      // with draft: tokens speculate() drafts per step, 1 to 3; past the first the block runs on
                           // its own output streams (the MTP layer is trained for several steps)
@@ -211,6 +213,13 @@ class Qwen4Ze {
   Qwen4Ze(const GgufFile&, const Qwen4Engram&, Qwen4Config, const Qwen4ZeOptions&);
   [[nodiscard]] Status initialize(const std::string& directory);
   void initialize_group();
+  void invalidate_joint();
+  void bind_prefix(std::shared_ptr<Segment>);
+  [[nodiscard]] Status ensure_private_layout();
+  [[nodiscard]] Status trim_private_kv(size_t rows);
+  bool can_share_kv() const;
+  [[nodiscard]] Status publish_prefix(Checkpoint&);
+  [[nodiscard]] Status host_snapshots(std::vector<std::shared_ptr<const Checkpoint>>&) const;
   struct Proposal { std::vector<uint32_t> tokens;std::vector<float> chances;bool dflash=false; };
   [[nodiscard]] Result<Proposal> propose(uint32_t pending,uint32_t maximum);
   struct Group;
@@ -326,6 +335,8 @@ class Qwen4Ze {
   // graphs stay in chunks_ and never displace these dynamically recorded widths.
   PromptGraphs<Qwen4ZeVerify,3> prefixes_;
   PromptGraphs<Qwen4ZePrefill,3> combined_;
+  PromptGraphs<Qwen4ZePrefill,4> split_chunks_;
+  std::shared_ptr<Segment> bound_prefix_;
   VisionBuffers vision_inputs_;
   bool vision_=false;
   std::shared_ptr<CheckpointPool> pool_;

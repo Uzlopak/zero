@@ -56,6 +56,8 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.expert_cache_read_threads = parsed.expert_cache_read_threads;
   if (!options.parallel||options.parallel>8) return failure("--parallel must be from 1 to 8");
   gpu.paged_state=options.parallel>1;
+  if (gpu.paged_state && gpu.nvfp4_kv && parsed.cache_disk.empty() && !engine.vision)
+    gpu.share_kv=KvSharing::release_pages;
   gpu.checkpoint_metrics=std::make_shared<CheckpointMetrics>();
   engine.checkpoint_metrics=gpu.checkpoint_metrics;
   if (!parsed.cache_disk.empty()) {

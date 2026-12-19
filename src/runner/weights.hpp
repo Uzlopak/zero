@@ -9,6 +9,7 @@
 #include "ze/copier.hpp"
 #include "ze/paged.hpp"
 #include "runner/state_rows.hpp"
+#include "runner/kv_prefix.hpp"
 
 #include <cstdint>
 #include <deque>
@@ -31,6 +32,12 @@ class Qwen4ZeWeights {
   // Children borrow immutable tensors and the serialized expert cache. State and activations remain private.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeWeights>> sequence(std::shared_ptr<const Qwen4ZeWeights>);
   [[nodiscard]] Status commit_state(size_t positions);
+  const std::shared_ptr<const KvPrefix>& prefix() const { return prefix_; }
+  [[nodiscard]] Result<KvBinding> bind_prefix(ZeBatch& batch,const std::string& layer,
+      const ZeBuffer& k,const ZeBuffer& v,uint32_t heads) const {
+    if (!prefix_ || !kv_kernels_) return failure("missing shared KV binding");
+    return kv_kernels_->bind(batch,prefix_,layer,k,v,heads);
+  }
   bool paged_state() const { return positions_!=0; }
   Qwen4ZeWeights(const Qwen4ZeWeights&) = delete;  // the graphs hold pointers into it (no moves either)
   Qwen4ZeWeights& operator=(const Qwen4ZeWeights&) = delete;
@@ -96,7 +103,9 @@ class Qwen4ZeWeights {
   [[nodiscard]] Status open_reader();
   size_t total_=0;
   std::shared_ptr<const Qwen4ZeWeights> inherited_;
-  struct Paged { StateRows rows; std::unique_ptr<ZePagedMemory> memory; };
+  std::optional<KvKernels> kv_kernels_;
+  std::shared_ptr<const KvPrefix> prefix_;
+  struct Paged { StateRows rows; std::unique_ptr<ZePagedMemory> memory; bool attention=false; };
   std::vector<Paged> paged_;
   size_t positions_=0,blocks_=1,pool_=1;
 };

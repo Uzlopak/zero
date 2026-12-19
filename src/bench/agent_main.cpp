@@ -22,12 +22,12 @@ Status execute(int argc,char** argv) {
     return {};
   }
   if(argc<6) return failure("expected --fixture NAME PREFIX BRANCHES or MODEL PLE SLOTS CONTEXT TRACE "
-                            "[--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
+                            "[--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy|--force-shared-kv] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
   ZERO_ASSIGN(slots,parse_number<uint32_t>(argv[3],"slots"));
   ZERO_ASSIGN(context,parse_number<uint32_t>(argv[4],"context"));
   if(!slots || slots>8 || !context) return failure("invalid slots or context");
   const bool check=std::string_view(argv[5])=="--oracle";
-  bool closed=false,split_seeds=false,tree=false,share=false,device_copy=false;
+  bool closed=false,split_seeds=false,tree=false,share=false,device_copy=false,force_shared=false;
   std::string_view placement;
   auto routing=serve::ResumePolicy::token_match;
   uint32_t ram=2048;
@@ -44,6 +44,7 @@ Status execute(int argc,char** argv) {
       else if(flag=="--prefix-tree") tree=true;
       else if(flag=="--share-prefill") share=true;
       else if(flag=="--device-kv-copy") device_copy=true;
+      else if(flag=="--force-shared-kv") force_shared=true;
       else if(flag=="--observed-forks" || (flag=="--placement" && i+1<argc)) {
         if (!placement.empty()) return failure("select one checkpoint placement policy");
         placement=flag=="--observed-forks"?"observed":argv[++i];
@@ -70,6 +71,8 @@ Status execute(int argc,char** argv) {
     return failure("shared prefill requires periodic RAM-only text replay");
   if(device_copy && (slots<2 || !ram || !projector.empty() || !disk.empty()))
     return failure("device KV copy requires multiple slots and RAM-only text replay");
+  if(force_shared && (device_copy || slots<2 || !ram || !projector.empty() || !disk.empty()))
+    return failure("forced KV sharing requires multiple RAM-only text slots without device copy");
   const bool pair=share && !verify_dir.empty() && slots>=2 && trace.size()>=2 && trace.front().messages.empty()
                   && !trace[1].after && !trace[1].arrival_ms && !trace[1].parent;
   if (pair && split_seeds) return failure("cannot split seeds during concurrent verification");
@@ -103,6 +106,7 @@ Status execute(int argc,char** argv) {
   ZERO_ASSIGN(inspection,CacheInspection::bind(engine));
   if (tree) inspection.index_layout();
   if (device_copy) inspection.enable_device_kv_copy();
+  if (force_shared) inspection.force_shared_kv();
   engine.cache.share_prefill=share && ram;
   if (ram) {
     engine.cache.observed_forks=placement=="observed";

@@ -94,7 +94,10 @@ bool CheckpointBudget::protected_entry(const Checkpoint& entry) const {
 
 Result<size_t> CheckpointBudget::additional(const Checkpoint& entry) const {
   auto candidate=blocks(entry.whole);
-  for (const auto& segment:entry.segments) candidate.merge(blocks(segment->rows));
+  for (const auto& segment:entry.segments) {
+    candidate.merge(blocks(segment->rows));
+    if (segment->device) candidate.try_emplace(segment->device,segment->device_bytes);
+  }
   // A non-evictable reservation reduces the largest admissible snapshot.
   size_t available=limit_-reserved_;
   for (const auto& [owner,size]:candidate) {
@@ -166,6 +169,7 @@ Status CheckpointBudget::publish(Slot slot, const Entry& entry, size_t releasing
       }
     } else {
       candidate.merge(blocks(segment->rows));
+      if (segment->device) candidate.try_emplace(segment->device,segment->device_bytes);
     }
   }
   const size_t realized = new_bytes(candidate);

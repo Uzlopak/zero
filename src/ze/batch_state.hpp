@@ -10,6 +10,7 @@ struct ZeBatch::State {
     ~Queue() { if (handle) zeCommandQueueDestroy(handle); }
   };
   ZeContext* ctx{};
+  std::vector<std::shared_ptr<const void>> pins;
   uint32_t capacity{};
   ze_event_pool_handle_t hold_pool{}, flush_pool{};
   // The dispatches' timestamp events, kBlock to a pool: pools are made as dispatches are added, so a generous

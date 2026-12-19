@@ -67,6 +67,14 @@ Status ZeBatch::hold() {
   return {};
 }
 
+Status ZeBatch::retain(const ZeContext& context,std::shared_ptr<const void> storage) {
+  ZERO_CHECK(usable());
+  if (prepared_ || !storage || state_->ctx!=&context)
+    return failure("expected live storage from the recording context");
+  state_->pins.push_back(std::move(storage));
+  return {};
+}
+
 Status ZeBatch::use(ZeBatchResource& resource) {
   ZERO_CHECK(usable());
   if (prepared_ || !state_->conditional || (state_->resource && state_->resource!=&resource))

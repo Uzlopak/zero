@@ -79,6 +79,7 @@ Status write_checkpoints(const std::string& path, uint64_t identity,
     sections+=1+uint32_t(entry->whole.size());
     for (const auto& segment:entry->segments)
       if (ids.emplace(segment.get(),uint32_t(segments.size())).second) {
+        if (segment->device) return failure("device checkpoint needs a host snapshot before serialization");
         segments.push_back(segment.get());
         sections+=1+uint32_t(segment->rows.size());
       }

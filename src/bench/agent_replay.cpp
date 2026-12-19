@@ -87,17 +87,22 @@ Status Replay::verify_pair(const Trace& trace,Rows& saved) {
   saved[1].end=Clock::now();
   return {};
 }
-Result<Rows> Replay::run(const Trace& trace,bool closed,bool diagnostics) {
+Result<Rows> Replay::run(const Trace& trace,bool closed,bool diagnostics,bool rendezvous) {
   if(trace.empty() || trace.size()>128) return failure("invalid trace size");
+  if (rendezvous && (!slots_ || trace.size()<2 || trace.size()>slots_->size() || diagnostics || closed))
+    return failure("controlled admission requires a single timed token wave");
   Rows rows(trace.size());
   for(size_t i=0;i<trace.size();++i) {
     const auto& t=trace[i];
+    if (rendezvous && (t.after || t.parent || t.arrival_ms || t.reject || !t.messages.empty()))
+      return failure("controlled admission requires concurrent token requests");
     if((t.after && *t.after>=i) || (t.parent && *t.parent>=i)) return failure("invalid dependency");
     if(api_ && t.cancel_after && !diagnostics) return failure("chat cancellation requires diagnostics");
   }
   std::mutex mutex;
   std::condition_variable done;
   std::latch ready(std::ptrdiff_t(trace.size())),start(1);
+  std::latch producer(1),followers(std::ptrdiff_t(trace.size()-1));
   std::vector<std::jthread> workers;
   for(size_t i=0;i<trace.size();++i) workers.emplace_back([&,i] {
     auto& row=rows[i];
@@ -118,7 +123,20 @@ Result<Rows> Replay::run(const Trace& trace,bool closed,bool diagnostics) {
     }
     std::this_thread::sleep_until(when);
     row.arrival=Clock::now();
-    row.status=request(t,row,i,diagnostics);
+    if (rendezvous) {
+      // Register all followers before the producer can issue its first
+      // feed. A follower can acquire immediately or join the wait queue.
+      row.ready=Clock::now();
+      if (i) producer.wait();
+      bool queued=false;
+      auto lease=slots_->acquire(t.tokens,std::to_string(i),[&](size_t) {
+        if (i && !queued) followers.count_down();
+        queued=true;
+      });
+      if (!i) {producer.count_down();followers.wait();}
+      else if (!queued) followers.count_down();
+      row.status=request(t,row,i,false,&lease);
+    } else row.status=request(t,row,i,diagnostics);
     if(diagnostics) {
       // These are process-wide samples. The detached disk payload also lives on the heap.
       const auto heap=mallinfo2();
@@ -138,5 +156,16 @@ Result<Rows> Replay::run(const Trace& trace,bool closed,bool diagnostics) {
   for(size_t i=0;i<rows.size();++i) if(!rows[i].status)
     return failure("turn "+std::to_string(i)+": "+rows[i].status.error().message);
   return rows;
+}
+
+// The paired token harness uses the default scheduler. Start with fresh
+// sessions and admission order after the previous wave's workers joined.
+Status Replay::restart_slots() {
+  if (!engine_) return failure("fresh slots require direct token replay");
+  ZERO_CHECK(clear_slots());
+  slots_.reset();
+  slots_=std::make_unique<serve::SequenceSlots>(*engine_->model,engine_->sequences,context_,
+      engine_->is_stop,engine_->cache,engine_->message_starts);
+  return {};
 }
 }

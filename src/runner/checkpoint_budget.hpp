@@ -69,7 +69,7 @@ class CheckpointBudget {
   [[nodiscard]] std::vector<Entry> entries(Slot slot) const;
 
  private:
-  using Blocks = std::map<std::weak_ptr<const uint8_t>, size_t, std::owner_less<>>;
+  using Blocks = std::map<std::weak_ptr<const void>, size_t, std::owner_less<>>;
   using Pending = std::map<const Segment*, size_t>;
   struct Reference {
     Slot slot;

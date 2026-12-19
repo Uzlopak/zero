@@ -264,13 +264,20 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       }
       return xmx(*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
     }
+    std::optional<KvBinding> split;
+    if (w_.prefix()) {
+      ZERO_ASSIGN(binding,w_.bind_prefix(batch,p,*keys,*values,kv));
+      split=binding;
+    }
     if (vision_) {
       ZERO_CHECK(add("attn_prep",{heads+kv,live,1},128,{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,
           *values,chunk,u(heads),u(kv),u(d),u(c_.rope_dims),vision_->positions},false));
       ZERO_CHECK(add("qsa_keys",{live,1,1},128,{buffer("index_q"),buffer("index_k"),*raw,*pooled,*index_qn,*index_kn,chunk,
           u(c_.rope_dims),u(blocks),vision_->positions}));
     } else {
-      ZERO_CHECK(add("attn_prep",{heads+kv,live,1},128,{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,
+      if (split) ZERO_CHECK(split->append(batch,live,c_.rope_dims,buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),
+                                            buffer("v"),chunk,false));
+      else ZERO_CHECK(add("attn_prep",{heads+kv,live,1},128,{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,
           *values,chunk,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
       ZERO_CHECK(add("qsa_keys",{live,1,1},128,{buffer("index_q"),buffer("index_k"),*raw,*pooled,*index_qn,*index_kn,chunk,
           u(c_.rope_dims),u(blocks)}));
@@ -293,11 +300,14 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       const uint32_t slice=std::min(live-at,qwen4_attn_slice);
       const ZeArg query(buffer("q"),size_t(at)*heads*d*4);
       batch.set_gate(&*sparse);
-      ZERO_CHECK(add("attn_qsa",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
-          ZeArg(buffer("cells"),size_t(at)*cells*4),u(cells),u(kv)}));
+      const ZeArg selected(buffer("cells"),size_t(at)*cells*4);
+      if (split) ZERO_CHECK(split->attend(batch,slice,segments,query,buffer("partials"),selected,cells));
+      else ZERO_CHECK(add("attn_qsa",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
+          selected,u(cells),u(kv)}));
       batch.set_gate(&*dense);
-      ZERO_CHECK(add("attn_g8",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
-          ZeArg(step,16+size_t(at)*16),u(kv)}));
+      const ZeArg causal(step,16+size_t(at)*16);
+      if (split) ZERO_CHECK(split->attend(batch,slice,segments,query,buffer("partials"),causal,0));
+      else ZERO_CHECK(add("attn_g8",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,causal,u(kv)}));
       batch.set_gate(nullptr);
       const ZeArg gates(buffer("qg"),size_t(at)*heads*2*d*4);
       // Partials are local to this slice. Store scales and DPAS tiles at their chunk offsets.

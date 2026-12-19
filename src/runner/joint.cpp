@@ -17,6 +17,10 @@ Qwen4Ze::~Qwen4Ze() {
       std::cerr<<"disk cache: "<<saved.error().message<<std::endl;
   }
   if (pool_) pool_->detach(pool_slot_);
+  invalidate_joint();
+  if (bound_prefix_) weights_->prefix_.reset();
+}
+void Qwen4Ze::invalidate_joint() {
   if(group_)std::erase_if(group_->entries,[&](const auto& entry){
     return std::ranges::any_of(entry.key,[&](const auto& p){return p.first==reinterpret_cast<uintptr_t>(this);});
   });
@@ -36,6 +40,7 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
     bound+=1+std::min<uint32_t>(cap,uint32_t(s->positions_-s->tokens_.size()-1));
     if(bound>Qwen4ZeVerify::max_width)return failure("decode batch exceeds eight rows");
   }
+  for (const auto& step:steps) ZERO_CHECK(step.sequence->ensure_private_layout());
   // A diagnostic caller can disable batching on an individual sibling.
   // Never mix projection arithmetic within one target pass.
   auto* packed=first->packed_trunk();

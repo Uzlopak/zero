@@ -23,6 +23,7 @@ class ZePagedMemory {
   size_t page_size() const { return page_size_; }
   const ZeBuffer& buffer() const { return buffer_; }
   size_t committed() const { return committed_; }
+  size_t first_mapping_bytes() const { return pages_.empty()?0:pages_.front().bytes; }
  private:
   [[nodiscard]] Status grow(size_t bytes,bool clear);
   explicit ZePagedMemory(ZeContext& ctx):context_(ctx) {}

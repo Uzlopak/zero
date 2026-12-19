@@ -62,11 +62,19 @@ __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
 kernel void attn_prep_nvfp4(global const float* qg, global const float* q_w, global const float* k_w,
                             global float* q, global const float* k, global const float* v, global uchar* keys,
                             global uchar* values, global const uint* step, uint heads, uint kv, uint width,
-                            uint rope) {
+                            uint rope
+#ifdef SPLIT
+                            , uint boundary, uint capacity
+#endif
+                            ) {
   const uint head = get_group_id(0), token = get_group_id(1);
   const uint tokens = step[1];
   if (token >= tokens) return;
   const uint position = step[0];
+#ifdef SPLIT
+  // Reject the whole append if any row would land outside the private span.
+  if (position < boundary || tokens > capacity || position - boundary > capacity - tokens) return;
+#endif
   const float epsilon = as_float(step[2]), rope_base = as_float(step[3]);
   const bool query = head < heads;
   const uint slot = query ? head : head - heads;
@@ -111,7 +119,11 @@ kernel void attn_prep_nvfp4(global const float* qg, global const float* q_w, glo
     if (query) {
       intel_sub_group_block_write((global uint*)(q + (token * heads + slot) * width + i - sublane), as_uint(result));
     } else {
+#ifdef SPLIT
+      const uint row = ((at - boundary) * kv + slot) * 144;
+#else
       const uint row = (at * kv + slot) * 144;
+#endif
       store(result, keys, row, i);
       store(rd(v, source + i - sublane), values, row, i);
     }

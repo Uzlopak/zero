@@ -38,6 +38,8 @@ int main() {
   for(auto& t:tokens) t.tokens.back()=257;  // End the prompt with the echo model’s answer marker.
   Replay direct(serve::fake_engine(128,2),false);
   auto fork=test_value(direct.run(tokens,false,true));
+  test_ok(direct.restart_slots());
+  test_require(!engine.restart_slots(),"paired token benchmark cannot reset API sessions");
   test_ok(direct.clear_slots());
   test_require(fork[1].arrival>=fork[0].end && fork[2].arrival>=fork[0].end,"fixed dependencies");
   Rows paired(2);
@@ -46,6 +48,15 @@ int main() {
                paired[1].result.prompt_tokens==tokens[1].tokens.size() &&
                paired[0].ids==fork[0].ids && paired[1].ids==fork[1].ids,
                "concurrent verification admits both slots but serializes output");
+  test_ok(direct.clear_slots());
+  test_require(!direct.run(tokens,false,false,true),"controlled fork requires one simultaneous wave");
+  auto wave=tokens;
+  for(auto& step:wave) {step.after.reset();step.parent.reset();step.arrival_ms=0;}
+  test_require(!direct.run(wave,false,false,true),"controlled fork requires a slot per request");
+  wave.resize(2);
+  const auto simultaneous=test_value(direct.run(wave,false,false,true));
+  test_require(simultaneous[0].ids==fork[0].ids && simultaneous[1].ids==fork[1].ids,
+               "synchronized admission preserves each response");
   test_ok(direct.clear_slots());
   tokens[0].tokens.resize(128);
   test_require(!direct.run(tokens,false,true),"context overflow must fail");
