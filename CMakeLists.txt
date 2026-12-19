@@ -965,6 +965,7 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
   src/runner/penalties.cpp
     src/runner/expert_cache.cpp src/runner/expert_place.cpp src/runner/expert_reader.cpp src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/runner/checkpoints.cpp
     src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
+    src/runner/kv_copy_source.cpp src/runner/kv_copy_range.cpp
   src/runner/grammar.cpp src/runner/filters.cpp src/runner/advanced.cpp src/runner/grammar_runtime.cpp
     src/runner/checkpoint_file.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp

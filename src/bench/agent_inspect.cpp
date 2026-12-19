@@ -24,6 +24,9 @@ Result<CacheInspection> CacheInspection::bind(serve::ServeEngine& engine) {
 void CacheInspection::index_layout() const {
   if (!runners.empty()) runners.front()->registry_->index_layout(runners.front()->checkpoint_layout_);
 }
+void CacheInspection::enable_device_kv_copy() const {
+  for (auto* runner:runners) runner->device_kv_copy_=true;
+}
 Status CacheInspection::resident() const {
   for(const auto* r:runners) if(r->options_.max_expert_cache || !r->expert_cache_file().empty() ||
       r->profiling_ || r->expert_reads().requests || r->expert_reads().experts)

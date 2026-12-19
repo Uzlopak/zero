@@ -7,6 +7,7 @@
 #include "model/vision.hpp"
 #include <array>
 #include "runner/checkpoint_pool.hpp"
+#include "runner/kv_copy_source.hpp"
 #include "ze/copy_batch.hpp"
 #include "runner/expert_activity.hpp"
 #include "runner/state_rows.hpp"
@@ -199,6 +200,7 @@ class Qwen4Ze {
 
  private:
   friend struct CacheInspection;
+  friend struct CheckpointRestoreTest;
   // Expert placement changes weight lookup, not the projection arithmetic.
   // Verification borrows the eight-row graph's kernels and scratch in both modes.
   Qwen4ZePrefill* packed_trunk() const {
@@ -241,8 +243,8 @@ class Qwen4Ze {
   [[nodiscard]] Status rewind(size_t position);
   [[nodiscard]] Status fetch_rows(Segment&) const;
   [[nodiscard]] Status materialize(const Checkpoint&) const;
-  void clear_sequence();  // all of reset() but the rewind
-  [[nodiscard]] Status apply(const Checkpoint&,size_t* copied=nullptr);
+  void clear_sequence_metadata();
+  [[nodiscard]] Status apply(const Checkpoint&,size_t* copied=nullptr,size_t* device_bytes=nullptr);
   bool fits_state(const Checkpoint&) const noexcept;
   [[nodiscard]] Status initialize_draft(const std::string& directory);
   [[nodiscard]] Status initialize_dflash2(const std::string& directory);
@@ -371,12 +373,13 @@ class Qwen4Ze {
   bool drafted_=false, speculated_=false;  // speculated_: the selection came from the verify trunk
   struct Shared;
   std::shared_ptr<Shared> s_;                   // activation buffers every layer reuses
-  std::vector<const ZeBuffer*> recurrent_;      // cleared by reset
   std::vector<uint32_t> tokens_;
   CheckpointStore checkpoints_;
   struct HostSpare { std::mutex mutex; ZeBuffer block; bool enabled=true; };
   std::shared_ptr<HostSpare> spare_=std::make_shared<HostSpare>();
   mutable ZeCopyBatch checkpoint_copies_;
+  bool device_kv_copy_=false;
+  KvCopyOwner kv_source_;
   uint64_t checkpoint_layout_=0;
   std::shared_ptr<CheckpointRegistry> registry_=std::make_shared<CheckpointRegistry>();
   uint64_t reserve_=uint64_t(1)<<30;

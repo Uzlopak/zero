@@ -134,10 +134,17 @@ Result<ZeBatch*> Qwen4Ze::batch(uint32_t capacity) {
 void Qwen4Ze::reset() {
   // A new sequence writes its rows from the start.
   if (const Status kept=rewind(0);!kept) failed_=true;
-  clear_sequence();
+  clear_sequence_metadata();
+  // Reset and checkpoint restore use the same whole-state classification.
+  // Only a fresh sequence needs zeros. Position rows are written on append.
+  bool cleared=true;
+  for (const auto& [name,buffer]:weights_->states())
+    if (!state_rows(name,buffer->size()).row)
+      cleared=bool(context_->fill_zero(buffer->mapped(),buffer->size())) && cleared;
+  failed_=!cleared;
 }
 
-void Qwen4Ze::clear_sequence() {
+void Qwen4Ze::clear_sequence_metadata() {
   visual_backup_={};
   visual_charge_.reset();
   // Recorded lists capture device addresses. Keep at most one chunk of
@@ -148,9 +155,6 @@ void Qwen4Ze::clear_sequence() {
     vision_inputs_={};
   }
   vision_=false;
-  bool cleared=true;
-  for (const ZeBuffer* buffer:recurrent_)
-    cleared=bool(context_->fill_zero(buffer->mapped(),buffer->size())) && cleared;
   tokens_.clear();
   if (penalty_state_) penalty_state_->rewind(0);
   selected_=false;
@@ -158,7 +162,6 @@ void Qwen4Ze::clear_sequence() {
   drafted_=false;
   if (dflash_) dflash_->reset();
   threshold_.reset();
-  failed_=!cleared;
 }
 
 Status Qwen4Ze::set_sampling(double temperature, double top_p, uint64_t seed, PenaltyParams p) {

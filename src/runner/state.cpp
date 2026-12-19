@@ -112,6 +112,7 @@ Status Qwen4Ze::fetch_rows(Segment& segment) const {
 }
 
 Status Qwen4Ze::rewind(size_t position) {
+  kv_source_.retire();
   size_t kept=0;
   while (kept<live_.size() && live_[kept]->to<=position) ++kept;
   Status out;
@@ -168,6 +169,9 @@ Result<std::shared_ptr<const Checkpoint>> Qwen4Ze::capture(bool end,CheckpointRe
     live_.push_back(std::move(segment));
   }
   made->segments=live_;
+  if (device_kv_copy_ && prefill_group() && sequence_group() && !dflash_ && !options_.ngram)
+    made->device_rows=kv_source_.publish({context_.get(),sequence_group(),checkpoint_layout_},
+                                         weights_->states(),count);
   return std::shared_ptr<const Checkpoint>(made);
 }
 
@@ -206,7 +210,7 @@ bool Qwen4Ze::fits_state(const Checkpoint& saved) const noexcept {
   return at==saved.whole.size();
 }
 
-Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied) {
+Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied,size_t* device_bytes) {
   ZERO_CHECK(weights_->commit_state(saved.tokens.size()));
   // The rows of the segments the state already shares with it stay where they are.
   size_t shared=0;
@@ -216,10 +220,18 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied) {
     reset();
     return status;
   }
-  clear_sequence();
+  // The batch replaces every whole buffer. A failed transfer drains before
+  // reset clears recurrent state, and only success publishes a new position.
+  clear_sequence_metadata();
+  size_t total=0,direct=0;
   const auto restore=[&]()->Status {
     std::vector<ZeCopyRegion> transfers;
     transfers.reserve(saved.whole.size()+weights_->states().size());
+    // The pin spans submission and synchronization. All other state, including
+    // mutable pooled keys and the exact recurrent snapshot, stays host-backed.
+    auto pin=device_kv_copy_ && shared<saved.segments.size()
+        ?KvCopyPin::acquire(saved.device_rows,{context_.get(),sequence_group(),checkpoint_layout_})
+        :std::nullopt;
     for (const auto& segment:std::span(saved.segments).subspan(shared)) {
       if (segment->rows.empty()) return failure("Qwen4: a checkpoint's rows are gone",ErrorCode::internal);
       size_t at=0;
@@ -229,12 +241,18 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied) {
       for (const auto& [name,buffer]:weights_->states()) {
         const StateRows rows=state_rows(name,buffer->size());
         if (!rows.row) continue;
+        if (pin && KvCopyPin::attention(name)) { ++at; continue; }
         const StateRange range=qwen4_state_range(rows,segment->from,segment->to,buffer->size());
         if(at>=segment->rows.size() || range.offset>buffer->size()) return failure("invalid checkpoint row");
         auto target=std::span(buffer->data<uint8_t>(),buffer->size()).subspan(range.offset);
         transfers.push_back({target,segment->rows[at++].span(),range.bytes,boundary});
         if(range.bytes) boundary=false;
       }
+    }
+    if (pin) {
+      const auto from=shared?saved.segments[shared-1]->to:0;
+      ZERO_ASSIGN(bytes,pin->append(weights_->states(),positions_,from,saved.tokens.size(),transfers));
+      direct=bytes;
     }
     size_t at=0;
     for (const auto& [name,buffer]:weights_->states()) {
@@ -247,20 +265,19 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied) {
       transfers.push_back({{s_->residual->data<uint8_t>(),s_->residual->size()},saved.whole[at].span(),
                            size_t(c_.hidden)*c_.hc_count*4});
     }
+    if (copied) for (const auto& region:transfers) total+=region.bytes;
     return checkpoint_copies_.run(*context_,transfers);
   };
   if (const Status status=restore();!status) {
     reset();
     return status;
   }
+  failed_=false;
   tokens_=saved.tokens;
   live_=saved.segments;
   draft_position_=saved.draft_position;
-  if (copied) {
-    *copied=0;
-    for (const auto& block:saved.whole) *copied+=block.size();
-    for (const auto& segment:std::span(saved.segments).subspan(shared)) *copied+=segment->bytes();
-  }
+  if (copied) *copied=total;
+  if (device_bytes) *device_bytes=direct;
   return {};
 }
 

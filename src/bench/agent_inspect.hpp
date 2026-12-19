@@ -9,10 +9,12 @@ struct CacheInspection {
   std::vector<Qwen4Ze*> runners;
   [[nodiscard]] static Result<CacheInspection> bind(serve::ServeEngine& engine);
   void index_layout() const;
+  void enable_device_kv_copy() const;
   [[nodiscard]] Status resident() const;
   [[nodiscard]] Result<std::span<const float>> logits(size_t slot) const;
   [[nodiscard]] Status memory(std::ostream&) const;
   [[nodiscard]] Status benchmark_transfers(uint32_t tokens,uint32_t repetitions) const;
+  [[nodiscard]] Status benchmark_private_copy(uint32_t tokens,uint32_t repetitions) const;
 };
 namespace agent {
 [[nodiscard]] Status oracle(Replay&,const CacheInspection&,const std::string& path);

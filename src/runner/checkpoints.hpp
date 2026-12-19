@@ -45,6 +45,7 @@ struct Segment {
   size_t bytes() const;
 };
 
+struct KvCopySource;
 struct Checkpoint {
   std::vector<uint32_t> tokens;
   std::vector<std::shared_ptr<Segment>> segments;  // ascending; the last ends at tokens.size()
@@ -52,6 +53,7 @@ struct Checkpoint {
   uint32_t draft_position=0;                             // of the MTP block
   bool end=false;  // the sequence as a prompt or a save left it: a longer one of the same sequence replaces it
   CheckpointRetention retention;
+  std::weak_ptr<KvCopySource> device_rows;  // Optional runtime hint, never serialized.
   size_t bytes() const;  // whole and every segment, shared or not
   bool materialized() const;
 };

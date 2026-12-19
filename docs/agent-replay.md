@@ -101,6 +101,13 @@ diagnostic without verification to observe simultaneous execution.
 for the actual restore. A skipped checkpoint can leave `source` at
 `none` and `cached` at zero.
 
+For [row 6a](private-kv-copy.md), add `--device-kv-copy` to an individual
+replay to copy eligible attention rows from a live sibling. Use two or
+more slots, RAM checkpoints and text input. This switch works independently
+of `--share-prefill`. Compare the diagnostic `level_zero` record's `h2d`
+and `d2d` fields to confirm which bytes changed source. An expired
+device reference falls back to the same host checkpoint.
+
 The [comparison script](../scripts/bench_agent_replay.sh) expects two build
 directories containing the timing executable. It snapshots a trace and
 alternates process order, with fresh model and cache state for each wave.

@@ -444,10 +444,15 @@ Measure evaluated tokens, first and last child TTFT and unrelated queue time.
 
 ## 6a. Establish the private-copy baseline
 
-The [range calculation](../src/runner/kv_copy_range.cpp) and
-[its tests](../src/runner/kv_copy_range_test.cpp) cover exact byte counts
-and split rows in both allocations. Pinning, device copies and branch
-benchmarks still need integration with the runner.
+Row 6a is implemented and benchmarked. Use the [optimized host restore](private-kv-copy.md)
+as the server default and the row 6b control. Eliminating 61 redundant
+fills per restore reduced median restore time by 15–30% at 4,096 and
+16,384 tokens. The pinned device path remains available in replay with
+`--device-kv-copy`. Both paths passed logit, parent continuation and
+host fallback checks. The [GPU test](../src/runner/kv_copy_source_test.cpp)
+checks the split row and destination guards. Track the higher pooled
+[unrelated-request p95](private-kv-copy.md#unrelated-request-latency)
+in later comparisons. The increase did not repeat in reverse order.
 
 Start with two plain-text slots and a completed parent. Use the existing
 [sequence allocations](../src/runner/sequence_weights.cpp) and the batched

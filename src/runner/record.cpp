@@ -24,7 +24,6 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(nc,w.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(conv,w.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
     ZERO_ASSIGN(history,w.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
-    recurrent_.push_back(history);
     ZERO_CHECK(ple_->record(batch,{c_.hidden,c_.hc_count,c_.ple.conv_taps,c_.ple.ngram,c_.epsilon},*s.residual,rows_,
         {*key,*value,*nk,*nq,*nc,*conv},*history,
         {*s.embedding,*s.key,*s.key_normed,*s.value,*s.query,*s.ple_gated,*s.ple_normed}));
@@ -53,8 +52,6 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(norm,w.plain(p+"ssm_norm.weight",GgufType::F32,1,c_.state_size));
     ZERO_ASSIGN(history,w.state(p+"history",size_t(channels)*(c_.conv_taps-1)*4));
     ZERO_ASSIGN(memory,w.state(p+"memory",size_t(c_.value_heads)*c_.state_size*c_.state_size*4));
-    recurrent_.push_back(history);
-    recurrent_.push_back(memory);
     return gdn_->record(batch,{c_.hidden,c_.key_heads,c_.value_heads},*s.mixed,project_residual?*s.residual:*s.block,
         {*qkv,*rates.words,*rates.scales,*out.words,*out.scales,*conv,*dt,*a,*norm},{*history,*memory},
         {*s.projected,*s.rates,*s.conv,*s.delta,*s.gated},step_,project_residual?s.low:nullptr);
