@@ -27,6 +27,7 @@ void Qwen4Ze::bind_prefix(std::shared_ptr<Segment> next) {
   combined_={};
   bound_prefix_=std::move(next);
   weights_->prefix_=bound_prefix_?bound_prefix_->device:nullptr;
+  weights_->prefix_rows_=bound_prefix_?bound_prefix_->to:0;
 }
 
 // A diagnostic switch to scalar execution restores absolute KV addressing.
@@ -39,15 +40,18 @@ Status Qwen4Ze::ensure_private_layout() {
   return apply(*saved);
 }
 
-Status Qwen4Ze::publish_prefix(Checkpoint& entry) {
-  const size_t count=entry.tokens.size();
-  if (!entry.retention.fork || bound_prefix_ || count>=positions_ || !can_share_kv()) return {};
+bool Qwen4Ze::shareable_length(size_t count) const {
   // Sub-page forks work, but rebuilding their graphs costs time and
   // cannot release any of the first mapping required by each slot.
-  if (options_.share_kv==KvSharing::release_pages &&
-      std::ranges::none_of(weights_->paged_,[&](const auto& item) {
+  return options_.share_kv==KvSharing::always ||
+      std::ranges::any_of(weights_->paged_,[&](const auto& item) {
         return item.attention && count*item.rows.row>item.memory->first_mapping_bytes();
-      })) return {};
+      });
+}
+
+Status Qwen4Ze::publish_prefix(Checkpoint& entry) {
+  const size_t count=entry.tokens.size();
+  if (!entry.retention.fork || bound_prefix_ || count>=positions_ || !can_share_kv() || !shareable_length(count)) return {};
   size_t need=0;
   for (const auto& [name,buffer]:weights_->states()) {
     const auto rows=state_rows(name,buffer->size());
@@ -79,6 +83,14 @@ Status Qwen4Ze::publish_prefix(Checkpoint& entry) {
 // and copy each device allocation once even if multiple snapshots reference it.
 Status Qwen4Ze::host_snapshots(std::vector<std::shared_ptr<const Checkpoint>>& entries) const {
   std::map<const Segment*,std::shared_ptr<Segment>> copies;
+  struct Export { uint32_t rows=0; std::vector<HostBytes> buffers; };
+  std::map<const KvPrefix*,Export> roots;
+  for (const auto& entry:entries) if (!entry->segments.empty()) {
+    const auto& first=entry->segments.front();
+    if (!first->device) continue;
+    auto& rows=roots[first->device.get()].rows;
+    rows=std::max(rows,first->to);
+  }
   for (auto& entry:entries) {
     if (entry->segments.empty() || !entry->segments.front()->device) continue;
     auto clone=std::make_shared<Checkpoint>(*entry);
@@ -86,26 +98,39 @@ Status Qwen4Ze::host_snapshots(std::vector<std::shared_ptr<const Checkpoint>>& e
     auto& host=copies[first.get()];
     if (!host) {
       host=std::make_shared<Segment>(*first);
-      std::vector<std::pair<size_t,const ZeBuffer*>> views;
+      auto& root=roots[first->device.get()];
+      std::vector<const ZeBuffer*> views;
       std::vector<size_t> sizes;
       size_t i=0;
       for (const auto& [name,buffer]:weights_->states()) {
-        if (!state_rows(name,buffer->size()).row) continue;
+        const auto row=state_rows(name,buffer->size()).row;
+        if (!row) continue;
         if (const auto* view=first->device->find(name)) {
-          if (i>=host->rows.size()) return failure("truncated device checkpoint");
-          views.emplace_back(i,view);
-          sizes.push_back(view->size());
+          if (i>=host->rows.size() || row*root.rows>view->size()) return failure("truncated device checkpoint");
+          views.push_back(view);
+          sizes.push_back(row*root.rows);
         }
         ++i;
       }
-      ZERO_ASSIGN(block,host_block(sizes,checkpoints_.memory()));
-      std::vector<ZeCopyRegion> transfers;
-      for (size_t j=0;j<views.size();++j) {
-        const auto [slot,source]=views[j];
-        host->rows[slot]=std::move(block[j]);
-        transfers.push_back({host->rows[slot].span(),{source->data<uint8_t>(),source->size()},source->size()});
+      if (root.buffers.empty()) {
+        ZERO_ASSIGN(block,host_block(sizes,checkpoints_.memory()));
+        std::vector<ZeCopyRegion> transfers;
+        for (size_t j=0;j<views.size();++j)
+          transfers.push_back({block[j].span(),{views[j]->data<uint8_t>(),sizes[j]},sizes[j]});
+        ZERO_CHECK(checkpoint_copies_.run(*context_,transfers));
+        root.buffers=std::move(block);
       }
-      ZERO_CHECK(checkpoint_copies_.run(*context_,transfers));
+      i=0;
+      size_t j=0;
+      for (const auto& [name,buffer]:weights_->states()) {
+        const auto row=state_rows(name,buffer->size()).row;
+        if (!row) continue;
+        if (first->device->find(name)) {
+          ZERO_ASSIGN(slice,root.buffers[j++].slice(0,row*first->to));
+          host->rows[i]=std::move(slice);
+        }
+        ++i;
+      }
       host->device.reset();
       host->device_bytes=0;
     }

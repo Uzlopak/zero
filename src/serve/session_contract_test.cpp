@@ -141,6 +141,27 @@ void budgets() {
       test_require(model.state.size()<=context,"draft execution exceeded physical context");
     }
 }
+void interrupted_draft() {
+  for (const bool cancel:{false,true}) {
+    Counter model;
+    model.width=3;
+    Session session(model,32,[&](int32_t token){return !cancel && token==4;});
+    const uint32_t prompt[]={1};
+    SamplingParams params;
+    params.max_tokens=6;
+    std::vector<int32_t> sent;
+    auto sink=[&](int32_t id)->Result<bool>{sent.push_back(id);return true;};
+    const auto result=test_value(session.run(prompt,params,sink,[&]{return !cancel || sent.size()<2;}));
+    test_require(result.interrupted==cancel && sent==std::vector<int32_t>{2,3} && model.state.size()>3,
+                 "stop or cancel inside accepted draft rows");
+    const uint32_t changed[]={1,2,3,17};
+    params.max_tokens=1;
+    const auto resumed=test_value(session.run(changed,params,sink));
+    test_require(resumed.cached_tokens==3 && sent.back()==18 && model.state==std::vector<uint32_t>{1,2,3,17},
+                 "a divergent resume cannot consume an unissued draft suffix");
+    test_require(test_value(session.erase_slot())==4 && model.state.empty(),"release draft history on erase");
+  }
+}
 void cache() {
   const std::vector<uint32_t> a{1,2,3,4},b{7,8,9,10};SamplingParams params;params.max_tokens=1;
   const TokenSink collect=[](int32_t token)->Result<bool>{test_require(token>=0,"invalid selection after restore");return true;};
@@ -179,4 +200,4 @@ void cache() {
   test_value(invalid.run(a,params,collect));test_require(corrupt.state==a&&corrupt.loads==1,"failed cache is not retried on every request");
 }
 }
-int main(){image_isolation();capped_fallback();cache();budgets();std::cout<<"96 scalar/draft budget combinations, cache switching and restore recovery passed\n";}
+int main(){image_isolation();capped_fallback();interrupted_draft();cache();budgets();std::cout<<"96 scalar/draft budget combinations, cache switching and restore recovery passed\n";}

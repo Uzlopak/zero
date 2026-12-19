@@ -109,7 +109,8 @@ Status CacheInspection::benchmark_private_copy(uint32_t tokens,uint32_t repetiti
 
 static Status run(int argc,char** argv) {
   const bool split=argc==7 && std::string_view(argv[6])=="--split";
-  if (argc!=6 && !split) return failure("usage: qwen4_private_copy_bench MODEL PLE TOKENS CHILDREN REPETITIONS [--split]");
+  const bool rewind=argc==7 && std::string_view(argv[6])=="--rewind";
+  if (argc!=6 && !split && !rewind) return failure("usage: qwen4_private_copy_bench MODEL PLE TOKENS CHILDREN REPETITIONS [--split|--rewind]");
   ZERO_ASSIGN(tokens,parse_number<uint32_t>(argv[3],"tokens"));
   ZERO_ASSIGN(children,parse_number<uint32_t>(argv[4],"children"));
   ZERO_ASSIGN(reps,parse_number<uint32_t>(argv[5],"repetitions"));
@@ -126,6 +127,7 @@ static Status run(int argc,char** argv) {
   if (inspection.runners.size()!=children+1) return failure("changed branch count");
   std::cout<<std::format(R"({{"tokens":{},"children":{},"context":{},"kv":"nvfp4","runtime":{{"max_expert_cache_slots_per_layer":0,"expert_cache_file":null,"profiling":false}}}})",
                          tokens,children,engine.context)<<std::endl;
+  if (rewind) return inspection.benchmark_rewind(tokens,reps);
   return split?inspection.benchmark_shared_copy(tokens,reps):inspection.benchmark_private_copy(tokens,reps);
 }
 }

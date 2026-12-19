@@ -27,7 +27,7 @@ Status ZePagedMemory::grow(size_t bytes,bool clear) {
   const size_t padding=(unit-bytes%unit)%unit;
   const size_t wanted=bytes+std::min(padding,reserved_-bytes);
   ZERO_ASSIGN(free,available_memory());
-  constexpr uint64_t spare=uint64_t(1)<<30;
+  constexpr auto spare=minimum_free_bytes;
   const auto growth=wanted-committed_;
   if (free<growth || free-growth<spare)
     return failure("not enough memory to grow a paged buffer: short by "+

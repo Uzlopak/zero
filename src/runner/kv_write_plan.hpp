@@ -15,6 +15,7 @@ struct KvWriteRequest {
   size_t write_begin, write_end;
   size_t row_bytes, page_size;
   bool complete_overwrite;  // Each byte of [write_begin, write_end) is overwritten before being read.
+  size_t reserved_bytes=0;  // Nonzero for private pages that can grow at a fixed virtual address.
 };
 
 enum class KvWriteSource { shared_prefix, prior_private };

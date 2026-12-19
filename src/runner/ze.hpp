@@ -218,6 +218,8 @@ class Qwen4Ze {
   [[nodiscard]] Status ensure_private_layout();
   [[nodiscard]] Status trim_private_kv(size_t rows);
   bool can_share_kv() const;
+  bool shareable_length(size_t count) const;
+  [[nodiscard]] Result<std::shared_ptr<Segment>> retain_prefix(const Checkpoint&) const;
   [[nodiscard]] Status publish_prefix(Checkpoint&);
   [[nodiscard]] Status host_snapshots(std::vector<std::shared_ptr<const Checkpoint>>&) const;
   struct Proposal { std::vector<uint32_t> tokens;std::vector<float> chances;bool dflash=false; };

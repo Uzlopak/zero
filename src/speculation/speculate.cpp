@@ -21,8 +21,13 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending,uint32_t maxim
   if (!maximum) {
     ZERO_CHECK(forward(pending));ZERO_ASSIGN(token,selected());return std::vector<uint32_t>{uint32_t(token)};
   }
-  if (dflash_) return speculate_dflash(pending,maximum);
   const size_t position=tokens_.size();
+  if (position>=positions_) return failure("Qwen4: no room for a pending token");
+  // The n-gram verifier can be wider than the model drafter. Reserve before
+  // either consumes draws or changes draft state, including MTP's previous row.
+  const auto lookahead=position?std::min<size_t>({maximum,verify_.size(),positions_-position-1}):0;
+  ZERO_CHECK(weights_->prepare_write(draft_block_ && position?position-1:position,position+1+lookahead));
+  if (dflash_) return speculate_dflash(pending,maximum);
   // Stacked draftless lookup first (ngram.cpp); without the MTP block it is the only drafter.
   if (position>0) {
     ZERO_ASSIGN(stacked,speculate_ngram(pending,position,maximum));
@@ -76,7 +81,7 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
                                                     const std::vector<float>& chances) {
   const auto failed=[&](Status status) { failed_=!status; return status; };
   const uint32_t kept=uint32_t(row_tokens.size()-1), width=kept+1;
-  ZERO_CHECK(weights_->commit_state(position+width));
+  ZERO_CHECK(weights_->prepare_write(position,position+width));
   Qwen4ZeVerify& verify=*verify_[width-2];
   last_verify_=&verify;
   // The draws of the rows, in sequence order.

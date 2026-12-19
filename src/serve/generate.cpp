@@ -217,6 +217,12 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   const uint32_t available = context_ - uint32_t(prompt.size());
   const uint32_t output_limit = params.max_tokens ? std::min(params.max_tokens, available) : available;
   while (!is_stop_(token)) {
+    // A peer can disconnect while a joint GPU pass drains. Its completed
+    // rows remain private and the other peers can still consume their picks.
+    if (wanted && !wanted()) {
+      result.interrupted=true;
+      return result;
+    }
     if (reasoning && token==*params.reasoning_end) reasoning=false;
     output_row_=next?uint32_t(next-1):0;
     ZERO_ASSIGN(more, emit(token));

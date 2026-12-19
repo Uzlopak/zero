@@ -54,14 +54,15 @@ Result<KvKernels> KvKernels::create(ZeContext& ctx,const std::string& directory)
 }
 
 Result<KvBinding> KvKernels::bind(ZeBatch& batch,const std::shared_ptr<const KvPrefix>& prefix,
-    const std::string& layer,const ZeBuffer& k,const ZeBuffer& v,uint32_t heads) const {
+    const std::string& layer,const ZeBuffer& k,const ZeBuffer& v,uint32_t heads,uint32_t boundary) const {
   const auto *keys=prefix->find(layer+"keys"), *values=prefix->find(layer+"values");
   const auto stride=heads*qwen4_kv_row_bytes(true);
-  if (!stride || !keys || !values || k.size()!=v.size() || k.size()>UINT32_MAX || k.size()%stride ||
+  if (!boundary || boundary>prefix->boundary() || !stride || !keys || !values ||
+      k.size()!=v.size() || k.size()>UINT32_MAX || k.size()%stride ||
       keys->size()!=stride*prefix->boundary() || values->size()!=keys->size() || keys->size()>=k.size())
     return failure("incompatible NVFP4 split binding");
   ZERO_CHECK(batch.retain(*prefix->ctx_,prefix));
-  return KvBinding{keys,values,&k,&v,prefix->boundary(),uint32_t(k.size()/stride),heads,
+  return KvBinding{keys,values,&k,&v,boundary,uint32_t(k.size()/stride),heads,
                    &prep.kernel,&grouped.kernel,&dense.kernel,&sparse.kernel};
 }
 

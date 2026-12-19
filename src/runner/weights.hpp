@@ -31,12 +31,17 @@ class Qwen4ZeWeights {
                                                                       size_t staging = size_t(64) << 20);
   // Children borrow immutable tensors and the serialized expert cache. State and activations remain private.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeWeights>> sequence(std::shared_ptr<const Qwen4ZeWeights>);
-  [[nodiscard]] Status commit_state(size_t positions);
+  struct StateWrite { Qwen4ZeWeights* weights; size_t begin,end; };
+  [[nodiscard]] static Status prepare_writes(std::span<const StateWrite>);
+  [[nodiscard]] Status prepare_write(size_t begin,size_t end) {
+    const StateWrite write{this,begin,end};
+    return prepare_writes({&write,1});
+  }
   const std::shared_ptr<const KvPrefix>& prefix() const { return prefix_; }
   [[nodiscard]] Result<KvBinding> bind_prefix(ZeBatch& batch,const std::string& layer,
       const ZeBuffer& k,const ZeBuffer& v,uint32_t heads) const {
     if (!prefix_ || !kv_kernels_) return failure("missing shared KV binding");
-    return kv_kernels_->bind(batch,prefix_,layer,k,v,heads);
+    return kv_kernels_->bind(batch,prefix_,layer,k,v,heads,prefix_rows_);
   }
   bool paged_state() const { return positions_!=0; }
   Qwen4ZeWeights(const Qwen4ZeWeights&) = delete;  // the graphs hold pointers into it (no moves either)
@@ -78,7 +83,10 @@ class Qwen4ZeWeights {
 
  private:
   friend struct CacheInspection;
+  friend struct KvGrowthTest;
+  friend class KvGrowth;
   friend class Qwen4Ze;
+  [[nodiscard]] Status prepare_restore(size_t end,size_t boundary);
   void page_state(size_t positions,size_t blocks,size_t pool) { positions_=positions;blocks_=blocks;pool_=pool; }
   Qwen4ZeWeights(ZeContext&, const GgufFile&, size_t staging, ZeArena&& arena, ZeArena&& weights);
   // Writes bytes [at, at+out.size()) of a tensor's device layout into `out`; both are multiples of the
@@ -105,6 +113,7 @@ class Qwen4ZeWeights {
   std::shared_ptr<const Qwen4ZeWeights> inherited_;
   std::optional<KvKernels> kv_kernels_;
   std::shared_ptr<const KvPrefix> prefix_;
+  uint32_t prefix_rows_=0;
   struct Paged { StateRows rows; std::unique_ptr<ZePagedMemory> memory; bool attention=false; };
   std::vector<Paged> paged_;
   size_t positions_=0,blocks_=1,pool_=1;

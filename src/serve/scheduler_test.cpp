@@ -1,6 +1,8 @@
 #include "serve/scheduler.hpp"
 #include "core/test_support.hpp"
 #include <future>
+#include <atomic>
+#include <latch>
 
 namespace zero::serve {
 // Wait only for enqueueing, without sleeps or GPU/timing workloads.
@@ -58,6 +60,53 @@ void joint_calls() {
     test_require(test_value(scheduler.execute({&a,3,0,false}))==std::vector<uint32_t>{103},"a following scalar call recovers");
   }
 }
+void cancel_joint() {
+  SequenceScheduler scheduler;
+  unsigned batches=0;
+  std::atomic<bool> wanted=true;
+  struct Peer final : BatchModel {
+    std::atomic<bool>& wanted;
+    Peer(std::atomic<bool>& w,unsigned& calls):BatchModel(&w,calls),wanted(w) {}
+    Result<DecodeBatch> batch(std::span<const ModelStep> steps) override {
+      test_require(steps.size()==2,"both agents reached the joint pass");
+      ++batches;
+      wanted=false;
+      return DecodeBatch{{{101},{102}},true};
+    }
+  } a(wanted,batches),b(wanted,batches);
+  ScheduledModel left(a,scheduler),right(b,scheduler);
+  auto stop=[](int32_t){return false;};
+  Session first(left,16,stop),second(right,16,stop);
+  std::latch ready(2),admit(1);
+  const auto rendezvous=[&](bool cancellable) {
+    return [&,cancellable,first_check=true]() mutable {
+      if (first_check) {first_check=false;ready.count_down();admit.wait();}
+      return !cancellable || wanted.load();
+    };
+  };
+  SamplingParams params;
+  params.max_tokens=1;
+  const uint32_t token=1;
+  std::vector<int32_t> out;
+  auto request=std::async(std::launch::async,[&]{
+    return first.run({&token,1},params,[](int32_t)->Result<bool>{return true;},rendezvous(false));
+  });
+  auto cancelled=std::async(std::launch::async,[&]{
+    return second.run({&token,1},params,[&](int32_t id)->Result<bool>{out.push_back(id);return true;},
+                      rendezvous(true));
+  });
+  ready.wait();
+  {
+    auto hold=scheduler.turn();
+    admit.count_down();
+    SequenceSchedulerTest::queued(scheduler,2);
+  }
+  auto kept=test_value(request.get());
+  auto aborted=test_value(cancelled.get());
+  test_require(batches==1 && kept.completion_tokens==1 && !kept.interrupted &&
+               aborted.interrupted && !aborted.completion_tokens && out.empty(),"isolate cancellation after a joint pass");
+  test_require(test_value(second.erase_slot())==1,"cancelled slot can be erased after draining");
+}
 void separate_groups_and_limits() {
   SequenceScheduler scheduler;unsigned batches=0;int ga=0,gb=0;
   BatchModel a(&ga,batches),b(&gb,batches);
@@ -80,6 +129,7 @@ void separate_groups_and_limits() {
 }
 int main() {
   joint_calls();
+  cancel_joint();
   separate_groups_and_limits();
   using Work=SequenceScheduler::Work;
   for (bool exhausted:{false,true}) {

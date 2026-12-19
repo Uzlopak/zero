@@ -40,6 +40,6 @@ struct KvKernels {
   Qwen4ZeKernel prep,grouped,dense,sparse;
   [[nodiscard]] static Result<KvKernels> create(ZeContext&,const std::string&);
   [[nodiscard]] Result<KvBinding> bind(ZeBatch&,const std::shared_ptr<const KvPrefix>&,
-      const std::string& layer,const ZeBuffer& k,const ZeBuffer& v,uint32_t heads) const;
+      const std::string& layer,const ZeBuffer& k,const ZeBuffer& v,uint32_t heads,uint32_t boundary) const;
 };
 }

@@ -211,7 +211,7 @@ Status Qwen4Ze::draft(uint32_t token) {
 
 Status Qwen4Ze::run_block(ZeBatch& batch, uint32_t token, uint32_t drafts) {
   if (drafts<1 || drafts-1>chain_steps_.size()) return failure("Qwen4: too many chained drafts");
-  ZERO_CHECK(weights_->commit_state(std::min<size_t>(positions_,size_t(draft_position_)+drafts)));
+  ZERO_CHECK(weights_->prepare_write(draft_position_,std::min<size_t>(positions_,size_t(draft_position_)+drafts)));
   *draft_ids_.data<uint32_t>()=token;
   for (uint32_t i=0;i<drafts;++i) {
     const uint32_t values[4]{draft_position_+i,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};

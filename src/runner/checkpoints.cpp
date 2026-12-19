@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <new>
+#include <set>
 #include <unordered_set>
 
 namespace zero {
@@ -70,10 +71,18 @@ bool Checkpoint::materialized() const {
 size_t CheckpointStore::bytes() const {
   size_t total=0;
   std::unordered_set<const Segment*> seen;
+  std::unordered_set<const KvPrefix*> devices;
+  std::set<std::weak_ptr<const uint8_t>,std::owner_less<>> blocks;
   for (const auto& entry:entries_) {
     for (const auto& buffer:entry->whole) total+=buffer.size();
-    for (const auto& segment:entry->segments)
-      if (seen.insert(segment.get()).second) total+=segment->bytes();
+    for (const auto& segment:entry->segments) {
+      if (!seen.insert(segment.get()).second) continue;
+      if (!segment->device) {total+=segment->bytes(); continue;}
+      // Shorter branches can reference distinct slices of one publication.
+      if (devices.insert(segment->device.get()).second) total+=segment->device_bytes;
+      for (const auto& row:segment->rows)
+        if (blocks.insert(row.backing_owner()).second) total+=row.backing_size();
+    }
   }
   return total;
 }

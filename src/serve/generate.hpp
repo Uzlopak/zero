@@ -133,7 +133,7 @@ enum class Start { fresh, extended, snapshot, file, reset };
 struct Generation {
   uint32_t prompt_tokens = 0, cached_tokens = 0, completion_tokens = 0;
   Finish finish = Finish::stop;
-  bool interrupted = false;  // abandoned while the prompt was being processed
+  bool interrupted = false;  // abandoned during prompt processing or generation
   double prompt_ms = 0, predicted_ms = 0;  // reading the prompt up to the first token; the tokens after it
   Speculation drafts;  // this request's
   Start start = Start::fresh;

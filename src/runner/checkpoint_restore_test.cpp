@@ -5,7 +5,7 @@
 
 namespace {
 size_t fills=0;
-bool fail_copy=false;
+size_t fail_copy=0;
 }
 extern "C" {
 extern decltype(zeCommandListAppendMemoryFill) __real_zeCommandListAppendMemoryFill;
@@ -17,7 +17,7 @@ ze_result_t ZE_APICALL __wrap_zeCommandListAppendMemoryFill(ze_command_list_hand
 extern decltype(zeCommandListAppendMemoryCopy) __real_zeCommandListAppendMemoryCopy;
 ze_result_t ZE_APICALL __wrap_zeCommandListAppendMemoryCopy(ze_command_list_handle_t list,void* dest,
     const void* source,size_t bytes,ze_event_handle_t signal,uint32_t count,ze_event_handle_t* events) {
-  if (fail_copy) return ZE_RESULT_ERROR_UNKNOWN;
+  if (fail_copy && !--fail_copy) return ZE_RESULT_ERROR_UNKNOWN;
   return __real_zeCommandListAppendMemoryCopy(list,dest,source,bytes,signal,count,events);
 }
 }
@@ -56,6 +56,23 @@ struct CheckpointRestoreTest {
     test_ok(runner.materialize(*nested));
     test_require(runner.fits_state(*nested) && nested->segments.size()==2 &&
                  nested->segments.back()->from==5,"fork shares root and copies only private tail");
+    auto shorter=std::make_shared<Checkpoint>(*nested);
+    shorter->tokens.resize(3);
+    auto clipped=std::make_shared<Segment>(*first);
+    clipped->to=3;
+    shorter->segments={clipped};
+    test_require(runner.fits_state(*shorter),"a logical prefix can be shorter than its pinned allocation");
+    std::vector<std::shared_ptr<const Checkpoint>> exports{shorter,nested};
+    test_ok(runner.host_snapshots(exports));
+    test_require(runner.fits_state(*exports[0]) && runner.fits_state(*exports[1]) &&
+                 exports[0]->segments.front()->rows[0].size()==3*stride &&
+                 exports[1]->segments.front()->rows[0].size()==5*stride &&
+                 exports[0]->segments.front()->rows[0].data()==exports[1]->segments.front()->rows[0].data(),
+                 "named export copies each allocation once and clips each view");
+    test_require(first->to==5 && first->device->boundary()==5,"shortening changed a sibling's boundary");
+    clipped->to=6;
+    shorter->tokens.resize(6);
+    test_require(!runner.fits_state(*shorter),"reject a logical prefix beyond its publication");
     auto invalid=*nested;
     invalid.segments[0].reset();
     test_require(!runner.apply(invalid) && runner.position()==8,"reject missing prefix before mutation");
@@ -76,14 +93,16 @@ struct CheckpointRestoreTest {
     check();
     const auto contiguous=test_value(runner.capture(false));
     test_require(!contiguous->segments.front()->device,"private recapture must not rebind the detached root");
-    runner.reset();
-    write(8,99);
-    fail_copy=true;
-    auto failed=runner.apply(*nested);
-    fail_copy=false;
-    test_require(!failed && !runner.position() && !runner.bound_prefix_,"failed attach resets destination");
-    test_ok(runner.apply(*nested));
-    check();
+    for (size_t at:{1u,3u,5u}) {
+      runner.reset();
+      write(8,99);
+      fail_copy=at;
+      auto failed=runner.apply(*nested);
+      test_require(!failed && !fail_copy && !runner.position() && !runner.bound_prefix_,
+                   "failed attach resets destination");
+      test_ok(runner.apply(*nested));
+      check();
+    }
     runner.reset();
     write(8,99);
     test_ok(runner.apply(*saves.front()));
@@ -140,9 +159,8 @@ struct CheckpointRestoreTest {
     test_ok(runner.apply(*snapshot));
     check(1);
     test_require(!fills,"same-slot restore issued redundant fills");
-    fail_copy=true;
+    fail_copy=1;
     const auto failed=runner.apply(*snapshot);
-    fail_copy=false;
     test_require(!failed && !runner.position() && fills==3,"failed restore must fully reset");
     check(0);
     test_ok(runner.apply(*snapshot));

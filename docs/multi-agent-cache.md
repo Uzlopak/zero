@@ -527,9 +527,9 @@ sharing. Use [capture and apply](../src/runner/state.cpp) as the reference.
 | Tokens, positions, PLE history, draft cursor and request state | Restore the exact history and cursor or rebuild from verified inputs. Keep each request's sampling, grammar, penalties and stop handling isolated. |
 
 Calculate the shareable end independently for each layer and buffer.
-Check padded and vectorized writes against that end. Until row 7 protects
-every write path, fall back to private storage before any operation that
-could overwrite shared rows. Reset drops the branch's reference while
+Check padded and vectorized writes against that end. Use the
+[row 7 write checks](kv-growth.md) and fall back to private storage for
+unsupported rewrites. Reset drops the branch's reference while
 other readers retain theirs. Keep unsupported layouts and modes on 6a.
 
 Publish a snapshot only once its tokens, whole state, prefix references and
@@ -590,13 +590,34 @@ state and GPU work per token. Follow the [engine rules](../AGENTS.md).
 
 ## 7. Make copy-on-write transactional
 
+**Complete for the row 6b NVFP4 layout.** At 8,193 retained tokens,
+median time through the first append fell from 100.88 to 57.25 ms.
+The branch copied 45 MiB less and used 40 MiB fewer committed state
+pages. Subsequent decode stayed within 0.5% across all four lengths.
+See [checks, benchmarks and reproduction steps](kv-growth.md).
+
+[Private page growth](../src/runner/kv_growth.cpp)
+checks the whole write range across all participants before a joint
+proposal. An append within mapped capacity needs no copies or mappings.
+The [GPU test](../src/runner/kv_growth_test.cpp) injects mapping failures,
+checks the prior rows and shared backing, and retries the same writes.
+
+On a [rewind](../src/runner/kv_rewind.cpp) with an exact recurrent
+checkpoint, the branch can keep a shorter view of its existing immutable
+prefix. [Restore](../src/runner/state.cpp) reserves the new layout, copies
+only divergent attention rows plus the required auxiliary and recurrent
+state, then switches the binding after the GPU drains. Siblings keep their
+original boundary. Direct writes into a shared range remain invalid.
+Short prefixes and speculative layouts keep their private fallback.
+
 The [write planner](../src/runner/kv_write_plan.cpp) and
 [its tests](../src/runner/kv_write_plan_test.cpp) calculate replacement
 capacity and exact copy spans for an entire set of writes. The
 [transaction coordinator](../src/runner/kv_write_transaction.cpp) and
 [failure-injection tests](../src/runner/kv_write_transaction_test.cpp)
-cover rollback, failed-drain quarantine and retry. The GPU allocator
-and dispatcher still need to implement the backend contract.
+cover rollback, failed-drain quarantine and retry. The production path
+grows fixed-address storage and uses the existing checkpoint copy batch
+for rewrites. Discarded KV rows require no boundary-page copy.
 
 Adapt [Strata's page planner](https://github.com/Niko1221/Strata/blob/51c71e19b53e8628e2c54809a497d2d75525a7c5/engine/include/strata/core/shared_kv_plan.hpp#L76-L180).
 Separate ownership and allocation decisions from device execution.

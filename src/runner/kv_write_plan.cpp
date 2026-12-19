@@ -6,11 +6,12 @@
 namespace zero {
 namespace {
 [[nodiscard]] Result<KvBufferWritePlan> plan_buffer(const KvWriteRequest& request) {
-  const auto [valid, shared, capacity, begin, end, row, page, overwrite] = request;
+  const auto [valid, shared, capacity, begin, end, row, page, overwrite, reserved] = request;
   if (!row || !page) return failure("invalid KV row or page size");
   if (shared > valid || shared % row || valid % row)
     return failure("invalid KV shared or valid extent");
   if (valid - shared > capacity) return failure("KV private tail exceeds current capacity");
+  if (reserved && capacity>reserved) return failure("KV capacity exceeds the reservation");
   if (begin > end || begin > valid) return failure("invalid KV write interval");
 
   if (begin == end) return KvBufferWritePlan{shared, capacity, 0, {}};
@@ -21,6 +22,11 @@ namespace {
 
   const size_t remainder = needed % page;
   const size_t padding = remainder ? page - remainder : 0;
+  if (reserved && retained==shared) {
+    if (needed>reserved) return failure("KV growth exceeds the reservation");
+    const auto target=needed+std::min(padding,reserved-needed);
+    return KvBufferWritePlan{shared,target,target-capacity,{}};
+  }
   if (padding > std::numeric_limits<size_t>::max() - needed)
     return failure("KV private capacity overflows when rounded to pages");
   const size_t replacement = needed + padding;

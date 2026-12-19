@@ -30,6 +30,7 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
   auto* first=steps.front().sequence;
   if(!first)return failure("null decode sequence");
   uint32_t bound=0;
+  std::array<Qwen4ZeWeights::StateWrite,Qwen4ZeVerify::max_width> writes{};
   for(size_t i=0;i<steps.size();++i) {
     const auto& input=steps[i];auto* s=input.sequence;
     if (input.prompt && input.maximum) return failure("a prompt row cannot propose drafts");
@@ -37,10 +38,16 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
       return failure("incompatible or invalid decode sequence");
     for(size_t j=0;j<i;++j)if(steps[j].sequence==s)return failure("duplicate decode sequence");
     const auto cap=s->draft_||s->dflash_||s->ngram_batch_?std::min(input.maximum,s->options_.drafts):0u;
-    bound+=1+std::min<uint32_t>(cap,uint32_t(s->positions_-s->tokens_.size()-1));
+    const auto count=1+std::min<uint32_t>(cap,uint32_t(s->positions_-s->tokens_.size()-1));
+    const auto position=s->tokens_.size();
+    writes[i]={s->weights_.get(),s->draft_block_ && position?position-1:position,position+count};
+    bound+=count;
     if(bound>Qwen4ZeVerify::max_width)return failure("decode batch exceeds eight rows");
   }
   for (const auto& step:steps) ZERO_CHECK(step.sequence->ensure_private_layout());
+  // Reserve every participant's full proposal before any RNG draw, draft
+  // dispatch or token insertion. Rejected rows remain private scratch.
+  if (steps.size()>1) ZERO_CHECK(Qwen4ZeWeights::prepare_writes(std::span(writes).first(steps.size())));
   // A diagnostic caller can disable batching on an individual sibling.
   // Never mix projection arithmetic within one target pass.
   auto* packed=first->packed_trunk();
@@ -78,7 +85,8 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
         stage.emplace(*trace,std::string(trace->context())+" | proposal segment "+std::to_string(plans.size()));
       ZERO_ASSIGN(proposal,s.propose(input.pending,input.maximum));
       Plan p{&s,std::move(proposal),pos,width,0,{},{},{}};
-      ZERO_CHECK(s.weights_->commit_state(pos+p.proposal.tokens.size()));
+      if (p.proposal.tokens.size()>writes[plans.size()].end-pos)
+        return failure("proposal exceeded reserved joint rows",ErrorCode::internal);
       if(s.temperature_!=0)for(size_t row=0;row<p.proposal.tokens.size();++row) {
         p.uniforms.push_back(s.draw());ZERO_ASSIGN(params,sample_params(s.temperature_,s.top_p_,p.uniforms.back()));p.draws.push_back(params);
       }

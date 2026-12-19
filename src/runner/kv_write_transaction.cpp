@@ -48,7 +48,7 @@ Status prepare_kv_write_transaction(std::span<const KvWriteRequest> requests, si
     if (status && !drained) status = std::move(drained);
   }
   if (status) status = stage_bindings(plan, backend);
-  if (!status) backend.rollback(copies_drained);
+  if (!status) ZERO_CHECK(backend.rollback(copies_drained));
   return status;
 }
 }

@@ -22,7 +22,7 @@ class KvWriteBackend {
   [[nodiscard]] virtual Status publish() = 0;
   // When work may still be in flight, quarantine staged allocations,
   // reservations and source pins until the backend can safely release them.
-  virtual void rollback(bool copies_drained) noexcept = 0;
+  [[nodiscard]] virtual Status rollback(bool copies_drained) noexcept = 0;
 };
 
 // Prepare writable backing for dispatch while the caller owns the branch.

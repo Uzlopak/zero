@@ -21,6 +21,9 @@ class ZePagedMemory {
   // Release complete trailing mappings. Call only when no GPU work uses the range.
   [[nodiscard]] Status trim(size_t keep);
   size_t page_size() const { return page_size_; }
+  size_t commit_granule() const { return granule_; }
+  size_t reserved_bytes() const { return reserved_; }
+  static constexpr uint64_t minimum_free_bytes=uint64_t(1)<<30;
   const ZeBuffer& buffer() const { return buffer_; }
   size_t committed() const { return committed_; }
   size_t first_mapping_bytes() const { return pages_.empty()?0:pages_.front().bytes; }

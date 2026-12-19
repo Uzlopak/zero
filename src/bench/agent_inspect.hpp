@@ -18,6 +18,7 @@ struct CacheInspection {
   [[nodiscard]] Status benchmark_transfers(uint32_t tokens,uint32_t repetitions) const;
   [[nodiscard]] Status benchmark_private_copy(uint32_t tokens,uint32_t repetitions) const;
   [[nodiscard]] Status benchmark_shared_copy(uint32_t tokens,uint32_t repetitions) const;
+  [[nodiscard]] Status benchmark_rewind(uint32_t tokens,uint32_t repetitions) const;
 };
 namespace agent {
 [[nodiscard]] Status oracle(Replay&,const CacheInspection&,const std::string& path);

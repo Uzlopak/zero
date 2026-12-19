@@ -49,6 +49,21 @@ void exercise() {
   auto reservation=test_value(budget.reserve(size));
   test_ok(reservation.publish(0,entry));
   test_require(test_value(budget.additional(*entry))==0,"sibling double charged");
+  {
+    auto shorter=std::make_shared<Checkpoint>(*entry);
+    auto clipped=std::make_shared<Segment>(*segment);
+    clipped->to=p-2;
+    clipped->rows.back()=test_value(segment->rows.back().slice(0,16));
+    shorter->segments={clipped};
+    shorter->tokens.resize(p-2);
+    test_require(test_value(budget.additional(*shorter))==0,"a clipped root is still the same allocation");
+    auto second=test_value(budget.reserve(0));
+    test_ok(second.publish(1,shorter));
+    CheckpointStore store;
+    store.add(entry);
+    store.add(shorter);
+    test_require(store.bytes()==size,"shortening neither double counts nor undercharges shared backing");
+  }
   budget.erase(0,entry.get());
   entry.reset();
   segment.reset();

@@ -78,12 +78,15 @@ Status CacheInspection::memory(std::ostream& out) const {
       ++bound;
     }
   }
+  std::set<const KvPrefix*> roots;
+  using Blocks=std::set<std::weak_ptr<const uint8_t>,std::owner_less<>>;
+  Blocks host,live;
   for(const auto* segment:segments) {
     metadata+=sizeof(Segment)+segment->rows.capacity()*sizeof(HostBytes);
-    device+=segment->device_bytes;
+    if (segment->device && roots.insert(segment->device.get()).second) device+=segment->device_bytes;
     for(const auto& b:segment->rows) {
-      unique+=b.size();
-      if(pinned.contains(segment)) pin+=b.size();
+      if(host.insert(b.backing_owner()).second) unique+=b.backing_size();
+      if(pinned.contains(segment) && live.insert(b.backing_owner()).second) pin+=b.backing_size();
     }
   }
   const auto* pool=runners.empty()?nullptr:runners.front()->pool_.get();

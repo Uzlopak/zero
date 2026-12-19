@@ -42,6 +42,14 @@ void check_private_tail() {
                    grow.allocation_bytes == 128 && grow.copies.size() == 1 &&
                    copy_is(grow.copies[0], KvWriteSource::prior_private, 0, 0, 32),
                "private growth charges the whole replacement and copies only valid bytes");
+  const KvWriteRequest mapped{96,64,64,96,144,16,64,true,96};
+  const auto extension=plan(mapped,32);
+  test_require(extension.private_capacity==96 && extension.allocation_bytes==32 && extension.copies.empty(),
+               "grow at the same address and cap the last mapping at the reservation");
+  test_require(!plan_kv_writes(std::span(&mapped,1),31),"charge the entire mapping before extending");
+  const auto detach=plan({96,64,64,48,80,16,64,true,128},64);
+  test_require(detach.allocation_bytes==64 && detach.copies.size()==1,
+               "changing the split still requires replacement storage");
 }
 
 void check_split_page() {
@@ -141,6 +149,8 @@ void check_invalid_ranges() {
   test_require(fails({97, 64, 40, 32, 64, 16, 64, false}), "reject unaligned valid extent");
   test_require(fails({96, 64, 31, 32, 64, 16, 64, false}), "reject insufficient current private backing");
   test_require(fails({96, 64, 32, 32, 64, 16, 0, false}), "reject zero page size");
+  test_require(fails({96,64,64,96,144,16,64,true,70}),"reject writes past reserved bytes");
+  test_require(fails({96,64,64,96,112,16,64,true,32}),"reject backing larger than reservation");
 
   constexpr auto max = std::numeric_limits<size_t>::max();
   test_require(fails({0, 0, 0, 0, max, 1, 2, true}), "reject page rounding overflow");

@@ -196,7 +196,7 @@ bool Qwen4Ze::fits_state(const Checkpoint& saved) const noexcept {
   size_t covered=0;
   for (const auto& segment:saved.segments) {
     if (!segment || segment->from>covered || segment->to<=covered || segment->to>count) return false;
-    if (segment->device && (covered || segment->from || segment->device->boundary()!=segment->to ||
+    if (segment->device && (covered || segment->from || segment->device->boundary()<segment->to ||
         segment->device_bytes!=segment->device->bytes() || !segment->device->matches(
             {context_.get(),sequence_group(),checkpoint_layout_}))) return false;
     if (covered && saved.segments.front()->device && segment->from<saved.segments.front()->to) return false;
@@ -214,7 +214,7 @@ bool Qwen4Ze::fits_state(const Checkpoint& saved) const noexcept {
       const auto bytes=qwen4_state_range(rows,segment->from,segment->to,buffer->size()).bytes;
       if (segment->device && KvCopyPin::attention(name)) {
         const auto* view=segment->device->find(name);
-        if (!view || view->size()!=bytes || segment->rows[at].size()) return false;
+        if (!view || view->size()!=rows.row*segment->device->boundary() || segment->rows[at].size()) return false;
       } else if (segment->rows[at].size()!=bytes) return false;
       ++at;
     }
@@ -237,10 +237,16 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied,size_t* device_byte
   if (saved.segments.empty() || !saved.segments.front()) return failure("missing checkpoint segments");
   auto next=saved.segments.front()->device && can_share_kv()?saved.segments.front():nullptr;
   if (saved.segments.front()->device && !fits_state(saved)) return failure("invalid shared KV checkpoint");
+  if (!saved.segments.front()->device && bound_prefix_) {
+    ZERO_ASSIGN(retained,retain_prefix(saved));
+    next=std::move(retained);
+  }
+  const bool rebased=next && next!=saved.segments.front();
   if (next && !weights_->kv_kernels_) {
     ZERO_ASSIGN(kernels,KvKernels::create(*context_,kernel_directory_));
     weights_->kv_kernels_=std::move(kernels);
   }
+  ZERO_CHECK(weights_->prepare_restore(saved.tokens.size(),next?next->to:0));
   // The rows of the segments the state already shares with it stay where they are.
   size_t shared=0;
   if (!failed_ && next==bound_prefix_)
@@ -253,11 +259,8 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied,size_t* device_byte
   // reset clears recurrent state, and only success publishes a new position.
   clear_sequence_metadata();
   const bool attaching=next && next!=bound_prefix_;
-  bind_prefix(std::move(next));
   size_t total=0,direct=0;
   const auto restore=[&]()->Status {
-    if (attaching) ZERO_CHECK(trim_private_kv(saved.tokens.size()-bound_prefix_->to));
-    ZERO_CHECK(weights_->commit_state(saved.tokens.size()));
     std::vector<ZeCopyRegion> transfers;
     transfers.reserve(saved.whole.size()+weights_->states().size());
     // The pin spans submission and synchronization. All other state, including
@@ -279,15 +282,19 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied,size_t* device_byte
         if(at>=segment->rows.size() || range.offset>buffer->size()) return failure("invalid checkpoint row");
         auto source=segment->rows[at++].span();
         if (KvCopyPin::attention(name)) {
-          if (bound_prefix_) {
-            if (segment==bound_prefix_) continue;
-            if (segment->from<bound_prefix_->to) return failure("invalid shared KV tail");
-            range.offset-=bound_prefix_->to*rows.row;
+          if (next) {
+            if (segment->to<=next->to) continue;
+            const auto first=std::max(segment->from,next->to);
+            const auto skip=(first-segment->from)*rows.row;
+            if (skip>source.size() || skip>range.bytes) return failure("invalid shared KV tail");
+            source=source.subspan(skip);
+            range.bytes-=skip;
+            range.offset=(first-next->to)*rows.row;
           } else if (segment->device) {
             const auto* view=segment->device->find(name);
             if (!view) return failure("missing device checkpoint rows");
-            source={view->data<uint8_t>(),view->size()};
-            direct+=view->size();
+            source={view->data<uint8_t>(),range.bytes};
+            direct+=range.bytes;
           }
         }
         auto target=std::span(buffer->data<uint8_t>(),buffer->size()).subspan(range.offset);
@@ -318,11 +325,21 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied,size_t* device_byte
     reset();
     return status;
   }
+  // The old binding stays pinned through the last copy. No graph can
+  // observe the new boundary until the entire restore has drained.
+  bind_prefix(std::move(next));
+  if (attaching) {
+    if (auto status=trim_private_kv(saved.tokens.size()-bound_prefix_->to);!status) {
+      reset();
+      return status;
+    }
+  }
   failed_=false;
   tokens_=saved.tokens;
   // A contiguous fallback has copied the device root into private KV.
   // Future checkpoints must describe that layout even after a mode switch.
-  if (!bound_prefix_ && saved.segments.front()->device) live_.clear();
+  if (rebased) live_={bound_prefix_};
+  else if (!bound_prefix_ && saved.segments.front()->device) live_.clear();
   else live_=saved.segments;
   draft_position_=saved.draft_position;
   if (copied) *copied=total;

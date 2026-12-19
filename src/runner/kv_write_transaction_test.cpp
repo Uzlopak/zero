@@ -98,11 +98,11 @@ class Backend final : public KvWriteBackend {
     return {};
   }
 
-  void rollback(bool drained) noexcept override {
+  [[nodiscard]] Status rollback(bool drained) noexcept override {
     ++rollbacks;
     if (!drained) {
       quarantined = true;
-      return;
+      return {};
     }
     test_require(queued.empty(), "drain queued work before releasing its backing");
     staged = {};
@@ -110,6 +110,7 @@ class Backend final : public KvWriteBackend {
     free += reserved;
     reserved = 0;
     quarantined = false;
+    return {};
   }
 
   struct Binding {
@@ -224,7 +225,7 @@ void check_quarantine_and_headroom() {
                "failed drain retains pins and backing without publication");
   backend.fail = Step::none;
   test_ok(backend.drain());
-  backend.rollback(true);
+  test_ok(backend.rollback(true));
   check_unchanged(backend);
   retry(backend);
 }

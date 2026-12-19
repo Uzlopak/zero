@@ -77,7 +77,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
       std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c_.vocab; }))
     return failure("Qwen4: tokens or positions out of range");
   ZERO_CHECK(ensure_private_layout());
-  ZERO_CHECK(weights_->commit_state(tokens_.size()+tokens.size()));
+  ZERO_CHECK(weights_->prepare_write(tokens_.size(),tokens_.size()+tokens.size()));
   const auto failed=[&](Status status) { failed_=!status; return status; };
   if (vision_) return failed(vision_prefill(tokens,select_last));
   const bool packed=packed_trunk()!=nullptr;
