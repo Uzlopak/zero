@@ -1,0 +1,69 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["sat", "unsat", "unknown"],
+      "description": "Z3 status of the tested query. A proof tests for a counterexample."
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "satisfiable",
+        "unsatisfiable",
+        "valid",
+        "counterexample",
+        "equivalent",
+        "different",
+        "inconsistent",
+        "feasible",
+        "infeasible",
+        "unknown"
+      ]
+    },
+    "assignments": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "model": {
+      "type": "string"
+    },
+    "unsat_core": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reason": {
+      "type": "string"
+    },
+    "schedule": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+          }
+        },
+        "required": ["task", "start", "end"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["status", "verdict"],
+  "additionalProperties": false
+}
