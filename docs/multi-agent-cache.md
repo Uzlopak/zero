@@ -69,7 +69,7 @@ tails, recurrent snapshots, auxiliary state and transient copies separately.
 | 9 | Park and resume more conversations than slots | Ordinary replacement, eager capture and capture on displacement |
 | 10 | Reclaim cold state and persist it | Global LRU, saved time per MiB, soft session preference, rebuild cost and optional disk spill |
 | 11 | Define multimodal cache interfaces | Current mtmd path versus the same path through the new interfaces |
-| 12 | Recover throughput during adaptive prefill | Match 1,024-token throughput and arrival latency while preserving the shorter gaps at 512 |
+| 12 | Recover throughput during adaptive prefill | [Implemented and measured](agent-replay.md#yield-between-layers) for resident paged NVFP4 |
 
 Within a row, benchmark each independently useful change before adding the
 next. Apply the full acceptance loop separately to 6a and 6b. Continue
@@ -711,15 +711,13 @@ count. External memory use can still change after admission. Each
 mapping retains its driver and memory checks.
 
 [Adaptive prefill](agent-replay.md#adaptive-prefill) addresses a
-separate latency issue observed during these measurements. The server
-targets 512 tokens per turn when parallel text generation competes
-with prefill and returns to 1,024 when contention ends. On the tested
-arrival, token-gap p95 fell from 1,756 to 967 ms. Mean throughput fell
-3.0% and the incoming request waited 0.76 seconds longer for its first
-token. The admission-window benchmark retains the original scheduler
-for reproducibility. Keep the 512-token policy while implementing rows
-9–11. [Row 12](#12-recover-throughput-during-adaptive-prefill) follows
-those rows and does not block them.
+separate latency issue observed during these measurements. The original
+512-token policy lowered token-gap p95 from 1,756 to 967 ms on the
+tested arrival. Mean throughput fell 3.0% and the incoming request
+waited 0.76 seconds longer for its first token. The admission-window
+benchmark retains the original scheduler for reproducibility.
+[Row 12](#12-recover-throughput-during-adaptive-prefill) revisits this
+tradeoff for resident NVFP4.
 
 The first measurements exposed wasted memory at the context limit.
 The [sequence allocator](../src/ze/paged.cpp) now bounds the final
@@ -974,6 +972,27 @@ resumption. Measure transcript latency alongside Qwen4 pp, tg and peak RAM.
 Neither native project is a prerequisite for releasing the cache changes.
 
 ## 12. Recover throughput during adaptive prefill
+
+The [implementation and replay commands](agent-replay.md#yield-between-layers)
+cover the 40-layer Qwen4 model with resident experts and paged NVFP4 KV.
+The two 512-token calls repeated the most expensive expert projections.
+Keeping all 1,024 rows together lets both halves reuse the original
+activation storage. Only compatible sibling decode steps can run between
+the lists. Another prefill, a control call or a checkpoint cannot observe
+the unfinished graph. The 512-token slicing path remains available for
+partial pieces, shared KV layouts, other backends and the replay control.
+
+The default now yields after 19 layers on the 40-layer trunk when
+eligible. Compared with 512-token slices, mean arrival latency dropped
+from 16.03 to 15.63 seconds and throughput rose from 0.12309 to 0.12502
+turns/s. Both measures were within the variation of uninterrupted prefill.
+In two diagnostic runs, p95 stayed below one second and the worst gap
+remained within the range of the slice controls. The number of pauses
+over 500 ms during prefill stayed at 30. The full graph must drain before
+the caller observes cancellation. Mixed prefill and decode remain unneeded
+for this workload.
+
+### Investigation and acceptance criteria
 
 Reproduce the [adaptive prefill comparison](agent-replay.md#adaptive-prefill)
 with `scripts/bench_prefill_gaps.sh --adaptive` after row 11. Use the same

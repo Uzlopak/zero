@@ -53,10 +53,13 @@ Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trac
   std::ofstream output(path,std::ios::binary|std::ios::noreplace);
   if(!output) return failure("need a fresh writable verification directory");
   Rows saved(trace.size());
+  std::fstream state;
   std::optional<serve::SequenceSlots::Lease> peer;
   if (contended) {
     if (trace.size()!=1 || !trace[0].messages.empty() || trace[0].tokens.empty() || inspection.runners.size()<2)
       return failure("adaptive verification needs a single token prompt and two or more slots");
+    state.open(directory+"/prompt.state",std::ios::in|std::ios::out|std::ios::binary|std::ios::trunc|std::ios::noreplace);
+    if (!state) return failure("cannot create prompt state file");
     // Retain a live decoder without racing the shared logit readback.
     // Releasing this lease below restores native-width cold prefill.
     Turn seed;
@@ -86,6 +89,10 @@ Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trac
     r.end=Clock::now();
   }
   peer.reset();
+  if (contended) {
+    ZERO_CHECK(inspection.prompt_state(saved.front().slot,state,false));
+    if (!state.seekg(0)) return failure("cannot rewind prompt state");
+  }
   output.close();
   if(!output) return failure("cannot finish logit file");
   ZERO_CHECK(report(trace,saved,replay.epoch,true));
@@ -107,8 +114,12 @@ Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trac
     };
     ZERO_CHECK(replay.request(trace[i],cold,i,true));
     const auto& warm=saved[i];
-    if (contended && warm.prefill_feeds<=cold.prefill_feeds)
-      return failure("adaptive verification did not split any feeds");
+    if (contended) {
+      if (cold.prefill_yields || (!warm.prefill_yields && warm.prefill_feeds<=cold.prefill_feeds))
+        return failure("adaptive verification did not exercise the contended policy");
+      ZERO_CHECK(inspection.prompt_state(cold.slot,state,true));
+      std::cout<<"{\"kind\":\"verified_state\",\"layer_yields\":"<<warm.prefill_yields<<"}\n";
+    }
     if(cold.result.cached_tokens || cold.finish!=warm.finish || cold.ids!=warm.ids ||
        cold.result.prompt_tokens!=warm.result.prompt_tokens)
       return failure("cold output or boundary mismatch at turn "+std::to_string(i));

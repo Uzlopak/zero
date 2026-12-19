@@ -490,18 +490,22 @@ turns/s, so the exact throughput cost is uncertain.
 #### Adaptive prefill
 
 Run `scripts/bench_prefill_gaps.sh --adaptive` to compare the
-1,024-token control with 512 and 256 tokens under contention. Use the
+1,024-token control with the default policy and a 256-token limit.
+Run `scripts/bench_prefill_gaps.sh --layers` to compare the control,
+the default policy and the previous 512-token slices. Both use the
 same environment as the fixed-width test. The replay-only override
-`--adaptive-prefill 0` disables slicing. With no override or fixed
-width, replay uses the server policy.
+`--adaptive-prefill 0` disables yielding. To force the old policy use
+`--prefill-chunk 1024 --adaptive-prefill 512 --slices-only`. With no
+override or fixed width, replay uses the server policy.
 
 For parallel Qwen4 text with speculative decoding disabled, the
 [scheduler](../src/serve/scheduler.cpp) checks for another active
-decoder when it grants each prefill turn. The server allows 512
-tokens while a peer is decoding. Once the last peer releases its slot,
-the next call can use the full remaining prompt piece. Single-slot,
-vision and speculative configurations retain their normal widths.
-Already submitted GPU calls run to completion.
+decoder when it grants each prefill turn. Under contention, a full
+1,024-token resident paged NVFP4 graph can yield between layers. Other
+eligible prompts use a 512-token limit. Once the last peer releases
+its slot, the next call can use the full remaining prompt piece without
+yielding. Single-slot, vision and speculative configurations retain
+their normal widths. Already submitted GPU calls run to completion.
 
 At 512 tokens, four decode steps receive priority before another
 waiting prefill can run. At 256 tokens, two steps receive priority.
@@ -519,10 +523,13 @@ stream to check the return to 1,024 tokens. For a separate logit check,
 combine `--adaptive-prefill 512` and `--verify DIR` with a single long
 token prompt and at least two slots. The verifier retains a live decoder
 during the first pass, releases it before the cold pass and checks that
-the first pass used more feeds. It compares all emitted logit bits with
-the cold result. Logit readbacks remain serialized.
+the first pass yielded or used more feeds. It compares all emitted logit
+bits and committed state with the cold result. The verifier writes
+`prompt.state` in the verification directory, copying at most 1 MiB per
+transfer. Logit readbacks remain serialized.
 
-On the Arc 140T with the same 7,280-token arrival, each policy
+In the original token-slicing measurements on the Arc 140T with
+the same 7,280-token arrival, each policy
 produced the same 260 token IDs. Gap p95 and the count of pauses
 longer than 500 ms use one diagnostic run per policy, pooling both
 streams. First-token latency and throughput are means of two separate
@@ -550,6 +557,90 @@ The separate single-slot `zero bench` control used the same NVFP4
 settings, resident experts and four-launch order as the admission
 check. Median PP512 changed from 670.15 to 665.81 tokens/s and TG128
 from 23.00 to 23.06 tokens/s. Neither changed by more than 0.7%.
+
+#### Yield between layers
+
+The [width diagnostic](../src/bench/prefill_width.cpp) runs the first
+1,024 IDs of the arrival fixture from position zero. It warms both
+widths, reverses their order and runs separate profiled passes.
+
+```sh
+cmake --build build --parallel 4 --target qwen4_prefill_width
+build/qwen4_prefill_width "$MODEL" "$PLE" build/ze
+scripts/bench_prefill_gaps.sh --layers
+```
+
+`submit_ms` measures command submission. `wait_ms` includes device work
+while the host waits for completion. `other_host_ms` covers the rest of
+the call, including engram preparation. Use the separate kernel profiles
+to attribute device costs. Adding kernel times to the host wait would
+count the same work twice. On the Arc 140T, splitting at token 512 added
+about 70 ms in the joint IQ4_XS gate/up projection and 22 ms in the
+Q4_K down projection in the initial profile. The final warmed width
+check measured 1,556 ms for one call and 1,600 ms for two. Host work
+outside submission and synchronization was 17.9 and 18.6 ms respectively,
+and queue submission took less than 0.1 ms in both cases.
+
+The [runner](../src/runner/prefill.cpp) records two command lists over
+the same private scratch. On the 40-layer trunk the first list runs
+19 layers, including the early embedding work. The second runs 21.
+Without contention both lists go to the queue together. With contention
+the first list drains before the [scheduler](../src/serve/joint_schedule.cpp)
+serves queued decode steps from sibling sequences. Each sibling owns
+its activations and state. No activation copy is needed. Controls and
+other prefills wait for the full graph. The session observes completion,
+cancellation and checkpoint eligibility only after the second list drains.
+An interrupted request can therefore wait for the rest of the graph.
+
+Diagnostics report a single 1,024-token feed with `pause_ms` and
+`resume_ms` around the decoder window. The summary subtracts this
+interval from prefill time and counts both uninterrupted GPU spans
+separately for gap overlap. `stream_intervals_during_prefill` counts
+the existing streams' token intervals ending between the first and
+last incoming feeds. Check this alongside arrival latency so skipping
+peer steps cannot masquerade as faster prefill.
+
+On the Arc 140T with the same 7,280-token arrival, all three policies
+produced the same 260 token IDs. The timings below are the means of two
+unprofiled runs per policy, in opposite orders, with resident experts.
+
+| Policy | Arrival to first token | Turns/s |
+|---|---:|---:|
+| Uninterrupted 1,024 | 15.47 s | 0.12711 |
+| 512-token slices | 16.03 s | 0.12309 |
+| 1,024 with a layer yield | 15.63 s | 0.12502 |
+
+The layer yield recovered 0.40 seconds and 1.6% throughput compared
+with slicing. It trailed uninterrupted prefill by 0.16 seconds and 1.6%.
+The two uninterrupted runs differed by 0.22 seconds and 2.2% throughput.
+An earlier version resumed prefill immediately after a joint batch,
+allowing only 44 peer intervals during prefill. The bounded requeue
+window restored 56, matching the slice control in the same comparison.
+
+The diagnostic passes pooled 254 intervals from the two existing
+streams per run. The two contended policies ran in both orders.
+
+| Policy | Gap p95, ms | Worst gap, ms | Pauses over 500 ms overlapping prefill | Peer intervals during prefill |
+|---|---:|---:|---:|---:|
+| Uninterrupted 1,024 | 1,868 | 2,090 | 16 | 57 |
+| 512-token slices | 991 / 1,028 | 1,027 / 1,129 | 30 / 30 | 56 / 55 |
+| 1,024 with a layer yield | 978 / 969 | 1,106 / 999 | 30 / 30 | 56 / 56 |
+
+Both contended policies had one additional gap over 500 ms outside
+prefill in each run. The worst gap changed direction between runs.
+Level Zero peak allocations were 22.95–22.97 GB for layer yields and
+22.95–23.00 GB for slices. All runs mapped 20 MiB and drained growth
+reservations. The measured peaks include the resident weights.
+
+In the 32-token recovery check, four full graphs yielded. The last three
+full graphs ran without interruption and the final feed used 111 rows.
+Committed KV and recurrent bytes matched cold execution, and all four
+logit vectors matched the frozen pre-change build bit for bit.
+The single-slot PP512 and TG128 controls used two launches per build
+with three repetitions each. The medians moved from 641.96 to 636.78
+and 22.04 to 22.12 tokens/s respectively. These controls precede the
+last change to the multi-slot yield boundary, which single-slot runs
+do not use.
 
 ### Conversation parking
 

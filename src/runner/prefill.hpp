@@ -16,6 +16,7 @@
 
 #include <array>
 #include <bit>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -66,6 +67,13 @@ class Qwen4ZePrefill {
   static constexpr bool single_batch(uint32_t tokens,bool streaming,bool paged_nvfp4) {
     return tokens==1 || streaming || paged_nvfp4;
   }
+  static constexpr uint32_t midpoint(uint32_t tokens,uint32_t layers,bool streaming,bool paged_nvfp4) {
+    if (tokens!=widths.front() || !paged_nvfp4 || streaming) return 0;
+    // On the 40-layer trunk, host preparation, embedding and PLE make
+    // the first 20 layers slower. Move one layer into the second list.
+    return layers==40?19:layers/2;
+  }
+  bool can_yield() const { return midpoint_!=0; }
   // The fixed 16-key/32-value-head kernels advance two or eight state
   // rows per SIMD8 subgroup, with 16 subgroups in each workgroup.
   struct GdnDispatch { const char* kernel; uint32_t groups_per_head; };
@@ -112,7 +120,7 @@ class Qwen4ZePrefill {
   const ZeBuffer& residuals() const { return *buffers_.at("residual"); }
   // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position,
-                           ZeProfile* profile=nullptr);
+                           ZeProfile* profile=nullptr,const std::function<void()>& yield={});
 
  private:
   Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
@@ -128,6 +136,7 @@ class Qwen4ZePrefill {
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
   std::vector<ZeBatch> batches_;
+  uint32_t midpoint_=0;
   std::vector<ZeBuffer> layer_counts_;  // Preserve every layer's counts when profiling a single submission.
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold

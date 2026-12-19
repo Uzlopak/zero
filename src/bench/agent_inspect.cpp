@@ -2,6 +2,7 @@
 #include "runner/ze.hpp"
 #include "serve/runner_model.hpp"
 #include <format>
+#include <iostream>
 #include <set>
 
 namespace zero {
@@ -22,15 +23,36 @@ Result<CacheInspection> CacheInspection::bind(serve::ServeEngine& engine) {
   return out;
 }
 Status CacheInspection::limit_prefill(serve::ServeEngine& engine,size_t chunk,
-    std::span<std::vector<agent::PrefillSpan>> events) {
+    std::span<std::vector<agent::PrefillSpan>> events,bool slices_only) {
   using Model=serve::RunnerModel<Qwen4Ze>;
   if (!events.empty() && events.size()!=engine.sequences.size()+1) return failure("wrong slot count");
   for (size_t i=0;i<=engine.sequences.size();++i) {
     auto& owner=i?engine.sequences[i-1]:engine.model;
     auto* model=dynamic_cast<Model*>(owner.get());
     if (!model || !chunk || chunk>model->prefill_chunk()) return failure("invalid replay prefill chunk");
-    owner=std::make_unique<agent::PrefillProbe<Model>>(std::move(*model),chunk,events.empty()?nullptr:&events[i]);
+    owner=std::make_unique<agent::PrefillProbe<Model>>(std::move(*model),chunk,events.empty()?nullptr:&events[i],slices_only);
   }
+  return {};
+}
+Status CacheInspection::prompt_state(size_t slot,std::iostream& stream,bool compare) const {
+  if (slot>=runners.size()) return failure("invalid state inspection slot");
+  auto& r=*runners[slot];
+  if (r.bound_prefix_ || r.options_.draft || !r.position()) return failure("expected private text state");
+  std::vector<char> bytes(1<<20),expected(bytes.size());
+  for (const auto& [name,buffer]:r.weights_->states()) {
+    const auto rows=r.state_rows(name,buffer->size());
+    const auto size=rows.row?qwen4_state_range(rows,0,r.position(),buffer->size()).bytes:buffer->size();
+    for (size_t offset=0;offset<size;) {
+      const auto count=std::min(bytes.size(),size-offset);
+      ZERO_CHECK(r.context_->copy(bytes.data(),buffer->data<char>()+offset,count));
+      if (compare) {
+        if (!stream.read(expected.data(),std::streamsize(count)) ||
+            !std::equal(bytes.data(),bytes.data()+count,expected.data())) return failure("cold state mismatch in "+name);
+      } else if (!stream.write(bytes.data(),std::streamsize(count))) return failure("cannot write prompt state");
+      offset+=count;
+    }
+  }
+  if (compare && stream.peek()!=std::char_traits<char>::eof()) return failure("extra saved state bytes");
   return {};
 }
 void CacheInspection::index_layout() const {

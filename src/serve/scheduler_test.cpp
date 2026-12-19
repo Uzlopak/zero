@@ -178,7 +178,66 @@ void adaptive_prefill() {
     peer.inactive();
   }
 }
+void interleave_layers() {
+  struct Reader:BatchModel {
+    using BatchModel::BatchModel;
+    std::function<void()> pending;
+    unsigned completed=0;
+    size_t prefill_chunk() const override { return 1024; }
+    Result<bool> feed_layers(std::span<const uint32_t> input,size_t following,
+                             const std::function<void()>& yield) override {
+      test_require(input.size()==1024 && following==1,"only complete intermediate graphs can yield");
+      pending();
+      yield();
+      test_require(batches==1,"waiting siblings ran before the second half");
+      ++completed;
+      return true;
+    }
+  };
+  for(bool fail:{false,true}) {
+    unsigned batches=0;
+    Reader a(&batches,batches);
+    BatchModel b(&batches,batches),c(&batches,batches);
+    b.fail=fail;
+    SequenceScheduler scheduler(0,512);
+    ScheduledModel reader(a,scheduler),peer(b,scheduler);
+    std::vector<uint32_t> ids(1024,1);
+    test_require(test_value(reader.feed_piece(ids,1))==1024 && !a.completed,"no midpoint for solo prefill");
+    test_value(peer.select({ids.data(),1}));
+    test_require(test_value(reader.feed_piece(std::span(ids).first(900),1))==512,"partial tail keeps slices");
+    std::future<Result<std::vector<uint32_t>>> first,second;
+    std::future<void> control;
+    a.pending=[&] {
+      control=std::async(std::launch::async,[&]{
+        auto turn=scheduler.turn();
+        test_require(a.completed==1,"control cannot see partially advanced state");
+      });
+      SequenceSchedulerTest::queued(scheduler,1);
+      first=std::async(std::launch::async,[&]{return scheduler.execute({&b,1,7,true});});
+      SequenceSchedulerTest::queued(scheduler,2);
+      second=std::async(std::launch::async,[&]{return scheduler.execute({&c,2,7,true});});
+      SequenceSchedulerTest::queued(scheduler,3);
+    };
+    test_require(test_value(reader.feed_piece(ids,1))==1024 && a.completed==1,"commit the whole graph once");
+    auto left=first.get(),right=second.get();
+    test_require(bool(left)==!fail && bool(right)==!fail,"return each peer's result independently of prefill");
+    control.get();
+    scheduler.inactive(&b);
+    scheduler.inactive(&c);
+    test_require(test_value(reader.feed_piece(ids,1))==1024 && a.completed==1,"restore ordinary solo submission");
+    test_value(peer.select({ids.data(),1}));
+    bool wanted=true;
+    a.pending=[&]{wanted=false;};
+    ids.push_back(1);
+    Session session(reader,2048,[](int32_t){return false;});
+    auto aborted=test_value(session.run(ids,{},[](int32_t)->Result<bool>{return true;},[&]{return wanted;}));
+    test_require(aborted.interrupted && !aborted.completion_tokens && a.completed==2,
+                 "drain the second half before reporting cancellation without emitting a token");
+    test_require(test_value(session.erase_slot())==1024,"cancelled graph can be reset after it drains");
+  }
+}
 int main() {
+  interleave_layers();
   adaptive_prefill();
   joint_calls();
   cancel_joint();

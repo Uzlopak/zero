@@ -65,6 +65,10 @@ int main() {
                !Qwen4ZePrefill::single_batch(8,false,false),"preserve the single-slot and streaming schedules");
   test_require(Qwen4ZePrefill::single_batch(320,false,true) && Qwen4ZePrefill::single_batch(8,false,true),
                "resident multi-slot prefill must avoid a command queue per layer and width");
+  const auto midpoint=Qwen4ZePrefill::midpoint;
+  test_require(midpoint(1024,40,false,true)==19 && midpoint(1024,1,false,true)==0 &&
+               !midpoint(512,40,false,true) && !midpoint(1024,40,true,true) && !midpoint(1024,40,false,false),
+               "only split full resident paged NVFP4 graphs at a layer boundary");
   const auto row=Qwen4ZePrefill::gdn_dispatch(1);
   const auto tile=Qwen4ZePrefill::gdn_dispatch(8);
   test_require(std::string_view(row.kernel)=="gdn_decode" && row.groups_per_head==4,

@@ -112,3 +112,8 @@ add_executable(growth_admission_test src/serve/growth_admission_test.cpp)
 target_link_libraries(growth_admission_test PRIVATE zero_serve)
 add_test(NAME growth_admission COMMAND growth_admission_test)
 set_tests_properties(growth_admission PROPERTIES TIMEOUT 15)
+
+add_executable(qwen4_prefill_width EXCLUDE_FROM_ALL src/bench/prefill_width.cpp)
+target_link_libraries(qwen4_prefill_width PRIVATE agent_trace qwen4_ze)
+target_link_options(qwen4_prefill_width PRIVATE LINKER:--wrap=zeCommandQueueExecuteCommandLists
+  LINKER:--wrap=zeCommandQueueSynchronize)

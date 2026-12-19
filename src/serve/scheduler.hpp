@@ -8,8 +8,8 @@
 #include <optional>
 
 namespace zero::serve {
-// Completed model calls are the scheduling boundary. Decode/control calls receive bounded
-// priority proportional to the contended prefill width, up to eight steps. FIFO within each class.
+// Completed model calls are the normal scheduling boundary. During a
+// suspended prefill only sibling decode steps can use the GPU.
 class SequenceScheduler {
  public:
   enum class Work { decode, prefill, step };
@@ -23,6 +23,7 @@ class SequenceScheduler {
     Turn& operator=(const Turn&)=delete;
     uint32_t draft_limit(uint32_t configured) const { return std::min(configured,limit_); }
     size_t prefill_limit() const { return prefill_limit_; }
+    void serve_steps(const void* group);
     bool limits_drafts() const { return limit_!=UINT32_MAX; }
    private:
     SequenceScheduler& scheduler_;
@@ -39,6 +40,7 @@ class SequenceScheduler {
   friend struct SequenceSchedulerTest;
   struct StepTask {ModelStep request;std::optional<Result<std::vector<uint32_t>>> result;};
   struct Pending { uint64_t ticket;Work work;StepTask* step=nullptr; };
+  void run_steps(std::unique_lock<std::mutex>&,ServeModel& leader);
   uint64_t pick() const;
   std::mutex mutex_;
   std::condition_variable ready_;
@@ -72,6 +74,12 @@ class ScheduledModel final:public ServeModel {
                                           size_t limit=SIZE_MAX) override {
     scheduler_.inactive(&model_);
     auto t=scheduler_.turn(SequenceScheduler::Work::prefill);
+    if (t.prefill_limit()==512 && p.size()==1024 && limit>=p.size() && following) {
+      if (const auto* group=model_.batch_group()) {
+        ZERO_ASSIGN(done,model_.feed_layers(p,following,[&]{t.serve_steps(group);}));
+        if (done) return p.size();
+      }
+    }
     return model_.feed_piece(p,following,std::min(limit,t.prefill_limit()));
   }
   [[nodiscard]] Result<int32_t> select(std::span<const uint32_t> p) override {

@@ -22,12 +22,12 @@ Status execute(int argc,char** argv) {
     return {};
   }
   if(argc<6) return failure("expected --fixture NAME PREFIX BRANCHES or MODEL PLE SLOTS CONTEXT TRACE "
-                            "[--eviction lru|saved|recent|rebuild] [--parking off|eager|displace|spare] [--prefill-chunk N] [--adaptive-prefill 0|256|512] [--growth-window 0|1|32] [--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy|--force-shared-kv] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
+                            "[--eviction lru|saved|recent|rebuild] [--parking off|eager|displace|spare] [--prefill-chunk N] [--adaptive-prefill 0|256|512] [--slices-only] [--growth-window 0|1|32] [--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy|--force-shared-kv] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
   ZERO_ASSIGN(slots,parse_number<uint32_t>(argv[3],"slots"));
   ZERO_ASSIGN(context,parse_number<uint32_t>(argv[4],"context"));
   if(!slots || slots>8 || !context) return failure("invalid slots or context");
   const bool check=std::string_view(argv[5])=="--oracle";
-  bool closed=false,split_seeds=false,tree=false,share=false,device_copy=false,force_shared=false;
+  bool slices_only=false,closed=false,split_seeds=false,tree=false,share=false,device_copy=false,force_shared=false;
   std::string_view placement,parking,eviction;
   auto routing=serve::ResumePolicy::token_match;
   uint32_t ram=2048,chunk=0;
@@ -42,6 +42,7 @@ Status execute(int argc,char** argv) {
     for(int i=6;i<argc;++i) {
       const std::string_view flag=argv[i];
       if(flag=="--closed") closed=true;
+      else if(flag=="--slices-only") slices_only=true;
       else if(flag=="--eviction" && i+1<argc) {
         if (!eviction.empty()) return failure("select one eviction policy");
         eviction=argv[++i];
@@ -93,6 +94,7 @@ Status execute(int argc,char** argv) {
       else return failure("invalid replay option "+std::string(flag));
     }
   }
+  if (slices_only && (chunk!=1024 || adaptive!=512)) return failure("--slices-only needs --prefill-chunk 1024 --adaptive-prefill 512");
   if (!eviction.empty() && (!projector.empty() || !disk.empty() || !ram || slots<2))
     return failure("eviction comparisons require parallel RAM-only text replay");
   if (!parking.empty() && parking!="off" && (!projector.empty() || !disk.empty() || !ram || slots<2))
@@ -137,7 +139,7 @@ Status execute(int argc,char** argv) {
   ZERO_ASSIGN(engine,serve::load_engine(options));
   if(engine.context!=context || engine.sequences.size()+1!=slots) return failure("backend changed workload dimensions");
   std::vector<std::vector<PrefillSpan>> events(diagnostics && chunk?slots:0);
-  if (chunk) ZERO_CHECK(CacheInspection::limit_prefill(engine,chunk,events));
+  if (chunk) ZERO_CHECK(CacheInspection::limit_prefill(engine,chunk,events,slices_only));
   ZERO_ASSIGN(inspection,CacheInspection::bind(engine));
   if (diagnostics) inspection.measure_peak();
   if (!eviction.empty() && eviction!="saved") {
@@ -188,9 +190,13 @@ Status execute(int argc,char** argv) {
     ZERO_CHECK(report(trace,rows,replay.epoch,diagnostics));
   }
   if (chunk) std::cout<<std::format(R"({{"kind":"prefill_config","chunk":{},"contended":{}}})",chunk,contended)<<'\n';
-  for (size_t i=0;i<events.size();++i) for (const auto& event:events[i])
-    std::cout<<std::format(R"({{"kind":"prefill_feed","slot":{},"tokens":{},"begin_ms":{},"end_ms":{}}})",
-                          i,event.tokens,ms(replay.epoch,event.begin),ms(replay.epoch,event.end))<<'\n';
+  for (size_t i=0;i<events.size();++i) for (const auto& event:events[i]) {
+    std::cout<<std::format(R"({{"kind":"prefill_feed","slot":{},"tokens":{},"begin_ms":{},"end_ms":{})",
+                          i,event.tokens,ms(replay.epoch,event.begin),ms(replay.epoch,event.end));
+    if (event.pause!=Clock::time_point{})
+      std::cout<<std::format(R"(,"pause_ms":{},"resume_ms":{})",ms(replay.epoch,event.pause),ms(replay.epoch,event.resume));
+    std::cout<<"}\n";
+  }
   if (replay.slots()->reserved_growth()) return failure("outstanding growth reservations after replay");
   if(diagnostics) {
     if (!disk.empty()) {

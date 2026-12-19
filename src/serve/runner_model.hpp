@@ -63,6 +63,15 @@ class RunnerModel : public ServeModel {
     position_ += uint32_t(tokens.size());
     return {};
   }
+  [[nodiscard]] Result<bool> feed_layers(std::span<const uint32_t> p,size_t following,
+                                         const std::function<void()>& yield) override {
+    if constexpr (requires { runner_->prefill_layers(p,following,yield); }) {
+      ZERO_ASSIGN(done,runner_->prefill_layers(p,following,yield));
+      if (done) position_+=uint32_t(p.size());
+      return done;
+    }
+    return false;
+  }
   [[nodiscard]] Result<size_t> feed_piece(std::span<const uint32_t> p,size_t following,
                                           size_t limit=SIZE_MAX) override {
     if constexpr (requires { runner_->prefill_slice(p.size(),limit); })

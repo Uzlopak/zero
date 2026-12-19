@@ -11,7 +11,8 @@ struct CacheInspection {
   std::vector<Qwen4Ze*> runners;
   [[nodiscard]] static Result<CacheInspection> bind(serve::ServeEngine& engine);
   [[nodiscard]] static Status limit_prefill(serve::ServeEngine&,size_t chunk,
-      std::span<std::vector<agent::PrefillSpan>> events);
+      std::span<std::vector<agent::PrefillSpan>> events,bool slices_only=false);
+  [[nodiscard]] Status prompt_state(size_t slot,std::iostream& stream,bool compare) const;
   void index_layout() const;
   void measure_peak() const;
   [[nodiscard]] Status rank_checkpoints(serve::EvictionPolicy,double token_ms) const;

@@ -1,4 +1,5 @@
 #include "serve/scheduler.hpp"
+#include "core/cache_trace.hpp"
 #include <algorithm>
 #include <chrono>
 
@@ -15,7 +16,34 @@ Result<std::vector<uint32_t>> SequenceScheduler::execute(ModelStep input) {
   ready_.wait(lock,[&]{return task.result.has_value()||(!busy_&&pick()==ticket);});
   if(task.result)return std::move(*task.result);
   busy_=true;
-  const auto group=input.model->batch_group();
+  run_steps(lock,*input.model);
+  busy_=false;ready_.notify_all();return std::move(*task.result);
+}
+
+void SequenceScheduler::Turn::serve_steps(const void* group) {
+  if (auto* trace=CacheTrace::current) ++trace->prefill_yields;
+  // Keep the turn exclusive. Only queued sibling steps may use the GPU
+  // while this sequence's residuals, norms and partially written KV are live.
+  auto& s=scheduler_;
+  std::unique_lock lock(s.mutex_);
+  const auto waiting=[&] {
+    return std::ranges::find_if(s.pending_,[&](const Pending& p) {
+      return p.step && p.step->request.model->batch_group()==group;
+    });
+  };
+  while (s.burst_<s.burst_limit_) {
+    // Drop the lock so completed workers can emit and enqueue their next
+    // step. Otherwise a single joint pass always ends the priority window.
+    if (s.burst_) s.ready_.wait_for(lock,std::chrono::microseconds(200),[&]{return waiting()!=s.pending_.end();});
+    const auto peer=waiting();
+    if (peer==s.pending_.end()) break;
+    s.run_steps(lock,*peer->step->request.model);
+  }
+  s.burst_=0;
+}
+
+void SequenceScheduler::run_steps(std::unique_lock<std::mutex>& lock,ServeModel& leader) {
+  const auto group=leader.batch_group();
   const auto peers=[&] {
     return std::ranges::count_if(pending_,[&](const Pending& p){return p.step&&p.step->request.model->batch_group()==group;});
   };
@@ -36,7 +64,7 @@ Result<std::vector<uint32_t>> SequenceScheduler::execute(ModelStep input) {
   }
   burst_=std::min(8u,burst_+uint32_t(tasks.size()));lock.unlock();
   const auto run=[&]()->Result<DecodeBatch> {
-    if(tasks.size()>1)return input.model->batch(requests);
+    if(tasks.size()>1)return leader.batch(requests);
     auto& r=requests.front();
     if(r.drafts) {
       if(draft_rows_||r.maximum<r.model->draft_width()) {
@@ -54,6 +82,6 @@ Result<std::vector<uint32_t>> SequenceScheduler::execute(ModelStep input) {
     else tasks[i]->result.emplace(std::unexpected(result.error()));
   }
   if(result && result->shared && tasks.size()>1){++joint_.batches;joint_.sequences+=tasks.size();}
-  busy_=false;ready_.notify_all();return std::move(*task.result);
+  ready_.notify_all();
 }
 }

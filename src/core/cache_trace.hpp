@@ -14,7 +14,7 @@ struct CacheTrace {
   Clock::time_point ready{},acquired{},restored{};
   size_t slot=SIZE_MAX,matched=0,copied=0;
   size_t prefill_offer=0,waited_for=0;
-  size_t matching_kv=0,fork_at=0,prefill_feeds=0,recurrent_bytes=0;
+  size_t matching_kv=0,fork_at=0,prefill_feeds=0,prefill_yields=0,recurrent_bytes=0;
   std::optional<size_t> predicted_cached;
   std::optional<GrowthTrace> growth;
   bool growth_error=false;

@@ -5,7 +5,7 @@
 #include <algorithm>
 
 namespace zero {
-Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
+Status Qwen4Ze::chunk(Qwen4ZePrefill& graph,std::span<const uint32_t> tokens,const std::function<void()>& yield) {
   const uint32_t start=uint32_t(tokens_.size());
   ZERO_CHECK(follow(tokens[0],start));
   std::vector<uint32_t> rows;
@@ -15,7 +15,7 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
     ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,start+t,rows));
     ZERO_CHECK(engram_.read(rows,graph.rows(t)));
   }
-  ZERO_CHECK(graph.run(tokens,start,profiling_?&profile_:nullptr));
+  ZERO_CHECK(graph.run(tokens,start,profiling_?&profile_:nullptr,yield));
   if (activity_) ZERO_CHECK(collect_experts(uint32_t(tokens.size()),0,true));
   if (!draft_block_) return {};
   // The block follows the chunk: token t + 1 with the residual after token t, then the last residual stays
@@ -70,7 +70,17 @@ Status Qwen4Ze::prefill_only(std::span<const uint32_t> tokens, size_t following)
   return prefill_impl(tokens,following,false);
 }
 
-Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following, bool select_last, bool decode) {
+Result<bool> Qwen4Ze::prefill_layers(std::span<const uint32_t> tokens,size_t following,
+                                     const std::function<void()>& yield) {
+  if (!yield || !following || !options_.batched || tokens.size()!=prefill_piece || chunks_.empty() ||
+      !chunks_.front()->can_yield() || profiling_ || vision_ || draft_block_ || dflash_ || options_.ngram ||
+      activity_ || bound_prefix_ || !sequence_group()) return false;
+  ZERO_CHECK(prefill_impl(tokens,following,false,false,yield));
+  return true;
+}
+
+Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,bool select_last,bool decode,
+                             const std::function<void()>& yield) {
   if (failed_) return failure("Qwen4: an earlier step failed; recreate the model");
   // Validate the whole request first so a rejected call leaves the sequence intact.
   if (tokens.empty() || tokens.size()>positions_-tokens_.size() ||
@@ -147,7 +157,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
           if (!split) return failed(std::unexpected(split.error()));
           last=*split;
         }
-        if (const Status status=chunk(*last,tokens.subspan(i,graph->width));!status)
+        if (const Status status=chunk(*last,tokens.subspan(i,graph->width),yield);!status)
           return failed(status);
       }
     if (!select_last) return {};

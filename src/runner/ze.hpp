@@ -124,6 +124,8 @@ class Qwen4Ze {
   }
   // Advance prompt state without selecting a token or consuming a sampling draw.
   [[nodiscard]] Status prefill_only(std::span<const uint32_t> tokens, size_t following);
+  [[nodiscard]] Result<bool> prefill_layers(std::span<const uint32_t>,size_t following,
+                                            const std::function<void()>& yield);
   static constexpr size_t prefill_piece=Qwen4ZePrefill::widths.front();  // tokens a call best brings
   [[nodiscard]] Status forward(uint32_t token) { return prefill_impl({&token,1},0,true,true); }
   [[nodiscard]] Result<int32_t> selected() const;
@@ -302,10 +304,11 @@ class Qwen4Ze {
   // position the block has seen (draft() ran there).
   [[nodiscard]] Status follow(uint32_t token, size_t position);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
-  [[nodiscard]] Status prefill_impl(std::span<const uint32_t>, size_t following, bool select_last, bool decode=false);
+  [[nodiscard]] Status prefill_impl(std::span<const uint32_t>,size_t following,bool select_last,bool decode=false,
+                                    const std::function<void()>& yield={});
   [[nodiscard]] Status exact_prefix(std::span<const uint32_t>,bool select_last=false);
   [[nodiscard]] Status step(uint32_t token, bool last, bool decode=false);
-  [[nodiscard]] Status chunk(Qwen4ZePrefill&, std::span<const uint32_t> tokens);
+  [[nodiscard]] Status chunk(Qwen4ZePrefill&,std::span<const uint32_t> tokens,const std::function<void()>& yield={});
   // Copies a chunk's last residual into the one-token path's, for the head.
   [[nodiscard]] Status adopt(const void* last);
   [[nodiscard]] Status adopt(const Qwen4ZePrefill& graph) { return adopt(graph.residual(graph.width-1)); }
