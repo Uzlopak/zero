@@ -87,6 +87,12 @@ class ScheduledModel final:public ServeModel {
     auto t=scheduler_.turn();
     return model_.checkpoint_at(end,policy);
   }
+  [[nodiscard]] Result<std::optional<GrowthTrace>> predict_growth(std::span<const uint32_t> p) const override {
+    return model_.predict_growth(p);
+  }
+  void bind_growth(GrowthGuard* guard) override { model_.bind_growth(guard); }
+  bool reclaim_growth() override { auto t=scheduler_.turn();return model_.reclaim_growth(); }
+  void observe_growth(GrowthTrace* trace) override { model_.observe_growth(trace); }
   size_t shared_checkpoint(SharedCheckpointProbe& view) const override {
     return model_.shared_checkpoint(view);
   }

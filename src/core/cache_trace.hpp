@@ -1,4 +1,5 @@
 #pragma once
+#include "core/growth_trace.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +16,8 @@ struct CacheTrace {
   size_t prefill_offer=0,waited_for=0;
   size_t matching_kv=0,fork_at=0,prefill_feeds=0,recurrent_bytes=0;
   std::optional<size_t> predicted_cached;
+  std::optional<GrowthTrace> growth;
+  bool growth_error=false;
   std::optional<double> predicted_ms;
   size_t disk_staging_bytes=0,message_start=0;
   double lookup_ms=0,apply_ms=0,capture_ms=0;

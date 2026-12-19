@@ -1,4 +1,5 @@
 #pragma once
+#include "core/growth_guard.hpp"
 #include "runner/checkpoint_budget.hpp"
 
 namespace zero {
@@ -6,6 +7,17 @@ namespace zero {
 // store while a busy sibling removes one of its entries.
 class CheckpointPool {
  public:
+  // A spill can run on a sibling while the victim slot is idle. Synchronize
+  // lease changes with these readers, and charge the group ledger once.
+  void bind_growth(size_t slot,GrowthGuard* claim) {
+    std::lock_guard lock(mutex_);
+    slots_[slot].claim=claim;
+  }
+  size_t protected_bytes() const {
+    std::lock_guard lock(mutex_);
+    for (const auto& slot:slots_) if (slot.claim) return slot.claim->protected_bytes();
+    return 0;
+  }
   using Entry=CheckpointBudget::Entry;
   using Spill=std::function<void(const Checkpoint&)>;
   explicit CheckpointPool(size_t limit):limit_(limit),budget_(limit) {}
@@ -13,13 +25,13 @@ class CheckpointPool {
   void detach(size_t slot);
   [[nodiscard]] bool add(size_t slot,Entry entry);
   [[nodiscard]] Entry find(size_t slot,std::span<const uint32_t> input,size_t beyond);
-  [[nodiscard]] bool evict();
+  [[nodiscard]] bool evict(bool optional_only=false);
   [[nodiscard]] auto usage() const { return budget_.usage(); }
   [[nodiscard]] auto reserve_visual(size_t bytes) { return budget_.reserve(bytes); }
   [[nodiscard]] auto guard() const { return std::unique_lock(mutex_); }
 
  private:
-  struct Binding { CheckpointStore* store=nullptr; Spill spill; };
+  struct Binding { CheckpointStore* store=nullptr; Spill spill; GrowthGuard* claim=nullptr; };
   void remove(size_t slot,const Checkpoint* victim,bool eviction,bool spill=true);
   size_t limit_;
   CheckpointBudget budget_;

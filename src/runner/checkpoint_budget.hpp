@@ -63,7 +63,7 @@ class CheckpointBudget {
   void touch(Slot slot, const Entry& entry);
   void erase(Slot slot, const Checkpoint* entry);
   void reconcile();
-  [[nodiscard]] bool evict_one(const Evict& evict);
+  [[nodiscard]] bool evict_one(const Evict& evict,bool optional_only=false);
   [[nodiscard]] Result<size_t> additional(const Checkpoint& entry) const;
   [[nodiscard]] Usage usage() const;
   [[nodiscard]] std::vector<Entry> entries(Slot slot) const;

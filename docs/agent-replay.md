@@ -243,6 +243,181 @@ exactly that many positions committed. Check cumulative `maps` before
 and after an extension. In `alignment`, compare `message_start` with
 the next edit's actual reuse.
 
+### Growth at admission
+
+Run `scripts/check_agent_growth.sh` with `MODEL` and `PLE` set in the
+Level Zero build environment. The script builds the diagnostic replay
+and keeps its inputs, commands, binary hashes and JSONL under a fresh
+`build/multi-agent-cache/8/shadow.*` directory. It checks for resident
+experts and disables profiling. Use the ordinary timing harness for
+throughput comparisons. Use `scripts/check_agent_growth.sh --compare BEFORE AFTER`
+with two result directories to compare outputs, work and committed bytes.
+
+For text requests on paged slots, each diagnostic turn includes
+`growth.committed` at admission, `shared_rows` predicted by the runner,
+the request's `peak` of additional committed bytes and the number of
+failed growth transactions affecting that slot. `step` and `window`
+each report an exclusive position `end`, `predicted` bytes and measured
+`peak` bytes through that position. The estimates cover the prompt
+plus one or 32 decode positions, adding speculative lookahead up to
+context capacity. A stop or cancellation can leave capacity unused.
+
+The forecast uses the same row ranges and page rounding as dispatch.
+Only attention K and V subtract the expected shared boundary. Index
+buffers grow at their own absolute positions. Existing mappings and
+published prefixes need no new pages. The scope is incremental paged
+state. Optional checkpoint storage, new immutable publications and
+other GPU allocations are accounted separately. A predicted hit can
+expire before restore, so the estimate alone cannot authorize a write.
+
+The three-slot cases wait 2.5 seconds before the long arrival. They
+require both 128-token generations to have emitted a token and still be
+active at admission. A fourth, over-context request must be rejected.
+The two-slot case forks at 7,282 rows. In these fixtures each slot runs
+one admitted turn and only grows before any trim. This lets the script
+cross-check the sum of per-slot peaks against physical bytes newly
+mapped during the wave. It also checks the final committed state after
+subtracting unmaps. Aliases count once until the last mapping is gone.
+
+#### Final mapping size
+
+On the Arc 140T the page-size query returns 2 MiB for a 2 MiB request
+and 64 KiB for a 64 KiB request. The [sequence allocator](../src/ze/paged.cpp)
+uses the smaller supported alignment for the end of each reservation.
+It preserves the 2 MiB growth increment and stable addresses. The
+weight and DMA allocation paths are unchanged. Compare committed bytes
+across builds, since the page counts use the selected alignment.
+
+At context 7,680, each 288-byte K/V row buffer needs at most 2 MiB
+plus 112 KiB. Row 7,282 crosses the original 2 MiB boundary by 64 bytes.
+The ten key and ten value buffers each need one more mapping. Each
+can now map 128 KiB for the rest of the context, down from 2 MiB.
+The [GPU test](../src/runner/kv_growth_test.cpp) checks the split row,
+trim, remap, zeroed suffix and final context row. For a longer context
+where a full second chunk is addressable, the same crossing can still
+commit 40 MiB.
+
+The following diagnostic runs used resident NVFP4 inference with the
+same inputs before and after capping the final mapping. Values in MiB
+cover all slots. Final state excludes the separate immutable publication.
+
+| Case | Newly mapped before → after | Final paged state before → after | Maps / unmaps in each run |
+|---|---:|---:|---:|
+| 7,281 prompt tokens, first append crosses | 60 → 20 | 300 → 207.5 | 30 / 0 |
+| 7,280 prompt tokens, second append crosses | 60 → 20 | 300 → 207.5 | 30 / 0 |
+| 7,280 prompt tokens, cancel after first output | 20 → 17.5 | 260 → 205 | 10 / 0 |
+| Two slots sharing 7,282 rows | 80 → 37.5 | 200 → 160 | 40 / 20 |
+
+The first two cases saved 37.5 MiB of K/V and 55 MiB of index storage
+across the three slots. The 7,280-token case predicted and used 17.5 MiB
+through the first append and 20 MiB through the second. Cancellation
+left 2.5 MiB of the 32-position forecast unused. The fork follower
+needed 17.5 MiB for index growth. No window underestimated observed
+growth. All 785 generated token IDs and finish reasons matched by request.
+The producer and follower exchanged roles in the concurrent fork. Both
+runs had one cold producer and one follower reusing exactly 7,282 rows.
+The separate `--share-prefill --verify` run on this fork matched cold
+logits bit for bit for both branches. Its eight logit vectors also
+matched the saved row 7 run at this boundary.
+
+Single-slot throughput stayed within 0.3% of row 7 (`a6de940`).
+The unprofiled `zero bench` controls used NVFP4, resident experts,
+depth zero, seed 42 and three repetitions in each of four launches
+(baseline, candidate, candidate, baseline). Median PP512 went from
+670.08 to 668.49 tokens/s and TG128 from 23.00 to 23.01 tokens/s.
+These controls check for regressions in the ordinary path. The
+multi-slot runs above measure the change in physical backing.
+
+#### Enforcing admission
+
+Run the following from the repository root in the Level Zero build
+environment with `MODEL` and `PLE` exported. Run the scripts separately
+so only one workload uses the GPU at a time.
+
+```sh
+scripts/bench_growth_admission.sh
+scripts/check_agent_growth.sh
+```
+
+The [window benchmark](../scripts/bench_growth_admission.sh) builds
+both replay binaries. It generates a three-slot trace with a 7,280-token
+arrival during two live decodes at context 7,680. It runs the timing
+binary with `--growth-window 0`, `1` and `32`, then in reverse order.
+Zero uses allocation-time checks alone. The override belongs to the
+replay tools. All runs use NVFP4 and resident experts without profiling.
+
+A separate diagnostic pass measures token gaps for the original streams
+and compares generated IDs, finish reasons and work across windows.
+`growth.admitted` is the initial promise, `renewals` counts horizon or
+layout recalculations, `consumed` counts published mapping bytes and
+`unused` is the balance immediately before release. Only an actual
+mapping consumes a promise. The replay fails if any balance survives
+the wave. The diagnostic binary also checks for live Level Zero
+allocations after engine destruction.
+
+The [boundary checks](../scripts/check_agent_growth.sh) cover both page
+crossings, a cancellation and a shared fork under the server default.
+Use `--compare` with a saved control directory to compare IDs and
+cache work across builds. The [queue tests](../src/serve/growth_admission_test.cpp)
+supply controlled headroom for the one-byte boundary and FIFO cases,
+so the machine does not need to be driven into memory exhaustion.
+
+On the Arc 140T with the 35B-A3B model, the two timing runs per
+configuration gave the following means. Admission measures the third
+request from ready to lease acquisition. Token gaps come from the
+separate diagnostic run, pooling 254 intervals from the two existing
+streams. The last column covers the long arrival only.
+
+| Protected positions | Admission (ms) | Turns/s | Median gap (ms) | p95 gap (ms) | Initial claim (MiB) |
+|---|---:|---:|---:|---:|---:|
+| 0 | 0.021 | 0.13022 | 65.26 | 1,703 | 0 |
+| 1 | 0.191 | 0.13059 | 65.77 | 1,650 | 17.5 |
+| 32 | 0.167 | 0.13057 | 65.46 | 1,658 | 20 |
+
+The throughput spread was under 0.3%. Each diagnostic run returned
+the same 260 token IDs and had 17 intervals longer than 500 ms while
+the server processed the arrival in eight prefill calls. The high p95
+persists with admission disabled. The queue checks protect memory and
+leave prefill scheduling unchanged.
+
+The server uses **32 positions**. Each existing stream recalculated its
+horizon three times in 128 output tokens, down from 127 with one-position
+protection. The long arrival used 20 MiB, exactly the initial 32-position
+claim. The smaller window needed another 2.5 MiB after admission. Neither
+window underestimated its own horizon. Both ended with zero unused bytes
+on the completed workload and no allocation failures.
+
+Across the four boundary checks, all 785 generated IDs, finish reasons,
+cache work and final committed bytes matched the pre-enforcement build
+with the same final mapping size. Cancellation returned 2.5 MiB of
+unused capacity after the first token. The fork follower reused 7,282
+rows and claimed only the 17.5 MiB used by its index buffers. Both
+branches matched cold logits bit for bit, including comparison with the
+saved row 7 vectors. To repeat the cold check with a fresh slot directory,
+set `out` to the boundary script's output directory and run
+
+```sh
+export ZERO_KERNELS="$PWD/build/ze"
+verify=$(mktemp -d "$out/verify.XXXXXXXX")
+build/qwen4_agent_diagnostics "$MODEL" "$PLE" 2 7680 "$out/fork.json" \
+  --share-prefill --verify "$verify" > "$out/verified.jsonl"
+```
+
+For the single-slot control, compare the pre-enforcement build with
+the same final mapping size against the enabled build. Run the following
+in baseline, candidate, candidate, baseline order with each build's
+`ZERO_KERNELS` set to its own `ze` directory.
+
+```sh
+"$bin/zero" bench -m "$MODEL" --ple "$PLE" --expert-cache-max-slots 0 \
+  -ctk nvfp4 -ctv nvfp4 -p 512 -n 128 -r 3 --seed 42 -o json
+```
+
+All four runs reported zero expert cache slots, a null expert cache
+file and profiling disabled. Median PP512 was 671.45 tokens/s before
+and 672.39 after. TG128 was 22.98 and 23.07 tokens/s respectively.
+Both deltas were below 0.4%.
+
 ### Long tails and admission
 
 For the near-limit chat run, keep the arrival times, cancellation and

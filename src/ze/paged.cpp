@@ -6,9 +6,25 @@
 
 namespace zero {
 Result<std::unique_ptr<ZePagedMemory>> ZePagedMemory::create(ZeContext& ctx,size_t bytes,bool exportable) {
-  if (!bytes) return failure("paged buffer size is zero");
   size_t page=0;
   ZERO_CHECK(ze_check(zeVirtualMemQueryPageSize(ctx.context(),ctx.device(),size_t(2)<<20,&page),"zeVirtualMemQueryPageSize"));
+  return reserve(ctx,bytes,exportable,page);
+}
+Result<std::unique_ptr<ZePagedMemory>> ZePagedMemory::sequence(ZeContext& ctx,size_t bytes) {
+  // The driver can report 2 MiB for a large allocation and 64 KiB for
+  // a small one. Keep full growth chunks, but cap the final mapping at
+  // the last addressable row rounded to the smaller supported unit.
+  constexpr size_t chunk=2u<<20;
+  size_t page=0;
+  if (zeVirtualMemQueryPageSize(ctx.context(),ctx.device(),64u<<10,&page)==ZE_RESULT_SUCCESS &&
+      page && page<chunk && !(chunk%page)) {
+    auto memory=reserve(ctx,bytes,false,page);
+    if (memory) return memory;
+  }
+  return create(ctx,bytes);
+}
+Result<std::unique_ptr<ZePagedMemory>> ZePagedMemory::reserve(ZeContext& ctx,size_t bytes,bool exportable,size_t page) {
+  if (!bytes) return failure("paged buffer size is zero");
   if (!page || bytes>std::numeric_limits<size_t>::max()-(page-1))
     return failure("paged buffer size overflows");
   auto out=std::unique_ptr<ZePagedMemory>(new ZePagedMemory(ctx));

@@ -165,6 +165,17 @@ class Qwen4Ze {
            options_.checkpoints.count ? registry_.get() : nullptr;
   }
   size_t shared_checkpoint(SharedCheckpointProbe& view) const;
+  [[nodiscard]] Result<std::optional<GrowthTrace>> predict_growth(std::span<const uint32_t>,size_t drafts) const;
+  void bind_growth(GrowthGuard* guard) {
+    if (pool_) pool_->bind_growth(pool_slot_,guard);
+    weights_->growth_guard_=guard;
+  }
+  bool reclaim_growth() { return pool_ && pool_->evict(true); }
+  void observe_growth(GrowthTrace* trace) {
+    if (!trace && weights_->growth_trace_ && weights_->growth_guard_)
+      weights_->growth_trace_->unused=weights_->growth_guard_->remaining();
+    weights_->growth_trace_=trace;
+  }
   [[nodiscard]] std::optional<size_t> local_checkpoint(std::span<const uint32_t> input) const;
   [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond=0,
                                                   const RestoreSelector& choose={});
@@ -395,7 +406,12 @@ class Qwen4Ze {
   KvCopyOwner kv_source_;
   uint64_t checkpoint_layout_=0;
   std::shared_ptr<CheckpointRegistry> registry_=std::make_shared<CheckpointRegistry>();
-  uint64_t reserve_=uint64_t(1)<<30;
+  uint64_t reserve_=minimum_sequence_free_bytes;
+  uint64_t checkpoint_reserve() const {
+    if (pool_) return reserve_+pool_->protected_bytes();
+    const auto* guard=weights_?weights_->growth_guard_:nullptr;
+    return reserve_+(guard?guard->protected_bytes():0);
+  }
   std::vector<std::shared_ptr<Segment>> live_;  // the state's rows from position 0, as checkpoints share them
   std::vector<float> logits_;
   std::vector<float> draft_logits_;

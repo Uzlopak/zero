@@ -136,7 +136,7 @@ Status Qwen4Ze::rewind(size_t position) {
     while (status && live_[i].use_count()>1) {
       const auto free=available_memory();
       if (!free) status=std::unexpected(free.error());
-      else if (*free>=segment.pending+reserve_) break;
+      else if (*free>=segment.pending+checkpoint_reserve()) break;
       else if (!checkpoints_.evict()) status=failure("Qwen4: not enough memory",ErrorCode::internal);
     }
     if (status && live_[i].use_count()>1) status=fetch_rows(segment);
@@ -160,7 +160,7 @@ Result<std::shared_ptr<const Checkpoint>> Qwen4Ze::capture(bool end,CheckpointRe
   // The oldest make room when memory is short.
   for (;;) {
     ZERO_ASSIGN(free,available_memory());
-    if (free>=need+reserve_) break;
+    if (free>=need+checkpoint_reserve()) break;
     if (retention.optional || !(pool_?pool_->evict():checkpoints_.evict())) return failure("Qwen4: not enough memory for a checkpoint",ErrorCode::unsupported);
   }
   const auto made=std::make_shared<Checkpoint>();

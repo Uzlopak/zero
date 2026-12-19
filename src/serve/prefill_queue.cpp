@@ -32,11 +32,11 @@ void SequenceSlots::join_prefill(Waiting& request) {
   request.deadline=request.since+std::chrono::milliseconds(std::min(wait_limit_ms_,300+target*3));
 }
 
-bool SequenceSlots::wait_for_slot(Waiting& request,std::unique_lock<std::mutex>& lock,
-    const std::function<void(size_t)>& queued,const std::function<bool()>& wanted) {
+Result<bool> SequenceSlots::wait_for_slot(Waiting& request,std::unique_lock<std::mutex>& lock,
+    const std::function<void(size_t)>& queued,const std::function<bool()>& wanted,
+    const std::function<Result<bool>()>& admit) {
   const auto available=[&]{return std::ranges::any_of(slots_,[](const auto& slot){return !slot->busy;});};
   join_prefill(request);
-  if (!request.producer && waiting_.empty() && available()) return true;
   waiting_.push_back(&request);
   const auto withdraw=[&] {
     const auto& flight=request.producer;
@@ -44,13 +44,10 @@ bool SequenceSlots::wait_for_slot(Waiting& request,std::unique_lock<std::mutex>&
         std::ranges::none_of(waiting_,[&](const auto* other){return other->producer==flight;}))
       flight->target=0;
   };
-  const auto position=waiting_.size();
-  lock.unlock();
-  queued(position);
-  lock.lock();
+  bool announced=false;
   for (;;) {
     // Client I/O cannot run under the admission mutex.
-    if (wanted) {
+    if (announced && wanted) {
       lock.unlock();
       const bool live=wanted();
       lock.lock();
@@ -62,9 +59,28 @@ bool SequenceSlots::wait_for_slot(Waiting& request,std::unique_lock<std::mutex>&
       }
     }
     const auto now=Clock::now();
-    if (waiting_.front()==&request && available() &&
-        (!request.producer || request.producer->done || now>=request.deadline)) break;
-    auto until=wanted?now+std::chrono::milliseconds(50):Clock::time_point::max();
+    const bool head=waiting_.front()==&request && available() &&
+        (!request.producer || request.producer->done || now>=request.deadline);
+    if (head) {
+      auto accepted=admit();
+      if (!accepted) {
+        waiting_.pop_front();
+        withdraw();
+        ready_.notify_all();
+        return std::unexpected(accepted.error());
+      }
+      if (*accepted) break;
+    }
+    if (!announced) {
+      announced=true;
+      const auto position=waiting_.size();
+      lock.unlock();
+      queued(position);
+      lock.lock();
+      continue;
+    }
+    // Capacity can also change outside the process, without a notification.
+    auto until=(wanted || head)?now+std::chrono::milliseconds(50):Clock::time_point::max();
     if (request.producer && !request.producer->done && now<request.deadline)
       until=std::min(until,request.deadline);
     if (until==Clock::time_point::max()) ready_.wait(lock);

@@ -47,6 +47,17 @@ struct Slots {
   }
 };
 
+void check_optional_only() {
+  Slots slots(64);
+  slots.keep(0,snapshot({1},16),16);
+  auto spare=snapshot({2},16);
+  spare->retention.optional=true;
+  slots.keep(1,std::move(spare),16);
+  test_require(slots.budget.evict_one(slots.evict(),true) && !slots.budget.evict_one(slots.evict(),true)
+               && slots.evictions==std::vector<size_t>{1} && slots.budget.usage().realized==16,
+               "memory pressure may reclaim only optional checkpoints");
+}
+
 void check_shared_storage() {
   Slots slots(64);
   auto shared = std::make_shared<Segment>();
@@ -177,6 +188,7 @@ void check_limits() {
 }
 
 int main() {
+  zero::check_optional_only();
   zero::check_shared_storage();
   zero::check_pending_copy();
   zero::check_global_lru();

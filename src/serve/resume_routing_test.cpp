@@ -18,8 +18,21 @@ struct Recurrent final : ServeModel {
   size_t position=0,local=0,shared=0;
   bool busy=false;
   mutable size_t probes=0;
+  mutable size_t forecasts=0;
+  GrowthTrace* watch=nullptr;
+  Result<std::optional<GrowthTrace>> predict_growth(std::span<const uint32_t> input) const override {
+    test_require(!busy && !watch,"only the idle winner can be probed");
+    ++forecasts;
+    GrowthTrace trace;
+    trace.step.bytes=input.size();
+    return trace;
+  }
+  void observe_growth(GrowthTrace* trace) override { watch=trace; }
   Status configure(const SamplingParams&) override {return {};}
-  Status feed(std::span<const uint32_t> input,size_t) override {position+=input.size();return {};}
+  Status feed(std::span<const uint32_t> input,size_t) override {
+    if (watch) watch->peak+=input.size();
+    position+=input.size();return {};
+  }
   Result<int32_t> select(std::span<const uint32_t> input) override {position+=input.size();return 5;}
   Status rewind(uint32_t n) override {
     if(n && n!=position) return failure("recurrent state cannot rewind");
@@ -68,10 +81,28 @@ void route(ResumePolicy policy,size_t expected) {
   }
   SessionTrace trace;
   SessionTrace::Scope scope(&trace);
-  auto lease=slots.acquire(prompt,"return",[](size_t){});
+  auto lease=test_value(slots.acquire(prompt,"return",[](size_t){}));
   test_require(trace.slot==expected,"route by usable extension, not an earlier matching fork");
   auto result=run(lease.session(),prompt);
   test_require(result.cached_tokens==(expected?3000u:0u),"actual reusable state");
+}
+
+void observe() {
+  Recurrent model;
+  SequenceSlots slots(model,{},128,[](int32_t){return false;},{},{});
+  std::vector<uint32_t> prompt(12,10);
+  { auto lease=test_value(slots.acquire(prompt,"timed",[](size_t){})); }
+  test_require(!model.forecasts,"timed admission skips diagnostics");
+  SessionTrace trace;
+  SessionTrace::Scope scope(&trace);
+  auto lease=test_value(slots.acquire(prompt,"probe",[](size_t){}));
+  test_require(model.forecasts==1 && trace.growth && trace.growth->step.bytes==12,"forecast before upload");
+  run(lease.session(),prompt);
+  test_require(!model.watch && trace.growth->peak==11,"detach observers at the end of the request");
+  SamplingParams params;
+  const auto cancelled=test_value(lease.session().run(prompt,params,[](int32_t)->Result<bool>{return true;},
+                                                      []{return false;}));
+  test_require(cancelled.interrupted && !model.watch,"cancellation detaches observers");
 }
 
 void predicted(double transfer,size_t expected) {
@@ -91,7 +122,7 @@ void predicted(double transfer,size_t expected) {
   live->shared=3001;
   SessionTrace trace;
   SessionTrace::Scope scope(&trace);
-  auto lease=slots.acquire(prompt,"cost",[](size_t){});
+  auto lease=test_value(slots.acquire(prompt,"cost",[](size_t){}));
   test_require(trace.slot==expected && trace.predicted_cached==(expected?3000u:3001u),"route accounts for transfer cost");
   const auto actual=run(lease.session(),prompt);
   test_require(actual.cached_tokens==trace.predicted_cached,"automatic restore must respect a cheaper live route");
@@ -125,7 +156,7 @@ void single_destination() {
     run(seed->session(),std::span(prompt).first(3000));
   }
   only.shared=3001;
-  auto lease=slots.acquire(prompt,"one",[](size_t){});
+  auto lease=test_value(slots.acquire(prompt,"one",[](size_t){}));
   test_require(only.probes==0,"no speculative scan with only one destination");
   test_require(run(lease.session(),prompt).cached_tokens==3000,"scheduler still compares live and shared cost");
 }
@@ -144,7 +175,7 @@ void cold_beats_short_live() {
   }
   SessionTrace trace;
   SessionTrace::Scope scope(&trace);
-  auto lease=slots.acquire(prompt,"batched",[](size_t){});
+  auto lease=test_value(slots.acquire(prompt,"batched",[](size_t){}));
   test_require(trace.predicted_cached==0 && trace.slot==1,"a cheaper cold destination beats a short live match");
   test_require(run(lease.session(),prompt).cached_tokens==0,"actual cold destination matches prediction");
 }
@@ -165,7 +196,7 @@ void revalidation() {
   SessionTrace::Scope scope(&trace);
   first.local=4200;
   {
-    auto lease=slots.acquire(prompt,"evicted",[](size_t){});
+    auto lease=test_value(slots.acquire(prompt,"evicted",[](size_t){}));
     test_require(trace.slot==0 && trace.predicted_cached==4200,"longer local checkpoint wins");
     first.local=0;
     test_require(run(lease.session(),prompt).cached_tokens==0,"evicted hint uses normal lookup");
@@ -174,14 +205,14 @@ void revalidation() {
     auto owner=slots.control(0);
     first.busy=true;
     peer->shared=4500;
-    auto lease=slots.acquire(prompt,"shared",[](size_t){});
+    auto lease=test_value(slots.acquire(prompt,"shared",[](size_t){}));
     test_require(trace.slot==1 && trace.predicted_cached==4500 && run(lease.session(),prompt).cached_tokens==4500,"busy owner's published state remains usable");
     first.busy=false;
   }
   {
     auto owner=slots.control(0);
     peer->shared=4700;
-    auto lease=slots.acquire(prompt,"expired",[](size_t){});
+    auto lease=test_value(slots.acquire(prompt,"expired",[](size_t){}));
     test_require(trace.predicted_cached==4700,"shared checkpoint beats a shorter live prefix");
     peer->shared=0;
     test_require(run(lease.session(),prompt).cached_tokens==0,"expired shared state is rechecked");
@@ -192,11 +223,12 @@ void revalidation() {
     peer->local=4800;
   }
   first.local=3200;
-  auto lease=slots.acquire(prompt,"erased",[](size_t){});
+  auto lease=test_value(slots.acquire(prompt,"erased",[](size_t){}));
   test_require(trace.slot==0,"erase suppresses the next automatic restore");
 }
 }
 int main() {
+  observe();
   route(ResumePolicy::token_match,0);
   route(ResumePolicy::longest_usable,1);
   route(ResumePolicy::estimated_time,0);  // Missing calibration preserves the control.

@@ -107,12 +107,12 @@ Result<size_t> CheckpointBudget::additional(const Checkpoint& entry) const {
   return new_bytes(candidate);
 }
 
-bool CheckpointBudget::evict_one(const Evict& evict) {
+bool CheckpointBudget::evict_one(const Evict& evict,bool optional_only) {
   if (!evict) return false;
   auto oldest=references_.end();
   for (auto it=references_.begin();it!=references_.end();++it) {
     auto entry=it->entry.lock();
-    if (!entry || protected_entry(*entry)) continue;
+    if (!entry || (optional_only && !entry->retention.optional) || protected_entry(*entry)) continue;
     if (oldest==references_.end()) oldest=it;
     if (entry->retention.optional) {
       oldest=it;

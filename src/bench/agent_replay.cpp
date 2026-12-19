@@ -45,7 +45,8 @@ Status Replay::request(const Turn& t,Row& row,size_t id,bool diagnostics,Sequenc
   std::optional<SequenceSlots::Lease> local;
   if (!admitted) {
     row.ready=Clock::now();
-    local.emplace(slots_->acquire(t.tokens,std::to_string(id),[](size_t){}));
+    ZERO_ASSIGN(lease,slots_->acquire(t.tokens,std::to_string(id),[](size_t){}));
+    local.emplace(std::move(lease));
     admitted=&*local;
   }
   auto& lease=*admitted;
@@ -68,13 +69,17 @@ Status Replay::verify_pair(const Trace& trace,Rows& saved) {
   saved[0].arrival=saved[1].arrival=Clock::now();
   {
     SessionTrace::Scope scope(&saved[0]);
-    producer.emplace(slots_->acquire(trace[0].tokens,"0",[](size_t){}));
+    ZERO_ASSIGN(first,slots_->acquire(trace[0].tokens,"0",[](size_t){}));
+    producer.emplace(std::move(first));
   }
+  Status joined;
   std::latch ready(1);
   std::jthread worker([&]{
     SessionTrace::Scope scope(&saved[1]);
     bool queued=false;
-    follower.emplace(slots_->acquire(trace[1].tokens,"1",[&](size_t){queued=true;ready.count_down();}));
+    auto next=slots_->acquire(trace[1].tokens,"1",[&](size_t){queued=true;ready.count_down();});
+    if (next) follower.emplace(std::move(*next));
+    else joined=std::unexpected(next.error());
     if (!queued) ready.count_down();
   });
   ready.wait();
@@ -82,6 +87,7 @@ Status Replay::verify_pair(const Trace& trace,Rows& saved) {
   saved[0].end=Clock::now();
   producer.reset();
   worker.join();
+  ZERO_CHECK(joined);
   ZERO_CHECK(result);
   ZERO_CHECK(request(trace[1],saved[1],1,true,&*follower));
   saved[1].end=Clock::now();
@@ -135,7 +141,7 @@ Result<Rows> Replay::run(const Trace& trace,bool closed,bool diagnostics,bool re
       });
       if (!i) {producer.count_down();followers.wait();}
       else if (!queued) followers.count_down();
-      row.status=request(t,row,i,false,&lease);
+      row.status=lease?request(t,row,i,false,&*lease):Status(std::unexpected(lease.error()));
     } else row.status=request(t,row,i,diagnostics);
     if(diagnostics) {
       // These are process-wide samples. The detached disk payload also lives on the heap.

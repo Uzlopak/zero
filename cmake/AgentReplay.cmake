@@ -104,3 +104,8 @@ target_link_libraries(kv_growth_test PRIVATE qwen4_ze)
 target_link_options(kv_growth_test PRIVATE LINKER:--wrap=zeVirtualMemMap LINKER:--wrap=zeCommandListAppendMemoryCopy)
 add_test(NAME kv_growth COMMAND kv_growth_test)
 set_tests_properties(kv_growth PROPERTIES RUN_SERIAL TRUE)
+
+add_executable(growth_admission_test src/serve/growth_admission_test.cpp)
+target_link_libraries(growth_admission_test PRIVATE zero_serve)
+add_test(NAME growth_admission COMMAND growth_admission_test)
+set_tests_properties(growth_admission PROPERTIES TIMEOUT 15)

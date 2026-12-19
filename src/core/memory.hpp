@@ -2,6 +2,7 @@
 #include "core/status.hpp"
 
 namespace zero {
+inline constexpr uint64_t minimum_sequence_free_bytes=uint64_t(1)<<30;
 struct MemoryBudget {
   uint64_t host=0;
   std::optional<uint64_t> cgroup;

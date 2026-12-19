@@ -65,14 +65,14 @@ struct Group {
 void siblings() {
   Group g;
   Tokens parent(30016,42);
-  auto producer=g.slots->acquire(parent,"first",[](size_t){test_require(false,"lone producer never waits");});
+  auto producer=test_value(g.slots->acquire(parent,"first",[](size_t){test_require(false,"lone producer never waits");}));
   std::counting_semaphore<3> queued(0),admitted(0);
   std::vector<std::jthread> followers;
   for(uint32_t i=1;i<=3;++i) {
     followers.emplace_back([&,i]{
       Tokens child(30016,42);
       child[30000]=i;
-      auto lease=g.slots->acquire(child,std::to_string(i),[&](size_t){queued.release();});
+      auto lease=test_value(g.slots->acquire(child,std::to_string(i),[&](size_t){queued.release();}));
       auto result=test_value(lease.session().run(child,{},emit));
       test_require(result.cached_tokens==30000,"every sibling restores exactly the shared prefix");
       admitted.release();
@@ -96,9 +96,9 @@ void fallback(Outcome mode) {
   std::binary_semaphore waiting(0),finished(0);
   std::jthread follower;
   {
-    auto parent=g.slots->acquire(prompt,"producer",[](size_t){});
+    auto parent=test_value(g.slots->acquire(prompt,"producer",[](size_t){}));
     follower=std::jthread([&]{
-      auto lease=g.slots->acquire(child,"child",[&](size_t){waiting.release();});
+      auto lease=test_value(g.slots->acquire(child,"child",[&](size_t){waiting.release();}));
       finished.release();
     });
     waiting.acquire();
@@ -125,14 +125,14 @@ void queued_together() {
   auto zero=g.slots->control(0),one=g.slots->control(1),two=g.slots->control(2),three=g.slots->control(3);
   std::binary_semaphore waiting(0),admitted(0),resume(0);
   std::jthread producer([&]{
-    auto lease=g.slots->acquire(prompt,"producer",[&](size_t n){test_require(n==1,"first in line");waiting.release();});
+    auto lease=test_value(g.slots->acquire(prompt,"producer",[&](size_t n){test_require(n==1,"first in line");waiting.release();}));
     admitted.release();
     resume.acquire();
     test_value(lease.session().run(prompt,{},emit));
   });
   waiting.acquire();
   std::jthread follower([&]{
-    auto lease=g.slots->acquire(child,"child",[&](size_t n){test_require(n==2,"second in line");waiting.release();});
+    auto lease=test_value(g.slots->acquire(child,"child",[&](size_t n){test_require(n==2,"second in line");waiting.release();}));
     const auto result=test_value(lease.session().run(child,{},emit));
     test_require(result.cached_tokens==320,"queued sibling joins the first admitted producer");
   });
@@ -147,11 +147,11 @@ void late_request() {
   Group g;
   Tokens prompt(1400,1),child=prompt;
   child[320]=2;
-  auto parent=g.slots->acquire(prompt,"producer",[](size_t){});
+  auto parent=test_value(g.slots->acquire(prompt,"producer",[](size_t){}));
   bool late=false;
   test_value(parent.session().run(prompt,{},emit,{},[&](const Generation&,uint32_t at) {
     if (at==1024) {
-      auto lease=g.slots->acquire(child,"late",[](size_t){test_require(false,"do not wait for a passed boundary");});
+      auto lease=test_value(g.slots->acquire(child,"late",[](size_t){test_require(false,"do not wait for a passed boundary");}));
       late=true;
     }
     return true;
@@ -164,15 +164,15 @@ void exclusions() {
     Group g(compatible);
     Tokens prompt(336,1),other=prompt;
     other[compatible?31:320]=2;
-    auto first=g.slots->acquire(prompt,"first",[](size_t){});
-    auto second=g.slots->acquire(other,"second",[](size_t){test_require(false,"short or incompatible prefixes run independently");});
+    auto first=test_value(g.slots->acquire(prompt,"first",[](size_t){}));
+    auto second=test_value(g.slots->acquire(other,"second",[](size_t){test_require(false,"short or incompatible prefixes run independently");}));
   }
   Group g;
   Tokens prompt(336,1);
-  auto first=g.slots->acquire(prompt,"first",[](size_t){});
+  auto first=test_value(g.slots->acquire(prompt,"first",[](size_t){}));
   bool cancelled=false;
   auto child=prompt; child[320]=9;
-  auto second=g.slots->acquire_while(child,"second",[&](size_t){cancelled=true;},nullptr,[&]{return !cancelled;});
+  auto second=test_value(g.slots->acquire_while(child,"second",[&](size_t){cancelled=true;},nullptr,[&]{return !cancelled;}));
   test_require(!second && g.slots->queue_json()=="[]","cancelled follower removes its prompt without admission");
   test_value(first.session().run(prompt,{},emit));
   test_require(g.state.captures==std::vector<size_t>{335},"last cancellation withdraws an unissued split");

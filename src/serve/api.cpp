@@ -177,8 +177,9 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   } turn{metrics_};
   if (!present()) return;
   if (cancelled_) return fail(503,"the server is shutting down");
-  if (!admitted) return;
-  auto& lease=*admitted;
+  if (!admitted) return fail(503,admitted.error().message);
+  if (!*admitted) return;
+  auto& lease=**admitted;
   if (const auto configured=lease.model().constrain(request->grammar.get());!configured)
     return fail(configured.error().code==ErrorCode::unsupported?400:500,configured.error().message);
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "serve/scheduler.hpp"
+#include "serve/growth_reservations.hpp"
 #include "serve/resume_cost.hpp"
 #include <atomic>
 #include <chrono>
@@ -15,7 +16,8 @@ class SequenceSlots {
   SequenceSlots() = default;
   SequenceSlots(ServeModel&,std::span<const std::unique_ptr<ServeModel>>,uint32_t,
       std::function<bool(int32_t)>,PromptCache,MessageStarts,uint32_t draft_rows=0,
-      ResumePolicy routing=ResumePolicy::token_match,std::optional<ResumeTiming> timing={});
+      ResumePolicy routing=ResumePolicy::token_match,std::optional<ResumeTiming> timing={},
+      GrowthReservations::Headroom headroom={});
   class Lease {
    public:
     Lease(SequenceSlots& owner,size_t i,double wait):queue_ms(wait),owner_(&owner),index_(i) {}
@@ -36,9 +38,9 @@ class SequenceSlots {
     SequenceSlots* owner_;
     size_t index_;
   };
-  [[nodiscard]] Lease acquire(std::span<const uint32_t> prompt, const std::string& id,
+  [[nodiscard]] Result<Lease> acquire(std::span<const uint32_t> prompt, const std::string& id,
                               const std::function<void(size_t)>& queued,const VisionIdentity* image=nullptr);
-  [[nodiscard]] std::optional<Lease> acquire_while(std::span<const uint32_t>,const std::string&,
+  [[nodiscard]] Result<std::optional<Lease>> acquire_while(std::span<const uint32_t>,const std::string&,
       const std::function<void(size_t)>&,const VisionIdentity*,const std::function<bool()>& wanted);
   // Administrative operations never wait for a busy slot.
   [[nodiscard]] std::optional<Lease> control(size_t id);
@@ -46,6 +48,7 @@ class SequenceSlots {
   std::string queue_json();
   [[nodiscard]] Status save();
   CheckpointUse checkpoint_use() const;
+  size_t reserved_growth() const { return ledger_.usage().reserved; }
   size_t size() const { return slots_.size(); }
   SequenceScheduler::JointStats joint_stats() {return scheduler_.joint_stats();}
  private:
@@ -53,6 +56,7 @@ class SequenceSlots {
     ScheduledModel model;
     std::unique_ptr<Session> session;
     std::shared_ptr<PrefillFlight> flight;
+    std::optional<GrowthReservations::Claim> claim;
     bool busy=false;
     std::string request;
     uint32_t total=0, cached=0, processed=0;
@@ -67,6 +71,8 @@ class SequenceSlots {
   ResumePolicy routing_=ResumePolicy::token_match;
   std::optional<ResumeTiming> timing_;
   std::vector<ResumeCandidate> candidates_;  // Scratch shared by admissions under mutex_.
+  size_t growth_window_=0;
+  GrowthReservations ledger_{GrowthReservations::Headroom{}};
   std::vector<std::unique_ptr<Slot>> slots_;
   std::mutex mutex_;
   std::condition_variable ready_;
@@ -83,7 +89,7 @@ class SequenceSlots {
   std::deque<Waiting*> waiting_;
   size_t wait_limit_ms_=0;
   void join_prefill(Waiting& request);
-  bool wait_for_slot(Waiting&,std::unique_lock<std::mutex>&,const std::function<void(size_t)>&,
-                     const std::function<bool()>&);
+  [[nodiscard]] Result<bool> wait_for_slot(Waiting&,std::unique_lock<std::mutex>&,const std::function<void(size_t)>&,
+                     const std::function<bool()>&,const std::function<Result<bool>()>&);
 };
 }

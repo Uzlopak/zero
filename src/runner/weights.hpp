@@ -1,4 +1,6 @@
 #pragma once
+#include "core/growth_trace.hpp"
+#include "core/growth_guard.hpp"
 // Qwen4 tensors in Level Zero device memory, repacked once at load into the
 // layouts the kernels read. Owns every buffer it returns: views into one arena of 2 MiB-paged
 // device memory (see ze_arena.hpp).
@@ -33,6 +35,7 @@ class Qwen4ZeWeights {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeWeights>> sequence(std::shared_ptr<const Qwen4ZeWeights>);
   struct StateWrite { Qwen4ZeWeights* weights; size_t begin,end; };
   [[nodiscard]] static Status prepare_writes(std::span<const StateWrite>);
+  [[nodiscard]] Result<GrowthTrace> predict_growth(size_t prompt,size_t shared,size_t drafts) const;
   [[nodiscard]] Status prepare_write(size_t begin,size_t end) {
     const StateWrite write{this,begin,end};
     return prepare_writes({&write,1});
@@ -114,6 +117,10 @@ class Qwen4ZeWeights {
   std::optional<KvKernels> kv_kernels_;
   std::shared_ptr<const KvPrefix> prefix_;
   uint32_t prefix_rows_=0;
+  [[nodiscard]] Result<size_t> growth_bytes(size_t end,size_t boundary) const;
+  [[nodiscard]] Status protect_growth(size_t end,size_t boundary);
+  GrowthGuard* growth_guard_=nullptr;
+  GrowthTrace* growth_trace_=nullptr;
   struct Paged { StateRows rows; std::unique_ptr<ZePagedMemory> memory; bool attention=false; };
   std::vector<Paged> paged_;
   size_t positions_=0,blocks_=1,pool_=1;

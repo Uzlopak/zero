@@ -1,5 +1,6 @@
 #pragma once
-#include "core/status.hpp"
+#include "core/growth_guard.hpp"
+#include <functional>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -12,7 +13,14 @@ class GrowthReservations {
   using Owner = size_t;
   enum class Availability { admitted, temporarily_blocked, permanent_shortfall };
 
-  class Claim {
+  using Headroom=std::function<Result<size_t>()>;
+  // A live sample already excludes mapped pages. Only outstanding promises
+  // are subtracted from it, even while several owners are growing.
+  explicit GrowthReservations(Headroom headroom,std::function<void()> changed={})
+      :limit_(SIZE_MAX),fixed_committed_(0),committed_(0),
+       headroom_(std::move(headroom)),changed_(std::move(changed)) {}
+
+  class Claim final : public GrowthGuard {
    public:
     Claim(const Claim&) = delete;
     Claim& operator=(const Claim&) = delete;
@@ -22,6 +30,10 @@ class GrowthReservations {
 
     [[nodiscard]] Status commit(size_t bytes);
     void cancel();
+    [[nodiscard]] Status resize(size_t bytes) override;
+    [[nodiscard]] Status consume(size_t bytes) override;
+    size_t remaining() const override { return remaining_; }
+    size_t protected_bytes() const override { return ledger_->usage().reserved; }
 
    private:
     friend class GrowthReservations;
@@ -59,6 +71,8 @@ class GrowthReservations {
   const size_t limit_, fixed_committed_;
   size_t committed_, reserved_ = 0;
   std::map<Owner, size_t> committed_by_owner_;
+  Headroom headroom_;
+  std::function<void()> changed_;
   mutable std::mutex mutex_;
 };
 }

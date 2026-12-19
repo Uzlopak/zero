@@ -22,7 +22,7 @@ Status execute(int argc,char** argv) {
     return {};
   }
   if(argc<6) return failure("expected --fixture NAME PREFIX BRANCHES or MODEL PLE SLOTS CONTEXT TRACE "
-                            "[--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy|--force-shared-kv] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
+                            "[--growth-window 0|1|32] [--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy|--force-shared-kv] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
   ZERO_ASSIGN(slots,parse_number<uint32_t>(argv[3],"slots"));
   ZERO_ASSIGN(context,parse_number<uint32_t>(argv[4],"context"));
   if(!slots || slots>8 || !context) return failure("invalid slots or context");
@@ -31,6 +31,7 @@ Status execute(int argc,char** argv) {
   std::string_view placement;
   auto routing=serve::ResumePolicy::token_match;
   uint32_t ram=2048;
+  std::optional<size_t> growth_window;
   std::string disk,projector,verify_dir;
   Trace trace;
   if(check) {
@@ -41,6 +42,11 @@ Status execute(int argc,char** argv) {
     for(int i=6;i<argc;++i) {
       const std::string_view flag=argv[i];
       if(flag=="--closed") closed=true;
+      else if(flag=="--growth-window" && i+1<argc) {
+        ZERO_ASSIGN(n,parse_number<size_t>(argv[++i],"growth window"));
+        if (n!=0 && n!=1 && n!=32) return failure("growth window must be 0, 1 or 32");
+        growth_window=n;
+      }
       else if(flag=="--prefix-tree") tree=true;
       else if(flag=="--share-prefill") share=true;
       else if(flag=="--device-kv-copy") device_copy=true;
@@ -107,6 +113,7 @@ Status execute(int argc,char** argv) {
   if (tree) inspection.index_layout();
   if (device_copy) inspection.enable_device_kv_copy();
   if (force_shared) inspection.force_shared_kv();
+  if (growth_window) engine.cache.growth_window=*growth_window;
   engine.cache.share_prefill=share && ram;
   if (ram) {
     engine.cache.observed_forks=placement=="observed";
@@ -117,9 +124,10 @@ Status execute(int argc,char** argv) {
   }
   auto metrics=engine.checkpoint_metrics;
   auto loads=engine.expert_loads;
+  const auto horizon=engine.cache.growth_window;
   Replay replay(std::move(engine),!check && !trace.front().messages.empty(),std::move(api));
-  std::cout<<std::format(R"({{"kind":"runtime","slots":{},"context":{},"kv":"{}","ram_mib":{},"disk":{},"closed":{},"diagnostics":{},"runtime":{{"max_expert_cache_slots_per_layer":0,"expert_cache_file":null,"profiling":false}}}})",
-                         slots,context,kv,ram,!disk.empty(),closed,diagnostics)<<std::endl;
+  std::cout<<std::format(R"({{"kind":"runtime","slots":{},"context":{},"kv":"{}","growth_window":{},"ram_mib":{},"disk":{},"closed":{},"diagnostics":{},"runtime":{{"max_expert_cache_slots_per_layer":0,"expert_cache_file":null,"profiling":false}}}})",
+                         slots,context,kv,horizon,ram,!disk.empty(),closed,diagnostics)<<std::endl;
   if(diagnostics) ledger().begin_wave();
   if(check) {
     ZERO_CHECK(oracle(replay,inspection,argv[6]));
@@ -131,6 +139,7 @@ Status execute(int argc,char** argv) {
     if(loads->cache_loads) return failure("expert reads during replay");
     ZERO_CHECK(report(trace,rows,replay.epoch,diagnostics));
   }
+  if (replay.slots()->reserved_growth()) return failure("outstanding growth reservations after replay");
   if(diagnostics) {
     ZERO_CHECK(inspection.memory(std::cout));
     print_memory(std::cout,ledger().snapshot());

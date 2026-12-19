@@ -142,6 +142,20 @@ class RunnerModel : public ServeModel {
     if constexpr (requires { runner_->checkpoint(end,policy); }) return runner_->checkpoint(end,policy);
     else return checkpoint(end);
   }
+  [[nodiscard]] Result<std::optional<GrowthTrace>> predict_growth(std::span<const uint32_t> p) const override {
+    if constexpr (requires { runner_->predict_growth(p,draft_); }) return runner_->predict_growth(p,draft_);
+    return std::nullopt;
+  }
+  void bind_growth(GrowthGuard* guard) override {
+    if constexpr (requires { runner_->bind_growth(guard); }) runner_->bind_growth(guard);
+  }
+  bool reclaim_growth() override {
+    if constexpr (requires { runner_->reclaim_growth(); }) return runner_->reclaim_growth();
+    return false;
+  }
+  void observe_growth(GrowthTrace* trace) override {
+    if constexpr (requires { runner_->observe_growth(trace); }) runner_->observe_growth(trace);
+  }
   size_t shared_checkpoint(SharedCheckpointProbe& view) const override {
     if constexpr (requires { runner_->shared_checkpoint(view); }) return runner_->shared_checkpoint(view);
     return 0;

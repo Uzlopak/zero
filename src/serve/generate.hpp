@@ -1,4 +1,6 @@
 #pragma once
+#include "core/growth_guard.hpp"
+#include "core/growth_trace.hpp"
 #include "core/decode_batch.hpp"
 #include "core/checkpoint_retention.hpp"
 #include "core/restore_selector.hpp"
@@ -52,6 +54,13 @@ class ServeModel {
   virtual ~ServeModel() = default;
   // A non-null group identifies runners sharing one compatible RAM registry.
   virtual const void* prefill_group() const { return nullptr; }
+  // Idle slot only. A forecast must leave scheduling and cache recency unchanged.
+  [[nodiscard]] virtual Result<std::optional<GrowthTrace>> predict_growth(std::span<const uint32_t>) const {
+    return std::nullopt;
+  }
+  virtual void bind_growth(GrowthGuard*) {}
+  virtual bool reclaim_growth() { return false; }
+  virtual void observe_growth(GrowthTrace*) {}
   [[nodiscard]] virtual Status set_vision(const VisionPrompt&) { return failure("this model does not support images",ErrorCode::unsupported); }
   // Per-slot recurrent backup for a visual prompt. Never use a token-only cache for this.
   [[nodiscard]] virtual Result<bool> keep_vision() { return false; }
@@ -124,6 +133,7 @@ struct PromptCache {
   size_t interval=0, path_cap=0;
   bool share_prefill=true;
   size_t prefill_wait_ms=120000;
+  size_t growth_window=0;
 };
 
 enum class Finish { stop, length };

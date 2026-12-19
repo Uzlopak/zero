@@ -51,7 +51,7 @@ Result<bool> Qwen4Ze::keep_vision() {
   }
   if (bytes>limits.bytes || checkpoints_.bytes()>limits.bytes-bytes) return false;
   const auto free=available_memory();
-  if (!free || *free<bytes+reserve_) return false;
+  if (!free || *free<bytes+checkpoint_reserve()) return false;
   std::optional<CheckpointBudget::Reservation> charge;
   if (pool_) {
     auto held=pool_->reserve_visual(bytes);

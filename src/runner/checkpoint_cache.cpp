@@ -23,7 +23,7 @@ Status Qwen4Ze::materialize(const Checkpoint& entry) const {
   // and any attached device prefix are immutable for all siblings.
   size_t need=0;
   for (const auto& segment:entry.segments) if (segment->rows.empty()) need+=segment->pending;
-  if (need && need>cache_headroom(reserve_)) return {};
+  if (need && need>cache_headroom(checkpoint_reserve())) return {};
   for (const auto& segment:entry.segments) {
     const Status copied=fetch_rows(*segment);
     if (!copied) return copied.error().code==ErrorCode::level_zero?copied:Status{};
@@ -41,7 +41,7 @@ void Qwen4Ze::join_checkpoint_pool(std::shared_ptr<CheckpointPool> pool) {
   pool_=std::move(pool);
   pool_slot_=pool_->attach(checkpoints_,[this](const Checkpoint& old) {
     if (const auto& disk=options_.disk_cache)
-      report(disk->spill(checkpoint_layout_,old,cache_headroom(reserve_)));
+      report(disk->spill(checkpoint_layout_,old,cache_headroom(checkpoint_reserve())));
   });
 }
 
@@ -62,18 +62,18 @@ Status Qwen4Ze::keep_checkpoint(std::shared_ptr<const Checkpoint> entry) {
   if (!entry->materialized()) return {};
   if (pool_) {
     if (pool_->add(pool_slot_,entry)) registry_->remember(identity,entry);
-    else if (disk) report(disk->spill(identity,*entry,cache_headroom(reserve_)));
+    else if (disk) report(disk->spill(identity,*entry,cache_headroom(checkpoint_reserve())));
     return {};
   }
   const auto before=disk?checkpoints_.entries():std::vector<CheckpointRegistry::Entry>{};
   checkpoints_.add(entry);
   const auto& kept=checkpoints_.entries();
   if (std::ranges::find(kept,entry)!=kept.end()) registry_->remember(identity,entry);
-  else if (disk) report(disk->spill(identity,*entry,cache_headroom(reserve_)));
+  else if (disk) report(disk->spill(identity,*entry,cache_headroom(checkpoint_reserve())));
   if (!disk) return {};
   for (const auto& old:before)
     if (old->tokens!=entry->tokens && std::ranges::find(kept,old)==kept.end())
-      report(disk->spill(identity,*old,cache_headroom(reserve_)));
+      report(disk->spill(identity,*old,cache_headroom(checkpoint_reserve())));
   return {};
 }
 
@@ -86,7 +86,7 @@ Status Qwen4Ze::flush_disk_cache() {
   ZERO_ASSIGN(identity,state_identity());
   Status result;
   for (const auto& entry:checkpoints_.entries()) {
-    auto spilled=disk->spill(identity,*entry,cache_headroom(reserve_));
+    auto spilled=disk->spill(identity,*entry,cache_headroom(checkpoint_reserve()));
     if (!spilled && result) result=std::move(spilled);
   }
   auto flushed=disk->flush();
@@ -129,7 +129,7 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
     if (const auto& disk=options_.disk_cache) {
       bool pending=false;
       const auto candidate=disk->find(identity,input,found?found->tokens.size():beyond,
-                                      checkpoints_.memory(),cache_headroom(reserve_),&pending);
+                                      checkpoints_.memory(),cache_headroom(checkpoint_reserve()),&pending);
       if (!candidate) report(std::unexpected(candidate.error()));
       else if (*candidate && fits_state(**candidate)) {
         found=*candidate;
@@ -156,7 +156,12 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
   }
   auto* trace=CacheTrace::current;
   if(trace) trace->lookup_ms=CacheTrace::elapsed(start);
-  if (!found) return size_t(0);
+  if (!found) {
+    // A predicted publication may have expired since admission. Protect a
+    // private replay before Session can reset the previous conversation.
+    ZERO_CHECK(weights_->protect_growth(beyond,beyond?weights_->prefix_rows_:0));
+    return size_t(0);
+  }
   size_t copied=0;
   ZERO_CHECK(apply(*found,&copied));
   if(trace) {

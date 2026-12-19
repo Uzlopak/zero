@@ -68,6 +68,20 @@ Status report(const Trace& trace,const Rows& rows,Time start,bool diagnostics) {
       std::cout<<std::format(R"(,"prefill_offer":{},"waited_for":{})",r.prefill_offer,r.waited_for);
       if(r.predicted_ms) std::cout<<std::format(R"(,"predicted_ms":{})",*r.predicted_ms);
       if(r.predicted_cached) std::cout<<std::format(R"(,"predicted_cached":{})",*r.predicted_cached);
+      if(r.growth_error) return failure("could not forecast slot growth");
+      if(r.growth) {
+        const auto& growth=*r.growth;
+        std::cout<<std::format(R"(,"growth":{{"committed":{},"shared_rows":{},"peak":{},"failures":{})",
+            growth.committed,growth.shared_rows,growth.peak,growth.failures);
+        std::cout<<std::format(R"(,"admitted":{},"renewals":{},"consumed":{},"unused":{})",
+            growth.admitted,growth.renewals,growth.consumed,growth.unused);
+        const auto window=[](const char* name,const GrowthTrace::Window& w) {
+          std::cout<<std::format(R"(,"{}":{{"end":{},"predicted":{},"peak":{}}})",name,w.end,w.bytes,w.peak);
+        };
+        window("step",growth.step);
+        window("window",growth.window);
+        std::cout<<'}';
+      }
       if(r.heap_bytes) std::cout<<std::format(R"(,"heap_bytes":{},"allocation_bytes":{},"maps":{})",
           r.heap_bytes,r.allocation_bytes,r.maps);
     }

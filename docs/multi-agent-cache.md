@@ -679,11 +679,47 @@ reset. Charge unused backing to the budget and release it under pressure.
 
 ## 8. Reserve growth capacity before admission
 
-The [reservation ledger](../src/serve/growth_reservations.cpp) and
-[its tests](../src/serve/growth_reservations_test.cpp) cover competing
-claims, conversion to committed bytes, cancellation and shortfalls.
-The caller supplies deduplicated incremental growth. Prediction, FIFO
-admission and wakeups still need scheduler integration.
+**Complete with a 32-position window.** Parallel Qwen4
+[admission](../src/serve/admission.cpp) protects the prompt, the next
+decode window and speculative lookahead. On the three-slot replay,
+enforcement added 0.146 ms to mean admission time. Turns per second
+stayed within 0.3% of allocation-time checks alone.
+NVFP4 and FP32 both use the same physical page planner. Only eligible
+NVFP4 text forks can subtract immutable attention rows. Index state
+still uses absolute positions. A single slot keeps its existing path.
+
+The [reservation ledger](../src/serve/growth_reservations.cpp) samples
+host and cgroup headroom, leaves the existing 1 GiB margin and subtracts
+outstanding claims. A slot owns its claim until lease release. Before
+changing a layout, the [GPU runner](../src/runner/kv_growth.cpp) checks
+the actual split and adjusts the claim if an expected hit disappeared.
+Before crossing the protected end it accounts for the next window.
+The transaction debits each participating owner only after all mappings
+succeed. A rollback leaves the claims intact. Release returns any unused
+balance on success, cancellation or error.
+
+Under pressure the queue looks for existing backing on another idle
+slot, then drops one optional checkpoint at a time and retries. The
+[queue head](../src/serve/prefill_queue.cpp) waits without a slot or
+scheduler turn if an active claim blocks it. Capacity changes wake the
+queue. A shortfall after reclamation that exceeds available headroom
+even without competing promises returns HTTP 503 with the missing byte
+count. External memory use can still change after admission. Each
+mapping retains its driver and memory checks.
+
+The first measurements exposed wasted memory at the context limit.
+The [sequence allocator](../src/ze/paged.cpp) now bounds the final
+mapping by the addressable rows rounded to the smaller supported page.
+At 7,680 positions, the 7,282nd row added 2.5 MiB across the 20 NVFP4
+K/V buffers, down from 40 MiB. Full interior chunks still grow by 2 MiB.
+See the [boundary measurements](agent-replay.md#final-mapping-size).
+
+[Queue tests](../src/serve/growth_admission_test.cpp) exercise exact
+capacity, competing requests, cancellation, release and optional
+reclamation. [GPU tests](../src/runner/kv_growth_test.cpp) cover a
+lost hit, failed renewal and partial mapping rollback. See the
+[replay procedure](agent-replay.md#enforcing-admission) for the live
+decoder workload and window comparison.
 
 Adapt [vLLM's reserved blocks and admission watermark](https://github.com/vllm-project/vllm/blob/de5288c690f70872de0bf3be58e6498661351c51/vllm/v1/core/kv_cache_manager.py#L645-L737)
 to Zero's unified RAM accounting. A free execution slot can still lack

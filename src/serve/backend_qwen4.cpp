@@ -71,6 +71,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   engine.expert_loads = runner->expert_load_metrics();
   const bool speculating = parsed.draft || !parsed.drafter.empty() || parsed.ngram;
   engine.cache = {options.prompt_cache, options.prompt_cache_all};
+  if (gpu.paged_state) engine.cache.growth_window=32;
   engine.info = {{"architecture", "qwen4"}, {"kv", parsed.kv == KvCacheType::nvfp4 ? "nvfp4" : "f32"}, {"context", std::to_string(engine.context)},
                  {"draft", parsed.draft ? "mtp" : parsed.drafter.empty() ? "none" : "dflash2"}, {"ngram", std::to_string(parsed.ngram)},
                  {"draft_tokens", speculating ? std::to_string(parsed.drafts) : "0"}};

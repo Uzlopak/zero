@@ -15,6 +15,14 @@ Result<std::unique_ptr<GrowthReservations>> GrowthReservations::create(
 
 Result<GrowthReservations::Decision> GrowthReservations::reserve(Owner owner, size_t bytes) {
   const std::lock_guard lock(mutex_);
+  if (headroom_ && bytes) {
+    ZERO_ASSIGN(free,headroom_());
+    if (bytes>free) return Decision{Availability::permanent_shortfall,bytes-free,{}};
+    const auto unclaimed=free-std::min(free,reserved_);
+    if (bytes>unclaimed) return Decision{Availability::temporarily_blocked,bytes-unclaimed,{}};
+    reserved_+=bytes;
+    return Decision{Availability::admitted,0,Claim(*this,owner,bytes)};
+  }
   const auto current = committed_by_owner_.find(owner);
   const auto owner_bytes = current == committed_by_owner_.end() ? 0 : current->second;
   const auto alone = limit_ - fixed_committed_ - owner_bytes;
@@ -27,12 +35,38 @@ Result<GrowthReservations::Decision> GrowthReservations::reserve(Owner owner, si
 }
 
 GrowthReservations::Claim::Claim(Claim&& other) noexcept
-    : ledger_(std::exchange(other.ledger_, nullptr)), owner_(other.owner_),
+    : GrowthGuard(other), ledger_(std::exchange(other.ledger_, nullptr)), owner_(other.owner_),
       remaining_(std::exchange(other.remaining_, 0)) {}
 
 GrowthReservations::Claim::~Claim() { cancel(); }
 
+Status GrowthReservations::Claim::resize(size_t bytes) {
+  if (!ledger_ || !ledger_->headroom_) return failure("expected a live growth claim");
+  if (bytes==remaining_) return {};
+  const bool shrinking=bytes<remaining_;
+  {
+    const std::lock_guard lock(ledger_->mutex_);
+    const auto others=ledger_->reserved_-remaining_;
+    if (!shrinking) {
+      ZERO_ASSIGN(free,ledger_->headroom_());
+      const auto available=free-std::min(free,others);
+      if (bytes>available)
+        return failure("sequence growth short by "+std::to_string(bytes-available)+" bytes",ErrorCode::unsupported);
+    }
+    ledger_->reserved_=others+bytes;
+    remaining_=bytes;
+  }
+  if (shrinking && ledger_->changed_) ledger_->changed_();
+  return {};
+}
+
+Status GrowthReservations::Claim::consume(size_t bytes) {
+  if (bytes>remaining_) return failure("mapping exceeds growth reservation",ErrorCode::internal);
+  return resize(remaining_-bytes);
+}
+
 Status GrowthReservations::Claim::commit(size_t bytes) {
+  if (ledger_ && ledger_->headroom_) return consume(bytes);
   if (!ledger_ || bytes > remaining_) return failure("commit exceeds the active growth claim");
   if (!bytes) return {};
   const std::lock_guard lock(ledger_->mutex_);

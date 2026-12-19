@@ -334,7 +334,12 @@ Result<Generation> Session::run(std::span<const uint32_t> prompt, const Sampling
     ZERO_ASSIGN(sent,emit(id));
     return keep && sent;
   };
+  // Joint work may run on another worker. Attach the observation to the
+  // leased model only for the synchronous generation, including errors.
+  const bool watch=trace && trace->growth && !vision;
+  if (watch) model_.observe_growth(&*trace->growth);
   auto result = generate(prompt, params, observed?observed:emit, wanted, progress, in_reasoning,vision!=nullptr);
+  if (watch) model_.observe_growth(nullptr);
   if (vision && (!result || result->interrupted || (wanted && !wanted()))) ZERO_CHECK(erase_slot());
   const auto end = std::chrono::steady_clock::now();
   if (result) {

@@ -28,7 +28,7 @@ void Ledger::map(const void* ptr,size_t bytes,uintptr_t id) {
   mappings_.emplace(uintptr_t(ptr),Mapping{bytes,id});
   auto& block=backing_[id];
   if(block.count++) ++t_.aliases;
-  else {t_.device+=bytes;block.size=bytes;}
+  else {t_.device+=bytes;t_.mapped_bytes+=bytes;block.size=bytes;}
   ++t_.maps;peak();
 }
 void Ledger::unmap(const void* ptr) {
@@ -37,7 +37,11 @@ void Ledger::unmap(const void* ptr) {
   if(it==mappings_.end()) return;
   const auto block=backing_.find(it->second.handle);
   if(--block->second.count) --t_.aliases;
-  else {t_.device-=block->second.size;backing_.erase(block);}
+  else {
+    t_.device-=block->second.size;
+    t_.unmapped_bytes+=block->second.size;
+    backing_.erase(block);
+  }
   mappings_.erase(it);++t_.unmaps;
 }
 bool Ledger::device(const void* ptr) const {
@@ -66,8 +70,9 @@ void Ledger::begin_wave() {
   peak();
 }
 void print_memory(std::ostream& out,Totals t) {
-  out<<std::format(R"({{"kind":"level_zero","host_shared_bytes":{},"device_bytes":{},"reserved_bytes":{},"shared_mappings":{},"peak_bytes":{},"host_at_peak":{},"device_at_peak":{},"maps":{},"unmaps":{},"fills":{},"fill_bytes":{},"queue_waits":{},"h2d":{},"d2h":{},"d2d":{},"other_copy_bytes":{}}})",
-      t.host,t.device,t.reserved,t.aliases,t.peak,t.peak_host,t.peak_device,t.maps,t.unmaps,t.fills,t.fill_bytes,t.waits,
+  out<<std::format(R"({{"kind":"level_zero","host_shared_bytes":{},"device_bytes":{},"reserved_bytes":{},"shared_mappings":{},"peak_bytes":{},"host_at_peak":{},"device_at_peak":{},"maps":{},"unmaps":{},"mapped_bytes":{},"unmapped_bytes":{},"fills":{},"fill_bytes":{},"queue_waits":{},"h2d":{},"d2h":{},"d2d":{},"other_copy_bytes":{}}})",
+      t.host,t.device,t.reserved,t.aliases,t.peak,t.peak_host,t.peak_device,t.maps,t.unmaps,
+      t.mapped_bytes,t.unmapped_bytes,t.fills,t.fill_bytes,t.waits,
       t.h2d,t.d2h,t.d2d,t.other)<<'\n';
 }
 }

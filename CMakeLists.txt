@@ -111,7 +111,7 @@ add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 include(cmake/Civetweb.cmake)
 add_library(zero_serve STATIC src/serve/checkpoint_placement.cpp src/serve/resume_cost.cpp src/serve/json.cpp src/serve/json_schema.cpp src/serve/json_document.cpp src/serve/grammar.cpp src/serve/constraints.cpp
   src/serve/tool_schema.cpp src/serve/request.cpp src/serve/image.cpp src/serve/constrained_history.cpp src/serve/reply.cpp src/serve/reply_call.cpp
-  src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/sequences.cpp src/serve/prefill_queue.cpp src/serve/waiting_prefix.cpp src/serve/scheduler.cpp src/serve/joint_schedule.cpp src/serve/model_trace.cpp src/serve/draft_budget.cpp src/serve/metrics.cpp src/serve/experts.cpp src/serve/request_history.cpp src/serve/device.cpp src/serve/gpu_sensors.cpp src/serve/api.cpp src/serve/routes.cpp src/serve/fake.cpp src/serve/mcp_origins.cpp src/serve/http.cpp)
+  src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/sequences.cpp src/serve/admission.cpp src/serve/growth_reservations.cpp src/serve/prefill_queue.cpp src/serve/waiting_prefix.cpp src/serve/scheduler.cpp src/serve/joint_schedule.cpp src/serve/model_trace.cpp src/serve/draft_budget.cpp src/serve/metrics.cpp src/serve/experts.cpp src/serve/request_history.cpp src/serve/device.cpp src/serve/gpu_sensors.cpp src/serve/api.cpp src/serve/routes.cpp src/serve/fake.cpp src/serve/mcp_origins.cpp src/serve/http.cpp)
 target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson zero_schema)
 add_executable(logprobs_test src/serve/logprobs_test.cpp)
 target_link_libraries(logprobs_test PRIVATE zero_serve simdjson)

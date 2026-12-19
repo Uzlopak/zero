@@ -11,6 +11,9 @@ bool Qwen4Ze::can_share_kv() const {
 // Keep the first mapping for recorded pointer arguments. Reused slots may
 // still have private backing from a much longer, unrelated conversation.
 Status Qwen4Ze::trim_private_kv(size_t rows) {
+  // Keep pages already counted as backing for the protected private tail.
+  if (auto* guard=weights_->growth_guard_;guard && guard->end>weights_->prefix_rows_)
+    rows=std::max(rows,guard->end-weights_->prefix_rows_);
   for (auto& item:weights_->paged_) if (item.attention) {
     const size_t keep=std::max(item.memory->first_mapping_bytes(),rows*item.rows.row);
     if (item.memory->committed()>keep) ZERO_CHECK(item.memory->trim(keep));
@@ -59,7 +62,8 @@ Status Qwen4Ze::publish_prefix(Checkpoint& entry) {
   }
   ZERO_ASSIGN(free,available_memory());
   // Leave room to restore privately if a consumer cannot attach the publication.
-  if (free<reserve_ || (free-reserve_)/2<need) return {};
+  const auto reserve=checkpoint_reserve();
+  if (free<reserve || (free-reserve)/2<need) return {};
   if (!weights_->kv_kernels_) {
     ZERO_ASSIGN(kernels,KvKernels::create(*context_,kernel_directory_));
     weights_->kv_kernels_=std::move(kernels);

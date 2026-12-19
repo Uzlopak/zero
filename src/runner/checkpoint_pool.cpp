@@ -38,8 +38,10 @@ void CheckpointPool::remove(size_t slot,const Checkpoint* victim,bool eviction,b
   if (spill && binding.spill) binding.spill(*old);
 }
 
-bool CheckpointPool::evict() {
-  return budget_.evict_one([this](size_t slot,const Checkpoint* victim){remove(slot,victim,true);});
+bool CheckpointPool::evict(bool optional_only) {
+  return budget_.evict_one([this,optional_only](size_t slot,const Checkpoint* victim){
+    remove(slot,victim,true,!optional_only);
+  },optional_only);
 }
 
 bool CheckpointPool::add(size_t slot,Entry entry) {

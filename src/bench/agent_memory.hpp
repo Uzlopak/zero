@@ -9,6 +9,7 @@ enum class Kind {host,device,reservation};
 struct Totals {
   uint64_t host=0,device=0,reserved=0,aliases=0,peak=0,peak_host=0,peak_device=0;
   uint64_t maps=0,unmaps=0,fills=0,fill_bytes=0,waits=0,h2d=0,d2h=0,d2d=0,other=0;
+  uint64_t mapped_bytes=0,unmapped_bytes=0;
 };
 class Ledger {
  public:
