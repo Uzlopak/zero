@@ -79,6 +79,16 @@ class ServeModel {
   // Consumes prompt tokens that need no selection; `following` more of the same prompt come after them, or SIZE_MAX
   // for tokens before the last message, which are not part of the prompt's tail however short the rest is.
   [[nodiscard]] virtual Status feed(std::span<const uint32_t>, size_t following) = 0;
+  // A scheduler may yield inside one logical feed. The caller retains
+  // checkpoint placement and can observe cancellation after each piece.
+  [[nodiscard]] virtual Result<size_t> feed_piece(std::span<const uint32_t> input,size_t following,
+                                                 size_t limit=SIZE_MAX) {
+    const auto count=std::min(input.size(),limit);
+    const auto tail=input.size()-count;
+    if (!count || (following!=SIZE_MAX && following>SIZE_MAX-tail)) return failure("invalid prefill piece");
+    ZERO_CHECK(feed(input.first(count),following==SIZE_MAX?SIZE_MAX:following+tail));
+    return count;
+  }
   // Consumes the tokens and returns the one selected after the last.
   [[nodiscard]] virtual Result<int32_t> select(std::span<const uint32_t>) = 0;
   // Keeps the first `position` tokens; 0 starts over. May refuse other values.
@@ -124,6 +134,8 @@ class ServeModel {
   [[nodiscard]] virtual Status save_state(const std::string&) { return {}; }
 };
 
+enum class TurnParking { off, eager, displace, spare };
+
 // --prompt-cache FILE (empty: none); `all` saves the sequence after every reply, else only save() does.
 struct PromptCache {
   std::string file;
@@ -134,6 +146,8 @@ struct PromptCache {
   bool share_prefill=true;
   size_t prefill_wait_ms=120000;
   size_t growth_window=0;
+  size_t contended_prefill=0;
+  TurnParking parking=TurnParking::off;
 };
 
 enum class Finish { stop, length };
@@ -168,6 +182,11 @@ class Session {
   [[nodiscard]] Status save();
   [[nodiscard]] Result<size_t> save_slot(const std::string& path);
   [[nodiscard]] Result<size_t> erase_slot();
+  [[nodiscard]] Status complete_turn(std::string_view session_id,const Generation& result);
+  bool continues(std::string_view session_id,size_t matched,size_t prompt) const {
+    return !session_id.empty() && matched && matched==consumed_.size() && matched<prompt &&
+           session_id==session_id_;
+  }
   void prefill_flight(PrefillFlight* flight) { flight_=flight; }
   bool can_share_prefill() const { return !pending_ && !visual_ && !cold_start_ && cache_.file.empty(); }
   void restore_slot(std::shared_ptr<const SlotFile> file) { pending_=std::move(file); }
@@ -197,6 +216,7 @@ class Session {
     return visual_end_<=n && visual_end_<prompt.size()?visual_end_:0;
   }
  private:
+  [[nodiscard]] Status park_turn();
   [[nodiscard]] Result<Generation> generate(std::span<const uint32_t>, const SamplingParams&, const TokenSink&,
                                             const std::function<bool()>& wanted, const PromptProgress& progress,
                                             const std::function<bool()>& in_reasoning,bool vision);
@@ -212,6 +232,7 @@ class Session {
   std::shared_ptr<const SlotFile> pending_;
   std::chrono::steady_clock::time_point first_token_{};  // when the running request selected its first token
   std::vector<uint32_t> consumed_;  // the tokens the model's state holds
+  std::string session_id_;  // Only a tie-breaker after verifying the live prefix.
   std::optional<VisionIdentity> visual_;
   size_t visual_end_=0;
   bool dirty_ = false;

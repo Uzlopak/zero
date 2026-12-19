@@ -11,6 +11,23 @@ int main() {
   for(auto& step:trace) {step.arrival_ms=0;step.delay_ms=0;}
   Replay engine(serve::fake_engine(4096,2),true);
   test_require(engine.slots() && engine.slots()->size()==2,"control uses the chat sessions");
+  {
+    Replay live(serve::fake_engine(4096,1),true);
+    auto turn=trace[0];
+    turn.limit=1;
+    for (const bool cancel:{false,true}) {
+      turn.cancel_after=cancel?1:0;
+      Row row;
+      test_ok(live.request(turn,row,0,true));
+      auto lease=live.slots()->control(0);
+      test_require(lease && !row.input.empty(),"chat releases the execution slot");
+      auto& session=lease->session();
+      const auto matched=session.prefix_match(row.input);
+      test_require(matched==row.input.size() && session.continues(turn.session,matched,matched+1)==!cancel,
+                   "only a delivered turn retains the chat UUID on its consumed prefix");
+      test_require(!live.slots()->slots_json().contains(turn.session),"slot status keeps conversation IDs private");
+    }
+  }
   test_require(!engine.clear_slots(),"API erase requires an explicit slot directory");
   char scratch[]="/tmp/zero-replay-XXXXXX";
   test_require(mkdtemp(scratch)!=nullptr,"temporary control directory");

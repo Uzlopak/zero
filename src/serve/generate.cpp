@@ -42,6 +42,8 @@ Result<std::vector<uint32_t>> ServeModel::draft(uint32_t pending,uint32_t maximu
 Result<Generation> Session::generate(std::span<const uint32_t> prompt, const SamplingParams& params,
                                      const TokenSink& emit, const std::function<bool()>& wanted, const PromptProgress& progress,
                                      const std::function<bool()>& in_reasoning,bool vision) {
+  const bool completed=!session_id_.empty() && !pending_ && !dirty_;
+  session_id_.clear();
   if (dirty_) {
     ZERO_CHECK(model_.rewind(0));
     consumed_.clear();
@@ -72,6 +74,10 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   const size_t matched=size_t(mismatch.in1-consumed_.begin());
   const bool diverged=matched<consumed_.size() && matched<prompt.size()-1;
   size_t common = std::min(matched, prompt.size() - 1);
+  // Save the old recurrent state before any rewind or restore can replace it.
+  if (automatic && completed && common<consumed_.size() &&
+      (cache_.parking==TurnParking::displace || cache_.parking==TurnParking::spare))
+    ZERO_CHECK(park_turn());
   // The state is usable up to `common` when the prompt extends it or the model can step back to there.
   const bool usable = common == consumed_.size() || (common && model_.rewind(uint32_t(common)));
   // A checkpoint past that saves more: the recurrent state cannot step back.
@@ -174,9 +180,20 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       consumed_.insert(consumed_.end(), part.begin(), part.end());
     } else {
       // Only the last message can be the prompt's tail.
-      ZERO_CHECK(model_.feed(part, at <= mark ? SIZE_MAX : prompt.size() - at));
-      consumed_.insert(consumed_.end(), part.begin(), part.end());
-      if (auto* trace=CacheTrace::current) ++trace->prefill_feeds;
+      auto remaining=part;
+      while (!remaining.empty()) {
+        ZERO_ASSIGN(count,model_.feed_piece(remaining,at<=mark?SIZE_MAX:prompt.size()-at));
+        if (!count || count>remaining.size()) return failure("invalid prefill progress",ErrorCode::internal);
+        const auto done=remaining.first(count);
+        consumed_.insert(consumed_.end(),done.begin(),done.end());
+        remaining=remaining.subspan(count);
+        if (auto* trace=CacheTrace::current) ++trace->prefill_feeds;
+        if (!remaining.empty() && ((progress && !progress(result,uint32_t(at-remaining.size()))) ||
+                                   (wanted && !wanted()))) {
+          result.interrupted=true;
+          return result;
+        }
+      }
       const bool required=offer || at==split || at-kept>=place_period;
       const bool try_tail=cache_.near_tail && !tail_attempted && !required && automatic &&
                           at>=first_place && at+1<prompt.size() && !model_.draft_width();
@@ -277,6 +294,7 @@ Result<size_t> Session::save_slot(const std::string& path) {
 }
 
 Result<size_t> Session::erase_slot() {
+  session_id_.clear();
   const size_t count=consumed_.size();
   dirty_=true;
   ZERO_CHECK(model_.rewind(0));

@@ -52,6 +52,15 @@ class Qwen4ZePrefill {
       result.combined=batch;
     return result;
   }
+  // Keep the original leading exact rows in this piece. The graph chooses
+  // its attention path by its last row, including at the sparse transition.
+  static constexpr size_t scheduled_width(uint32_t start,size_t count,size_t limit,uint32_t blocks) {
+    if (limit>=count || limit<8) return count;
+    const auto take=limit-(limit-count%8)%8;
+    if (qwen4_qsa_selects_at(uint32_t(start+take-1),blocks)!=
+        qwen4_qsa_selects_at(uint32_t(start+count-1),blocks)) return count;
+    return take;
+  }
   uint32_t capacity() const { return capacity_; }
   const uint32_t width;  // live rows, including short visual tails
   static constexpr bool single_batch(uint32_t tokens,bool streaming,bool paged_nvfp4) {

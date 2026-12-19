@@ -48,6 +48,7 @@ struct ApiRequest {
   std::string assistant_prefix;  // literal text of an explicitly continued assistant turn
   std::string input_prefix, input_suffix;  // /infill: text surrounding the insertion
   std::string model;
+  std::optional<std::string> session_id;
   SamplingParams sampling;
   std::vector<std::string> stop;
   ToolSchemas schemas;

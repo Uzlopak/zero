@@ -16,6 +16,10 @@ struct Model:ServeModel {
     const double ms[]{1};const uint64_t bytes[]{0};DispatchTrace::current()->add(this,info,ms,bytes);
   }
   Status feed(std::span<const uint32_t>,size_t) override{dispatch();return fail?Status{failure("test failure")}:Status{};}
+  Result<size_t> feed_piece(std::span<const uint32_t> p,size_t following,size_t limit) override {
+    // Simulate a backend retaining an unsplittable attention range.
+    return ServeModel::feed_piece(p,following,limit==1?2:limit);
+  }
   Result<int32_t> select(std::span<const uint32_t>) override{dispatch();return 5;}
   const void* batch_group() const override{static const int group=0;return &group;}
   Result<DecodeBatch> batch(std::span<const ModelStep> inputs) override {
@@ -32,6 +36,8 @@ int main() {
   ModelTrace trace;auto left=std::make_unique<Model>(),right=std::make_unique<Model>();auto* a=left.get();auto* b=right.get();
   auto x=test_value(trace_model(std::move(left),trace,0)),y=test_value(trace_model(std::move(right),trace,1));
   const uint32_t token=3;test_ok(x->configure({}));test_ok(y->configure({}));
+  const uint32_t prompt[]={3,4,5};
+  test_require(test_value(x->feed_piece(prompt,1,1))==2,"tracing preserves the backend's safe slice");
   std::thread first([&]{test_ok(x->feed({&token,1},1));test_value(x->select({&token,1}));});first.join();
   std::thread second([&]{
     const ModelStep pair[]{ {x.get(),3,0,false},{y.get(),4,0,false} };

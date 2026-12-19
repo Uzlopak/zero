@@ -24,6 +24,15 @@ int main() {
   std::set<std::string> ids;
   for(const auto& t:loop) ids.insert(t.session);
   test_require(loop.size()==40 && ids.size()==10 && loop.back().parent && !loop.back().tool.empty(),"tool dependencies");
+  const auto turns=test_value(parse_trace(test_value(fixture("parking",192,2))));
+  const auto scan=test_value(parse_trace(test_value(fixture("eviction",192,2))));
+  test_require(scan.size()==24 && scan[0].tokens.front()==scan[1].tokens.front() &&
+     scan[7].tokens.front()==scan[0].tokens.front() && scan[8].tokens.front()!=scan[0].tokens.front() &&
+     scan[23].after==22 && scan[23].parent==17,"reused prefixes rotate after each one-off scan");
+  test_require(turns.size()==20 && turns[9].after==8 && turns[10].after==9 &&
+      turns[10].parent==0 && turns[10].session==turns[0].session && turns[0].limit==1 &&
+      turns[10].tokens.size()==208 && std::ranges::equal(turns[0].tokens,std::span(turns[10].tokens).first(192)),
+      "parking rotates ten histories through every slot before returning to an exact extension");
   for(const auto name:{"solo","fork","cold-fork","rotation","skew","unrelated","pressure","admission","opencode","vision"}) {
     const auto json=test_value(fixture(name,320,4));
     test_require(json==test_value(fixture(name,320,4)) && !test_value(parse_trace(json)).empty(),"stable trace");

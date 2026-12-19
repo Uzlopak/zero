@@ -59,6 +59,7 @@ Status report(const Trace& trace,const Rows& rows,Time start,bool diagnostics) {
       const auto replayed=matched>g.cached_tokens?matched-g.cached_tokens:0;
       const auto discarded=r.previous-std::min({r.previous,r.matched,size_t(g.cached_tokens)});
       const auto prefill=r.first==Time{}?"null":std::to_string(ms(r.restored,r.first)-r.capture_ms);
+      std::cout<<std::format(R"(,"park_attempts":{},"park_ms":{})",r.park_attempts,r.park_ms);
       std::cout<<std::format(R"(,"slot":{},"matched":{},"parent_match":{},"replayed":{},"discarded":{},"source":"{}","miss":"{}","restored_ms":{},"prepare_ms":{},"queue_ms":{},"lookup_ms":{},"apply_ms":{},"capture_ms":{},"prefill_ms":{},"restore_bytes":{},"ids":{},"inter_token_ms":{})",
           r.slot,r.matched,parent_match,replayed,discarded,source,miss,at(r.restored),ms(r.arrival,r.ready),
           ms(r.ready,r.acquired),r.lookup_ms,r.apply_ms,r.capture_ms,prefill,r.copied,array(r.ids),array(r.intervals));

@@ -61,6 +61,11 @@ class CheckpointBudget {
                                                     size_t bytes, const Evict& evict = {});
   [[nodiscard]] Pin pin(Entry entry);
   void touch(Slot slot, const Entry& entry);
+  void rank_saved_time(double ms_per_token) { replay_ms_=ms_per_token; }
+  void restored(const Checkpoint&,double ms);
+  struct EvictionStats { size_t decisions=0,freed=0; double elapsed_ms=0; };
+  void measure_eviction() { stats_.emplace(); }
+  EvictionStats eviction_stats() const { return stats_.value_or(EvictionStats{}); }
   void erase(Slot slot, const Checkpoint* entry);
   void reconcile();
   [[nodiscard]] bool evict_one(const Evict& evict,bool optional_only=false);
@@ -75,6 +80,8 @@ class CheckpointBudget {
     Slot slot;
     const Checkpoint* address;
     std::weak_ptr<const Checkpoint> entry;
+    uint64_t hits=0, last_ms=0, last_eviction=0;
+    double restore_ms=0;
   };
 
   static Blocks blocks(std::span<const HostBytes> buffers);
@@ -83,10 +90,15 @@ class CheckpointBudget {
   [[nodiscard]] bool fits(size_t requested, size_t releasing = 0) const;
   [[nodiscard]] Status make_room(size_t bytes, const Evict& evict);
   [[nodiscard]] bool protected_entry(const Checkpoint& entry) const;
+  [[nodiscard]] bool evict_ranked(const Evict&,bool optional_only);
+  [[nodiscard]] bool evict_lru(const Evict&,bool optional_only);
   [[nodiscard]] Status publish(Slot slot, const Entry& entry, size_t releasing);
   [[nodiscard]] Status materialize(Segment& segment, std::vector<HostBytes> rows, size_t releasing);
 
   size_t limit_, reserved_ = 0;
+  double replay_ms_=0;
+  uint64_t evictions_=0;
+  std::optional<EvictionStats> stats_;
   std::vector<Reference> references_;  // oldest first
   Blocks blocks_;
   std::map<const Checkpoint*, size_t> pins_;

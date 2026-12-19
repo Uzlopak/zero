@@ -45,7 +45,7 @@ Status Replay::request(const Turn& t,Row& row,size_t id,bool diagnostics,Sequenc
   std::optional<SequenceSlots::Lease> local;
   if (!admitted) {
     row.ready=Clock::now();
-    ZERO_ASSIGN(lease,slots_->acquire(t.tokens,std::to_string(id),[](size_t){}));
+    ZERO_ASSIGN(lease,slots_->acquire(t.tokens,std::to_string(id),[](size_t){},nullptr,t.session));
     local.emplace(std::move(lease));
     admitted=&*local;
   }
@@ -56,6 +56,7 @@ Status Replay::request(const Turn& t,Row& row,size_t id,bool diagnostics,Sequenc
   ZERO_ASSIGN(g,lease.session().run(t.tokens,params,emit,{},[&](const Generation& progress,uint32_t at) {
     lease.progress(progress,at);return true;
   }));
+  if (!row.cancelled) ZERO_CHECK(lease.session().complete_turn(t.session,g));
   row.result=g;
   row.finish=row.cancelled?"cancelled":g.finish==Finish::length?"length":"stop";
   return {};
@@ -69,7 +70,7 @@ Status Replay::verify_pair(const Trace& trace,Rows& saved) {
   saved[0].arrival=saved[1].arrival=Clock::now();
   {
     SessionTrace::Scope scope(&saved[0]);
-    ZERO_ASSIGN(first,slots_->acquire(trace[0].tokens,"0",[](size_t){}));
+    ZERO_ASSIGN(first,slots_->acquire(trace[0].tokens,"0",[](size_t){},nullptr,trace[0].session));
     producer.emplace(std::move(first));
   }
   Status joined;
@@ -77,7 +78,7 @@ Status Replay::verify_pair(const Trace& trace,Rows& saved) {
   std::jthread worker([&]{
     SessionTrace::Scope scope(&saved[1]);
     bool queued=false;
-    auto next=slots_->acquire(trace[1].tokens,"1",[&](size_t){queued=true;ready.count_down();});
+    auto next=slots_->acquire(trace[1].tokens,"1",[&](size_t){queued=true;ready.count_down();},nullptr,trace[1].session);
     if (next) follower.emplace(std::move(*next));
     else joined=std::unexpected(next.error());
     if (!queued) ready.count_down();
@@ -138,7 +139,7 @@ Result<Rows> Replay::run(const Trace& trace,bool closed,bool diagnostics,bool re
       auto lease=slots_->acquire(t.tokens,std::to_string(i),[&](size_t) {
         if (i && !queued) followers.count_down();
         queued=true;
-      });
+      },nullptr,t.session);
       if (!i) {producer.count_down();followers.wait();}
       else if (!queued) followers.count_down();
       row.status=lease?request(t,row,i,false,&*lease):Status(std::unexpected(lease.error()));

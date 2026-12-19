@@ -69,6 +69,7 @@ tails, recurrent snapshots, auxiliary state and transient copies separately.
 | 9 | Park and resume more conversations than slots | Ordinary replacement, eager capture and capture on displacement |
 | 10 | Reclaim cold state and persist it | Global LRU, soft session preference, rebuild cost and optional disk spill |
 | 11 | Define multimodal cache interfaces | Current mtmd path versus the same path through the new interfaces |
+| 12 | Recover throughput during adaptive prefill | Match 1,024-token throughput and arrival latency while preserving the shorter gaps at 512 |
 
 Within a row, benchmark each independently useful change before adding the
 next. Apply the full acceptance loop separately to 6a and 6b. Continue
@@ -325,7 +326,9 @@ holding the admission mutex. Keep lookups cheap on unrelated prompts.
 Row 3 is complete. Use the [accepted pooled build](checkpoint-pool.md#decision)
 as the row 4 baseline. Keep the four-turn solo control in future comparisons
 to track fresh-process latency. Qwen4 now
-shares one `--cache-ram` limit and one LRU order across sibling sequences.
+shares one `--cache-ram` limit and one eviction order across sibling sequences.
+Row 3 used global LRU. [Row 10](#10-reclaim-memory-and-preserve-persistence)
+changes victim selection for parallel NVFP4 text serving.
 [Backend setup](../src/serve/backend_qwen4.cpp) passes the full limit.
 The [pool](../src/runner/checkpoint_pool.cpp) preserves each slot's
 `--ctx-checkpoints` count, named files and restore source. A busy slot
@@ -707,6 +710,17 @@ even without competing promises returns HTTP 503 with the missing byte
 count. External memory use can still change after admission. Each
 mapping retains its driver and memory checks.
 
+[Adaptive prefill](agent-replay.md#adaptive-prefill) addresses a
+separate latency issue observed during these measurements. The server
+targets 512 tokens per turn when parallel text generation competes
+with prefill and returns to 1,024 when contention ends. On the tested
+arrival, token-gap p95 fell from 1,756 to 967 ms. Mean throughput fell
+3.0% and the incoming request waited 0.76 seconds longer for its first
+token. The admission-window benchmark retains the original scheduler
+for reproducibility. Keep the 512-token policy while implementing rows
+9–11. [Row 12](#12-recover-throughput-during-adaptive-prefill) follows
+those rows and does not block them.
+
 The first measurements exposed wasted memory at the context limit.
 The [sequence allocator](../src/ze/paged.cpp) now bounds the final
 mapping by the addressable rows rounded to the smaller supported page.
@@ -756,10 +770,33 @@ that reservations drain to zero after reset and unload.
 
 ## 9. Park conversations between turns
 
-The [session ID helper](../src/serve/session_id.cpp) and
-[its tests](../src/serve/session_id_test.cpp) cover optional UUIDv4
-validation, normalization and generation. Request parsing, ownership
-and conversation parking still need integration.
+**Implemented.** [Request parsing](../src/serve/request.cpp) and both
+replay transports now use the [UUIDv4 helper](../src/serve/session_id.cpp).
+[Admission](../src/serve/admission.cpp) uses the ID to break a tie when
+the full live history is a proper prefix of the incoming prompt. The
+hint belongs to a successfully delivered turn and expires when the slot
+is erased or starts another generation. No ID lookup can bypass token
+comparison. The [GPU routing check](../scripts/check_session_routing.sh)
+compares both a returning conversation and a rewritten history with cold
+execution.
+
+The [parking implementation](../src/serve/parking.cpp) defers capture
+until the next request would overwrite the completed state. It reuses
+the prefix comparison made by [generation](../src/serve/generate.cpp)
+before rewind or restore. Live continuations pay no copy cost. The
+server skips an extra snapshot if a local or shared boundary is fewer
+than 64 tokens behind. Otherwise a parked checkpoint uses spare RAM
+under the existing per-slot count and global byte limits. It can be
+evicted ahead of required checkpoints. Its lifetime and lookup depend
+on the immutable checkpoint and exact tokens. There is no separate
+UUID-to-state table to race on a late return.
+
+The [Qwen4 backend](../src/serve/backend_qwen4.cpp) enables this policy
+for named conversations with parallel text slots, RAM checkpoints and
+no disk cache, prompt file, vision or speculation. The existing
+checkpoint path serves other configurations. See the [policy comparison
+and reproduction commands](agent-replay.md#conversation-parking) and
+[concurrency and failure tests](../src/serve/parking_test.cpp).
 
 An execution slot already returns to the server when a request finishes.
 Preserve that behavior. Retain a resumable conversation independently of
@@ -814,10 +851,18 @@ and stream state. Keep it outside this turn-boundary design.
 
 ## 10. Reclaim memory and preserve persistence
 
-The [standalone eviction selector](../src/serve/eviction_policy.cpp) and
-[its tests](../src/serve/eviction_policy_test.cpp) compare four separate
-ranking rules using caller-supplied costs and reclaimable bytes. Live
-group accounting, measurement and disk persistence remain unchanged.
+The [eviction selector](../src/serve/eviction_policy.cpp) and
+[its tests](../src/serve/eviction_policy_test.cpp) cover four ranking
+rules. The [pooled checkpoint implementation](../src/runner/checkpoint_eviction.cpp)
+compares saved time per reclaimable MiB with global LRU on the GPU
+[scan and tool workloads](agent-replay.md#checkpoint-eviction).
+The [server](server.md#parallel-checkpoint-eviction) now uses saved
+time per MiB for eligible parallel NVFP4 text sessions. It won both
+orders of the two-slot scan and the four-slot tool loop. LRU remains
+the benchmark control and covers other configurations. Run
+[the comparison script](../scripts/bench_checkpoint_eviction.sh)
+with resident experts. Row 10 remains open for the other two rankings,
+shared groups with no individually reclaimable bytes and disk spill tests.
 
 Use global LRU as the control. Reclaim unused pooled mappings and idle
 tails that can safely be rebuilt. Compare each policy below independently
@@ -908,6 +953,46 @@ completed transcripts through ordinary text rendering and exact prefix
 matching. Test concurrent transcription, cancellation and tool-loop
 resumption. Measure transcript latency alongside Qwen4 pp, tg and peak RAM.
 Neither native project is a prerequisite for releasing the cache changes.
+
+## 12. Recover throughput during adaptive prefill
+
+Reproduce the [adaptive prefill comparison](agent-replay.md#adaptive-prefill)
+with `scripts/bench_prefill_gaps.sh --adaptive` after row 11. Use the same
+7,280-token arrival alongside two decoding agents. Remeasure the 1,024-token
+control, the 512-token default and the 256-token latency comparison on the
+same build before changing the implementation.
+
+In one diagnostic run, cumulative time inside prefill calls rose from
+12.81 to 13.69 seconds at 512 tokens. Other time before the first token
+rose from 2.29 to 2.34 seconds. Prefill calls accounted for about 94% of
+the extra wait in that run. They include host preparation and GPU completion.
+Separate those costs before choosing a kernel to tune.
+
+Try one change at a time. Apply the acceptance loop after each and stop
+when the throughput and latency targets are met.
+
+1. **Optimize 512-token execution.** Compare two 512-token calls with one
+   1,024-token call over the same prompt range and starting context.
+   Measure dispatch, synchronization and per-kernel time separately. Tune
+   the largest measured loss first. The diagnostic suggests a target of
+   roughly 7% higher prefill throughput at 512 tokens.
+2. **Yield between layers.** If smaller calls still cost too much, keep
+   the 1,024-token batch and let waiting decoders run at safe layer
+   boundaries. Preserve live activations across the yield, account for
+   scratch storage and keep partial state private until the batch commits.
+3. **Batch prefill and decode together.** If needed, test whether processing
+   prompt rows and other agents' decode rows together saves weight reads.
+   Keep attention, positions, recurrent state and KV writes isolated per
+   sequence. Measure packing and synchronization costs in the same replay.
+
+Require bit-identical logits, token IDs and committed KV and recurrent
+state against cold execution. Test cancellation, partial final batches
+and the return to full width when the last decoder finishes. Check peak
+memory against the admission budget. In repeated unprofiled runs with
+resident experts, target the control's turns/s and incoming TTFT within
+run-to-run variation. Retain the 512-token policy's p95 and worst token
+gaps for existing streams, count pauses over 500 ms and recheck solo
+`zero bench` pp and tg. Keep the current policy if no candidate passes.
 
 ## Release checks and rollback
 

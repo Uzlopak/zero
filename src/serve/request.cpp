@@ -1,4 +1,5 @@
 #include "serve/request.hpp"
+#include "serve/session_id.hpp"
 #include "serve/advanced_request.hpp"
 #include "serve/constrained_history.hpp"
 #include "serve/json.hpp"
@@ -42,6 +43,14 @@ std::optional<Element> field(Element object, std::string_view key) {
 }
 
 [[nodiscard]] Status parse_common(Element root, ApiRequest& request, const RequestDefaults& defaults,bool chat=true) {
+  Object fields;
+  if (root.get(fields)) return failure("expected a request object");
+  for (const auto [key,value]:fields) if (key=="session_id") {
+    std::string_view text;
+    if (request.session_id || value.get(text)) return failure("session_id must be a single UUIDv4 string");
+    ZERO_ASSIGN(id,parse_session_id(text));
+    request.session_id=std::move(id);
+  }
   request.sampling = defaults.sampling;
   ZERO_ASSIGN(temperature, number(root, "temperature", 0, 2));
   if (temperature) request.sampling.temperature = *temperature;

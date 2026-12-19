@@ -27,6 +27,11 @@ class CheckpointPool {
   [[nodiscard]] Entry find(size_t slot,std::span<const uint32_t> input,size_t beyond);
   [[nodiscard]] bool evict(bool optional_only=false);
   [[nodiscard]] auto usage() const { return budget_.usage(); }
+  void measure_peak() { peak_=usage().realized; budget_.measure_eviction(); }
+  void rank_saved_time(double ms_per_token) { budget_.rank_saved_time(ms_per_token); }
+  void restored(const Checkpoint& entry,double ms) { budget_.restored(entry,ms); }
+  auto eviction_stats() const { return budget_.eviction_stats(); }
+  size_t peak_bytes() const { return peak_.value_or(0); }
   [[nodiscard]] auto reserve_visual(size_t bytes) { return budget_.reserve(bytes); }
   [[nodiscard]] auto guard() const { return std::unique_lock(mutex_); }
 
@@ -35,6 +40,7 @@ class CheckpointPool {
   void remove(size_t slot,const Checkpoint* victim,bool eviction,bool spill=true);
   size_t limit_;
   CheckpointBudget budget_;
+  std::optional<size_t> peak_;
   std::vector<Binding> slots_;
   mutable std::mutex mutex_;
 };

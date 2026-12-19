@@ -139,6 +139,14 @@ void budgets() {
           "scalar/draft output must respect both request and context token budgets");
       for(size_t i=0;i<output.size();++i)test_require(output[i]==int32_t(i+2),"scalar and draft token sequence differs");
       test_require(model.state.size()<=context,"draft execution exceeded physical context");
+      constexpr std::string_view id="98765432-10fe-4dcb-a987-0123456789ab";
+      test_ok(session.complete_turn(id,result));
+      const auto consumed=model.state.size();
+      test_require(session.continues(id,consumed,consumed+1)==(consumed<=prompt_size+output.size()),
+          "only committed rows within the emitted history can carry a session hint");
+      test_require(!session.continues(id,consumed,consumed),"a returning prompt needs a selection token");
+      test_value(session.erase_slot());
+      test_require(!session.continues(id,consumed,consumed+1),"slot erase clears live session history");
     }
 }
 void interrupted_draft() {
@@ -154,6 +162,10 @@ void interrupted_draft() {
     const auto result=test_value(session.run(prompt,params,sink,[&]{return !cancel || sent.size()<2;}));
     test_require(result.interrupted==cancel && sent==std::vector<int32_t>{2,3} && model.state.size()>3,
                  "stop or cancel inside accepted draft rows");
+    constexpr std::string_view id="98765432-10fe-4dcb-a987-0123456789ab";
+    test_ok(session.complete_turn(id,result));
+    test_require(!session.continues(id,model.state.size(),model.state.size()+1),
+                 "stopping inside a draft must leave unseen rows unlabelled");
     const uint32_t changed[]={1,2,3,17};
     params.max_tokens=1;
     const auto resumed=test_value(session.run(changed,params,sink));

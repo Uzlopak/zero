@@ -10,7 +10,7 @@ namespace zero::serve {
 SequenceSlots::SequenceSlots(ServeModel& first,std::span<const std::unique_ptr<ServeModel>> others,uint32_t context,
     std::function<bool(int32_t)> stop,PromptCache cache,MessageStarts starts,uint32_t draft_rows,ResumePolicy routing,
     std::optional<ResumeTiming> timing,GrowthReservations::Headroom headroom)
-    :scheduler_(draft_rows),routing_(routing),timing_(routing==ResumePolicy::estimated_time?timing:std::nullopt),
+    :scheduler_(draft_rows,others.empty()?0:cache.contended_prefill),routing_(routing),timing_(routing==ResumePolicy::estimated_time?timing:std::nullopt),
      growth_window_(cache.growth_window),
      ledger_(headroom?std::move(headroom):[]()->Result<size_t> {
        ZERO_ASSIGN(free,available_memory());

@@ -64,6 +64,7 @@ bool CheckpointPool::add(size_t slot,Entry entry) {
   while (entries.size()>=store.limits_.count) remove(slot,store.victim(),true);
   auto reservation=entry->retention.optional?budget_.reserve(*extra):budget_.reserve(*extra,[this](size_t owner,const Checkpoint* victim){remove(owner,victim,true);});
   if (!reservation || !reservation->publish(slot,entry)) return false;
+  if (peak_) *peak_=std::max(*peak_,budget_.usage().realized);
   auto lock=guard();
   entries.push_back(std::move(entry));
   return true;

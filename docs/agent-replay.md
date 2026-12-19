@@ -59,6 +59,14 @@ repeats from cold with greedy and temperature 0.7 sampling at seed 42.
 The binary file contains the warm full FP32 logit vectors in case order,
 one per emitted ID. A mismatch fails the command.
 
+Run [`scripts/check_session_routing.sh`](../scripts/check_session_routing.sh)
+with `MODEL` and `PLE` set to check row 9 on the GPU. It places identical
+320-token prompts under different UUIDs on two slots, then extends the
+second conversation by 16 tokens. The newer slot must win the tie and
+reuse all 320 rows. Changing the first token under the same UUID must
+restore ordinary routing and reuse zero rows. The script compares all
+four turns with cold execution, including every logit bit.
+
 Use `--verify DIR` for arbitrary traces. Choose a fresh private directory.
 The [verifier](../src/bench/agent_verify.cpp) executes the scripted requests
 in file order, writes `logits.f32`, then clears every session before each
@@ -173,9 +181,10 @@ requests. The trace is limited to 64 MiB. A minimal example follows.
 
 - Require a UUIDv4 `session_id`, unsigned `seed`, positive `max_tokens` and
   either nonempty `tokens` or `messages`. Use one transport per file.
-  A UUID labels a logical conversation locally. It never authorizes reuse
-  or changes the server request. Each request supplies its full history
-  so both variants get identical inputs even if generation diverges.
+  Replay normalizes the UUID and forwards it to admission for token
+  traces and in the chat request body for message traces. It can break
+  ties between matching live prefixes. Each request supplies its full
+  history so both variants get identical inputs even if generation diverges.
 - Token IDs go through `SequenceSlots::acquire` and `Session::run`.
   Messages go through `ServeApi::handle` at `/v1/chat/completions`, including
   rendering, tokenization, image preparation and admission. No network
@@ -343,8 +352,9 @@ The [window benchmark](../scripts/bench_growth_admission.sh) builds
 both replay binaries. It generates a three-slot trace with a 7,280-token
 arrival during two live decodes at context 7,680. It runs the timing
 binary with `--growth-window 0`, `1` and `32`, then in reverse order.
-Zero uses allocation-time checks alone. The override belongs to the
-replay tools. All runs use NVFP4 and resident experts without profiling.
+Zero uses allocation-time checks alone. The window benchmark passes
+`--adaptive-prefill 0` to hold scheduling fixed across all three runs.
+These overrides belong to the replay tools. All runs use NVFP4 and resident experts without profiling.
 
 A separate diagnostic pass measures token gaps for the original streams
 and compares generated IDs, finish reasons and work across windows.
@@ -417,6 +427,328 @@ All four runs reported zero expert cache slots, a null expert cache
 file and profiling disabled. Median PP512 was 671.45 tokens/s before
 and 672.39 after. TG128 was 22.98 and 23.07 tokens/s respectively.
 Both deltas were below 0.4%.
+
+### Token gaps during long prefill
+
+Run [`scripts/bench_prefill_gaps.sh`](../scripts/bench_prefill_gaps.sh)
+with the same model and environment as the admission benchmark. The
+replay-only `--prefill-chunk N` limits the number of prompt tokens in
+one scheduler turn. Supplying this flag alone selects a fixed width
+for historical comparisons. The diagnostic binary timestamps each successful prompt feed inside the scheduler
+turn. These are elapsed times for the runner call, including CPU work
+and GPU completion. They exclude the wait to acquire the turn. Use
+`scripts/bench_prefill_gaps.sh --summarize FILE.jsonl` to recheck a run.
+
+The [scheduler](../src/serve/scheduler.cpp) cannot interrupt a running
+[feed](../src/serve/scheduler.hpp). Its priority rule acts between calls.
+In the three-slot NVFP4 replay, the 7,280-token arrival needed seven
+full calls, one 111-token call and a separate last-token selection.
+Each full call occupied the scheduler for 1.70–1.86 seconds. Both
+existing streams stalled across each call. Of 17 gaps longer than
+500 ms, 16 overlapped the eight incoming feeds. The other occurred
+before the long request arrived. Subtracting the actual overlap from
+each affected gap left a p95 of 67 ms, close to ordinary joint decode.
+
+The two streams contributed 254 token intervals per run. Each row
+below uses one diagnostic replay. The overlap count includes only
+gaps longer than 500 ms intersecting the long request's feeds.
+All runs matched the original 260 generated IDs, finish reasons and
+cache work. Matching IDs alone cannot establish logit parity.
+
+| Tokens per turn | Feed calls | Time inside feeds | Stream p95 | Stream maximum | Overlap count |
+|---:|---:|---:|---:|---:|---:|
+| 1,024 | 8 | 12.98 s | 1,763 ms | 1,931 ms | 16 |
+| 512 | 15 | 13.60 s | 968 ms | 1,052 ms | 30 |
+| 256 | 29 | 15.17 s | 589 ms | 628 ms | 53 |
+| 128 | 57 | 17.22 s | 364 ms | 597 ms | 0 |
+
+Smaller calls provide more opportunities to decode. They also run
+the prompt less efficiently and allow more decode work ahead of it.
+The [joint scheduler](../src/serve/joint_schedule.cpp) counts both
+streams against an eight-step allowance. At the original size, the
+seven intervals between prefill calls each lasted 262–266 ms, about
+four joint steps. At 128 tokens, 28 of 57 feeds began after both
+original streams had already finished.
+
+The timing binary repeated the three largest sizes in forward and
+reverse order, with feed timestamps disabled. These are means of two
+runs per size with all experts resident and profiling disabled. Time
+to first token starts at the long request's arrival, 2.5 seconds into
+the replay. Throughput counts all three completed turns.
+
+| Tokens per turn | Arrival to first token | Turns/s | Change in turns/s |
+|---:|---:|---:|---:|
+| 1,024 | 15.19 s | 0.13010 | Baseline |
+| 512 | 17.55 s | 0.12684 | −2.5% |
+| 256 | 22.13 s | 0.12100 | −7.0% |
+
+A fixed 512-token limit reduced p95 by 45% on this fixture, with more
+frequent pauses and 2.36 seconds of additional latency for the incoming
+request. The two 512-token timing samples varied from 0.12381 to 0.12987
+turns/s, so the exact throughput cost is uncertain.
+
+#### Adaptive prefill
+
+Run `scripts/bench_prefill_gaps.sh --adaptive` to compare the
+1,024-token control with 512 and 256 tokens under contention. Use the
+same environment as the fixed-width test. The replay-only override
+`--adaptive-prefill 0` disables slicing. With no override or fixed
+width, replay uses the server policy.
+
+For parallel Qwen4 text with speculative decoding disabled, the
+[scheduler](../src/serve/scheduler.cpp) checks for another active
+decoder when it grants each prefill turn. The server allows 512
+tokens while a peer is decoding. Once the last peer releases its slot,
+the next call can use the full remaining prompt piece. Single-slot,
+vision and speculative configurations retain their normal widths.
+Already submitted GPU calls run to completion.
+
+At 512 tokens, four decode steps receive priority before another
+waiting prefill can run. At 256 tokens, two steps receive priority.
+A joint pass charges one step per sequence. This keeps approximately
+the same number of priority steps per 1,024 prompt tokens. Checkpoint
+and publication boundaries still follow the original prompt pieces.
+The [session](../src/serve/generate.cpp) checks cancellation and
+reports progress between slices. The [runner](../src/runner/prefill.hpp)
+keeps the original exact leading rows and leaves a piece intact if a
+split would change its dense or sparse attention decision. A turn can
+therefore exceed the target width.
+
+The script repeats the arrival with 32 output tokens on each existing
+stream to check the return to 1,024 tokens. For a separate logit check,
+combine `--adaptive-prefill 512` and `--verify DIR` with a single long
+token prompt and at least two slots. The verifier retains a live decoder
+during the first pass, releases it before the cold pass and checks that
+the first pass used more feeds. It compares all emitted logit bits with
+the cold result. Logit readbacks remain serialized.
+
+On the Arc 140T with the same 7,280-token arrival, each policy
+produced the same 260 token IDs. Gap p95 and the count of pauses
+longer than 500 ms use one diagnostic run per policy, pooling both
+streams. First-token latency and throughput are means of two separate
+timing runs in opposite orders, using resident NVFP4 and no profiling.
+
+| Contended width | Stream p95 | Pauses over 500 ms during incoming feeds | Arrival to first token | Turns/s |
+|---|---:|---:|---:|---:|
+| Unchanged at 1,024 | 1,756 ms | 16 | 14.91 s | 0.13112 |
+| 512 | 967 ms | 30 | 15.66 s | 0.12721 |
+| 256 | 601 ms | 58 | 17.30 s | 0.11870 |
+
+The 512-token default shortened p95 by 45% and made pauses more
+frequent. The incoming request waited 0.76 seconds longer for its
+first token and throughput fell 3.0%. The 256-token setting cost
+2.40 seconds and 9.5% respectively. The 512-token policy prioritized
+shorter gaps while keeping the observed throughput cost smaller.
+
+When the original streams stopped after 32 tokens, the incoming prompt
+used six 512-token calls, four 1,024-token calls and a final 111-token
+call. The controlled adaptive run used 15 calls compared with eight
+on the cold pass. All four emitted logit vectors matched the cold
+result and the frozen pre-change build bit for bit.
+
+The separate single-slot `zero bench` control used the same NVFP4
+settings, resident experts and four-launch order as the admission
+check. Median PP512 changed from 670.15 to 665.81 tokens/s and TG128
+from 23.00 to 23.06 tokens/s. Neither changed by more than 0.7%.
+
+### Conversation parking
+
+Run [`scripts/bench_parking.sh --verify`](../scripts/bench_parking.sh)
+with `MODEL` and `PLE` set. The test displaces A with C, resumes A on
+B's slot, changes the continuation under the same ID and then rewrites
+the first token. The Arc 140T NVFP4 run restored 192 tokens on the other
+slot, evaluated the 16 remaining tokens and then reused the same 192
+rows for the alternate suffix. The rewrite reused zero rows. All six
+turns matched cold token IDs, finish reasons and every FP32 logit bit.
+
+Run the script without arguments for the full comparison. It writes
+commands, input traces, token IDs, raw reports and a summary under
+`build/multi-agent-cache/9/`. Wave zero warms up the device. `WAVES`
+defaults to five measured waves in alternating order. Use
+`scripts/bench_parking.sh --summarize FILE.jsonl ...` to recheck a run.
+The benchmark uses two and four slots, 1,024 positions per slot,
+2,048 MiB pooled RAM, 32 checkpoints per slot, resident experts,
+shared prefill, closed-loop arrivals and no profiling.
+
+| Replay option | What happens when a named turn completes |
+|---|---|
+| `--parking off` | Keep normal live state and existing prompt checkpoints. |
+| `--parking eager` | Capture the consumed state immediately after delivery. |
+| `--parking displace` | Capture only before another request would overwrite live state. |
+| `--parking spare` | Defer capture, skip short gaps to an existing checkpoint and use optional RAM capacity. |
+
+The parking comparison fixes eviction at LRU to reproduce the row 9
+baseline. The server uses `spare` for eligible parallel Qwen4 text sessions. Its
+64-token cutoff applies only when a validated fallback exists. A shorter
+conversation with no checkpoint can still be parked. Optional snapshots
+leave room for a regular checkpoint, can be skipped under pressure and
+are first in line for eviction. A park attempt can therefore succeed
+without retaining any new state. The original prompt checkpoint remains
+eligible when a tool call is rendered differently on the next turn.
+
+The `tools 320 2` fixture runs ten agents for four turns each. The table
+shows one diagnostic wave per configuration. Hits count returns with
+any cached prefix out of 30. Replay counts matching tokens evaluated
+again. Peak is unique retained checkpoint storage at publication.
+Occupancy is summed lease time divided by total slot time. Slowest is
+the last two digits of the agent UUID and its cumulative request time.
+
+| Slots | Policy | Attempts | Hits | Replay | Evictions | Peak MiB | Occupancy | Return TTFT median / max, s | Slowest agent / s |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 | off | 0 | 30 | 730 | 0 | 2,039 | 97.1% | 6.54 / 8.99 | 0a / 29.46 |
+| 2 | eager | 40 | 30 | 793 | 40 | 2,043 | 97.6% | 6.70 / 8.27 | 0a / 28.78 |
+| 2 | displace | 38 | 30 | 793 | 38 | 2,043 | 97.1% | 6.83 / 8.22 | 0a / 28.47 |
+| 2 | spare | 0 | 30 | 730 | 0 | 2,039 | 97.8% | 6.73 / 9.21 | 0a / 29.67 |
+| 4 | off | 0 | 30 | 941 | 21 | 1,343 | 96.6% | 5.88 / 7.92 | 08 / 29.28 |
+| 4 | eager | 40 | 24 | 3,923 | 64 | 1,841 | 95.4% | 6.89 / 12.65 | 0a / 38.13 |
+| 4 | displace | 36 | 30 | 572 | 51 | 1,976 | 95.9% | 6.23 / 7.26 | 0a / 30.27 |
+| 4 | spare | 2 | 30 | 875 | 28 | 1,405 | 95.1% | 5.69 / 7.68 | 08 / 29.42 |
+
+All eight diagnostic waves produced identical IDs for the 160 output
+tokens. Use diagnostics for per-token latency because some short tool
+responses finish before a visible content event. Use separate timed
+replay for throughput. Scheduling and available host memory can change
+the eviction counts between runs.
+
+The `parking 192 2` fixture serializes ten unrelated prompts, then
+returns to each with 16 more tokens. The one-token output leaves the
+prompt as the last consumed position. This isolates the case where
+the old 256-token prompt checkpoint threshold leaves no fallback.
+
+The following unprofiled results average two launches per policy in
+opposite orders. Return latency is the mean of the per-launch medians.
+Each parking run had ten returns, all ten hits with spare capacity and
+zero hits with parking disabled. Evaluated tokens fell from 4,000 to
+2,080 in each run. Both `tools` policies had 30 hits in both launches.
+
+| Workload | Slots | Return median off / spare | Total seconds off / spare |
+|---|---:|---:|---:|
+| Forced displacement | 2 | 751 / 430 ms | 15.25 / 12.56 |
+| Forced displacement | 4 | 750 / 455 ms | 15.16 / 12.54 |
+| Tool loop | 2 | See diagnostic table | 29.01 / 29.91 |
+| Tool loop | 4 | See diagnostic table | 31.34 / 28.93 |
+
+The two-slot tool runs evaluated identical inputs and 2,887 tokens in
+each case. One spare run was faster and the other slower. With four
+slots, one control had to evaluate 3,665 tokens. Treat the mixed tool
+times as a check on overhead, with no general speedup claim. Eager
+capture and unconditional capture on displacement remain replay options
+because both pushed useful checkpoints out of the pool.
+
+The unprofiled single-slot controls used the same four-launch order
+and settings as the admission check. Across six samples per build,
+median PP512 was 566.33 tokens/s before and 581.78 after. Median TG128
+was 21.02 and 21.25 tokens/s. The ranges overlapped. These controls
+exercise no conversation parking and show no clear solo regression.
+
+### Checkpoint eviction
+
+Run [`scripts/bench_checkpoint_eviction.sh`](../scripts/bench_checkpoint_eviction.sh)
+to compare global LRU with the policy that ranks
+checkpoints by estimated replay time saved per reclaimable MiB. Both
+use 2,048 MiB pooled RAM, 32 entries per slot, NVFP4 KV, shared
+prefill and the same parking policy. Only the replay executables accept
+`--eviction lru` and `--eviction saved`. The former forces the control.
+The latter checks that the [server default](server.md#parallel-checkpoint-eviction)
+is active. The `--verify` run exercises the default without an override.
+
+- **Scan.** Run `--fixture eviction-long 257 2` on two slots. Each of
+  three phases reads a 257-token prompt twice, scans 33 distinct
+  unrelated prompts, then returns to the repeated prompt. Each phase
+  switches to a new frequently used prefix. A single selected token
+  leaves 257 rows committed. Repeating the prompt requires restoring
+  the 256-row checkpoint and selecting again. This tests whether the
+  prefix survives a scan longer than the pool can hold.
+- **Tool calls.** Replay `--fixture tools 320 2` on four slots with
+  ten agents and 30 returns. Compare time to finish, evaluated tokens,
+  return latency and the slowest agent. Inspect diagnostic data for
+  actual bytes freed, eviction cost and the peak pool size. The script
+  checks generated IDs and finish reasons across both policies.
+- **Changing activity under pressure.** Run the script with `--verify`
+  for three shorter scans of five unrelated prompts each. A 256 MiB
+  pool fits three checkpoints. The arriving agent must displace a
+  previously popular checkpoint by the last phase. Compare each turn
+  with cold inference, including every FP32 logit bit. The script
+  also forces LRU and requires three misses with identical output IDs.
+- **Reproduction.** The script records exact commands and inputs in
+  `build/multi-agent-cache/10/`. Pass `--summarize "$out"/*.jsonl`
+  with `out` set to the timing run's directory to recheck its reports.
+  The full script defaults to wave zero and five more
+  timed waves, reversing the policy order on alternate waves.
+
+The [ranking](../src/runner/checkpoint_eviction.cpp)
+counts successful applications, including restores on sibling slots.
+It estimates the missing tokens from the longest retained ancestor
+on the same path. It multiplies the gap by the Arc benchmark's
+1,000 / 653.63 ms per token, subtracts mean measured restore time
+and clamps the saving at zero. It weights that estimate by hits and
+divides by both reclaimable MiB and `1 + idle_seconds / 30`. The rate
+and 30-second aging scale were tested on the Arc 140T. A never-used
+entry scores zero. The lowest score leaves first.
+
+The initial version kept old hits ahead of every new checkpoint, even
+as their scores decayed. It lost the third returning prefix at 256 MiB.
+On the four-slot tool trace it also replayed 1,488 tokens versus 1,053
+with LRU. Two adjustments address those cases.
+
+- Forget old hits when the number of group evictions since the last
+  restore reaches twice the current number of distinct checkpoints.
+- When a longer checkpoint exists on the same path, a single restore
+  can be ordinary progress through a conversation. Leave that ancestor
+  in recency order. A second restore qualifies it for a reuse bonus.
+
+With these adjustments the 256 MiB test recovered 256 of 257 tokens
+on all three returns and matched all 24 cold outputs bit for bit.
+
+The unit of eviction is one immutable checkpoint across all its slot
+memberships. An active reader, pin or transfer prevents its selection.
+Shared segments and backing allocations with outside owners contribute
+zero reclaimable bytes. Multiple slices of one allocation count once.
+Optional entries remain first in line. The diagnostic byte counter
+measures the actual drop in pooled storage after the callbacks finish.
+Per-slot count limits keep their existing replacement order.
+
+#### GPU results
+
+The short comparison used `WAVES=1`, two unprofiled launches per
+policy in opposite orders, with resident experts. Both workloads
+finished faster with the revised policy in both orders. These means
+describe those two launches. The sample is too small to estimate a
+general speedup. Slowest is the maximum cumulative request time for
+one agent, averaged across launches.
+
+| Workload | Policy | Total seconds | Slowest agent, s | Evaluated tokens | Hits per run |
+|---|---|---:|---:|---:|---:|
+| Scan | LRU | 58.57 | 1.25 | 26,988 | 0/3 |
+| Scan | Saved time | 57.02 | 0.83 | 26,220 | 3/3 |
+| Tool calls | LRU | 30.58 | 30.52 | 3,442.5 | 30/30 |
+| Tool calls | Saved time | 28.59 | 28.52 | 3,083 | 30/30 |
+
+Mean scan return medians fell from 554 to 49 ms. Only 11 of the 30
+tool returns emitted visible content before finishing in timed replay.
+The following separate diagnostic runs include first-token times for
+every return. Both policies produced identical token IDs and finish
+reasons on all 148 turns. Eviction time includes removal callbacks.
+
+| Workload | Policy | Return median / max, ms | Replayed tokens | Peak MiB | Group decisions | MiB freed | Total eviction ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Scan | LRU | 527 / 581 | 771 | 2,041 | 74 | 4,871 | 72.0 |
+| Scan | Saved time | 51 / 51 | 3 | 2,041 | 71 | 4,674 | 84.6 |
+| Tool calls | LRU | 5,543 / 7,782 | 1,063 | 1,153 | 28 | 887 | 15.4 |
+| Tool calls | Saved time | 5,576 / 7,031 | 842 | 1,280 | 9 | 568 | 9.7 |
+
+LRU decisions drop one membership. Saved-time decisions drop a whole
+checkpoint and can remove multiple memberships. Nine such decisions
+removed 17 memberships on the tool trace. The tool run retained 127 MiB
+more at peak under the same 2,048 MiB limit. The scan spent an extra
+12.6 ms on eviction over the entire workload.
+
+Single-slot `zero bench` controls used NVFP4, resident experts,
+`-p 512 -n 128 -r 3 --seed 42` and two launches per build in
+opposite orders. The six-sample medians were 637.85 and 648.61
+tokens/s for prefill, 22.32 and 22.09 for generation. The generation
+ranges overlapped. These controls bypass the shared pool, so the
+differences do not establish an eviction speedup or slowdown.
 
 ### Long tails and admission
 

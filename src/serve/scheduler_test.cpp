@@ -7,6 +7,7 @@
 namespace zero::serve {
 // Wait only for enqueueing, without sleeps or GPU/timing workloads.
 struct SequenceSchedulerTest {
+  static unsigned allowance(SequenceScheduler& scheduler) {return scheduler.burst_limit_;}
   static void queued(SequenceScheduler& scheduler,size_t count) {
     std::unique_lock lock(scheduler.mutex_);
     scheduler.ready_.wait(lock,[&]{return scheduler.pending_.size()==count;});
@@ -127,7 +128,58 @@ void separate_groups_and_limits() {
     test_require(a.last_cap==0,"an explicit per-call zero draft cap is honored");
   }
 }
+void adaptive_prefill() {
+  struct Reader:BatchModel {
+    using BatchModel::BatchModel;
+    std::vector<std::pair<size_t,size_t>> calls;
+    size_t prefill_chunk() const override { return 1024; }
+    uint32_t draft_width() const override {return 0;}
+    Status feed(std::span<const uint32_t> input,size_t following) override {
+      calls.emplace_back(input.size(),following);
+      return {};
+    }
+  };
+  unsigned batches=0;
+  for (size_t cap:{0u,256u,512u}) {
+    SequenceScheduler scheduler(0,cap);
+    Reader a(&batches,batches),b(&batches,batches);
+    ScheduledModel reader(a,scheduler),peer(b,scheduler);
+    std::vector<uint32_t> input(2049,1);
+    test_require(test_value(reader.feed_piece({input.data(),1024},1))==1024,"native turn without decode");
+    a.calls.clear();
+    const uint32_t token=1;
+    test_value(peer.select({&token,1}));
+    const auto width=cap?cap:1024;
+    Session session(reader,4096,[](int32_t){return false;});
+    SamplingParams params;
+    params.max_tokens=1;
+    auto generated=test_value(session.run(input,params,[](int32_t)->Result<bool>{return true;},[&] {
+      if (a.calls.size()==1) {
+        test_require(SequenceSchedulerTest::allowance(scheduler)==width/128,"decode budget scales with chunk");
+        peer.inactive();
+      }
+      return true;
+    }));
+    test_require(generated.completion_tokens==1 && a.calls.size()==(cap?3u:2u) &&
+                 a.calls.front()==std::pair{width,input.size()-width} && a.calls.back()==std::pair<size_t,size_t>{1024,1},
+                 "finish the logical boundary and restore full width as the peer leaves");
+    if (cap) test_require(a.calls[1]==std::pair<size_t,size_t>{1024-cap,1025},"preserve checkpoint spacing");
+    test_require(SequenceSchedulerTest::allowance(scheduler)==8,"reset ordinary decode allowance");
+    reader.inactive();
+    test_value(peer.select({&token,1}));
+    a.calls.clear();
+    auto cancelled=test_value(session.erase_slot());
+    (void)cancelled;
+    auto aborted=test_value(session.run(input,params,[](int32_t)->Result<bool>{return true;},[&]{return a.calls.empty();}));
+    test_require(aborted.interrupted && a.calls.size()==1 && a.calls.front().first==width,
+                 "cancellation is visible at each scheduled slice");
+    test_require(test_value(reader.feed_piece({input.data(),1024},SIZE_MAX))==width && a.calls.back().second==SIZE_MAX,
+                 "keep the pre-message lookahead sentinel");
+    peer.inactive();
+  }
+}
 int main() {
+  adaptive_prefill();
   joint_calls();
   cancel_joint();
   separate_groups_and_limits();

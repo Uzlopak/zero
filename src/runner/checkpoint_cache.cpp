@@ -164,14 +164,16 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
   }
   size_t copied=0;
   ZERO_CHECK(apply(*found,&copied));
+  const auto elapsed=std::chrono::steady_clock::now()-start;
+  const auto restore_ms=std::chrono::duration<double,std::milli>(elapsed).count();
+  if (pool_) pool_->restored(*found,restore_ms);
   if(trace) {
-    trace->apply_ms=CacheTrace::elapsed(start)-trace->lookup_ms;
+    trace->apply_ms=restore_ms-trace->lookup_ms;
     trace->copied=copied;
     trace->source=source==&CheckpointMetrics::local?"local":source==&CheckpointMetrics::shared?"shared":
                   source==&CheckpointMetrics::pending?"pending":"disk";
   }
   if (auto* metrics=options_.checkpoint_metrics.get()) {
-    const auto elapsed=std::chrono::steady_clock::now()-start;
     (metrics->*source).record(copied,uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
   }
   if (pool_ && !std::ranges::contains(checkpoints_.entries(),found)) live_.clear();

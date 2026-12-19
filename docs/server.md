@@ -108,6 +108,31 @@ The server continues loading without waiting for input. Add
 `--expert-cache-unpacked-path DIR` to build the packed file in a new or empty
 directory before serving, then reuse it on subsequent starts.
 
+Chat and text completions accept an optional top-level `session_id`.
+Generate a UUIDv4 once per conversation, reuse it across turns and give
+each fork its own UUID. Always send the full history. The server accepts
+either case and rejects malformed IDs before admission. When equally good
+live prefixes match, it prefers the one from the same conversation.
+Omitting the field keeps ordinary prefix routing. The ID grants no
+access to stored history and does not reserve a slot.
+
+For example, a browser client can call `crypto.randomUUID()` when it
+creates a conversation and send the saved value on each request. The
+[C++ helper](../src/serve/session_id.cpp) uses Linux `getrandom()` and
+sets the version and variant bits. The server checks the UUIDv4 form
+`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`, where `x` is a hexadecimal
+digit and `y` is one of `8`, `9`, `a` or `b`.
+
+With parallel Qwen4 text slots, a completed named conversation stays
+live until a new request needs to replace its state. At that point the
+server can [park it in spare checkpoint RAM](agent-replay.md#conversation-parking)
+for reuse on any slot. A nearby checkpoint can cover short suffixes.
+This requires RAM caching with at least two checkpoints per slot and
+applies to non-speculative runs without a projector, disk cache or
+prompt cache file. Parked state can be evicted under pressure. No
+execution slot is reserved during tool calls. Keep the full transcript
+on the client so an edited history or cache miss can be evaluated normally.
+
 For concurrent agent requests, add `--parallel 2` (1 to 8, default 1). Each slot
 has the full configured context capacity, its own KV/GDN/PLE and MTP state,
 grammar and sampling sequence; packed model tensors share one device allocation.
@@ -139,6 +164,19 @@ state, prompt workspaces and draft buffers still cost additional memory. Startup
 and cache growth check available memory and return errors if room runs out;
 they never reduce context or change precision. Slots share one checkpoint RAM
 budget and eviction order. Each slot keeps its own entry limit and save file.
+
+### Parallel checkpoint eviction
+
+For parallel Qwen4 text serving with resident experts and NVFP4 KV,
+the shared RAM pool favors checkpoints that save the most estimated
+replay time per MiB freed. This applies with at least two checkpoints
+per slot, RAM caching enabled, and no speculation, projector, disk
+cache or prompt file. Reuse depends on successful restores. A
+`session_id` is optional. Old hits lose their influence as other
+checkpoints are evicted. The [GPU comparison](agent-replay.md#checkpoint-eviction)
+describes the calibration and limits. Other configurations retain LRU.
+Optional parked entries are reclaimed first under either policy.
+
 Completed RAM checkpoints are reusable across slots,
 including while their owner is busy. This works without `--cache-disk`.
 See [checkpoint metrics](disk-cache.md#verify-reuse) for restore sources,
@@ -146,6 +184,8 @@ latency, bytes and evictions. `--prompt-cache FILE` uses FILE for slot 0 and FIL
 for each additional slot.
 The target and MTP tensors are shared; DFlash2 currently retains its own drafter
 weights and workspaces per slot.
+
+### Parallel decoding metrics and options
 
 `/metrics` exposes `zero_joint_batches_total` and `zero_joint_sequences_total`
 to count completed shared target passes and their participating sequences.

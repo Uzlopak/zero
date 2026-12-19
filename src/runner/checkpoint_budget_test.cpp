@@ -47,6 +47,84 @@ struct Slots {
   }
 };
 
+void check_changing_working_set() {
+  Slots slots(60);
+  slots.budget.rank_saved_time(1.0);
+  for(uint32_t phase=0;phase<3;++phase) {
+    slots.keep(0,snapshot({phase},20),20);
+    slots.budget.restored(*slots.kept[0].back(),0);
+    for(uint32_t i=0;i<5;++i) slots.keep(1,snapshot({10+5*phase+i},20),20);
+    test_require(!slots.kept[0].empty() && slots.kept[0].back()->tokens.front()==phase,
+                 "newly active branch survives after older hits expire");
+    slots.budget.restored(*slots.kept[0].back(),0);
+  }
+
+  Slots tools(60);
+  tools.budget.rank_saved_time(1.0);
+  tools.keep(0,snapshot({1,2},20),20);
+  tools.budget.restored(*tools.kept[0].front(),0);
+  tools.keep(1,snapshot({1,2,3},20),20);
+  tools.keep(2,snapshot({9,8},20),20);
+  test_require(tools.budget.evict_one(tools.evict()) && tools.evictions.back()==0,
+               "one restore on the way to a longer turn does not displace the new continuation");
+}
+
+void check_saved_time() {
+  Slots slots(64);
+  slots.budget.rank_saved_time(1.0);
+  slots.budget.measure_eviction();
+  slots.keep(0,snapshot({1,2,3,4,5},24),24);
+  slots.keep(1,slots.kept[0].front(),0);
+  slots.budget.restored(*slots.kept[1].front(),0.5);
+  slots.keep(2,snapshot({9,8},24),24);
+  slots.keep(0,snapshot({7,8},24),24);
+  test_require(slots.evictions==std::vector<size_t>{2},"a reused parent survives a one-off scan");
+  slots.budget.restored(*slots.kept[0].back(),0.1);
+  auto reader=slots.kept[0].back();
+  test_require(slots.budget.evict_one(slots.evict()) && slots.kept[1].empty() &&
+               slots.kept[0].size()==1 && slots.budget.usage().realized==24,
+               "evict a shared group once, preserving an external reader");
+  test_require(!slots.budget.evict_one(slots.evict()),"no immediate yield while pinned");
+  const auto stats=slots.budget.eviction_stats();
+  test_require(stats.decisions==2 && stats.freed==48,"one physical release per alias group");
+  reader.reset();
+  test_require(slots.budget.evict_one(slots.evict()),"released reader allows reclamation");
+
+  Slots path(100);
+  path.budget.rank_saved_time(1.0);
+  path.keep(0,snapshot({1,2,3,4},20),20);
+  path.keep(1,snapshot({1,2,3,4,5},20),20);
+  path.keep(2,snapshot({8,9},20),20);
+  for(const auto& kept:path.kept) path.budget.restored(*kept.front(),0.1);
+  path.budget.restored(*path.kept[0].front(),0.1);
+  test_require(path.budget.evict_one(path.evict()) && path.evictions.back()==1,
+               "rebuild only the suffix after the nearest retained checkpoint");
+  auto cold=snapshot({55},20);
+  cold->retention.optional=true;
+  path.keep(1,std::move(cold),20);
+  path.budget.restored(*path.kept[1].front(),0);
+  test_require(path.budget.evict_one(path.evict(),true) && path.kept[1].empty(),
+               "growth reclamation remains restricted to optional entries");
+
+  Slots shared(100);
+  shared.budget.rank_saved_time(1.0);
+  auto row=std::make_shared<Segment>();
+  row->rows=block(24,16);
+  for(size_t i=0;i<2;++i) {
+    auto item=snapshot({uint32_t(i)},i?24:8);
+    if (!i) item->segments.push_back(row);
+    shared.keep(i,std::move(item),i?24:48);
+    shared.budget.restored(*shared.kept[i].front(),0);
+  }
+  test_require(shared.budget.evict_one(shared.evict()) && shared.evictions.back()==1,
+               "externally retained rows cannot inflate reclaimable bytes");
+  row.reset();
+  shared.keep(1,snapshot({7},32),32);
+  shared.budget.restored(*shared.kept[1].front(),0);
+  test_require(shared.budget.evict_one(shared.evict()) && shared.evictions.back()==0,
+               "releasing the reader changes the cost per reclaimable MiB");
+}
+
 void check_optional_only() {
   Slots slots(64);
   slots.keep(0,snapshot({1},16),16);
@@ -188,6 +266,8 @@ void check_limits() {
 }
 
 int main() {
+  zero::check_changing_working_set();
+  zero::check_saved_time();
   zero::check_optional_only();
   zero::check_shared_storage();
   zero::check_pending_copy();

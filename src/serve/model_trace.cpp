@@ -12,6 +12,11 @@ class TracedModel final:public ServeModel {
   [[nodiscard]] Status feed(std::span<const uint32_t> p,size_t following) override {
     return run(ModelTrace::Phase::prefill,label(),p.size(),{model_.get()},[&]{return model_->feed(p,following);});
   }
+  [[nodiscard]] Result<size_t> feed_piece(std::span<const uint32_t> p,size_t following,
+                                          size_t limit=SIZE_MAX) override {
+    return run(ModelTrace::Phase::prefill,label(),p.size(),{model_.get()},
+               [&]{return model_->feed_piece(p,following,limit);});
+  }
   [[nodiscard]] Result<int32_t> select(std::span<const uint32_t> p) override {
     auto result=run(prompt_?ModelTrace::Phase::prefill:ModelTrace::Phase::decode,label(),p.size(),{model_.get()},[&]{return model_->select(p);});
     if(result)prompt_=false;
@@ -61,7 +66,8 @@ class TracedModel final:public ServeModel {
     for(auto* model:peers)model->enable_profile(false);
     size_t selected=0;
     if(result) {
-      if constexpr(std::is_same_v<decltype(result),Result<int32_t>>)selected=1;
+      if constexpr(std::is_same_v<decltype(result),Result<size_t>>)inputs=*result;
+      else if constexpr(std::is_same_v<decltype(result),Result<int32_t>>)selected=1;
       else if constexpr(std::is_same_v<decltype(result),Result<std::vector<uint32_t>>>)selected=result->size();
       else if constexpr(std::is_same_v<decltype(result),Result<DecodeBatch>>)
         for(const auto& tokens:result->tokens)selected+=tokens.size();

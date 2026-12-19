@@ -28,6 +28,13 @@ int main() {
   test_require(runs(0,8)==1 && runs(0,64)==1 && runs(1,64)==2,"dense 64-key boundary");
   test_require(runs(0,512)==8 && runs(512,512)==16,"dense segments include previous chunks");
   test_require(runs(1024,1024)==32 && runs(2048,8)==32,"dense attention segment cap");
+  const auto slice=Qwen4ZePrefill::scheduled_width;
+  test_require(slice(0,1024,512,512)==512 && slice(2048,1024,256,512)==256,
+               "a shorter call keeps the dense or sparse attention decision");
+  test_require(slice(1536,1024,512,512)==1024,"do not switch a sparse graph to dense attention");
+  test_require(slice(0,1023,512,512)==511 && slice(0,769,256,512)==249,
+               "keep the leading exact rows and an aligned remainder");
+  test_require(slice(0,111,512,512)==111,"no padding of the final partial call");
   const auto plan=Qwen4ZePrefill::plan;
   const auto split=plan(523,0,512,520);
   test_require(split.prefix==3 && split.combined==520,"merge only the rows that already used batched arithmetic");

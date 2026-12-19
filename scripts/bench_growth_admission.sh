@@ -18,7 +18,9 @@ build/qwen4_agent_replay --fixture admission 7280 3 |
 wave() {
   local mode=$1 horizon=$2 name=$3
   local f="$out/$name-$horizon.jsonl"
-  local cmd=("build/qwen4_agent_$mode" "$MODEL" "$PLE" 3 7680 "$out/arrival.json" --growth-window "$horizon")
+  # Keep the original scheduler so this comparison isolates reservations.
+  local cmd=("build/qwen4_agent_$mode" "$MODEL" "$PLE" 3 7680 "$out/arrival.json"
+             --growth-window "$horizon" --adaptive-prefill 0)
   printf 'ZERO_KERNELS=%q ' "$ZERO_KERNELS" >"$f.command"
   printf '%q ' "${cmd[@]}" >>"$f.command"
   "${cmd[@]}" >"$f" 2>"$f.log" || { tail -20 "$f.log" >&2; exit 1; }

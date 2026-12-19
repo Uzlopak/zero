@@ -67,6 +67,41 @@ Generation run(Session& session,std::span<const uint32_t> prompt) {
   return test_value(session.run(prompt,params,[](int32_t)->Result<bool>{return true;}));
 }
 
+void session_hint(ResumePolicy policy) {
+  constexpr std::string_view a="98765432-10fe-4dcb-a987-0123456789ab";
+  constexpr std::string_view b="98765432-10fe-4dcb-a987-0123456789ac";
+  Recurrent first;
+  std::vector<std::unique_ptr<ServeModel>> peers;
+  peers.push_back(std::make_unique<Recurrent>());
+  SequenceSlots slots(first,peers,64,[](int32_t){return false;},{},{},0,policy,ResumeTiming{1,1,1,0});
+  const uint32_t prompt[]={1,2,3,4};
+  const auto prefix=std::span(prompt).first(2);
+  {
+    auto one=test_value(slots.acquire(prefix,"first",{},nullptr,a));
+    auto two=test_value(slots.acquire(prefix,"second",{},nullptr,b));
+    auto finished=run(two.session(),prefix);
+    test_ok(two.session().complete_turn(b,finished));
+    finished=run(one.session(),prefix);
+    test_ok(one.session().complete_turn(a,finished));
+  }
+  SessionTrace trace;
+  SessionTrace::Scope scope(&trace);
+  {
+    auto lease=test_value(slots.acquire(prompt,"third",{},nullptr,b));
+    test_require(trace.slot==1,"verified equal live prefixes prefer the returning conversation");
+    const auto finished=run(lease.session(),std::span(prompt).first(3));
+    test_ok(lease.session().complete_turn(b,finished));
+  }
+  {
+    auto lease=test_value(slots.acquire(prompt,"fourth",{},nullptr,a));
+    test_require(trace.slot==1,"a longer usable prefix wins across IDs");
+  }
+  const uint32_t edited[]={42,43,44};
+  auto lease=test_value(slots.acquire(edited,"fifth",{},nullptr,b));
+  test_require(trace.slot==0 && !run(lease.session(),edited).cached_tokens,
+               "an unrelated history falls back to ordinary routing");
+}
+
 void route(ResumePolicy policy,size_t expected) {
   Recurrent advanced;
   std::vector<std::unique_ptr<ServeModel>> peers;
@@ -228,6 +263,7 @@ void revalidation() {
 }
 }
 int main() {
+  for(auto p:{ResumePolicy::token_match,ResumePolicy::longest_usable,ResumePolicy::estimated_time}) session_hint(p);
   observe();
   route(ResumePolicy::token_match,0);
   route(ResumePolicy::longest_usable,1);

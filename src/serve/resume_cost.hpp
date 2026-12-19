@@ -32,7 +32,7 @@ struct ResumeCandidate {
   size_t matched, usable;
   ResumeCosts costs;
   uint64_t last_used = 0;
-  bool busy = false, eligible = true;
+  bool busy = false, eligible = true, same_session = false;
 };
 
 struct ResumeChoice {

@@ -48,6 +48,7 @@ void retention() {
   };
   CheckpointStore a({8,20}),b({8,20});
   CheckpointPool pool(20);
+  pool.measure_peak();
   const auto left=pool.attach(a),right=pool.attach(b);
   test_require(pool.add(left,make(4)) && pool.add(right,make(8,{.optional=true},1)) &&
                pool.add(left,make(6)) && b.entries().empty() && a.entries().size()==2,
@@ -56,6 +57,7 @@ void retention() {
                "optional snapshots cannot evict useful entries");
   pool.detach(left);
   pool.detach(right);
+  test_require(pool.peak_bytes()==20 && !pool.usage().realized,"peak counts retained allocations before release");
   CheckpointStore single({2,20});
   single.add(make(4));
   single.add(make(8,{.optional=true}));

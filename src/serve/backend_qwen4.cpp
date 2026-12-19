@@ -65,13 +65,20 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
     gpu.disk_cache=std::move(cache);
   }
   gpu.checkpoints = {parsed.checkpoints, size_t(parsed.cache_ram_mib) << 20};
+  const bool speculating = parsed.draft || !parsed.drafter.empty() || parsed.ngram;
+  engine.cache = {options.prompt_cache, options.prompt_cache_all};
+  if (gpu.paged_state) engine.cache.growth_window=32;
+  if (gpu.paged_state && !engine.vision && !speculating) engine.cache.contended_prefill=512;
+  if (gpu.paged_state && !engine.vision && !speculating && options.prompt_cache.empty() &&
+      !gpu.disk_cache && gpu.checkpoints.bytes && gpu.checkpoints.count>1) {
+    engine.cache.parking=TurnParking::spare;
+    // Arc 140T batched prefill calibration. Restore cost is measured per checkpoint.
+    if (gpu.nvfp4_kv && !gpu.max_expert_cache) gpu.checkpoint_replay_ms=1000/653.63;
+  }
   ZERO_ASSIGN(runner, Qwen4Ze::create(files->file, keep->engram, ze_kernel_directory(), gpu));
   if (!options.synthetic_rates.empty()) ZERO_CHECK(runner->install_synthetic(options.synthetic_rates,options.synthetic_seed));
   engine.experts = runner->expert_activity();
   engine.expert_loads = runner->expert_load_metrics();
-  const bool speculating = parsed.draft || !parsed.drafter.empty() || parsed.ngram;
-  engine.cache = {options.prompt_cache, options.prompt_cache_all};
-  if (gpu.paged_state) engine.cache.growth_window=32;
   engine.info = {{"architecture", "qwen4"}, {"kv", parsed.kv == KvCacheType::nvfp4 ? "nvfp4" : "f32"}, {"context", std::to_string(engine.context)},
                  {"draft", parsed.draft ? "mtp" : parsed.drafter.empty() ? "none" : "dflash2"}, {"ngram", std::to_string(parsed.ngram)},
                  {"draft_tokens", speculating ? std::to_string(parsed.drafts) : "0"}};
@@ -82,6 +89,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
     engine.sequences.push_back(std::make_unique<RunnerModel<Qwen4Ze>>(keep,std::move(sequence),speculating?parsed.drafts:0u,&*files->tokenizer));
   }
   engine.info["sequences"]=std::to_string(options.parallel);
+  engine.info["checkpoint_eviction"]=gpu.checkpoint_replay_ms?"saved":"lru";
   engine.info["max_expert_cache_slots_per_layer"]=std::to_string(parsed.max_expert_cache);
   engine.info["eviction_idle_seconds"]=std::to_string(parsed.eviction_idle_seconds);
   engine.info["expert_cache_memory_reserve_mib"]=std::to_string(parsed.expert_cache_memory_reserve_mib);

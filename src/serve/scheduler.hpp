@@ -9,11 +9,12 @@
 
 namespace zero::serve {
 // Completed model calls are the scheduling boundary. Decode/control calls receive bounded
-// priority: after eight of them a waiting prefill piece runs. FIFO within each class.
+// priority proportional to the contended prefill width, up to eight steps. FIFO within each class.
 class SequenceScheduler {
  public:
   enum class Work { decode, prefill, step };
-  explicit SequenceScheduler(uint32_t draft_rows=0):draft_rows_(draft_rows) {}
+  explicit SequenceScheduler(uint32_t draft_rows=0,size_t contended_prefill=0)
+      :draft_rows_(draft_rows),contended_prefill_(contended_prefill) {}
   class Turn {
    public:
     Turn(SequenceScheduler&,Work);
@@ -21,11 +22,13 @@ class SequenceScheduler {
     Turn(const Turn&)=delete;
     Turn& operator=(const Turn&)=delete;
     uint32_t draft_limit(uint32_t configured) const { return std::min(configured,limit_); }
+    size_t prefill_limit() const { return prefill_limit_; }
     bool limits_drafts() const { return limit_!=UINT32_MAX; }
    private:
     SequenceScheduler& scheduler_;
     uint64_t ticket_;
     uint32_t limit_=UINT32_MAX;
+    size_t prefill_limit_=SIZE_MAX;
   };
   [[nodiscard]] Turn turn(Work work=Work::decode) { return Turn(*this,work); }
   [[nodiscard]] Result<std::vector<uint32_t>> execute(ModelStep);
@@ -41,9 +44,10 @@ class SequenceScheduler {
   std::condition_variable ready_;
   std::deque<Pending> pending_;
   uint64_t next_=0;
-  unsigned burst_=0;
+  unsigned burst_=0,burst_limit_=8;
   bool busy_=false;
   uint32_t draft_rows_=0;
+  const size_t contended_prefill_;
   uint64_t draft_turn_=0;
   std::vector<ServeModel*> active_;
   JointStats joint_;
@@ -63,6 +67,12 @@ class ScheduledModel final:public ServeModel {
   [[nodiscard]] Status feed(std::span<const uint32_t> p,size_t following) override {
     scheduler_.inactive(&model_);
     auto t=scheduler_.turn(SequenceScheduler::Work::prefill);return model_.feed(p,following);
+  }
+  [[nodiscard]] Result<size_t> feed_piece(std::span<const uint32_t> p,size_t following,
+                                          size_t limit=SIZE_MAX) override {
+    scheduler_.inactive(&model_);
+    auto t=scheduler_.turn(SequenceScheduler::Work::prefill);
+    return model_.feed_piece(p,following,std::min(limit,t.prefill_limit()));
   }
   [[nodiscard]] Result<int32_t> select(std::span<const uint32_t> p) override {
     if(p.size()==1&&model_.batch_group()) {

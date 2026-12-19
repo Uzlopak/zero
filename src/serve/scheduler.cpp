@@ -5,7 +5,7 @@ namespace zero::serve {
 uint64_t SequenceScheduler::pick() const {
   const auto prefill=std::ranges::find(pending_,Work::prefill,&Pending::work);
   const auto decode=std::ranges::find_if(pending_,[](const Pending& p){return p.work!=Work::prefill;});
-  if (prefill!=pending_.end()&&(burst_>=8||decode==pending_.end()))return prefill->ticket;
+  if (prefill!=pending_.end()&&(burst_>=burst_limit_||decode==pending_.end()))return prefill->ticket;
   return decode!=pending_.end()?decode->ticket:next_;
 }
 SequenceScheduler::Turn::Turn(SequenceScheduler& scheduler,Work work):scheduler_(scheduler) {
@@ -19,6 +19,15 @@ SequenceScheduler::Turn::Turn(SequenceScheduler& scheduler,Work work):scheduler_
     limit_=draft_budget(scheduler_.draft_rows_,ready,scheduler_.draft_turn_++,UINT32_MAX);
   }
   scheduler_.pending_.erase(mine);
+  if (work==Work::prefill) {
+    // Check at grant time, after any queued decode or release. Joint passes
+    // charge one step per sequence, so retain eight steps per 1,024 rows.
+    scheduler_.burst_limit_=8;
+    if (scheduler_.contended_prefill_ && !scheduler_.active_.empty()) {
+      prefill_limit_=scheduler_.contended_prefill_;
+      scheduler_.burst_limit_=unsigned(std::clamp<size_t>(prefill_limit_/128,1,8));
+    }
+  }
   scheduler_.busy_=true;
   scheduler_.burst_=work==Work::prefill?0:std::min(8u,scheduler_.burst_+1);
 }

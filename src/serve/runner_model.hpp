@@ -63,6 +63,12 @@ class RunnerModel : public ServeModel {
     position_ += uint32_t(tokens.size());
     return {};
   }
+  [[nodiscard]] Result<size_t> feed_piece(std::span<const uint32_t> p,size_t following,
+                                          size_t limit=SIZE_MAX) override {
+    if constexpr (requires { runner_->prefill_slice(p.size(),limit); })
+      if (limit<p.size()) limit=runner_->prefill_slice(p.size(),limit);
+    return ServeModel::feed_piece(p,following,limit);
+  }
   Result<int32_t> select(std::span<const uint32_t> tokens) override {
     // The first selection still evaluates a prompt row, even for a one-token tail.
     const bool decode=!pending_sampling_;

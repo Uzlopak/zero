@@ -1,19 +1,11 @@
 #include "bench/agent_trace.hpp"
 #include "serve/json_document.hpp"
+#include "serve/session_id.hpp"
 #include <fstream>
 #include <simdjson.h>
 
 namespace zero::agent {
 namespace {
-bool uuid(std::string_view id) {
-  if(id.size()!=36 || id[14]!='4' || !std::string_view("89abAB").contains(id[19])) return false;
-  for(size_t i=0;i<36;++i) {
-    if(i==8 || i==13 || i==18 || i==23) {
-      if(id[i]!='-') return false;
-    } else if(!std::string_view("0123456789abcdefABCDEF").contains(id[i])) return false;
-  }
-  return true;
-}
 Result<Turn> parse_turn(simdjson::dom::element value,size_t index) {
   simdjson::dom::object obj;
   if(value.get(obj)) return failure("expected turn object");
@@ -63,10 +55,11 @@ Result<Turn> parse_turn(simdjson::dom::element value,size_t index) {
     }
   }
   if(has_tool && (!last_tool || *last_tool!=t.tool)) return failure("tool_result differs from the last tool message");
-  if(!uuid(t.session) || !seeded || !t.limit || t.tokens.empty()==t.messages.empty() ||
+  ZERO_ASSIGN(session,serve::parse_session_id(std::string_view(t.session)));
+  if(!session || !seeded || !t.limit || t.tokens.empty()==t.messages.empty() ||
      t.cancel_after>t.limit || (t.delay_ms && !t.parent && !t.after) || (t.reject && t.cancel_after))
     return failure("invalid UUIDv4, input, seed, dependency or output budget");
-  for(auto& c:t.session) if(c>='A' && c<='F') c=char(c+32);
+  t.session=std::move(*session);
   return t;
 }
 }

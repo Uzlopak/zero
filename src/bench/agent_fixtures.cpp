@@ -82,6 +82,28 @@ Result<std::string> fixture(std::string_view name,uint32_t prefix,uint32_t branc
             count?after(count-1):"",1);
       }
     }
+  } else if(name=="eviction" || name=="eviction-long") {
+    const unsigned wave=name=="eviction"?8:36;
+    for(unsigned i=0;i<3*wave;++i) {
+      const unsigned position=i%wave,hot=i/wave;
+      const bool reused=position<2 || position==wave-1;
+      auto extra=i?after(i-1):"";
+      if (position==1) extra+=parent(i-1);
+      if (position==wave-1) extra+=parent(i-position+1);
+      // Repeating the full prompt forces a real checkpoint application
+      // for selection. A live continuation would leave reuse unobserved.
+      const auto agent=reused?hot:10+i;
+      add(agent,tokens(prefix,agent),extra,1);
+    }
+  } else if(name=="parking") {
+    if (prefix>131072-16) return failure("parking needs room for a 16-token extension");
+    // One selection leaves exactly the prompt committed. Serial barriers
+    // force displacement regardless of how quickly the device finishes.
+    for(unsigned i=0;i<20;++i) {
+      auto extra=i?after(i-1):"";
+      if (i>=10) extra+=parent(i-10);
+      add(i%10,tokens(prefix+(i>=10?16:0),i%10),extra,1);
+    }
   } else if(name=="solo") {
     add(0,tokens(prefix));
     add(0,tokens(prefix),parent(0)+after(0));

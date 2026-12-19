@@ -21,6 +21,18 @@ Result<CacheInspection> CacheInspection::bind(serve::ServeEngine& engine) {
   ZERO_CHECK(out.resident());
   return out;
 }
+Status CacheInspection::limit_prefill(serve::ServeEngine& engine,size_t chunk,
+    std::span<std::vector<agent::PrefillSpan>> events) {
+  using Model=serve::RunnerModel<Qwen4Ze>;
+  if (!events.empty() && events.size()!=engine.sequences.size()+1) return failure("wrong slot count");
+  for (size_t i=0;i<=engine.sequences.size();++i) {
+    auto& owner=i?engine.sequences[i-1]:engine.model;
+    auto* model=dynamic_cast<Model*>(owner.get());
+    if (!model || !chunk || chunk>model->prefill_chunk()) return failure("invalid replay prefill chunk");
+    owner=std::make_unique<agent::PrefillProbe<Model>>(std::move(*model),chunk,events.empty()?nullptr:&events[i]);
+  }
+  return {};
+}
 void CacheInspection::index_layout() const {
   if (!runners.empty()) runners.front()->registry_->index_layout(runners.front()->checkpoint_layout_);
 }
@@ -40,6 +52,16 @@ Result<std::span<const float>> CacheInspection::logits(size_t slot) const {
   if(slot>=runners.size()) return failure("invalid diagnostic slot");
   return runners[slot]->logits();
 }
+void CacheInspection::measure_peak() const {
+  if (!runners.empty() && runners.front()->pool_) runners.front()->pool_->measure_peak();
+}
+
+Status CacheInspection::force_lru() const {
+  if (runners.empty() || !runners.front()->pool_) return failure("LRU control needs a shared pool");
+  runners.front()->pool_->rank_saved_time(0);
+  return {};
+}
+
 Status CacheInspection::memory(std::ostream& out) const {
   std::set<const Checkpoint*> entries;
   std::set<const Segment*> segments,pinned;
@@ -91,6 +113,12 @@ Status CacheInspection::memory(std::ostream& out) const {
   }
   const auto* pool=runners.empty()?nullptr:runners.front()->pool_.get();
   const auto use=pool?pool->usage():CheckpointBudget::Usage{};
+  if (pool) out<<std::format(R"({{"kind":"cache_peak","retained_bytes":{}}})",pool->peak_bytes())<<'\n';
+  if (pool) {
+    const auto stats=pool->eviction_stats();
+    out<<std::format(R"({{"kind":"eviction_stats","decisions":{},"freed_bytes":{},"elapsed_ms":{}}})",
+                     stats.decisions,stats.freed,stats.elapsed_ms)<<'\n';
+  }
   if (pool && (use.realized!=unique+device || spare || use.realized+use.pending+use.reserved>runners.front()->options_.checkpoints.bytes))
     return failure("pooled checkpoint accounting differs from retained storage");
   if(pin>unique || committed>reserved) return failure("inconsistent checkpoint accounting");

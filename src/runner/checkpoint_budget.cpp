@@ -1,6 +1,7 @@
 #include "runner/checkpoint_budget.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
 
 namespace zero {
@@ -109,6 +110,18 @@ Result<size_t> CheckpointBudget::additional(const Checkpoint& entry) const {
 
 bool CheckpointBudget::evict_one(const Evict& evict,bool optional_only) {
   if (!evict) return false;
+  const auto remove=[&]{return replay_ms_>0?evict_ranked(evict,optional_only):evict_lru(evict,optional_only);};
+  if (!stats_) return remove();
+  const auto before=usage().realized;
+  const auto start=std::chrono::steady_clock::now();
+  const auto removed=remove();
+  stats_->elapsed_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+  stats_->freed+=before-std::min(before,usage().realized);
+  stats_->decisions+=removed;
+  return removed;
+}
+
+bool CheckpointBudget::evict_lru(const Evict& evict,bool optional_only) {
   auto oldest=references_.end();
   for (auto it=references_.begin();it!=references_.end();++it) {
     auto entry=it->entry.lock();

@@ -38,6 +38,8 @@ bool prefer_longest(const ResumeCandidate& candidate, const ResumeCandidate& cur
   if (candidate.usable != current.usable) return candidate.usable > current.usable;
   if ((candidate.source == ResumeSource::live) != (current.source == ResumeSource::live))
     return candidate.source == ResumeSource::live;
+  if (candidate.source==ResumeSource::live && candidate.same_session!=current.same_session)
+    return candidate.same_session;
   return std::tie(candidate.last_used, candidate.slot, candidate.source)
       < std::tie(current.last_used, current.slot, current.source);
 }

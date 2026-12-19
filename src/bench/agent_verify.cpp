@@ -48,11 +48,25 @@ Status check_placeholders(Replay& replay,const CacheInspection& inspection,const
 }
 }
 // Serialize logit readbacks. Joint decoding shares scratch and may release the GPU turn before emission.
-Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trace,const std::string& directory,bool split_seeds,bool pair) {
+Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trace,const std::string& directory,bool split_seeds,bool pair,bool contended) {
   const auto path=directory+"/logits.f32";
   std::ofstream output(path,std::ios::binary|std::ios::noreplace);
   if(!output) return failure("need a fresh writable verification directory");
   Rows saved(trace.size());
+  std::optional<serve::SequenceSlots::Lease> peer;
+  if (contended) {
+    if (trace.size()!=1 || !trace[0].messages.empty() || trace[0].tokens.empty() || inspection.runners.size()<2)
+      return failure("adaptive verification needs a single token prompt and two or more slots");
+    // Retain a live decoder without racing the shared logit readback.
+    // Releasing this lease below restores native-width cold prefill.
+    Turn seed;
+    seed.tokens={trace[0].tokens.front()?0u:1u};
+    seed.limit=1;
+    ZERO_ASSIGN(lease,replay.slots()->acquire(seed.tokens,"peer",[](size_t){}));
+    peer.emplace(std::move(lease));
+    Row idle;
+    ZERO_CHECK(replay.request(seed,idle,1,false,&*peer));
+  }
   replay.epoch=Clock::now();
   replay.inspect=[&](size_t slot,int32_t)->Status {
     ZERO_ASSIGN(values,inspection.logits(slot));
@@ -71,6 +85,7 @@ Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trac
     ZERO_CHECK(replay.request(trace[i],r,i,true));
     r.end=Clock::now();
   }
+  peer.reset();
   output.close();
   if(!output) return failure("cannot finish logit file");
   ZERO_CHECK(report(trace,saved,replay.epoch,true));
@@ -92,6 +107,8 @@ Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trac
     };
     ZERO_CHECK(replay.request(trace[i],cold,i,true));
     const auto& warm=saved[i];
+    if (contended && warm.prefill_feeds<=cold.prefill_feeds)
+      return failure("adaptive verification did not split any feeds");
     if(cold.result.cached_tokens || cold.finish!=warm.finish || cold.ids!=warm.ids ||
        cold.result.prompt_tokens!=warm.result.prompt_tokens)
       return failure("cold output or boundary mismatch at turn "+std::to_string(i));

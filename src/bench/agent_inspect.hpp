@@ -1,5 +1,6 @@
 #pragma once
 #include "bench/agent_replay.hpp"
+#include "bench/agent_prefill.hpp"
 #include <iosfwd>
 
 namespace zero {
@@ -8,7 +9,11 @@ class Qwen4Ze;
 struct CacheInspection {
   std::vector<Qwen4Ze*> runners;
   [[nodiscard]] static Result<CacheInspection> bind(serve::ServeEngine& engine);
+  [[nodiscard]] static Status limit_prefill(serve::ServeEngine&,size_t chunk,
+      std::span<std::vector<agent::PrefillSpan>> events);
   void index_layout() const;
+  void measure_peak() const;
+  [[nodiscard]] Status force_lru() const;
   void enable_device_kv_copy() const;
   void force_shared_kv() const;
   [[nodiscard]] Status reset_wave(bool share,bool force) const;
@@ -22,6 +27,6 @@ struct CacheInspection {
 };
 namespace agent {
 [[nodiscard]] Status oracle(Replay&,const CacheInspection&,const std::string& path);
-[[nodiscard]] Status verify(Replay&,const CacheInspection&,const Trace&,const std::string& directory,bool split_seeds=false,bool pair=false);
+[[nodiscard]] Status verify(Replay&,const CacheInspection&,const Trace&,const std::string& directory,bool split_seeds=false,bool pair=false,bool contended=false);
 }
 }

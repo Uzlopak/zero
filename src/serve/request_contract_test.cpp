@@ -9,6 +9,23 @@ namespace {
 Result<ApiRequest> request(std::string_view fields) {
   return parse_chat_request("{\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],"+std::string(fields)+"}",{});
 }
+void session_ids() {
+  const auto ordinary=test_value(request(R"("seed":42)"));
+  const auto chat=test_value(request(R"("seed":42,"session_id":"98765432-10FE-4DCB-A987-0123456789AB")"));
+  const auto raw=test_value(parse_completion_request(
+      R"({"prompt":"x","session_id":"98765432-10fe-4dcb-a987-0123456789ab"})",{}));
+  test_require(!ordinary.session_id && chat.session_id=="98765432-10fe-4dcb-a987-0123456789ab" &&
+      chat.session_id==raw.session_id && chat.template_json==ordinary.template_json && raw.prompt=="x",
+      "session IDs normalize without changing the model input");
+  test_require(!request(R"("session_id":"98765432-10fe-4dcb-a987-0123456789ab","session_id":"bad")"),
+      "ambiguous session IDs are rejected");
+  for (const std::string_view value:{"null","false","42","[]",R"("")",R"("not-an-id")",
+      R"("98765432-10fe-1dcb-a987-0123456789ab")",R"("98765432-10fe-4dcb-7987-0123456789ab")"}) {
+    const auto field=R"("session_id":)"+std::string(value);
+    test_require(!request(field),"chat accepted invalid session ID");
+    test_require(!parse_completion_request(R"({"prompt":"x",)"+field+"}",{}),"completion accepted invalid session ID");
+  }
+}
 void sampling() {
   test_require(test_value(request(R"("max_tokens":-1)")).sampling.max_tokens==0,"unlimited llama chat budget");
   for(const std::string_view temp:{"0","0.00001","0.7","2"})for(const std::string_view top:{"0.1","0.9","1"}) {
@@ -61,4 +78,4 @@ void bodies() {
   test_require(ordinary.stream&&ordinary.include_usage&&ordinary.template_json.contains("Be brief."),"normal multi-turn text-parts chat");
 }
 }
-int main(){sampling();penalties();bodies();std::cout<<"normal sampling, multi-turn requests and input rejection passed\n";}
+int main(){session_ids();sampling();penalties();bodies();std::cout<<"normal sampling, multi-turn requests and input rejection passed\n";}

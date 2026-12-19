@@ -9,6 +9,7 @@
 
 #include <ctime>
 #include <format>
+#include <iostream>
 #include <unistd.h>
 
 namespace zero::serve {
@@ -166,8 +167,9 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     out.end_stream();
   };
   metrics_.queued();
+  const std::string_view session_id=request->session_id?std::string_view(*request->session_id):std::string_view{};
   auto admitted=slots_.acquire_while(prompt,id,queue_event,vision?&vision->identity:nullptr,
-      [&]{return present() && !cancelled_;});
+      [&]{return present() && !cancelled_;},session_id);
   const double waited=since(arrived);
   metrics_.started();
   struct Turn {
@@ -292,11 +294,18 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   if (stops.stopped()) out.stop_sequence(stops.matched());
   const std::string_view finish = generation->finish == Finish::length && !stops.stopped() ? "length"
       : !whole.calls.empty() ? "tool_calls" : "stop";
+  const auto delivered=[&] {
+    if (session_id.empty()) return;
+    // The response is already on the wire. A failed capture invalidates
+    // this live slot and the next request can rebuild from its transcript.
+    if (auto saved=lease.session().complete_turn(session_id,*generation);!saved)
+      std::cerr<<"conversation parking failed: "<<saved.error().message<<'\n';
+  };
   if (request->stream) {
     chunk({}, finish, request->include_usage ? "" : ",\"timings\":" + timings(*generation));
     if (request->include_usage && alive)
       alive = out.event(stream_head + "[],\"usage\":" + usage(*generation,reasoning_tokens) + ",\"timings\":" + timings(*generation) + "}");
-    if (alive) out.event("[DONE]");
+    if (alive && out.event("[DONE]")) delivered();
     out.end_stream();
     return;
   }
@@ -317,7 +326,8 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   if (filters.logprobs) choice+=probabilities.take(whole.content);
   choice += ",\"finish_reason\":" + json_quote(finish) + "}]";
   if (infill) choice+=",\"content\":"+json_quote(whole.content)+",\"stop\":true";
-  out.send(200, "application/json", head(chat ? "chat.completion" : "text_completion") + choice +
+  const bool sent=out.send(200, "application/json", head(chat ? "chat.completion" : "text_completion") + choice +
            ",\"usage\":" + usage(*generation,reasoning_tokens) + ",\"timings\":" + timings(*generation) + "}");
+  if (sent) delivered();
 }
 }

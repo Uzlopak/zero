@@ -72,6 +72,7 @@ struct Qwen4ZeOptions {
                                 // MTP block (exclusive with draft); sets taps, drafts is 1 to 3 as for the block
   uint32_t ngram=0;             // with dflash2: draft from an earlier repeat of the last this many tokens (ngram.cpp); 0: off
   CheckpointLimits checkpoints;  // the sequence's checkpoints in host memory (checkpoint())
+  double checkpoint_replay_ms=0;  // cost per token for pooled eviction, zero keeps global LRU
   std::shared_ptr<DiskCache> disk_cache;  // optional, shared by sibling sequences
   std::shared_ptr<CheckpointMetrics> checkpoint_metrics;
   std::vector<uint32_t> taps;   // DFlash 2 taps (taps.hpp): the trunk layers whose next attention read is kept per position
@@ -116,6 +117,11 @@ class Qwen4Ze {
   [[nodiscard]] Status restore_vision(size_t end);
   // `following`: more tokens of the same prompt that later calls bring (options.dflash2_exact_tail counts from its end).
   [[nodiscard]] Status prefill(std::span<const uint32_t> tokens, size_t following=0);
+  size_t prefill_slice(size_t count,size_t limit) const {
+    const auto start=tokens_.size();
+    if (start>=positions_ || count>positions_-start) return count;
+    return Qwen4ZePrefill::scheduled_width(uint32_t(start),count,limit,qsa_blocks());
+  }
   // Advance prompt state without selecting a token or consuming a sampling draw.
   [[nodiscard]] Status prefill_only(std::span<const uint32_t> tokens, size_t following);
   static constexpr size_t prefill_piece=Qwen4ZePrefill::widths.front();  // tokens a call best brings

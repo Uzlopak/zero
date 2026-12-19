@@ -5,14 +5,14 @@
 
 namespace zero::serve {
 Result<SequenceSlots::Lease> SequenceSlots::acquire(std::span<const uint32_t> prompt, const std::string& id,
-                                            const std::function<void(size_t)>& queued,const VisionIdentity* image) {
-  ZERO_ASSIGN(admitted,acquire_while(prompt,id,queued,image,{}));
+    const std::function<void(size_t)>& queued,const VisionIdentity* image,std::string_view session_id) {
+  ZERO_ASSIGN(admitted,acquire_while(prompt,id,queued,image,{},session_id));
   if (!admitted) return failure("unexpected admission cancellation",ErrorCode::internal);
   return std::move(*admitted);
 }
 Result<std::optional<SequenceSlots::Lease>> SequenceSlots::acquire_while(std::span<const uint32_t> prompt,
     const std::string& id,const std::function<void(size_t)>& queued,const VisionIdentity* image,
-    const std::function<bool()>& wanted) {
+    const std::function<bool()>& wanted,std::string_view session_id) {
   auto* trace=CacheTrace::current;
   if(trace) trace->ready=CacheTrace::Clock::now();
   std::optional<SharedCheckpointProbe> shared;  // Readers must outlive the lock.
@@ -40,10 +40,11 @@ Result<std::optional<SequenceSlots::Lease>> SequenceSlots::acquire_while(std::sp
       probe=std::ranges::count_if(slots_,[](const auto& slot){return !slot->busy;})>1;
     auto& candidates=candidates_;
     candidates.clear();
-    bool reusable=false;
+    bool reusable=false,preferred=false;
     for (size_t i=0;i<slots_.size();++i) if (!slots_[i]->busy) {
       const auto pending=image?0:slots_[i]->session->restore_match(prompt);
       const auto match=slots_[i]->session->prefix_match(prompt,image);
+      const bool same=!image && !pending && slots_[i]->session->continues(session_id,match,prompt.size());
       if(pending) probe=false;
       if(probe) {
         const auto view=slots_[i]->session->boundaries(prompt,match,*shared);
@@ -52,6 +53,7 @@ Result<std::optional<SequenceSlots::Lease>> SequenceSlots::acquire_while(std::sp
           const auto live=view->live;
           reusable=reusable || live || view->local || view->shared;
           candidates.push_back({i,live?ResumeSource::live:ResumeSource::cold,match,live,{},slots_[i]->used});
+          candidates.back().same_session=same;
           if(view->local>live)
             candidates.push_back({i,ResumeSource::local,std::max(match,view->local),view->local,{},slots_[i]->used});
           if(view->shared>std::max(live,view->local))
@@ -59,8 +61,8 @@ Result<std::optional<SequenceSlots::Lease>> SequenceSlots::acquire_while(std::sp
         }
       }
       if (best==slots_.size() || pending>restore || (pending==restore &&
-          (match>score || (match==score && slots_[i]->used<slots_[best]->used)))) {
-        best=i;score=match;restore=pending;
+          (match>score || (match==score && (same!=preferred?same:slots_[i]->used<slots_[best]->used))))) {
+        best=i;score=match;restore=pending;preferred=same;
       }
     }
     // The scheduler rechecks the winning slot's alternatives before restore.
