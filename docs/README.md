@@ -22,6 +22,7 @@
 | [Multi-agent cache implementation plan](multi-agent-cache.md) | Route returning agents, share KV prefixes and benchmark more conversations than execution slots |
 | [Multi-agent replay benchmark](agent-replay.md) | Generate versioned traces, check fork parity and compare cache reuse and memory |
 | [Checkpoint RAM sharing](checkpoint-pool.md) | Compare shared and split budgets across busy and idle slots |
+| [Checkpoint placement](checkpoint-placement.md) | Measure the cost of retaining forks, short turns and edited prompts |
 | [Resume routing](resume-routing.md) | Compare live extensions, checkpoint reuse and measured routing costs |
 | [Checkpoint transfer results](checkpoint-transfers.md) | Reproduce batched Level Zero copies and compare checkpoint latency with synchronous transfers |
 | [Level Zero page sharing on Arc 140T](kv-alias.md) | Driver limits, GPU correctness checks and costs of sharing versus copying a prefix |

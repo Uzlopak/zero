@@ -106,10 +106,16 @@ Result<size_t> CheckpointBudget::additional(const Checkpoint& entry) const {
 
 bool CheckpointBudget::evict_one(const Evict& evict) {
   if (!evict) return false;
-  const auto oldest = std::ranges::find_if(references_, [&](const auto& item) {
-    auto entry = item.entry.lock();
-    return entry && !protected_entry(*entry);
-  });
+  auto oldest=references_.end();
+  for (auto it=references_.begin();it!=references_.end();++it) {
+    auto entry=it->entry.lock();
+    if (!entry || protected_entry(*entry)) continue;
+    if (oldest==references_.end()) oldest=it;
+    if (entry->retention.optional) {
+      oldest=it;
+      break;
+    }
+  }
   if (oldest == references_.end()) return false;
   const auto entry = *oldest;
   references_.erase(oldest);

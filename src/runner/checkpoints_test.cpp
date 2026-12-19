@@ -38,6 +38,60 @@ Tokens run(uint32_t count, uint32_t first=0) {
   return out;
 }
 
+void retention() {
+  const auto make=[](uint32_t n,CheckpointRetention policy={},uint32_t first=0){
+    auto entry=std::make_shared<Checkpoint>();
+    entry->tokens=run(n,first);
+    entry->segments={segment(0,n,10)};
+    entry->retention=policy;
+    return entry;
+  };
+  CheckpointStore a({8,20}),b({8,20});
+  CheckpointPool pool(20);
+  const auto left=pool.attach(a),right=pool.attach(b);
+  test_require(pool.add(left,make(4)) && pool.add(right,make(8,{.optional=true},1)) &&
+               pool.add(left,make(6)) && b.entries().empty() && a.entries().size()==2,
+               "the optional tail goes before an older required checkpoint across slots");
+  test_require(!pool.add(right,make(7,{.optional=true},2)) && a.entries().size()==2,
+               "optional snapshots cannot evict useful entries");
+  pool.detach(left);
+  pool.detach(right);
+  CheckpointStore single({2,20});
+  single.add(make(4));
+  single.add(make(8,{.optional=true}));
+  single.add(make(9));
+  test_require(single.entries().front()->tokens.size()==4 && single.entries().back()->tokens.size()==9,
+               "single-slot count pressure evicts an optional entry first");
+
+  for (const bool grouped:{false,true}) {
+    CheckpointStore path({32,500});
+    CheckpointPool group(500);
+    auto slot=group.attach(path);
+    auto add=[&](uint32_t n,CheckpointRetention policy={},uint32_t first=0) {
+      auto entry=make(n,policy,first);
+      if (grouped) test_require(group.add(slot,std::move(entry)),"pooled admission");
+      else path.add(std::move(entry));
+    };
+    add(8);
+    add(9,{.fork=true});
+    add(10);
+    add(11,{},1);
+    add(12);
+    auto reader=path.entries().back();
+    add(13,{.interval=8});
+    const auto has=[&](size_t n) {
+      return std::ranges::any_of(path.entries(),[&](const auto& e){return e->tokens.size()==n;});
+    };
+    test_require(has(8) && has(9) && !has(10) && has(11) && has(12) && has(13),
+                 "keep root, known fork, unrelated path, reader and newest boundary");
+    reader.reset();
+    add(17,{.cap=3});
+    test_require(has(8) && has(9) && has(11) && !has(12) && !has(13) && has(17),
+                 "soft cap removes old intermediates only on the active path");
+    group.detach(slot);
+  }
+}
+
 void pooled() {
   auto metrics=std::make_shared<CheckpointMetrics>();
   CheckpointStore a({3,240},{},metrics),b({1,240},{},metrics);
@@ -279,6 +333,7 @@ void file() {
 }
 }
 int main() {
+  retention();
   pooled();
   registry();
   blocks();

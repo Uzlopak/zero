@@ -83,6 +83,10 @@ class ScheduledModel final:public ServeModel {
     return model_.draft(p,t.draft_limit(std::min(maximum,model_.draft_width())));
   }
   [[nodiscard]] Status checkpoint(bool end) override { auto t=scheduler_.turn();return model_.checkpoint(end); }
+  [[nodiscard]] Status checkpoint_at(bool end,CheckpointRetention policy) override {
+    auto t=scheduler_.turn();
+    return model_.checkpoint_at(end,policy);
+  }
   size_t shared_checkpoint(SharedCheckpointProbe& view) const override {
     return model_.shared_checkpoint(view);
   }

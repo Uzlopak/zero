@@ -134,6 +134,10 @@ class RunnerModel : public ServeModel {
     if constexpr (requires { runner_->checkpoint(end); }) return runner_->checkpoint(end);
     else return {};
   }
+  [[nodiscard]] Status checkpoint_at(bool end,CheckpointRetention policy) override {
+    if constexpr (requires { runner_->checkpoint(end,policy); }) return runner_->checkpoint(end,policy);
+    else return checkpoint(end);
+  }
   size_t shared_checkpoint(SharedCheckpointProbe& view) const override {
     if constexpr (requires { runner_->shared_checkpoint(view); }) return runner_->shared_checkpoint(view);
     return 0;

@@ -136,7 +136,7 @@ Status Qwen4Ze::rewind(size_t position) {
 }
 
 // whole: the buffers of whole_buffers(), in order; a segment's rows: the split buffers of weights_->states().
-Result<std::shared_ptr<const Checkpoint>> Qwen4Ze::capture(bool end) {
+Result<std::shared_ptr<const Checkpoint>> Qwen4Ze::capture(bool end,CheckpointRetention retention) {
   if (failed_ || tokens_.empty()) return failure("Qwen4: no sequence to keep");
   const size_t count=tokens_.size(), covered=live_.empty()?0:live_.back()->to;
   // One position before the last segment's end: the MTP block's row there is written after the segment is made.
@@ -148,11 +148,12 @@ Result<std::shared_ptr<const Checkpoint>> Qwen4Ze::capture(bool end) {
   for (;;) {
     ZERO_ASSIGN(free,available_memory());
     if (free>=need+reserve_) break;
-    if (!(pool_?pool_->evict():checkpoints_.evict())) return failure("Qwen4: not enough memory for a checkpoint",ErrorCode::unsupported);
+    if (retention.optional || !(pool_?pool_->evict():checkpoints_.evict())) return failure("Qwen4: not enough memory for a checkpoint",ErrorCode::unsupported);
   }
   const auto made=std::make_shared<Checkpoint>();
   made->tokens=tokens_;
   made->end=end;
+  made->retention=retention;
   made->draft_position=draft_position_;
   ZERO_ASSIGN(copied,capture_block(*context_,checkpoint_copies_,checkpoints_.memory(),whole));
   made->whole=std::move(copied);
@@ -263,7 +264,7 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied) {
   return {};
 }
 
-Status Qwen4Ze::checkpoint(bool end) {
+Status Qwen4Ze::checkpoint(bool end,CheckpointRetention retention) {
   auto* trace=CacheTrace::current;
   const auto started=trace?CacheTrace::Clock::now():CacheTrace::Clock::time_point{};
   if (vision_) return {};
@@ -280,13 +281,22 @@ Status Qwen4Ze::checkpoint(bool end) {
     live_.clear();
     return {};
   }
-  const auto made=capture(end);
+  if (retention.optional) {
+    // Leave room for the regular end snapshot. An optional copy must never
+    // displace a required entry, even when the host headroom guard fires.
+    const auto limit=checkpoints_.limits();
+    const auto used=pooled_checkpoint_bytes().value_or(checkpoints_.bytes());
+    if (limit.count<=1 || used>limit.bytes || bytes>(limit.bytes-used)/2 ||
+        !checkpoints_.accepts_tail(tokens_)) return {};
+  }
+  const auto made=capture(end,retention);
   if (!made) {
     // No memory for a copy: no checkpoint, the sequence goes on.
     if (made.error().code==ErrorCode::level_zero) return std::unexpected(made.error());
     if(trace) {trace->miss="capture_failed";trace->capture_ms+=CacheTrace::elapsed(started);}
     return {};
   }
+  if (trace) for (const auto& buffer:(*made)->whole) trace->recurrent_bytes+=buffer.size();
   ZERO_CHECK(keep_checkpoint(*made));
   if(trace) trace->capture_ms+=CacheTrace::elapsed(started);
   if (pool_ && !std::ranges::contains(checkpoints_.entries(),*made)) {

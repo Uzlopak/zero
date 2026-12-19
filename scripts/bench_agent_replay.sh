@@ -41,7 +41,7 @@ if [[ $# == 2 && $1 == --summarize ]]; then
   exit
 fi
 if (( $# < 6 )); then
-  echo "usage: $0 BASELINE_DIR CANDIDATE_DIR TRACE SLOTS CONTEXT OUTPUT_DIR [--routing-pair BEFORE AFTER] [--closed] [--ram MIB] [--mmproj FILE]" >&2
+  echo "usage: $0 BASELINE_DIR CANDIDATE_DIR TRACE SLOTS CONTEXT OUTPUT_DIR [--routing-pair BEFORE AFTER] [--placement-pair BEFORE AFTER] [--closed] [--ram MIB] [--mmproj FILE]" >&2
   exit 2
 fi
 : "${MODEL:?Set MODEL to the Qwen4 GGUF}" "${PLE:?Set PLE to its engram file}"
@@ -61,6 +61,18 @@ if [[ ${1:-} == --routing-pair ]]; then
     case "$policy" in
       token|longest|estimated) ;;
       *) echo "expected token, longest or estimated routing" >&2; exit 2 ;;
+    esac
+  done
+fi
+first_placement=periodic
+second_placement=periodic
+if [[ ${1:-} == --placement-pair ]]; then
+  if (( $# < 3 )); then echo "expected two placement policies" >&2; exit 2; fi
+  first_placement=$2; second_placement=$3; shift 3
+  for placement in "$first_placement" "$second_placement"; do
+    case "$placement" in
+      periodic|observed|turns|tail|space64|space256|cap3) ;;
+      *) echo "unknown placement policy" >&2; exit 2 ;;
     esac
   done
 fi
@@ -86,6 +98,10 @@ for wave in 0 1 2 3 4 5; do
     if [[ $variant == candidate ]]; then policy=$after; fi
     if [[ $policy == longest ]]; then command+=(--longest-usable); fi
     if [[ $policy == estimated ]]; then command+=(--estimated-time); fi
+    placement=$first_placement
+    if [[ $variant == candidate ]]; then placement=$second_placement; fi
+    if [[ $placement == observed ]]; then command+=(--observed-forks)
+    elif [[ $placement != periodic ]]; then command+=(--placement "$placement"); fi
     printf 'ZERO_KERNELS=%q ' "$kernels" > "$file.command"
     printf '%q ' "${command[@]}" >> "$file.command"
     printf '\n' >> "$file.command"

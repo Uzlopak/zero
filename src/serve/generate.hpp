@@ -1,5 +1,6 @@
 #pragma once
 #include "core/decode_batch.hpp"
+#include "core/checkpoint_retention.hpp"
 #include "core/restore_selector.hpp"
 #include "serve/request.hpp"
 #include "core/status.hpp"
@@ -89,6 +90,7 @@ class ServeModel {
   // returns to the longest whose tokens are a proper prefix of `input` and more than `beyond` (the number of tokens,
   // 0: nothing restored and the state is untouched). A model without them keeps these.
   [[nodiscard]] virtual Status checkpoint(bool end) { (void)end; return {}; }
+  [[nodiscard]] virtual Status checkpoint_at(bool end,CheckpointRetention) { return checkpoint(end); }
   // Idle owner only. A missing value keeps the backend's original routing.
   // Never schedule work, touch files or update cache recency in this probe.
   virtual size_t shared_checkpoint(SharedCheckpointProbe&) const { return 0; }
@@ -114,6 +116,9 @@ class ServeModel {
 struct PromptCache {
   std::string file;
   bool all = false;
+  bool observed_forks = false;  // Also keep a missing branch boundary reached during replay.
+  bool turn_ends=false, near_tail=false;
+  size_t interval=0, path_cap=0;
 };
 
 enum class Finish { stop, length };

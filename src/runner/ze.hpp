@@ -152,7 +152,7 @@ class Qwen4Ze {
   // later, longer one of it replaces this one); one that memory cannot take is left out. restore_checkpoint()
   // returns to the longest whose tokens are a proper prefix of `input` and more than `beyond`, and gives their
   // number (0: none, the sequence untouched).
-  [[nodiscard]] Status checkpoint(bool end=false);
+  [[nodiscard]] Status checkpoint(bool end=false,CheckpointRetention retention={});
   [[nodiscard]] Status flush_disk_cache();
   // Host memory checkpoints leave free for everything else: the oldest go, or none is kept, rather than take it.
   void set_checkpoint_reserve(uint64_t bytes) { reserve_=bytes; }
@@ -224,7 +224,7 @@ class Qwen4Ze {
   [[nodiscard]] Result<uint64_t> state_identity() const;
   uint64_t source_identity_=0;
   // The sequence as a checkpoint, its rows shared with those taken or restored before, and back.
-  [[nodiscard]] Result<std::shared_ptr<const Checkpoint>> capture(bool end);
+  [[nodiscard]] Result<std::shared_ptr<const Checkpoint>> capture(bool end,CheckpointRetention retention={});
   // The buffers kept entire: the recurrent ones and, with the MTP block, its residual.
   std::vector<std::pair<const void*,size_t>> whole_buffers() const;
   // Once the buffers exist: checkpoints_ takes its bytes from host allocations.

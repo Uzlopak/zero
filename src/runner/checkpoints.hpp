@@ -4,6 +4,7 @@
 #include "core/status.hpp"
 #include "core/restore_selector.hpp"
 #include "core/checkpoint_metrics.hpp"
+#include "core/checkpoint_retention.hpp"
 
 #include <functional>
 #include <memory>
@@ -50,6 +51,7 @@ struct Checkpoint {
   std::vector<HostBytes> whole;                          // the buffers kept entire
   uint32_t draft_position=0;                             // of the MTP block
   bool end=false;  // the sequence as a prompt or a save left it: a longer one of the same sequence replaces it
+  CheckpointRetention retention;
   size_t bytes() const;  // whole and every segment, shared or not
   bool materialized() const;
 };
@@ -95,10 +97,13 @@ class CheckpointStore {
   void drop(const Segment*);
   const std::vector<std::shared_ptr<const Checkpoint>>& entries() const { return entries_; }  // least recently used first
   size_t bytes() const;  // a shared segment counted once
+  [[nodiscard]] bool accepts_tail(std::span<const uint32_t> tokens) const;
   const CheckpointLimits& limits() const { return limits_; }
 
  private:
   friend class CheckpointPool;
+  [[nodiscard]] std::vector<const Checkpoint*> redundant(const Checkpoint& incoming) const;
+  [[nodiscard]] const Checkpoint* victim() const;
   CheckpointLimits limits_;
   HostAlloc memory_;
   std::shared_ptr<CheckpointMetrics> metrics_;

@@ -45,6 +45,7 @@ class TracedModel final:public ServeModel {
   uint32_t draft_width() const override {return model_->draft_width();}
   Speculation speculation() const override {return model_->speculation();}
   [[nodiscard]] Status checkpoint(bool end) override {return model_->checkpoint(end);}
+  [[nodiscard]] Status checkpoint_at(bool end,CheckpointRetention policy) override {return model_->checkpoint_at(end,policy);}
   [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> p,size_t n) override {return model_->restore_checkpoint(p,n);}
   CheckpointUse checkpoint_use() const override {return model_->checkpoint_use();}
   [[nodiscard]] Result<size_t> load_state(const std::string& path,std::span<const uint32_t> p) override {return model_->load_state(path,p);}

@@ -1,5 +1,6 @@
 #include "serve/session_trace.hpp"
 #include "serve/generate.hpp"
+#include "serve/checkpoint_placement.hpp"
 #include "serve/slot_control.hpp"
 
 #include <algorithm>
@@ -67,7 +68,9 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   }
   // At least one token is fed again so that the model selects the next.
   const auto mismatch = std::ranges::mismatch(consumed_, prompt);
-  size_t common = std::min(size_t(mismatch.in1 - consumed_.begin()), prompt.size() - 1);
+  const size_t matched=size_t(mismatch.in1-consumed_.begin());
+  const bool diverged=matched<consumed_.size() && matched<prompt.size()-1;
+  size_t common = std::min(matched, prompt.size() - 1);
   // The state is usable up to `common` when the prompt extends it or the model can step back to there.
   const bool usable = common == consumed_.size() || (common && model_.rewind(uint32_t(common)));
   // A checkpoint past that saves more: the recurrent state cannot step back.
@@ -89,12 +92,15 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   result.prompt_tokens = uint32_t(prompt.size());
   result.cached_tokens = uint32_t(common);
   result.start = start;
-  if(auto* trace=CacheTrace::current) trace->restored=CacheTrace::Clock::now();
+  if(auto* trace=CacheTrace::current) {
+    trace->matching_kv=std::max(matched,common);
+    trace->restored=CacheTrace::Clock::now();
+  }
   if (progress && !progress(result, result.cached_tokens)) {
     result.interrupted = true;
     return result;
   }
-  const auto rest = prompt.subspan(common);
+  size_t snapshot_from=common;
   const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
   const auto starts = !vision && message_starts_ ? message_starts_(prompt) : std::vector<size_t>{};
@@ -103,15 +109,25 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   // Where the last message begins, the state is kept so that an edited or replaced last message goes on from there.
   // The piece is split there, unless a continued sequence already passed the rounded place: then it is kept at the
   // message's start itself. One resumed at the place is not: a cold read is not split at the start.
+  const auto capture=[&](bool end,bool fork=false,bool optional=false) {
+    if (!fork && !optional && !cache_.interval && !cache_.path_cap) return model_.checkpoint(end);
+    return model_.checkpoint_at(end,{fork,optional,cache_.interval,cache_.path_cap});
+  };
   size_t split = mark > common ? mark : 0;
   if (const size_t last = last_message(starts); mark && mark <= common && last >= common &&
       !(restored && common == mark)) {
     if (last > common) split = last;
     else if (!restored) {
-      ZERO_CHECK(model_.checkpoint(false));
+      ZERO_CHECK(capture(false));
       result.snapshot_taken = true;
     }
   }
+  // The old KV prefix identifies a fork, but only replay from the validated
+  // restore point can supply the recurrent state at that exact position.
+  const size_t prior=split<=matched?std::max(split,common):common;
+  const size_t fork=cache_.observed_forks && automatic && diverged && matched>prior &&
+      matched-prior>=first_place && !model_.draft_width()?matched:0;
+  bool tail_attempted=false;
   size_t kept = common;  // the last checkpoint this read passed
   bool reasoning=params.reasoning_end.has_value() && params.reasoning_budget>=0;
   const auto select=[&](std::span<const uint32_t> input)->Result<int32_t> {
@@ -132,12 +148,15 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     // Text checkpoints end before the final token. Vision can select directly from the last batch.
     if (!vision && at + 1 < prompt.size()) take = std::min(take, prompt.size() - 1 - at);
     if (split > at) take = std::min(take, split - at);
+    if (fork > at) take=std::min(take,fork-at);
     const auto part = prompt.subspan(at, take);
     at += take;
     if (at == prompt.size()) {
-      // A long prompt keeps its state before the last token, so a repeat or a branch need not read it again.
-      if (!vision && rest.size() >= snapshot_prompt) {
-        ZERO_CHECK(model_.checkpoint(true));
+      // Saving a short suffix can evict the fork we just captured under a tight RAM limit.
+      const bool turn=cache_.turn_ends && automatic && !fork && prompt.size()>=first_place &&
+                      kept<at-1 && !model_.draft_width();
+      if (!vision && (turn || prompt.size()-snapshot_from>=snapshot_prompt)) {
+        ZERO_CHECK(capture(true));
         result.snapshot_taken = true;
       }
       ZERO_ASSIGN(selected, select(part));
@@ -148,10 +167,26 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       // Only the last message can be the prompt's tail.
       ZERO_CHECK(model_.feed(part, at <= mark ? SIZE_MAX : prompt.size() - at));
       consumed_.insert(consumed_.end(), part.begin(), part.end());
-      if (!vision && (at == split || at - kept >= place_period)) {
-        ZERO_CHECK(model_.checkpoint(false));
+      if (auto* trace=CacheTrace::current) ++trace->prefill_feeds;
+      const bool required=at==split || at-kept>=place_period;
+      const bool try_tail=cache_.near_tail && !tail_attempted && !required && automatic &&
+                          at>=first_place && at+1<prompt.size() && !model_.draft_width();
+      CaptureReasons reasons;
+      if (at==fork || try_tail) {
+        const auto observed=fork?std::span(&fork,1):std::span<const size_t>{};
+        ZERO_ASSIGN(plan,plan_checkpoint({at,prompt.size(),at-take,false},observed,{},false));
+        reasons=plan.capture;
+      }
+      if (!vision && (required || reasons.fork || reasons.near_tail)) {
+        ZERO_CHECK(capture(false,reasons.fork,reasons.near_tail));
+        if (reasons.fork) {
+          snapshot_from=at;
+          if (auto* trace=CacheTrace::current) trace->fork_at=at;
+        }
+        // An optional snapshot cannot reset the spacing of mandatory captures.
+        if (reasons.near_tail) tail_attempted=true;
+        else kept=at;
         result.snapshot_taken = true;
-        kept = at;
       }
     }
     if (progress && !progress(result, uint32_t(at))) {

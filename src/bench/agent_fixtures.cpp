@@ -60,10 +60,10 @@ Result<std::string> fixture(std::string_view name,uint32_t prefix,uint32_t branc
     add(0,tokens(prefix),"",1);
     add(1,std::move(advanced),",\"arrival_ms\":15",1);
     add(2,tokens(match,0,2),parent(0)+after(1));
-  } else if(name=="fork" || name=="cold-fork") {
-    const bool warm=name=="fork";
+  } else if(name=="fork" || name=="late-fork" || name=="cold-fork") {
+    const bool warm=name!="cold-fork";
     if(warm) add(0,tokens(prefix,0,10));
-    for(unsigned i=1;i<=branches;++i) add(i,tokens(prefix,0,i),warm?parent(0)+after(0):"");
+    for(unsigned i=1;i<=branches;++i) add(i,tokens(prefix,0,i),warm?parent(0)+after(name=="late-fork"?i-1:0):"");
   } else if(name=="boundaries") {
     // At one output token the last committed position is exactly the prompt length.
     // Repeat the short requests, then extend one live sequence across page boundaries.

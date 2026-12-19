@@ -115,9 +115,57 @@ size_t CheckpointStore::bytes() const {
   return total;
 }
 
+bool CheckpointStore::accepts_tail(std::span<const uint32_t> tokens) const {
+  if (entries_.size()>=limits_.count) return false;
+  for (const auto& entry:entries_) {
+    const auto n=std::min(tokens.size(),entry->tokens.size());
+    if ((entry->retention.optional || entry->tokens.size()==tokens.size()) &&
+        std::ranges::equal(tokens.first(n),std::span(entry->tokens).first(n))) return false;
+  }
+  return true;
+}
+
+const Checkpoint* CheckpointStore::victim() const {
+  const auto tail=std::ranges::find_if(entries_,[](const auto& e){return e->retention.optional;});
+  return tail!=entries_.end()?tail->get():entries_.empty()?nullptr:entries_.front().get();
+}
+
+// Prune only memberships on the exact incoming path. The earliest ancestor,
+// turn ends, proven forks and snapshots with other readers are protected.
+std::vector<const Checkpoint*> CheckpointStore::redundant(const Checkpoint& incoming) const {
+  const auto policy=incoming.retention;
+  if (policy.optional || (!policy.interval && !policy.cap)) return {};
+  struct Point { const Checkpoint* entry; bool held; };
+  std::vector<Point> path;
+  for (const auto& entry:entries_) {
+    const auto n=entry->tokens.size();
+    if (n<incoming.tokens.size() && std::ranges::equal(entry->tokens,std::span(incoming.tokens).first(n)))
+      path.push_back({entry.get(),entry.use_count()>1 || entry->retention.fork || entry->end});
+  }
+  std::ranges::sort(path,{},[](const Point& p){return p.entry->tokens.size();});
+  std::vector<const Checkpoint*> remove;
+  size_t remaining=path.size()+1;
+  for (size_t i=1;i<path.size();++i) {
+    if (path[i].held) continue;
+    const auto& next=i+1<path.size()?*path[i+1].entry:incoming;
+    if (policy.interval && path[i].entry->tokens.size()/policy.interval==next.tokens.size()/policy.interval) {
+      remove.push_back(path[i].entry);
+      path[i].held=true;
+      --remaining;
+    }
+  }
+  for (size_t i=1;i<path.size() && policy.cap && remaining>policy.cap;++i) {
+    if (path[i].held) continue;
+    remove.push_back(path[i].entry);
+    --remaining;
+  }
+  return remove;
+}
+
 bool CheckpointStore::evict() {
   if (entries_.empty()) return false;
-  entries_.erase(entries_.begin());
+  const auto* oldest=victim();
+  std::erase_if(entries_,[&](const auto& item){return item.get()==oldest;});
   if (metrics_) ++metrics_->ram_evictions;
   return true;
 }
@@ -130,7 +178,10 @@ void CheckpointStore::drop(const Segment* lost) {
 
 void CheckpointStore::add(std::shared_ptr<const Checkpoint> added) {
   if (!limits_.bytes || !limits_.count || added->bytes()>limits_.bytes) return;
+  if (added->retention.optional && (!accepts_tail(added->tokens) || bytes()>limits_.bytes-added->bytes())) return;
+  const auto remove=redundant(*added);
   std::erase_if(entries_,[&](const auto& entry) {
+    if (std::ranges::contains(remove,entry.get())) return true;
     const auto& old=entry->tokens;
     if (old==added->tokens) return true;
     return added->end && entry->end && old.size()<added->tokens.size() &&

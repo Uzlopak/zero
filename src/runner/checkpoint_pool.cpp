@@ -49,6 +49,8 @@ bool CheckpointPool::add(size_t slot,Entry entry) {
   const auto extra=budget_.additional(*entry);
   if (!extra) return false;
   auto& entries=store.entries_;
+  if (entry->retention.optional && !store.accepts_tail(entry->tokens)) return false;
+  for (const auto* old:store.redundant(*entry)) remove(slot,old,false,false);
   for (size_t i=0;i<entries.size();) {
     const auto& old=*entries[i];
     if (old.tokens==entry->tokens) remove(slot,&old,false,false);
@@ -57,8 +59,8 @@ bool CheckpointPool::add(size_t slot,Entry entry) {
       remove(slot,&old,false);
     else ++i;
   }
-  while (entries.size()>=store.limits_.count) remove(slot,entries.front().get(),true);
-  auto reservation=budget_.reserve(*extra,[this](size_t owner,const Checkpoint* victim){remove(owner,victim,true);});
+  while (entries.size()>=store.limits_.count) remove(slot,store.victim(),true);
+  auto reservation=entry->retention.optional?budget_.reserve(*extra):budget_.reserve(*extra,[this](size_t owner,const Checkpoint* victim){remove(owner,victim,true);});
   if (!reservation || !reservation->publish(slot,entry)) return false;
   auto lock=guard();
   entries.push_back(std::move(entry));

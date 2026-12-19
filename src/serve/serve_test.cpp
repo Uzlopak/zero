@@ -2,6 +2,7 @@
 #include "format/gguf.hpp"
 #include "text/tokenizer_fixture.hpp"
 #include "serve/api.hpp"
+#include "serve/session_trace.hpp"
 #include "serve/fake.hpp"
 #include "serve/json.hpp"
 #include "serve/device.hpp"
@@ -597,7 +598,113 @@ void checkpoint_places() {
   test_require(at({0, 600, 1100, 1500, 2300, 2400}) == 2296, "earlier messages get none: a split costs as much as hundreds of tokens");
 }
 
-// A long read keeps its state on the way without being split for it: after the piece that passes 8192 tokens.
+void placement_variants() {
+  const TokenSink collect=[](int32_t)->Result<bool>{return true;};
+  for (const bool on:{false,true}) {
+    ScriptModel model;
+    model.refuse_rewind=true;
+    model.script={0};
+    PromptCache policy;
+    policy.turn_ends=on;
+    Session session(model,2048,[](int32_t t){return !t;},policy);
+    std::vector<uint32_t> input(320,1);
+    test_value(session.run(input,{},collect));
+    input.resize(400,2);
+    test_require(test_value(session.run(input,{},collect)).cached_tokens==320,"live tool append");
+    test_require(test_value(session.run(input,{},collect)).cached_tokens==(on?399u:319u),
+                 "safe end after a short turn is reusable");
+    test_require(model.snapshots==(on?2u:1u),"a restored end is not recaptured");
+  }
+
+  for (const size_t chunk:{300u,512u}) {
+    ScriptModel model;
+    model.refuse_rewind=true;
+    model.chunk=chunk;
+    model.script={0};
+    PromptCache policy;
+    policy.near_tail=true;
+    Session session(model,2048,[](int32_t t){return !t;},policy);
+    std::vector<uint32_t> input(800,1);
+    test_value(session.run(input,{},collect));
+    const auto tail=chunk==300?600u:512u;
+    test_require(model.copies.size()==2 && model.copies.front().size()==tail &&
+                 model.copies.back().size()==799,"one natural tail and one end");
+    test_require(model.pieces.size()==(chunk==300?4u:3u),"no extra prefill splits");
+    input[750]=3;
+    test_require(test_value(session.run(input,{},collect)).cached_tokens==tail,"late edit resumes at completed tail");
+  }
+  ScriptModel model;
+  model.chunk=512;
+  model.script={0};
+  PromptCache policy;
+  policy.near_tail=true;
+  Session session(model,2048,[](int32_t t){return !t;},policy,
+      [](std::span<const uint32_t>){return std::vector<size_t>{0,512,760};});
+  test_value(session.run(std::vector<uint32_t>(800,1),{},collect));
+  test_require(model.copies.size()==2 && model.checkpoints==1,"message checkpoint already covers the tail");
+}
+
+void observed_forks() {
+  const TokenSink collect=[](int32_t)->Result<bool>{return true;};
+  for (const bool enabled:{false,true}) {
+    ScriptModel model;
+    model.refuse_rewind=true;
+    model.script={0};
+    model.chunk=128;
+    Session session(model,2048,[](int32_t t){return !t;},{"",false,enabled});
+    std::vector<uint32_t> branch(592,1);
+    model.copies.emplace_back(256,1);
+    const auto run=[&](uint32_t suffix) {
+      branch[576]=suffix;
+      return test_value(session.run(branch,{},collect));
+    };
+    test_require(run(2).cached_tokens==256 && model.checkpoints==0,"no speculative split before a fork is observed");
+    model.pieces.clear();
+    SessionTrace trace;
+    {
+      SessionTrace::Scope scope(&trace);
+      test_require(run(3).cached_tokens==256,"late fork replays from the nearest complete ancestor");
+    }
+    test_require(trace.matching_kv==576 && trace.fork_at==(enabled?576u:0u) &&
+                 trace.prefill_feeds==(enabled?4u:3u),"trace separates token match, split and restored state");
+    if (enabled) {
+      test_require(model.snapshots==1 && model.copies.size()==3,
+                   "a short suffix cannot immediately replace the fork in a one-entry cache");
+      test_require(model.checkpoints==1 && model.copies[2].size()==576 &&
+                   std::ranges::equal(model.copies[2],std::span(branch).first(576)),
+                   "save only exact recurrent state after replay");
+    }
+    test_require(run(4).cached_tokens==(enabled?576u:256u) && model.checkpoints==unsigned(enabled),
+                 "subsequent sibling reuses the fork without recapturing it");
+    test_require(run(4).cached_tokens==(enabled?576u:591u) && model.checkpoints==unsigned(enabled),
+                 "an exact repeat cannot create a new fork");
+  }
+  ScriptModel model;
+  model.refuse_rewind=true;
+  model.script={0};
+  Session session(model,2048,[](int32_t t){return !t;},{"",false,true});
+  std::vector<uint32_t> branch(336,1);
+  test_value(session.run(branch,{},collect));
+  branch[320]=2;
+  size_t checks=0;
+  auto cancelled=test_value(session.run(branch,{},collect,[&]{return ++checks<2;}));
+  test_require(cancelled.interrupted && model.copies.size()==2 && model.copies.back().size()==320,
+               "cancellation leaves only the completed fork, never an unfinished end");
+  branch[320]=3;
+  test_require(test_value(session.run(branch,{},collect)).cached_tokens==320,"resume at the completed fork");
+  branch[100]=2;
+  test_value(session.run(branch,{},collect));
+  test_require(model.checkpoints==1,"short matches do not justify splitting prefill");
+
+  branch.resize(576,1);
+  branch[320]=4;
+  const auto ends=model.snapshots;
+  test_value(session.run(branch,{},collect));
+  test_require(model.checkpoints==2 && model.snapshots==ends+1 &&
+               model.copies.back().size()==575,"a full 256-token suffix still earns an end snapshot");
+}
+
+// A long read keeps its state after the piece that passes 8192 tokens.
 void long_reads() {
   for (const auto& [chunk, first] : {std::pair<uint32_t, size_t>{1024, 8192}, {1000, 9000}}) {
     ScriptModel model;
@@ -925,6 +1032,8 @@ int main() {
   snapshot_sessions();
   checkpoint_places();
   long_reads();
+  observed_forks();
+  placement_variants();
   message_checkpoints();
   cached_sessions();
   interrupted_sessions();

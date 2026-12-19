@@ -12,6 +12,7 @@ struct CacheTrace {
   using Clock=std::chrono::steady_clock;
   Clock::time_point ready{},acquired{},restored{};
   size_t slot=SIZE_MAX,matched=0,copied=0;
+  size_t matching_kv=0,fork_at=0,prefill_feeds=0,recurrent_bytes=0;
   std::optional<size_t> predicted_cached;
   std::optional<double> predicted_ms;
   size_t disk_staging_bytes=0,message_start=0;

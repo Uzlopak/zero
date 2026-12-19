@@ -43,6 +43,10 @@ int main() {
     cost[1].tokens.back()!=cost[2].tokens[256],"a checkpoint buys just one more reusable token");
   test_require(!fixture("route",131072,2) && !fixture("switch",255,1),"routing trace bounds");
   const auto fork=test_value(parse_trace(test_value(fixture("fork",320,2))));
+  const auto late=test_value(parse_trace(test_value(fixture("late-fork",320,3))));
+  test_require(late.size()==4 && late[0].tokens==fork[0].tokens && !late[0].after &&
+      late[1].after==0 && late[2].after==1 && late[3].after==2 && late[3].parent==0 &&
+      late[3].tokens[320]!=late[2].tokens[320],"late siblings arrive after the previous branch");
   const auto edges=test_value(parse_trace(test_value(fixture("boundaries",320,2))));
   test_require(edges.front().tokens.size()==255 && edges.back().tokens.size()==8193 &&
       edges.back().limit==1,"exact prompt lengths without generated history");

@@ -347,10 +347,18 @@ records the cost of captures when neither history survives to reuse.
 
 ## 4. Place recurrent checkpoints where agents return
 
-The [standalone placement rules](../src/serve/checkpoint_placement.cpp)
-and [their tests](../src/serve/checkpoint_placement_test.cpp) exercise
-complete boundaries, late forks and optional tail snapshots. They leave
-the server's capture schedule unchanged.
+Row 4 is complete as an opt-in replay implementation. The
+[placement comparisons](checkpoint-placement.md) found that observed
+forks cut the three-sibling workflow by 19.4% against row 3. Short-turn
+ends and natural tails saved 21.3% on repeats and 40.1% on edits, but
+both cost more on exact appends. Wider spacing lost useful tool history.
+The [unrelated request check](checkpoint-placement.md#unrelated-request-latency)
+found a variable +1.9% full-request p95 difference across 15 pairs.
+Keep the periodic server schedule and the opening-burst control for row 5.
+The [replay flags](agent-replay.md#paired-timing) select one policy at a
+time. The [session tests](../src/serve/serve_test.cpp) and
+[retention tests](../src/runner/checkpoints_test.cpp) cover placement,
+budget pressure and active readers.
 
 Keep linear lookup and the current [capture schedule](../src/serve/generate.cpp)
 as the control. At each boundary, record both the matching KV extent and

@@ -63,6 +63,8 @@ Status report(const Trace& trace,const Rows& rows,Time start,bool diagnostics) {
           r.slot,r.matched,parent_match,replayed,discarded,source,miss,at(r.restored),ms(r.arrival,r.ready),
           ms(r.ready,r.acquired),r.lookup_ms,r.apply_ms,r.capture_ms,prefill,r.copied,array(r.ids),array(r.intervals));
       std::cout<<std::format(R"(,"message_start":{},"disk_staging_bytes":{})",r.message_start,r.disk_staging_bytes);
+      std::cout<<std::format(R"(,"matching_kv":{},"fork_at":{},"prefill_feeds":{},"recurrent_bytes":{},"slot_checkpoints":{})",
+          r.matching_kv,r.fork_at,r.prefill_feeds,r.recurrent_bytes,g.checkpoints);
       if(r.predicted_ms) std::cout<<std::format(R"(,"predicted_ms":{})",*r.predicted_ms);
       if(r.predicted_cached) std::cout<<std::format(R"(,"predicted_cached":{})",*r.predicted_cached);
       if(r.heap_bytes) std::cout<<std::format(R"(,"heap_bytes":{},"allocation_bytes":{},"maps":{})",

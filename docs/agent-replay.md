@@ -2,9 +2,9 @@
 
 [Row 0](multi-agent-cache.md#0-establish-the-workload-and-controls) measures
 how much of a returning conversation Zero can actually reuse. The benchmark
-leaves admission, checkpoint placement, KV precision and inference arithmetic
-under production control. The fork oracle is the one exception for routing
-and capture.
+uses production admission and checkpoint placement by default. The fork
+oracle and explicit routing and placement flags exercise alternatives.
+KV precision and inference arithmetic stay fixed for each comparison.
 
 The [results](agent-replay-results.md) include the 320-token fork,
 long-context sweep, ten-agent workload and isolated throughput controls.
@@ -71,6 +71,20 @@ bitwise match against the same text IDs from a cleared slot.
 
 See [row 2 routing](resume-routing.md) for the `route` and `switch` fixtures,
 `--split-seeds` correctness checks and `--routing-pair` comparisons.
+For [row 4 placement](checkpoint-placement.md), select one policy with
+`--placement NAME`. Use `--placement-pair periodic observed` after any
+routing pair in the comparison script. Reverse both build arguments and
+placement names when testing the opposite order. The default is `periodic`.
+The alternatives require text replay with no disk cache. Zero checkpoint
+RAM disables them.
+
+| Name | Change from the control |
+| --- | --- |
+| `observed` (alias `--observed-forks`) | Capture an observed divergence during replay |
+| `turns` | Keep the latest safe end even after a short continuation |
+| `tail` | Keep one optional natural prefill boundary near the end |
+| `space64`, `space256` | Thin intermediate snapshots in aligned 64- or 256-token intervals |
+| `cap3` | Aim for three snapshots on each history, subject to protected entries |
 
 The [comparison script](../scripts/bench_agent_replay.sh) expects two build
 directories containing the timing executable. It snapshots a trace and
@@ -163,6 +177,7 @@ calls, responses and a final compacted prompt.
 | --- | --- |
 | `solo`, `rotation` | Repeat, extend, edit and rotate inputs with automatic routing. Keep `qwen4_cache_ttft` for forced rotation. |
 | `fork`, `cold-fork` | Warm a common prefix plus a distinct tail, then fork. Alternatively, release all cold children at once. |
+| `late-fork` | Run the parent and each sibling in sequence. The second request reveals the shared prefix, and later siblings can reuse it. |
 | `tools`, `opencode` | Ten agents with three tool returns each, or one compacted conversation. Run fixed and closed arrivals. |
 | `skew`, `unrelated` | Reverse long and short inputs, or change the first token while keeping a shared suffix. |
 | `tail` | Six waves of unrelated clients. Four agents and five measured waves give 120 requests per build. |
