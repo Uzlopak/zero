@@ -41,6 +41,11 @@ if [[ ${1:-} == --summarize ]]; then
   exit
 fi
 : "${MODEL:?Set MODEL to Qwen4 GGUF}" "${PLE:?Set PLE to its BF16 engram}"
+case ${1:-} in
+  ""|--verify|--diagnostics) ;;
+  *) echo "Use --verify, --diagnostics or --summarize FILE..." >&2; exit 2 ;;
+esac
+policies=(lru saved recent rebuild)
 export ZERO_KERNELS="$PWD/build/ze"
 cmake -S . -B build
 cmake --build build --parallel 4 --target qwen4_agent_replay qwen4_agent_diagnostics
@@ -97,12 +102,14 @@ run_eviction() {
 for fixture in scan tools; do
   slots=2
   if [[ $fixture == tools ]]; then slots=4; fi
-  for policy in lru saved; do run_eviction diagnostics "$policy" "$slots" "$fixture" diag; done
+  for policy in "${policies[@]}"; do run_eviction diagnostics "$policy" "$slots" "$fixture" diag; done
 done
+if [[ ${1:-} == --diagnostics ]]; then exit; fi
 for ((wave=0; wave<=${WAVES:-5}; ++wave)); do
-  policies=(lru saved)
-  if ((wave%2)); then policies=(saved lru); fi
-  for policy in "${policies[@]}"; do
+  for ((i=0; i<${#policies[@]}; ++i)); do
+    j=$i
+    if ((wave%2)); then j=$((${#policies[@]}-1-i)); fi
+    policy=${policies[j]}
     run_eviction replay "$policy" 2 scan "$wave"
     run_eviction replay "$policy" 4 tools "$wave"
   done

@@ -94,6 +94,26 @@ void retention() {
   }
 }
 
+void surviving_kv() {
+  CheckpointRegistry index;
+  CheckpointPool pool(130);
+  pool.rank(serve::EvictionPolicy::recurrent_rebuild,1);
+  CheckpointStore a,b;
+  const auto left=pool.attach(a),right=pool.attach(b);
+  auto kv=segment(0,4,20);
+  auto state=checkpoint(run(4),{kv});
+  test_require(pool.add(left,state) && pool.add(right,state),"shared state before eviction");
+  index.remember(27,state);
+  state.reset();
+  test_require(pool.evict() && pool.usage().realized==20 && !index.find(27,run(5),0) &&
+               !pool.find(left,run(5),0) && !pool.find(right,run(5),0),
+               "live KV rows alone are never a recurrent restore boundary");
+  kv.reset();
+  test_require(!pool.usage().realized,"last active KV reader releases the remaining storage");
+  pool.detach(left);
+  pool.detach(right);
+}
+
 void pooled() {
   auto metrics=std::make_shared<CheckpointMetrics>();
   CheckpointStore a({3,240},{},metrics),b({1,240},{},metrics);
@@ -345,6 +365,7 @@ void file() {
 }
 }
 int main() {
+  surviving_kv();
   retention();
   pooled();
   registry(false);

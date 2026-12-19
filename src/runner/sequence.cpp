@@ -28,7 +28,8 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::new_sequence() {
       if (!entry->materialized()) return failure("not enough memory to share a lazy checkpoint");
     }
     auto pool=std::make_shared<CheckpointPool>(options_.checkpoints.bytes);
-    pool->rank_saved_time(options_.checkpoint_replay_ms);
+    if (options_.checkpoint_replay_ms>0)
+      pool->rank(serve::EvictionPolicy::saved_time_per_mib,options_.checkpoint_replay_ms);
     if (visual_backup_.bytes) {
       ZERO_ASSIGN(held,pool->reserve_visual(visual_backup_.bytes));
       visual_charge_.emplace(std::move(held));

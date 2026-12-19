@@ -102,6 +102,7 @@ class ScheduledModel final:public ServeModel {
   }
   void bind_growth(GrowthGuard* guard) override { model_.bind_growth(guard); }
   bool reclaim_growth() override { auto t=scheduler_.turn();return model_.reclaim_growth(); }
+  [[nodiscard]] Result<size_t> trim_idle() override { auto t=scheduler_.turn();return model_.trim_idle(); }
   void observe_growth(GrowthTrace* trace) override { model_.observe_growth(trace); }
   size_t shared_checkpoint(SharedCheckpointProbe& view) const override {
     return model_.shared_checkpoint(view);

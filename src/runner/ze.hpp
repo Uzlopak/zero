@@ -177,6 +177,10 @@ class Qwen4Ze {
     weights_->growth_guard_=guard;
   }
   bool reclaim_growth() { return pool_ && pool_->evict(true); }
+  [[nodiscard]] Result<size_t> trim_idle() {
+    if (!weights_->paged_state() || options_.draft || dflash_ || options_.ngram || vision_ || failed_) return 0;
+    return weights_->trim_idle(tokens_.size());
+  }
   void observe_growth(GrowthTrace* trace) {
     if (!trace && weights_->growth_trace_ && weights_->growth_guard_)
       weights_->growth_trace_->unused=weights_->growth_guard_->remaining();

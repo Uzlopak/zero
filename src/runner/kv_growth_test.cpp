@@ -121,9 +121,14 @@ struct KvGrowthTest {
     fail_at=0;
     test_ok(a.prepare_write(boundary,2*boundary+2));
     test_require(!claim.bytes,"only published pages consume the claim");
+    test_require(!a.trim_idle(boundary),"a leased mapping cannot be reclaimed");
     a.growth_guard_=nullptr;
     test_require(a.device_bytes()==before+4*page,"retry grows both buffers");
-    for (auto& item:a.paged_) test_ok(item.memory->trim(1));
+    test_require(test_value(a.trim_idle(boundary+1))==2*page,"preserve the page containing a split live row");
+    test_require(test_value(a.trim_idle(boundary))==2*page && a.device_bytes()==before,
+                 "return idle tails while retaining the first mapping");
+    test_ok(ctx->copy(read.data(),guard,row));
+    test_require(read==marker,"reclaiming capacity preserves live rows");
 
     auto group=std::make_shared<int>();
     ZeCopyBatch batch;
@@ -185,6 +190,8 @@ struct KvGrowthTest {
     test_require(read==marker,"private writes never changed the original publication");
     test_ok(ctx->copy(read.data(),keys->data<uint8_t>()+page,row));
     test_require(read==std::array<uint8_t,row>{},"retry initialized the newly mapped suffix");
+    test_require(test_value(a.trim_idle(2*boundary))==2*page && a.prefix_.use_count()==2 &&
+                 b.device_bytes()==before+2*page,"trim just the idle private tail of a shared prefix");
     std::weak_ptr<const KvPrefix> weak=a.prefix_;
     a.prefix_.reset();
     b.prefix_.reset();
@@ -203,6 +210,8 @@ struct KvGrowthTest {
     test_ok(fp->prepare_write(4*full,4*full+1));
     test_require(!fp_claim.bytes && fp->device_bytes()==7*page,"FP32 K and index pages debit the same guard");
     fp->growth_guard_=nullptr;
+    test_require(test_value(fp->trim_idle(full))==5*page && !test_value(fp->trim_idle(0)),
+                 "trim FP32 and pooled rows independently without freeing the argument mappings");
     const auto capped=test_value(fp->predict_growth(positions-1,0,SIZE_MAX));
     test_require(capped.step.end==positions && capped.window.end==positions,"cap lookahead at the context");
   }

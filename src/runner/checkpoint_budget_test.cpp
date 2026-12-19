@@ -47,9 +47,73 @@ struct Slots {
   }
 };
 
+void check_collective_release() {
+  Slots slots(64);
+  slots.budget.rank(serve::EvictionPolicy::saved_time_per_mib,1);
+  slots.budget.measure_eviction();
+  auto row=std::make_shared<Segment>();
+  row->rows=block(16,16);
+  for (uint32_t i=0;i<2;++i) {
+    auto a=snapshot({1,i});
+    a->retention.optional=i==0;
+    a->segments={row};
+    slots.keep(i,std::move(a),i?0:32);
+  }
+  slots.keep(2,slots.kept[0].front(),0);
+  test_require(!slots.budget.evict_one(slots.evict()),"live KV prevents collective release");
+  row.reset();
+  test_require(!slots.budget.evict_one(slots.evict(),true),"optional pressure cannot take a required co-owner");
+  {
+    const auto pin=slots.budget.pin(slots.kept[1].front());
+    test_require(!slots.budget.evict_one(slots.evict()) && slots.evictions.empty(),
+                 "a pinned co-owner prevents partial eviction");
+  }
+  auto slices=block(8,24);
+  auto reader=slices.front();
+  for (uint32_t i=0;i<2;++i) {
+    auto a=snapshot({2,i});
+    a->whole.push_back(std::move(slices[i]));
+    slots.keep(i,std::move(a),i?0:32);
+  }
+  test_require(slots.budget.evict_one(slots.evict()) && slots.budget.usage().realized==32 &&
+               slots.kept[2].empty() && slots.kept[0].size()==1 && slots.kept[1].size()==1,
+               "release just the shared segment and every slot membership");
+  test_require(!slots.budget.evict_one(slots.evict()),"external slice prevents reclaiming a whole block");
+  reader={};
+  test_require(slots.budget.evict_one(slots.evict()) && !slots.budget.usage().realized &&
+               slots.budget.eviction_stats().freed==64 && slots.budget.eviction_stats().decisions==2,
+               "two backing allocations reclaimed exactly once each");
+}
+
+void check_alternative_rankings() {
+  using enum serve::EvictionPolicy;
+  Slots recent(40);
+  recent.budget.rank(recent_session,1);
+  recent.keep(0,snapshot({1},20),20);
+  recent.budget.restored(*recent.kept[0].front(),0);
+  recent.keep(1,snapshot({2,3},20),20);
+  recent.keep(2,snapshot({3},20),20);
+  test_require(recent.evictions==std::vector<size_t>{1},"prefer a resumed branch independent of rebuild cost");
+  recent.budget.restored(*recent.kept[2].front(),0);
+  test_require(recent.budget.evict_one(recent.evict()) && recent.evictions.back()==0,
+               "all preferred branches are still reclaimable");
+
+  Slots cost(60);
+  cost.budget.rank(recurrent_rebuild,1);
+  cost.keep(0,snapshot({1,2,3,4},20),20);
+  cost.keep(1,snapshot({9,8},20),20);
+  cost.keep(2,snapshot({1,2,3,4,5},20),20);
+  test_require(cost.budget.evict_one(cost.evict()) && cost.evictions.back()==2,
+               "a one-token extension is cheaper to rebuild than an unrelated two-token path");
+  cost.keep(2,snapshot({1,2,3,4,5},20),20);
+  cost.drop(0,cost.kept[0].front());
+  test_require(cost.budget.evict_one(cost.evict()) && cost.evictions.back()==1,
+               "recompute rebuild costs after losing the ancestor");
+}
+
 void check_changing_working_set() {
   Slots slots(60);
-  slots.budget.rank_saved_time(1.0);
+  slots.budget.rank(serve::EvictionPolicy::saved_time_per_mib,1.0);
   for(uint32_t phase=0;phase<3;++phase) {
     slots.keep(0,snapshot({phase},20),20);
     slots.budget.restored(*slots.kept[0].back(),0);
@@ -60,7 +124,7 @@ void check_changing_working_set() {
   }
 
   Slots tools(60);
-  tools.budget.rank_saved_time(1.0);
+  tools.budget.rank(serve::EvictionPolicy::saved_time_per_mib,1.0);
   tools.keep(0,snapshot({1,2},20),20);
   tools.budget.restored(*tools.kept[0].front(),0);
   tools.keep(1,snapshot({1,2,3},20),20);
@@ -71,7 +135,7 @@ void check_changing_working_set() {
 
 void check_saved_time() {
   Slots slots(64);
-  slots.budget.rank_saved_time(1.0);
+  slots.budget.rank(serve::EvictionPolicy::saved_time_per_mib,1.0);
   slots.budget.measure_eviction();
   slots.keep(0,snapshot({1,2,3,4,5},24),24);
   slots.keep(1,slots.kept[0].front(),0);
@@ -91,7 +155,7 @@ void check_saved_time() {
   test_require(slots.budget.evict_one(slots.evict()),"released reader allows reclamation");
 
   Slots path(100);
-  path.budget.rank_saved_time(1.0);
+  path.budget.rank(serve::EvictionPolicy::saved_time_per_mib,1.0);
   path.keep(0,snapshot({1,2,3,4},20),20);
   path.keep(1,snapshot({1,2,3,4,5},20),20);
   path.keep(2,snapshot({8,9},20),20);
@@ -107,7 +171,7 @@ void check_saved_time() {
                "growth reclamation remains restricted to optional entries");
 
   Slots shared(100);
-  shared.budget.rank_saved_time(1.0);
+  shared.budget.rank(serve::EvictionPolicy::saved_time_per_mib,1.0);
   auto row=std::make_shared<Segment>();
   row->rows=block(24,16);
   for(size_t i=0;i<2;++i) {
@@ -266,6 +330,8 @@ void check_limits() {
 }
 
 int main() {
+  zero::check_collective_release();
+  zero::check_alternative_rankings();
   zero::check_changing_working_set();
   zero::check_saved_time();
   zero::check_optional_only();

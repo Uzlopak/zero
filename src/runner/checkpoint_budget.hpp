@@ -1,5 +1,6 @@
 #pragma once
 #include "runner/checkpoints.hpp"
+#include "serve/eviction_policy.hpp"
 
 #include <map>
 #include <set>
@@ -61,7 +62,10 @@ class CheckpointBudget {
                                                     size_t bytes, const Evict& evict = {});
   [[nodiscard]] Pin pin(Entry entry);
   void touch(Slot slot, const Entry& entry);
-  void rank_saved_time(double ms_per_token) { replay_ms_=ms_per_token; }
+  void rank(serve::EvictionPolicy policy,double ms_per_token) {
+    policy_=policy;
+    replay_ms_=ms_per_token;
+  }
   void restored(const Checkpoint&,double ms);
   struct EvictionStats { size_t decisions=0,freed=0; double elapsed_ms=0; };
   void measure_eviction() { stats_.emplace(); }
@@ -85,6 +89,9 @@ class CheckpointBudget {
   };
 
   static Blocks blocks(std::span<const HostBytes> buffers);
+  static uint64_t now_ms();
+  static size_t yield_bytes(const Checkpoint&);
+  static std::vector<size_t> collective(std::span<const Checkpoint* const>);
   [[nodiscard]] Pending pending() const;
   [[nodiscard]] size_t new_bytes(const Blocks& candidate) const;
   [[nodiscard]] bool fits(size_t requested, size_t releasing = 0) const;
@@ -97,6 +104,7 @@ class CheckpointBudget {
 
   size_t limit_, reserved_ = 0;
   double replay_ms_=0;
+  serve::EvictionPolicy policy_=serve::EvictionPolicy::global_lru;
   uint64_t evictions_=0;
   std::optional<EvictionStats> stats_;
   std::vector<Reference> references_;  // oldest first

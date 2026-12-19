@@ -113,15 +113,29 @@ Status DiskFiles::open(const std::string& path, uint64_t limit) {
   return {};
 }
 
-Status DiskFiles::trim(uint64_t incoming) {
-  while (bytes>max_bytes-incoming && !entries.empty()) {
-    if (unlink(entries.front().path.c_str()) && errno!=ENOENT)
-      return failure("cannot evict disk cache entry",ErrorCode::io,errno);
-    bytes-=entries.front().bytes;
-    if (metrics) ++metrics->disk_evictions;
-    entries.erase(entries.begin());
+Status DiskFiles::discard(const std::string& path,bool remove_file,bool eviction) {
+  if (remove_file && unlink(path.c_str()) && errno!=ENOENT)
+    return failure("cannot remove disk cache entry",ErrorCode::io,errno);
+  std::lock_guard lock(mutex);
+  auto it=std::ranges::find(entries,path,&DiskEntry::path);
+  if (it!=entries.end()) {
+    bytes-=it->bytes;
+    if (eviction && metrics) ++metrics->disk_evictions;
+    entries.erase(it);
   }
   return {};
+}
+
+Status DiskFiles::trim(uint64_t incoming) {
+  for (;;) {
+    std::string path;
+    {
+      std::lock_guard lock(mutex);
+      if (bytes<=max_bytes-incoming || entries.empty()) return {};
+      path=entries.front().path;
+    }
+    ZERO_CHECK(discard(path,true,true));
+  }
 }
 
 Status DiskFiles::publish(uint64_t identity, const Checkpoint& entry) {
@@ -129,7 +143,6 @@ Status DiskFiles::publish(uint64_t identity, const Checkpoint& entry) {
   if (stat(staging.c_str(),&st)) return failure("cannot stat disk cache entry",ErrorCode::io,errno);
   const uint64_t size=uint64_t(st.st_size);
   if (size>max_bytes) return {};
-  ZERO_CHECK(trim(size));
   char model[17]{};
   std::snprintf(model,sizeof model,"%016llx",static_cast<unsigned long long>(identity));
   std::string path=root+"zero-"+model+"-"+staging.substr(staging.size()-6)+".qzc";
@@ -138,18 +151,24 @@ Status DiskFiles::publish(uint64_t identity, const Checkpoint& entry) {
   const File next{mkostemp(unique.data(),O_CLOEXEC)};
   if (next.fd<0) return failure("cannot reserve disk cache stage",ErrorCode::io,errno);
   if (renameat2(AT_FDCWD,staging.c_str(),AT_FDCWD,path.c_str(),RENAME_NOREPLACE)) {
+    const int error=errno;
     unlink(unique.c_str());
-    return failure("cannot publish disk cache entry",ErrorCode::io,errno);
+    return failure("cannot publish disk cache entry",ErrorCode::io,error);
   }
   staging=std::move(unique);
+  // Do not discard a good entry if the new file cannot be published.
+  if (auto room=trim(size);!room) {
+    unlink(path.c_str());
+    return room;
+  }
+  std::lock_guard lock(mutex);
   bytes+=size;
   if (metrics) metrics->disk_written_bytes+=size;
   entries.push_back({identity,size,entry.tokens,std::move(path),st.st_mtim});
   return {};
 }
 
-Result<DiskCache::Entry> DiskFiles::load(size_t index, const HostAlloc& memory) {
-  auto& entry=entries[index];
+Result<DiskCache::Entry> DiskFiles::load(const DiskEntry& entry, const HostAlloc& memory) {
   const File file{::open(entry.path.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)};
   struct stat st{};
   const bool regular=file.regular(st);
@@ -159,14 +178,13 @@ Result<DiskCache::Entry> DiskFiles::load(size_t index, const HostAlloc& memory) 
     if (restored.entries().size()==1 && restored.entries().front()->tokens==entry.tokens) {
       if (futimens(file.fd,nullptr)) return failure("cannot touch cached state",ErrorCode::io,errno);
       if (metrics) metrics->disk_read_bytes+=entry.bytes;
-      std::rotate(entries.begin()+std::ptrdiff_t(index),entries.begin()+std::ptrdiff_t(index+1),entries.end());
+      std::lock_guard lock(mutex);
+      auto it=std::ranges::find(entries,entry.path,&DiskEntry::path);
+      if (it!=entries.end()) std::rotate(it,it+1,entries.end());
       return restored.entries().front();
     }
   }
-  if (regular && unlink(entry.path.c_str()) && errno!=ENOENT)
-    return failure("cannot remove corrupt disk cache entry",ErrorCode::io,errno);
-  bytes-=entry.bytes;
-  entries.erase(entries.begin()+std::ptrdiff_t(index));
+  ZERO_CHECK(discard(entry.path,regular,false));
   return DiskCache::Entry{};
 }
 }

@@ -22,7 +22,7 @@ Status execute(int argc,char** argv) {
     return {};
   }
   if(argc<6) return failure("expected --fixture NAME PREFIX BRANCHES or MODEL PLE SLOTS CONTEXT TRACE "
-                            "[--eviction lru|saved] [--parking off|eager|displace|spare] [--prefill-chunk N] [--adaptive-prefill 0|256|512] [--growth-window 0|1|32] [--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy|--force-shared-kv] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
+                            "[--eviction lru|saved|recent|rebuild] [--parking off|eager|displace|spare] [--prefill-chunk N] [--adaptive-prefill 0|256|512] [--growth-window 0|1|32] [--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy|--force-shared-kv] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
   ZERO_ASSIGN(slots,parse_number<uint32_t>(argv[3],"slots"));
   ZERO_ASSIGN(context,parse_number<uint32_t>(argv[4],"context"));
   if(!slots || slots>8 || !context) return failure("invalid slots or context");
@@ -45,7 +45,8 @@ Status execute(int argc,char** argv) {
       else if(flag=="--eviction" && i+1<argc) {
         if (!eviction.empty()) return failure("select one eviction policy");
         eviction=argv[++i];
-        if (eviction!="lru" && eviction!="saved") return failure("eviction requires lru or saved");
+        if (eviction!="lru" && eviction!="saved" && eviction!="recent" && eviction!="rebuild")
+          return failure("eviction requires lru, saved, recent or rebuild");
       }
       else if(flag=="--parking" && i+1<argc) {
         if (!parking.empty()) return failure("select one parking policy");
@@ -139,7 +140,11 @@ Status execute(int argc,char** argv) {
   if (chunk) ZERO_CHECK(CacheInspection::limit_prefill(engine,chunk,events));
   ZERO_ASSIGN(inspection,CacheInspection::bind(engine));
   if (diagnostics) inspection.measure_peak();
-  if (eviction=="lru") ZERO_CHECK(inspection.force_lru());
+  if (!eviction.empty() && eviction!="saved") {
+    using enum serve::EvictionPolicy;
+    ZERO_CHECK(inspection.rank_checkpoints(eviction=="lru"?global_lru:
+        eviction=="recent"?recent_session:recurrent_rebuild,token_ms));
+  }
   if (eviction=="saved" && engine.info["checkpoint_eviction"]!="saved")
     return failure("the server did not enable saved-time eviction");
   if (!parking.empty()) {
@@ -188,6 +193,11 @@ Status execute(int argc,char** argv) {
                           i,event.tokens,ms(replay.epoch,event.begin),ms(replay.epoch,event.end))<<'\n';
   if (replay.slots()->reserved_growth()) return failure("outstanding growth reservations after replay");
   if(diagnostics) {
+    if (!disk.empty()) {
+      const auto begin=Clock::now();
+      ZERO_CHECK(inspection.flush_disk());
+      std::cout<<std::format(R"({{"kind":"disk_flush","elapsed_ms":{}}})",ms(begin,Clock::now()))<<'\n';
+    }
     ZERO_CHECK(inspection.memory(std::cout));
     print_memory(std::cout,ledger().snapshot());
     if(metrics) std::cout<<std::format(R"({{"kind":"checkpoints","local":{},"shared":{},"pending":{},"disk":{},"evictions":{},"disk_read_bytes":{},"disk_written_bytes":{}}})",

@@ -41,7 +41,7 @@ the next turn but must never lose a message or change the answer.
 | [Admission](../src/serve/sequences.cpp) and [session](../src/serve/generate.cpp) | Requests queue in FIFO order. Among idle slots, a matching explicit restore takes priority, then the longest matching token prefix and least recent use. | How often does the winning prefix fail to yield usable state? |
 | [Qwen4 runner](../src/serve/runner_model.hpp) | A live text sequence can continue at its current position or reset. Its recurrent state cannot rewind to an arbitrary earlier token. A saved state can restore an exact earlier boundary. | How many tokens are replayed after an edit, branch or tool call? |
 | [Checkpoint ownership](../src/runner/checkpoints.hpp) and [restore](../src/runner/checkpoint_cache.cpp) | Each slot owns a store. A weak index finds completed host snapshots, even from a busy sibling. The recipient can retain the same backing bytes. | How many unique bytes survive eviction, and how much is copied back to device? |
-| [RAM limits](../src/serve/backend_qwen4.cpp) | The default 2,048 MiB checkpoint budget gives four slots 512 MiB each. Each store accounts for its own references. An oversized snapshot can be skipped while sibling budgets sit idle. | Can a busy conversation borrow unused bytes without starving short sessions? |
+| [RAM limits](../src/serve/backend_qwen4.cpp) | All slots share a 2,048 MiB checkpoint budget by default. Shared backing counts once. Each slot retains its own entry limit. | How much storage does each eviction actually release? |
 | [Device state](../src/runner/sequence_weights.cpp) | Model weights are shared. Each multi-slot sequence grows private mappings at stable addresses. [Restore](../src/runner/state.cpp) skips segments already present in that sequence and copies missing rows and whole buffers. | Can complete KV pages remain shared while each slot writes its own tail? |
 | [Vision](../src/runner/vision.cpp) | The projector caches image rows. A slot can restore a local recurrent backup while its image KV survives. Automatic text checkpoints exclude vision. | Can another slot safely resume the same visual prefix? |
 
@@ -67,7 +67,7 @@ tails, recurrent snapshots, auxiliary state and transient copies separately.
 | 7 | Isolate writes after forks | Eager private tails versus transactional copy-on-write |
 | 8 | Reserve growth capacity before admission | Current free-memory checks versus explicit reservations for active work |
 | 9 | Park and resume more conversations than slots | Ordinary replacement, eager capture and capture on displacement |
-| 10 | Reclaim cold state and persist it | Global LRU, soft session preference, rebuild cost and optional disk spill |
+| 10 | Reclaim cold state and persist it | Global LRU, saved time per MiB, soft session preference, rebuild cost and optional disk spill |
 | 11 | Define multimodal cache interfaces | Current mtmd path versus the same path through the new interfaces |
 | 12 | Recover throughput during adaptive prefill | Match 1,024-token throughput and arrival latency while preserving the shorter gaps at 512 |
 
@@ -851,18 +851,30 @@ and stream state. Keep it outside this turn-boundary design.
 
 ## 10. Reclaim memory and preserve persistence
 
-The [eviction selector](../src/serve/eviction_policy.cpp) and
-[its tests](../src/serve/eviction_policy_test.cpp) cover four ranking
-rules. The [pooled checkpoint implementation](../src/runner/checkpoint_eviction.cpp)
-compares saved time per reclaimable MiB with global LRU on the GPU
-[scan and tool workloads](agent-replay.md#checkpoint-eviction).
-The [server](server.md#parallel-checkpoint-eviction) now uses saved
-time per MiB for eligible parallel NVFP4 text sessions. It won both
-orders of the two-slot scan and the four-slot tool loop. LRU remains
-the benchmark control and covers other configurations. Run
-[the comparison script](../scripts/bench_checkpoint_eviction.sh)
-with resident experts. Row 10 remains open for the other two rankings,
-shared groups with no individually reclaimable bytes and disk spill tests.
+The [pooled checkpoint implementation](../src/runner/checkpoint_eviction.cpp)
+now runs all four rankings on the same [scan and tool workloads](agent-replay.md#checkpoint-eviction).
+Saved time per reclaimable MiB stays the [server default](server.md#parallel-checkpoint-eviction)
+for eligible parallel NVFP4 text sessions. It kept all three scan prefixes
+and replayed the fewest tokens on the tool trace. LRU covers other
+configurations. Recent-session preference and recurrent rebuild cost
+remain benchmark options. Neither earned a change to the default.
+
+When no single victim frees storage, [group reclamation](../src/runner/checkpoint_reclaim.cpp)
+finds all eligible owners of a backing allocation, including distinct
+slices and shared segments. It skips externally held storage and minimizes
+the number of required checkpoints lost, then total removals. Under
+admission pressure the scheduler [trims idle mappings](../src/runner/kv_growth.cpp)
+only after trying every eligible destination. It preserves live rows,
+the first mapping and immutable prefixes. Admission checks headroom
+again before consuming optional checkpoints or rejecting a request.
+
+[Disk caching](disk-cache.md#parallel-eviction-and-restart) stays opt-in.
+The writer coalesces identical pending spills and drains on unload.
+Payload reads, file publication, trimming and explicit prompt saves run
+outside the index and admission locks. The file format is unchanged.
+Run [the eviction comparison](../scripts/bench_checkpoint_eviction.sh)
+and [the disk check](../scripts/bench_checkpoint_disk.sh) separately
+with all experts resident. The following criteria describe how to retest.
 
 Use global LRU as the control. Reclaim unused pooled mappings and idle
 tails that can safely be rebuilt. Compare each policy below independently

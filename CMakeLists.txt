@@ -205,6 +205,7 @@ set_tests_properties(serve_scheduler PROPERTIES TIMEOUT 20)
 add_executable(serve_parking_test src/serve/parking_test.cpp)
 target_link_libraries(serve_parking_test PRIVATE zero_serve)
 add_test(NAME serve_parking COMMAND serve_parking_test)
+set_tests_properties(serve_parking PROPERTIES TIMEOUT 20)
 add_executable(serve_session_contract_test src/serve/session_contract_test.cpp)
 target_link_libraries(serve_session_contract_test PRIVATE zero_serve)
 add_test(NAME serve_session_contract COMMAND serve_session_contract_test)
@@ -569,7 +570,7 @@ add_dependencies(qwen4_state_file_test no_exceptions_policy)
 add_test(NAME qwen4_state_file COMMAND qwen4_state_file_test)
 add_executable(qwen4_checkpoints_test src/runner/checkpoints_test.cpp src/runner/checkpoints.cpp
     src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
-    src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp src/runner/checkpoint_eviction.cpp src/serve/eviction_policy.cpp
+    src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp src/runner/checkpoint_eviction.cpp src/runner/checkpoint_reclaim.cpp src/serve/eviction_policy.cpp
     src/runner/checkpoint_file.cpp src/model/state_file.cpp)
 target_include_directories(qwen4_checkpoints_test PRIVATE src)
 add_dependencies(qwen4_checkpoints_test no_exceptions_policy)
@@ -979,7 +980,7 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 target_sources(qwen4_ze PRIVATE src/runner/fit.cpp src/runner/fit_model.cpp src/cli/fit.cpp)
 target_sources(qwen4_ze PRIVATE src/runner/identity.cpp src/runner/checkpoint_cache.cpp src/runner/disk_cache.cpp src/runner/disk_cache_files.cpp
-    src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp src/runner/checkpoint_eviction.cpp src/serve/eviction_policy.cpp
+    src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp src/runner/checkpoint_eviction.cpp src/runner/checkpoint_reclaim.cpp src/serve/eviction_policy.cpp
   src/speculation/synthetic.cpp)
 target_link_libraries(qwen4_ze PUBLIC Threads::Threads)
 add_executable(grammar_stack_test src/runner/stack_test.cpp src/cli/gbnf.cpp)
@@ -1001,8 +1002,10 @@ set_tests_properties(advanced PROPERTIES RUN_SERIAL TRUE)
 add_dependencies(qwen4_ze ze_kernel_grammar_stack ze_kernel_advanced_dry ze_kernel_sampler_chain ze_kernel_sampler_shortlist
   ze_kernel_sampler_compact ze_kernel_typical_probe ze_kernel_synthetic_accept ze_kernel_sampling_report)
 add_executable(disk_cache_test src/runner/disk_cache_test.cpp)
+target_link_options(disk_cache_test PRIVATE LINKER:--wrap=renameat2)
 target_link_libraries(disk_cache_test PRIVATE qwen4_ze Threads::Threads)
 add_test(NAME disk_cache COMMAND disk_cache_test)
+set_tests_properties(disk_cache PROPERTIES TIMEOUT 20)
 add_executable(synthetic_test src/speculation/synthetic_test.cpp)
 target_link_libraries(synthetic_test PRIVATE qwen4_ze)
 add_dependencies(synthetic_test ze_kernel_synthetic_accept)

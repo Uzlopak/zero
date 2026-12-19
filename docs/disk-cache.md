@@ -48,9 +48,9 @@ Use a trusted location outside any served static files.
 - `--cache-ram MIB` defaults to 2048 MiB shared across server slots.
   A busy slot can use the full budget. Restoring a sibling's checkpoint
   adds a local reference and charges its backing storage only once.
-  Eviction removes the least recently used references across slots until
-  enough storage is free. A shared buffer stays charged until its last
-  owner releases it.
+  Disk-enabled sessions use LRU for RAM eviction. Eligible parallel
+  RAM-only sessions use [saved time per MiB](server.md#parallel-checkpoint-eviction).
+  A shared buffer stays charged until its last owner releases it.
 - `--ctx-checkpoints N` defaults to 32 entries per slot. Set the count or RAM
   limit to zero for disk-only caching. Capturing and restoring still need working memory.
 - `--prompt-cache FILE` remains a separate explicit save file. Its size falls
@@ -83,13 +83,19 @@ extension of a usable RAM checkpoint may be faster to process directly.
 
 When a checkpoint leaves the RAM store, the owning sequence copies its data
 into an independent heap snapshot. A background writer handles one snapshot
-at a time. A second eviction can wait for the writer. Sleep and clean
-shutdown drain pending writes and save eligible remaining entries. Zero
-skips snapshots that exceed the cap or available memory reserve. An abrupt
-stop can lose pending writes.
+at a time. A second eviction of the same model layout and token prefix
+reuses the pending job. A different prefix can wait for the writer.
+Matching requests can read the pending snapshot before publication.
+Sleep and clean shutdown drain pending writes and save eligible remaining
+entries. Zero skips snapshots that exceed the cap or available memory
+reserve. An abrupt stop can lose pending writes.
 
-Each entry contains a complete checkpoint. The writer stages it privately,
-evicts the least recently used files as needed, then publishes it atomically.
+Each entry contains a complete checkpoint. The writer stages it privately
+and renames it atomically before removing older files and adding the new
+entry to the index. This preserves the previous entry if the rename fails.
+The directory may temporarily need one extra checkpoint's worth of space.
+Readers copy the selected file description before releasing the index
+lock. Reads, writes, renames and unlinks run outside that lock.
 A successful disk lookup updates recency across restarts. On startup Zero
 cleans up abandoned temporary files and applies any smaller limit.
 [Model and layout checks](cache-identity.md) prevent reuse after incompatible
@@ -127,7 +133,39 @@ first generated token and cached token counts across the cold, RAM and disk
 requests. With `--ctx-checkpoints 1`, submit a different long prompt between
 two copies of the original to exercise eviction without restarting.
 
-## Arc 140T check
+## Parallel eviction and restart
+
+With `MODEL` and `PLE` set, run
+[`scripts/bench_checkpoint_disk.sh`](../scripts/bench_checkpoint_disk.sh)
+from the repository root. The script runs the same eight requests
+(`A A B C D E F A`) with two slots, a 160 MiB RAM budget, 257-token
+prompts, NVFP4 KV and resident experts. It checks generated IDs,
+finish reasons and restore sources, then measures writer contention
+with two of the actual checkpoints. Files under
+`build/multi-agent-cache/10/disk.*/` include private checkpoint data.
+
+One Arc 140T diagnostic run measured time to first token in milliseconds.
+The process restart reopens the same files and may benefit from the
+operating system's file cache. Startup is outside the timer.
+
+| Run | First A | Immediate repeat | Final A | Evaluated tokens | Bytes read | Bytes written | Final flush, ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RAM only | 771 | 53 | 540 | 1,800 | 0 | 0 | 0 |
+| Empty disk cache | 639 | 49 | 128 | 1,544 | 69,029,433 | 414,176,598 | 71.3 |
+| Restart | 202 | 48 | 90 | 8 | 483,206,031 | 0 | 0.1 |
+
+The final disk restore reused 256 tokens. A repeat measured 110 ms
+for this restore versus 560 ms to rebuild. Both restarts evaluated
+exactly one token per request and neither trace stalled on the writer.
+The [isolated writer check](../src/bench/checkpoint_spill.cpp)
+holds the first write until it checks a pending lookup and a duplicate
+spill. Both took under 0.01 ms. Staging 69,025,792 bytes took 30.4 ms.
+After releasing the writer, staging the other checkpoint took 76.6 ms
+including a 46.9 ms queue wait. Draining took another 25.7 ms.
+These single observations measure the individual paths. They cannot
+predict cold-storage throughput.
+
+## Earlier single-slot Arc 140T check
 
 A Qwen4 run used a 2,048-token context, MTP, 16 expert slots per layer,
 one sequence, one RAM checkpoint and a 1,024 MiB disk cache. The test

@@ -60,6 +60,7 @@ class ServeModel {
   }
   virtual void bind_growth(GrowthGuard*) {}
   virtual bool reclaim_growth() { return false; }
+  [[nodiscard]] virtual Result<size_t> trim_idle() { return 0; }
   virtual void observe_growth(GrowthTrace*) {}
   [[nodiscard]] virtual Status set_vision(const VisionPrompt&) { return failure("this model does not support images",ErrorCode::unsupported); }
   // Per-slot recurrent backup for a visual prompt. Never use a token-only cache for this.

@@ -158,7 +158,10 @@ timestamp profiling supports the shared path; layer-by-layer residual tracing
 uses individual steps.
 
 Multi-slot caches reserve stable virtual addresses and add zeroed device pages
-as their token counts grow. They retain their allocated pages for reuse; unused
+as their token counts grow. Idle slots normally retain allocated pages for
+reuse. If no eligible slot can admit a request, the scheduler can unmap unused
+trailing pages from idle paged text slots and check capacity again. It keeps
+live rows, shared prefixes and the first mapping of each buffer. Unused
 262144-token capacity is not physically allocated per slot at startup. Sequence
 state, prompt workspaces and draft buffers still cost additional memory. Startup
 and cache growth check available memory and return errors if room runs out;

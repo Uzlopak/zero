@@ -24,6 +24,9 @@ foreach(api IN ITEMS MemAllocHost MemAllocDevice MemAllocShared MemFree VirtualM
 endforeach()
 
 add_executable(qwen4_checkpoint_bench EXCLUDE_FROM_ALL src/bench/checkpoint_transfers.cpp)
+add_executable(qwen4_spill_bench EXCLUDE_FROM_ALL src/bench/checkpoint_spill.cpp)
+target_link_libraries(qwen4_spill_bench PRIVATE qwen4_ze Threads::Threads)
+target_link_options(qwen4_spill_bench PRIVATE LINKER:--wrap=mkostemp)
 target_link_libraries(qwen4_checkpoint_bench PRIVATE agent_backend)
 target_link_options(qwen4_checkpoint_bench PRIVATE LINKER:--wrap=zeCommandListAppendMemoryCopy
   LINKER:--wrap=zeCommandQueueExecuteCommandLists LINKER:--wrap=zeCommandQueueSynchronize)
@@ -37,7 +40,7 @@ foreach(policy IN ITEMS checkpoint_budget prefix_index kv_copy_range kv_write_pl
   add_executable(${policy}_test src/runner/${policy}_test.cpp src/runner/${policy}.cpp)
   add_test(NAME ${policy} COMMAND ${policy}_test)
 endforeach()
-target_sources(checkpoint_budget_test PRIVATE src/runner/checkpoints.cpp src/runner/checkpoint_eviction.cpp src/serve/eviction_policy.cpp)
+target_sources(checkpoint_budget_test PRIVATE src/runner/checkpoints.cpp src/runner/checkpoint_eviction.cpp src/runner/checkpoint_reclaim.cpp src/serve/eviction_policy.cpp)
 target_sources(prefix_index_test PRIVATE src/runner/checkpoints.cpp)
 target_link_options(session_id_test PRIVATE LINKER:--wrap=getrandom)
 target_link_libraries(growth_reservations_test PRIVATE Threads::Threads)

@@ -12,6 +12,24 @@ KvWriteRequest extension(const ZePagedMemory& memory,size_t bytes) {
 }
 }
 
+Result<size_t> Qwen4ZeWeights::trim_idle(size_t end) {
+  if (growth_guard_ || end<prefix_rows_ || end>positions_)
+    return failure("invalid idle sequence range or active growth claim",ErrorCode::internal);
+  size_t freed=0;
+  for (auto& item:paged_) {
+    auto& memory=*item.memory;
+    const auto count=item.attention?end-prefix_rows_:end;
+    const auto live=qwen4_state_range(item.rows,0,count,memory.buffer().size()).bytes;
+    // Recorded graphs retain the first mapping. A row can span two
+    // pages, so keep every page intersecting its actual byte range.
+    const auto keep=std::max(memory.first_mapping_bytes(),live);
+    const auto before=memory.committed();
+    if (before>keep) ZERO_CHECK(memory.trim(keep));
+    freed+=before-memory.committed();
+  }
+  return freed;
+}
+
 Result<size_t> Qwen4ZeWeights::growth_bytes(size_t end,size_t boundary) const {
   if (boundary>end || end>positions_) return failure("invalid growth horizon");
   std::vector<KvWriteRequest> requests;

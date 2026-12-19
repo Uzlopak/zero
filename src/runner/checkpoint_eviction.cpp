@@ -5,41 +5,13 @@
 #include <chrono>
 
 namespace zero {
-namespace {
-uint64_t now_ms() {
+uint64_t CheckpointBudget::now_ms() {
   using namespace std::chrono;
   return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
 
-// Slices can have distinct addresses but one backing allocation. Count it
-// only if the entire owner disappears when the last membership is removed.
-size_t yield_bytes(const Checkpoint& entry) {
-  struct Block { size_t bytes=0; long refs=0; };
-  std::map<std::weak_ptr<const void>,Block,std::owner_less<>> blocks;
-  const auto count=[&](std::span<const HostBytes> buffers) {
-    for(const auto& buffer:buffers) {
-      auto& block=blocks[buffer.backing_owner()];
-      block.bytes=buffer.backing_size();
-      ++block.refs;
-    }
-  };
-  count(entry.whole);
-  for(const auto& segment:entry.segments) if(segment.use_count()==1) {
-    count(segment->rows);
-    if(segment->device) {
-      auto& block=blocks[segment->device];
-      block.bytes=segment->device_bytes;
-      ++block.refs;
-    }
-  }
-  size_t freed=0;
-  for(const auto& [owner,block]:blocks) if(owner.use_count()==block.refs) freed+=block.bytes;
-  return freed;
-}
-}
-
 void CheckpointBudget::restored(const Checkpoint& entry,double ms) {
-  if (!replay_ms_) return;
+  if (policy_==serve::EvictionPolicy::global_lru) return;
   // A probe is not a hit. Count only successful applications and keep
   // sibling memberships synchronized if the oldest one leaves its slot.
   uint64_t hits=0;
@@ -58,6 +30,7 @@ void CheckpointBudget::restored(const Checkpoint& entry,double ms) {
 }
 
 bool CheckpointBudget::evict_ranked(const Evict& evict,bool optional_only) {
+  using enum serve::EvictionPolicy;
   struct Group {
     Entry entry;
     std::vector<Slot> slots;
@@ -74,7 +47,9 @@ bool CheckpointBudget::evict_ranked(const Evict& evict,bool optional_only) {
       it=std::prev(groups.end());
     }
     it->slots.push_back(ref.slot);
-    if (ref.hits>it->score.hits) {
+    if (policy_==recurrent_rebuild) {
+      it->score.last_used_ms=std::max(it->score.last_used_ms,ref.last_ms);
+    } else if (ref.hits>it->score.hits) {
       it->score.hits=ref.hits;
       it->score.last_used_ms=ref.last_ms;
       it->score.restore_ms=ref.restore_ms;
@@ -82,6 +57,7 @@ bool CheckpointBudget::evict_ranked(const Evict& evict,bool optional_only) {
     }
   }
 
+  const auto now=now_ms();
   std::vector<serve::EvictionCandidate> candidates;
   bool optional=false;
   for(auto& group:groups) {
@@ -95,6 +71,13 @@ bool CheckpointBudget::evict_ranked(const Evict& evict,bool optional_only) {
     } else {
       score.reclaimable_bytes=yield_bytes(entry);
       if (score.reclaimable_bytes && entry.retention.optional) optional=true;
+      if (policy_==recent_session) {
+        if (score.hits) score.session_preference_until_ms=score.last_used_ms+30000;
+        // Within each preference class retain the store's recency order.
+        score.last_used_ms=0;
+        candidates.push_back(score);
+        continue;
+      }
       // Time decay alone leaves every old hit ahead of every new entry.
       // Drop the bonus after two pool turnovers without another restore.
       if (score.hits && evictions_-group.last_eviction>=2*groups.size()) {
@@ -113,20 +96,30 @@ bool CheckpointBudget::evict_ranked(const Evict& evict,bool optional_only) {
             std::ranges::equal(peer.entry->tokens,std::span(entry.tokens).first(n))) ancestor=n;
       }
       score.replay_ms=double(entry.tokens.size()-ancestor)*replay_ms_;
+      if (policy_==recurrent_rebuild && !entry.whole.empty()) score.rebuild_ms=score.replay_ms;
     }
     candidates.push_back(score);
   }
   if (optional) for(size_t i=0;i<groups.size();++i)
     if (!groups[i].entry->retention.optional) candidates[i].hard_pinned=true;
-  const auto choice=serve::select_eviction(candidates,{serve::EvictionPolicy::saved_time_per_mib,now_ms(),30000,true});
-  if (!choice || !*choice) return false;
-  auto& victim=groups[**choice];
-  ++evictions_;
-  const auto* address=victim.entry.get();
-  auto slots=std::move(victim.slots);
-  groups.clear();
-  std::erase_if(references_,[&](const auto& ref){return ref.address==address;});
-  for (const auto slot:slots) evict(slot,address);
+  const auto choice=serve::select_eviction(candidates,{policy_,now,30000,true});
+  if (!choice) return false;
+  const auto remove=[&](Group& victim) {
+    ++evictions_;
+    const auto* address=victim.entry.get();
+    victim.entry.reset();
+    std::erase_if(references_,[&](const auto& ref){return ref.address==address;});
+    for (const auto slot:victim.slots) evict(slot,address);
+  };
+  if (*choice) remove(groups[**choice]);
+  else {
+    std::vector<const Checkpoint*> eligible;
+    for (const auto& group:groups)
+      eligible.push_back(group.score.hard_pinned?nullptr:group.entry.get());
+    const auto victims=collective(eligible);
+    if (victims.empty()) return false;
+    for (auto i:victims) remove(groups[i]);
+  }
   reconcile();
   return true;
 }

@@ -30,7 +30,6 @@ namespace {
 }
 
 struct DiskCache::State {
-  std::mutex mutex;
   std::condition_variable changed;
   pthread_t worker{};
   bool running=false, closing=false;
@@ -40,16 +39,16 @@ struct DiskCache::State {
   Status last;
 
   void run() {
-    std::unique_lock lock(mutex);
+    std::unique_lock lock(files.mutex);
     for (;;) {
       changed.wait(lock,[&] { return pending || closing; });
       if (!pending) return;
       lock.unlock();
       auto saved=write_checkpoints(files.staging,model,{&pending,1});
-      lock.lock();
       if (saved) saved=files.publish(model,*pending);
-      if (!saved) last=std::move(saved);
       unlink(files.staging.c_str());
+      lock.lock();
+      if (!saved) last=std::move(saved);
       pending.reset();
       changed.notify_all();
     }
@@ -75,7 +74,7 @@ DiskCache::~DiskCache() {
   auto& state=*state_;
   if (!state.running) return;
   {
-    std::lock_guard lock(state.mutex);
+    std::lock_guard lock(state.files.mutex);
     state.closing=true;
     state.changed.notify_all();
   }
@@ -84,15 +83,24 @@ DiskCache::~DiskCache() {
 
 Status DiskCache::spill(uint64_t identity, const Checkpoint& entry, uint64_t headroom) {
   if (!entry.materialized()) return failure("disk cache needs complete host rows",ErrorCode::internal);
+  for (const auto& segment:entry.segments)
+    if (segment->device) return failure("disk cache cannot stage a device prefix",ErrorCode::internal);
   auto& state=*state_;
-  std::unique_lock lock(state.mutex);
+  std::unique_lock lock(state.files.mutex);
   if (entry.bytes()>std::min(headroom,state.files.max_bytes)) return {};
   // Backpressure keeps at most one heap snapshot across the entire server, including the in-flight write.
-  state.changed.wait(lock,[&] { return !state.pending; });
-  if (!state.last) return std::exchange(state.last,Status{});
-  if (std::ranges::any_of(state.files.entries,[&](const auto& item) {
-        return item.identity==identity && item.tokens==entry.tokens;
-      })) return {};
+  for (;;) {
+    if (!state.last) return std::exchange(state.last,Status{});
+    if (state.pending && state.model==identity && state.pending->tokens==entry.tokens) return {};
+    if (std::ranges::any_of(state.files.entries,[&](const auto& item) {
+          return item.identity==identity && item.tokens==entry.tokens;
+        })) return {};
+    if (!state.pending) break;
+    auto* trace=CacheTrace::current;
+    const auto start=trace?CacheTrace::Clock::now():CacheTrace::Clock::time_point{};
+    state.changed.wait(lock);
+    if (trace) trace->disk_wait_ms+=CacheTrace::elapsed(start);
+  }
   ZERO_ASSIGN(copy,snapshot(entry));
   // There is one pending detached payload across all slots, even while the writer runs.
   if(auto* trace=CacheTrace::current)
@@ -105,7 +113,7 @@ Status DiskCache::spill(uint64_t identity, const Checkpoint& entry, uint64_t hea
 
 Status DiskCache::flush() {
   auto& state=*state_;
-  std::unique_lock lock(state.mutex);
+  std::unique_lock lock(state.files.mutex);
   state.changed.wait(lock,[&] { return !state.pending; });
   return std::exchange(state.last,Status{});
 }
@@ -114,7 +122,7 @@ Result<DiskCache::Entry> DiskCache::find(uint64_t identity, std::span<const uint
                                          const HostAlloc& memory, uint64_t headroom,bool* pending) {
   if (pending) *pending=false;
   auto& state=*state_;
-  std::lock_guard lock(state.mutex);
+  std::unique_lock lock(state.files.mutex);
   Entry best;
   const auto matches=[&](uint64_t model,const std::vector<uint32_t>& tokens) {
     return model==identity && tokens.size()>beyond && tokens.size()<input.size() &&
@@ -142,8 +150,13 @@ Result<DiskCache::Entry> DiskCache::find(uint64_t identity, std::span<const uint
       if (pending) *pending=bool(best);
       return best;
     }
-    ZERO_ASSIGN(loaded,state.files.load(index,memory));
+    // Publication and eviction may reorder the index while the reader
+    // allocates or reads. Hold a stable description of this file only.
+    const auto selected=entries[index];
+    lock.unlock();
+    ZERO_ASSIGN(loaded,state.files.load(selected,memory));
     if (loaded) return loaded;
+    lock.lock();
     // The broken file was removed. A shorter prefix can still be valid.
   }
 }

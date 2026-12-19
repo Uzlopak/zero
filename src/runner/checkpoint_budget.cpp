@@ -79,7 +79,10 @@ void CheckpointBudget::touch(Slot slot, const Entry& entry) {
   const auto found = std::ranges::find_if(references_, [&](const auto& item) {
     return item.slot == slot && item.address == entry.get() && !item.entry.expired();
   });
-  if (found != references_.end()) std::rotate(found, found + 1, references_.end());
+  if (found != references_.end()) {
+    if (policy_==serve::EvictionPolicy::recurrent_rebuild) found->last_ms=now_ms();
+    std::rotate(found, found + 1, references_.end());
+  }
 }
 
 void CheckpointBudget::erase(Slot slot, const Checkpoint* entry) {
@@ -110,7 +113,8 @@ Result<size_t> CheckpointBudget::additional(const Checkpoint& entry) const {
 
 bool CheckpointBudget::evict_one(const Evict& evict,bool optional_only) {
   if (!evict) return false;
-  const auto remove=[&]{return replay_ms_>0?evict_ranked(evict,optional_only):evict_lru(evict,optional_only);};
+  const auto remove=[&]{return policy_==serve::EvictionPolicy::global_lru ?
+      evict_lru(evict,optional_only) : evict_ranked(evict,optional_only);};
   if (!stats_) return remove();
   const auto before=usage().realized;
   const auto start=std::chrono::steady_clock::now();
@@ -191,7 +195,10 @@ Status CheckpointBudget::publish(Slot slot, const Entry& entry, size_t releasing
   const auto existing = std::ranges::find_if(references_, [&](const auto& item) {
     return item.slot == slot && item.address == entry.get() && !item.entry.expired();
   });
-  if (existing == references_.end()) references_.push_back({slot, entry.get(), entry});
+  if (existing == references_.end()) {
+    references_.push_back({slot, entry.get(), entry});
+    if (policy_==serve::EvictionPolicy::recurrent_rebuild) references_.back().last_ms=now_ms();
+  }
   else std::rotate(existing, existing + 1, references_.end());
   return {};
 }

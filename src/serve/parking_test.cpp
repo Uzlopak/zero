@@ -22,6 +22,8 @@ struct Runner final: ServeModel {
   uint64_t seed=0;
   size_t prior=0;
   bool optional=false;
+  std::function<Status(const std::string&,const Tokens&)> save;
+  Status save_state(const std::string& path) override { return save?save(path,state):Status{}; }
   std::optional<size_t> local_checkpoint(std::span<const uint32_t>) const override {return prior;}
   Status checkpoint_at(bool end,CheckpointRetention policy) override {
     optional=policy.optional;
@@ -117,6 +119,43 @@ void spare() {
   test_require(model.optional && registry.saved.size()==1 && registry.saved.front().size()==81,
                "a displaced turn with no fallback uses only spare checkpoint capacity");
 }
+void explicit_files() {
+  Registry registry;
+  registry.saved.push_back({1,2});
+  Runner first(registry);
+  std::vector<std::unique_ptr<ServeModel>> peers;
+  for (int i=0;i<2;++i) peers.push_back(std::make_unique<Runner>(registry));
+  SequenceSlots slots(first,peers,64,[](int32_t){return false;},{"prompt.bin",false},{});
+  const Tokens prompts[]={{1,2,3},{1,2,8},{7,8,9}};
+  std::vector<std::string> paths;
+  for (size_t i=0;i<3;++i) {
+    auto owner=slots.control(i);
+    test_require(owner && run(owner->session(),prompts[i]).cached_tokens==(i==2?0u:2u),
+                 "two siblings share the parent and the unrelated slot starts cold");
+    auto& runner=i?static_cast<Runner&>(*peers[i-1]):first;
+    runner.save=[&,i](const std::string& path,const Tokens& state)->Status {
+      test_require(state.size()>=3 && std::ranges::equal(prompts[i],std::span(state).first(3)),
+                   "only this slot's continuation is saved");
+      test_require(slots.queue_json()=="[]" && !slots.control(i),"no admission lock or conflicting control during save");
+      paths.push_back(path);
+      if (registry.fail) return failure("injected save failure");
+      return {};
+    };
+  }
+  registry.fail=true;
+  test_require(!slots.save() && slots.control(2).has_value(),"failed prompt file releases all slots");
+  registry.fail=false;
+  paths.clear();
+  test_ok(slots.save());
+  test_require(paths==std::vector<std::string>{"prompt.bin","prompt.bin.slot1","prompt.bin.slot2"},
+               "explicit prompt files stay separate across siblings");
+  auto lease=slots.control(1);
+  test_require(lease && test_value(lease->session().save_slot("branch.bin"))==4 && paths.back()=="branch.bin",
+               "named control saves the selected branch");
+  test_value(lease->session().erase_slot());
+  test_require(first.state==Tokens{1,2,3,4} && registry.saved.size()==1,"erasing the branch preserves its sibling and parent");
+}
+
 void concurrent_returns() {
   Registry registry;
   registry.saved.push_back({1,2,3});
@@ -175,6 +214,7 @@ void recovery(TurnParking policy) {
 }
 }
 int main() {
+  explicit_files();
   spare();
   concurrent_returns();
   rotation(TurnParking::off);

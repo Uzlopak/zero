@@ -5,8 +5,24 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <semaphore>
+#include <thread>
 #include <sys/stat.h>
 #include <unistd.h>
+
+namespace {
+std::binary_semaphore publishing(0),resume_writer(0);
+std::atomic<bool> pause_publish=false,fail_publish=false;
+}
+extern "C" int __real_renameat2(int,const char*,int,const char*,unsigned);
+extern "C" int __wrap_renameat2(int a,const char* from,int b,const char* to,unsigned flags) {
+  if (pause_publish.exchange(false)) {
+    publishing.release();
+    resume_writer.acquire();
+  }
+  if (fail_publish.exchange(false)) { errno=ENOSPC; return -1; }
+  return __real_renameat2(a,from,b,to,flags);
+}
 
 namespace {
 using namespace zero;
@@ -135,6 +151,70 @@ void eviction() {
   test_require(!cache->spill(id,*pending),"worker may never fetch GPU rows");
 }
 
+void in_flight() {
+  Scratch root;
+  const Tokens input{1,2,3,4};
+  auto counters=std::make_shared<CheckpointMetrics>();
+  auto cache=test_value(DiskCache::create(root.path,10000,counters));
+  pause_publish=true;
+  test_ok(cache->spill(id,*sample(2)));
+  publishing.acquire();
+  // Publication is blocked inside the filesystem. Neither an aborted
+  // reader nor a duplicate sibling eviction should have to wait for it.
+  bool pending=false;
+  auto hit=test_value(cache->find(id,input,0,{},UINT64_MAX,&pending));
+  test_require(hit && pending && !test_value(cache->find(id+1,input,0)),"pending read is layout scoped");
+  hit.reset();
+  test_ok(cache->spill(id,*sample(2)));
+  resume_writer.release();
+  test_ok(cache->flush());
+  const auto saved=files(root.path);
+  test_require(saved.size()==1 && counters->disk_written_bytes==fs::file_size(saved.front()),
+               "one publication for both siblings");
+
+  const HostAlloc read=[&](size_t n)->Result<std::shared_ptr<uint8_t>> {
+    test_require(!test_value(cache->find(id+1,input,0)),"no cache mutex during payload reads");
+    return std::shared_ptr<uint8_t>(new uint8_t[n],std::default_delete<uint8_t[]>());
+  };
+  test_require(bool(test_value(cache->find(id,input,0,read))),"file remains readable after an abandoned restore");
+  const auto capacity=fs::file_size(saved.front());
+  cache.reset();
+  cache=test_value(DiskCache::create(root.path,capacity));
+  fail_publish=true;
+  test_ok(cache->spill(id,*sample(3)));
+  auto failed=cache->flush();
+  test_require(!failed && failed.error().native_code==ENOSPC && files(root.path).size()==1 &&
+               bool(test_value(cache->find(id,input,0))),
+               "report failed publication and preserve existing entries");
+  pause_publish=true;
+  test_ok(cache->spill(id,*sample(3)));
+  publishing.acquire();
+  // The pending job is for another prefix. A duplicate of an already
+  // published file must not wait behind it or requeue after eviction.
+  test_ok(cache->spill(id,*sample(2)));
+  std::jthread unload([owner=std::move(cache)]() mutable { owner.reset(); });
+  resume_writer.release();
+  unload.join();
+  auto reopened=test_value(DiskCache::create(root.path,10000));
+  test_require(bool(test_value(reopened->find(id,Tokens{1,3,3,4},0))) && files(root.path).size()==1,
+               "unload drains a retried spill within the one-file limit");
+  reopened.reset();
+  cache=test_value(DiskCache::create(root.path,capacity));
+  bool replaced=false;
+  const HostAlloc replace=[&](size_t n)->Result<std::shared_ptr<uint8_t>> {
+    if (!std::exchange(replaced,true)) {
+      test_ok(cache->spill(id,*sample(4)));
+      test_ok(cache->flush());
+    }
+    return std::shared_ptr<uint8_t>(new uint8_t[n],std::default_delete<uint8_t[]>());
+  };
+  const Tokens original{1,3,3,4};
+  auto live=test_value(cache->find(id,original,0,replace));
+  test_require(replaced && live && live->whole[0].data()[0]==3 &&
+               !test_value(cache->find(id,original,0)) && test_value(cache->find(id,Tokens{1,4,3,4},0)),
+               "an open reader survives eviction without resurrecting its index entry");
+}
+
 void disk_only() {
   Scratch root;
   CheckpointStore no_ram({0,0});
@@ -168,6 +248,7 @@ void disk_only() {
 }
 }
 int main() {
+  in_flight();
   private_directory();
   transfer();
   eviction();

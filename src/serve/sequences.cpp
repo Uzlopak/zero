@@ -107,8 +107,22 @@ std::string SequenceSlots::slots_json() {
 Status SequenceSlots::save() {
   std::unique_lock lock(mutex_);
   ready_.wait(lock,[&]{return std::ranges::none_of(slots_,[](const auto& slot){return slot->busy;});});
-  for (const auto& slot:slots_) ZERO_CHECK(slot->session->save());
-  return {};
+  // Reserve the entire set for a consistent save, but keep queue inspection
+  // and cancellation available while the file system is busy.
+  for (const auto& slot:slots_) {
+    slot->busy=true;
+    slot->request="slot-control";
+  }
+  lock.unlock();
+  Status result;
+  for (const auto& slot:slots_) {
+    result=slot->session->save();
+    if (!result) break;
+  }
+  lock.lock();
+  for (const auto& slot:slots_) slot->busy=false;
+  ready_.notify_all();
+  return result;
 }
 CheckpointUse SequenceSlots::checkpoint_use() const {
   CheckpointUse out;

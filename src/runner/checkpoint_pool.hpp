@@ -28,7 +28,7 @@ class CheckpointPool {
   [[nodiscard]] bool evict(bool optional_only=false);
   [[nodiscard]] auto usage() const { return budget_.usage(); }
   void measure_peak() { peak_=usage().realized; budget_.measure_eviction(); }
-  void rank_saved_time(double ms_per_token) { budget_.rank_saved_time(ms_per_token); }
+  void rank(serve::EvictionPolicy policy,double ms_per_token) { budget_.rank(policy,ms_per_token); }
   void restored(const Checkpoint& entry,double ms) { budget_.restored(entry,ms); }
   auto eviction_stats() const { return budget_.eviction_stats(); }
   size_t peak_bytes() const { return peak_.value_or(0); }

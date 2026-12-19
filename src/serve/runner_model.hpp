@@ -159,6 +159,10 @@ class RunnerModel : public ServeModel {
     if constexpr (requires { runner_->reclaim_growth(); }) return runner_->reclaim_growth();
     return false;
   }
+  [[nodiscard]] Result<size_t> trim_idle() override {
+    if constexpr (requires { runner_->trim_idle(); }) return runner_->trim_idle();
+    return 0;
+  }
   void observe_growth(GrowthTrace* trace) override {
     if constexpr (requires { runner_->observe_growth(trace); }) runner_->observe_growth(trace);
   }

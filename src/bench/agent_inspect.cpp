@@ -48,6 +48,10 @@ Status CacheInspection::resident() const {
     return failure("profiling or expert I/O invalidated the run");
   return {};
 }
+Status CacheInspection::flush_disk() const {
+  for (auto* runner:runners) ZERO_CHECK(runner->flush_disk_cache());
+  return {};
+}
 Result<std::span<const float>> CacheInspection::logits(size_t slot) const {
   if(slot>=runners.size()) return failure("invalid diagnostic slot");
   return runners[slot]->logits();
@@ -56,9 +60,9 @@ void CacheInspection::measure_peak() const {
   if (!runners.empty() && runners.front()->pool_) runners.front()->pool_->measure_peak();
 }
 
-Status CacheInspection::force_lru() const {
-  if (runners.empty() || !runners.front()->pool_) return failure("LRU control needs a shared pool");
-  runners.front()->pool_->rank_saved_time(0);
+Status CacheInspection::rank_checkpoints(serve::EvictionPolicy policy,double token_ms) const {
+  if (runners.empty() || !runners.front()->pool_) return failure("eviction comparison needs a shared pool");
+  runners.front()->pool_->rank(policy,token_ms);
   return {};
 }
 

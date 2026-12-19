@@ -14,6 +14,8 @@ struct Model final:ServeModel {
   GrowthGuard* claim=nullptr;
   std::atomic<size_t>* free=nullptr;
   size_t reclaim=0,backing=0;
+  size_t idle=0,trims=0;
+  bool fail_trim=false;
   bool impossible=false;
   Status configure(const SamplingParams&) override {return {};}
   Status feed(std::span<const uint32_t>,size_t) override {return {};}
@@ -26,6 +28,13 @@ struct Model final:ServeModel {
     return trace;
   }
   void bind_growth(GrowthGuard* guard) override {claim=guard;}
+  Result<size_t> trim_idle() override {
+    test_require(!claim,"never touch another request's allocation");
+    ++trims;
+    if (fail_trim) return failure("injected idle trim failure");
+    if (idle) *free+=idle;
+    return std::exchange(idle,0);
+  }
   bool reclaim_growth() override {
     if (!reclaim) return false;
     const size_t n=std::min<size_t>(10,reclaim);
@@ -77,12 +86,45 @@ void limits() {
   auto lease=test_value(f.slots->acquire(prompt,"reclaim",Fixture::never));
   test_require(f.slots->reserved_growth()==110 && f.first.reclaim==10,"reclaim then recalculate the longer window");
 }
+void idle_pressure() {
+  Fixture f;
+  auto active=f.slots->control(0);
+  test_require(active.has_value(),"hold another slot");
+  auto& idle=static_cast<Model&>(*f.peers.front());
+  idle.idle=12;
+  const uint32_t prompt[]={110};
+  {
+    auto lease=test_value(f.slots->acquire(prompt,"pressure",Fixture::never));
+    test_require(!f.first.trims && idle.trims==1 && f.slots->reserved_growth()==110,
+                 "recompute after pressure releases idle capacity");
+  }
+  f.free=100;
+  idle.fail_trim=true;
+  auto result=f.slots->acquire(prompt,"failure",Fixture::never);
+  test_require(!result && result.error().message=="injected idle trim failure" &&
+               f.slots->control(1).has_value(),"failed trim releases its temporary slot claim");
+}
 void alternate() {
   Fixture f;
   static_cast<Model&>(*f.peers.front()).backing=20;
   const uint32_t prompt[]={115};
   auto lease=test_value(f.slots->acquire(prompt,"reuse",Fixture::never));
-  test_require(!f.first.claim && f.slots->reserved_growth()==95,"prefer reusable backing over rejection");
+  test_require(!f.first.claim && !f.first.trims && f.slots->reserved_growth()==95,
+               "prefer reusable backing before trimming idle slots");
+}
+void newly_idle() {
+  Fixture f;
+  const uint32_t first[]={40},next[]={70};
+  auto owner=test_value(f.slots->acquire_while(first,"owner",Fixture::never,nullptr,{}));
+  auto lease=f.slots->acquire(next,"waiter",[&](size_t) {
+    // The owner used its reservation while the head was waiting. After
+    // it releases its slot, some old mappings are now safe to trim.
+    f.free-=40;
+    f.first.idle=12;
+    owner.reset();
+  });
+  test_require(lease && f.first.trims==1 && f.slots->reserved_growth()==70,
+               "retry visits a newly idle slot before reporting a shortfall");
 }
 void competing() {
   GrowthReservations ledger([]()->Result<size_t>{return 100;});
@@ -164,4 +206,4 @@ void queued() {
   test_require(f.slots->reserved_growth()==100,"shrink wakes head while owner still running");
 }
 }
-int main(){ limits();alternate();competing();http_retry();queued(); }
+int main(){ limits();idle_pressure();alternate();newly_idle();competing();http_retry();queued(); }

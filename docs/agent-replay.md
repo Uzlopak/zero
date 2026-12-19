@@ -644,13 +644,16 @@ exercise no conversation parking and show no clear solo regression.
 ### Checkpoint eviction
 
 Run [`scripts/bench_checkpoint_eviction.sh`](../scripts/bench_checkpoint_eviction.sh)
-to compare global LRU with the policy that ranks
-checkpoints by estimated replay time saved per reclaimable MiB. Both
-use 2,048 MiB pooled RAM, 32 entries per slot, NVFP4 KV, shared
-prefill and the same parking policy. Only the replay executables accept
-`--eviction lru` and `--eviction saved`. The former forces the control.
-The latter checks that the [server default](server.md#parallel-checkpoint-eviction)
-is active. The `--verify` run exercises the default without an override.
+to compare four eviction policies with 2,048 MiB pooled RAM, 32 entries
+per slot, NVFP4 KV, shared prefill and the same parking policy. Only
+the replay executables accept `--eviction lru|saved|recent|rebuild`.
+`lru` forces the control and `saved` checks that the
+[server default](server.md#parallel-checkpoint-eviction) is active.
+`recent` gives a restored checkpoint 30 seconds of preference over
+unused entries. `rebuild` ranks complete recurrent checkpoints by
+the estimated cost of replay from their nearest retained ancestor,
+discounted with age. The ancestor is recalculated at each decision.
+Live KV keeps its own lifetime. KV alone cannot restore the recurrent state.
 
 - **Scan.** Run `--fixture eviction-long 257 2` on two slots. Each of
   three phases reads a 257-token prompt twice, scans 33 distinct
@@ -663,7 +666,7 @@ is active. The `--verify` run exercises the default without an override.
   ten agents and 30 returns. Compare time to finish, evaluated tokens,
   return latency and the slowest agent. Inspect diagnostic data for
   actual bytes freed, eviction cost and the peak pool size. The script
-  checks generated IDs and finish reasons across both policies.
+  checks generated IDs and finish reasons across all four policies.
 - **Changing activity under pressure.** Run the script with `--verify`
   for three shorter scans of five unrelated prompts each. A 256 MiB
   pool fits three checkpoints. The arriving agent must displace a
@@ -673,6 +676,7 @@ is active. The `--verify` run exercises the default without an override.
 - **Reproduction.** The script records exact commands and inputs in
   `build/multi-agent-cache/10/`. Pass `--summarize "$out"/*.jsonl`
   with `out` set to the timing run's directory to recheck its reports.
+  Use `--diagnostics` to stop after the eight instrumented runs.
   The full script defaults to wave zero and five more
   timed waves, reversing the policy order on alternate waves.
 
@@ -704,6 +708,9 @@ The unit of eviction is one immutable checkpoint across all its slot
 memberships. An active reader, pin or transfer prevents its selection.
 Shared segments and backing allocations with outside owners contribute
 zero reclaimable bytes. Multiple slices of one allocation count once.
+If every single checkpoint would free zero bytes, the ranked policies
+look for a complete set of evictable owners of one allocation. An
+outside reader or live sequence prevents reclaiming that allocation.
 Optional entries remain first in line. The diagnostic byte counter
 measures the actual drop in pooled storage after the callbacks finish.
 Per-slot count limits keep their existing replacement order.
@@ -749,6 +756,37 @@ opposite orders. The six-sample medians were 637.85 and 648.61
 tokens/s for prefill, 22.32 and 22.09 for generation. The generation
 ranges overlapped. These controls bypass the shared pool, so the
 differences do not establish an eviction speedup or slowdown.
+
+#### Four-policy diagnostic comparison
+
+The Arc 140T reproduced all 148 generated token sequences and finish
+reasons across the four policies. This was one diagnostic pass per
+fixture and policy. The time columns include queueing. Replay counts
+cover the three scan returns and 30 tool returns respectively.
+
+| Policy | Scan hits | Scan replay | Scan median, ms | Tool replay | Tool median / max, ms | Tool peak MiB | Tool decisions | Tool MiB freed | Tool eviction ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| LRU | 0/3 | 771 | 513 | 819 | 5,169 / 6,921 | 1,344 | 32 | 823 | 26.6 |
+| Saved time | 3/3 | 3 | 48 | 730 | 5,159 / 7,586 | 1,149 | 15 | 946 | 12.3 |
+| Recent session | 3/3 | 3 | 47 | 1,554 | 6,266 / 7,723 | 1,083 | 18 | 1,149 | 34.9 |
+| Rebuild cost | 0/3 | 771 | 508 | 1,998 | 6,457 / 8,416 | 842 | 19 | 1,209 | 34.5 |
+
+All four hit on every tool return. Saved time replayed the fewest
+tokens, although LRU had the shortest worst return in this pass.
+Recent-session preference protected the repeated scan prefix but
+replayed over twice as many tool tokens as saved time. Rebuild cost
+used the least peak RAM and lost every scan return. Keep both as
+benchmark options. These diagnostics alone cannot establish a throughput
+win. Measure [disk restores](disk-cache.md#parallel-eviction-and-restart)
+separately because enabling disk changes the available restore paths.
+
+The row 10 solo controls used the same `zero bench` settings as above
+in baseline, candidate, candidate, baseline order. Six-sample medians
+were 600.25 versus 594.09 tokens/s for PP512 and 21.44 versus 21.33
+for TG128. The ranges overlapped and a separate single-threaded CPU
+build ran throughout this comparison. Treat these as approximate
+regression checks. The solo path exercises neither eviction nor idle
+slot reclamation.
 
 ### Long tails and admission
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "bench/agent_replay.hpp"
 #include "bench/agent_prefill.hpp"
+#include "serve/eviction_policy.hpp"
 #include <iosfwd>
 
 namespace zero {
@@ -13,11 +14,12 @@ struct CacheInspection {
       std::span<std::vector<agent::PrefillSpan>> events);
   void index_layout() const;
   void measure_peak() const;
-  [[nodiscard]] Status force_lru() const;
+  [[nodiscard]] Status rank_checkpoints(serve::EvictionPolicy,double token_ms) const;
   void enable_device_kv_copy() const;
   void force_shared_kv() const;
   [[nodiscard]] Status reset_wave(bool share,bool force) const;
   [[nodiscard]] Status resident() const;
+  [[nodiscard]] Status flush_disk() const;
   [[nodiscard]] Result<std::span<const float>> logits(size_t slot) const;
   [[nodiscard]] Status memory(std::ostream&) const;
   [[nodiscard]] Status benchmark_transfers(uint32_t tokens,uint32_t repetitions) const;

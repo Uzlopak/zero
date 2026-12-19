@@ -27,6 +27,7 @@ Result<std::optional<SequenceSlots::Lease>> SequenceSlots::acquire_while(std::sp
   }
   Waiting request{id,Clock::now(),eligible?prompt:std::span<const uint32_t>{},{},{}};
   size_t best=0,score=0,restore=0;
+  std::vector<bool> tried_trim;
   bool waited=false,reclaimed=false;
   std::optional<GrowthTrace> prediction;
   auto route=[&] {
@@ -119,6 +120,27 @@ Result<std::optional<SequenceSlots::Lease>> SequenceSlots::acquire_while(std::sp
         forecast->admitted=horizon.bytes;
         prediction=std::move(forecast);
         return true;
+      }
+      // Only after every destination fails, borrow an idle slot exclusively.
+      // Driver calls run on the scheduler without holding the admission lock.
+      // Remember only visited slots. Busy owners may finish while we wait.
+      if (tried_trim.empty()) tried_trim.resize(slots_.size());
+      size_t i=0;
+      while (i<slots_.size() && (slots_[i]->busy || tried_trim[i])) ++i;
+      if (i<slots_.size()) {
+        tried_trim[i]=true;
+        auto& idle=*slots_[i];
+        idle.busy=true;
+        idle.request="slot-control";
+        lock.unlock();
+        shared.reset();
+        auto trimmed=idle.model.trim_idle();
+        lock.lock();
+        idle.busy=false;
+        ready_.notify_all();
+        if (!trimmed) return std::unexpected(trimmed.error());
+        reclaimed=false;
+        continue;
       }
       // Drop probe pins outside the mutex before reclaiming one optional
       // entry. Preserve FIFO position and re-route after every eviction.

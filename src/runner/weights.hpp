@@ -36,6 +36,7 @@ class Qwen4ZeWeights {
   struct StateWrite { Qwen4ZeWeights* weights; size_t begin,end; };
   [[nodiscard]] static Status prepare_writes(std::span<const StateWrite>);
   [[nodiscard]] Result<GrowthTrace> predict_growth(size_t prompt,size_t shared,size_t drafts) const;
+  [[nodiscard]] Result<size_t> trim_idle(size_t end);
   [[nodiscard]] Status prepare_write(size_t begin,size_t end) {
     const StateWrite write{this,begin,end};
     return prepare_writes({&write,1});
