@@ -1,5 +1,6 @@
 #include "serve/session_trace.hpp"
 #include "serve/generate.hpp"
+#include "serve/prefill_flight.hpp"
 #include "serve/checkpoint_placement.hpp"
 #include "serve/slot_control.hpp"
 
@@ -100,6 +101,11 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     result.interrupted = true;
     return result;
   }
+  auto* flight=flight_;
+  if (flight && (!automatic || common || !std::ranges::equal(flight->tokens,prompt))) {
+    flight->finish();
+    flight=nullptr;
+  }
   size_t snapshot_from=common;
   const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
@@ -149,9 +155,12 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     if (!vision && at + 1 < prompt.size()) take = std::min(take, prompt.size() - 1 - at);
     if (split > at) take = std::min(take, split - at);
     if (fork > at) take=std::min(take,fork-at);
+    const size_t offer=flight?flight->plan(at+take):0;
+    if (offer) take=offer-at;
     const auto part = prompt.subspan(at, take);
     at += take;
     if (at == prompt.size()) {
+      if (flight) flight->finish();
       // Saving a short suffix can evict the fork we just captured under a tight RAM limit.
       const bool turn=cache_.turn_ends && automatic && !fork && prompt.size()>=first_place &&
                       kept<at-1 && !model_.draft_width();
@@ -168,7 +177,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       ZERO_CHECK(model_.feed(part, at <= mark ? SIZE_MAX : prompt.size() - at));
       consumed_.insert(consumed_.end(), part.begin(), part.end());
       if (auto* trace=CacheTrace::current) ++trace->prefill_feeds;
-      const bool required=at==split || at-kept>=place_period;
+      const bool required=offer || at==split || at-kept>=place_period;
       const bool try_tail=cache_.near_tail && !tail_attempted && !required && automatic &&
                           at>=first_place && at+1<prompt.size() && !model_.draft_width();
       CaptureReasons reasons;
@@ -178,7 +187,15 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
         reasons=plan.capture;
       }
       if (!vision && (required || reasons.fork || reasons.near_tail)) {
-        ZERO_CHECK(capture(false,reasons.fork,reasons.near_tail));
+        ZERO_CHECK(capture(false,reasons.fork || offer,reasons.near_tail));
+        if (offer) {
+          // The scheduler has released its turn. A skipped or evicted
+          // publication is a normal lookup miss for the waiting requests.
+          if (auto* trace=CacheTrace::current) trace->prefill_offer=offer;
+          snapshot_from=at;
+          flight->finish();
+          flight=nullptr;
+        }
         if (reasons.fork) {
           snapshot_from=at;
           if (auto* trace=CacheTrace::current) trace->fork_at=at;
@@ -274,6 +291,10 @@ size_t Session::restore_match(std::span<const uint32_t> prompt) const {
 Result<Generation> Session::run(std::span<const uint32_t> prompt, const SamplingParams& params, const TokenSink& emit,
                                 const std::function<bool()>& wanted, const PromptProgress& progress,
                                      const std::function<bool()>& in_reasoning,const VisionPrompt* vision) {
+  struct Release {
+    PrefillFlight* flight;
+    ~Release() { if (flight) flight->finish(); }
+  } release{flight_};
   if (prompt.empty() || prompt.size() >= context_) return failure("the prompt does not fit the context");
   const auto start = std::chrono::steady_clock::now();
   first_token_ = {};

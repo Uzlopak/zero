@@ -91,6 +91,10 @@ class RunnerModel : public ServeModel {
     else return ServeModel::prefill_chunk();
   }
   uint32_t draft_width() const override { return draft_; }
+  const void* prefill_group() const override {
+    if constexpr(requires {runner_->prefill_group();}) return runner_->prefill_group();
+    return nullptr;
+  }
   const void* batch_group() const override {
     if constexpr(requires { runner_->sequence_group(); })return runner_->sequence_group();
     else return nullptr;

@@ -38,6 +38,8 @@ class SequenceSlots {
   };
   [[nodiscard]] Lease acquire(std::span<const uint32_t> prompt, const std::string& id,
                               const std::function<void(size_t)>& queued,const VisionIdentity* image=nullptr);
+  [[nodiscard]] std::optional<Lease> acquire_while(std::span<const uint32_t>,const std::string&,
+      const std::function<void(size_t)>&,const VisionIdentity*,const std::function<bool()>& wanted);
   // Administrative operations never wait for a busy slot.
   [[nodiscard]] std::optional<Lease> control(size_t id);
   std::string slots_json();
@@ -50,6 +52,7 @@ class SequenceSlots {
   struct Slot {
     ScheduledModel model;
     std::unique_ptr<Session> session;
+    std::shared_ptr<PrefillFlight> flight;
     bool busy=false;
     std::string request;
     uint32_t total=0, cached=0, processed=0;
@@ -68,7 +71,19 @@ class SequenceSlots {
   std::mutex mutex_;
   std::condition_variable ready_;
   uint64_t uses_=0;
-  struct Waiting { std::string id; std::chrono::steady_clock::time_point since; };
-  std::deque<Waiting> waiting_;
+  using Clock=std::chrono::steady_clock;
+  // Stack-owned by acquire_while. A queued span cannot survive admission or cancellation.
+  struct Waiting {
+    const std::string& id;
+    Clock::time_point since;
+    std::span<const uint32_t> tokens;
+    std::shared_ptr<PrefillFlight> producer;
+    Clock::time_point deadline{};
+  };
+  std::deque<Waiting*> waiting_;
+  size_t wait_limit_ms_=0;
+  void join_prefill(Waiting& request);
+  bool wait_for_slot(Waiting&,std::unique_lock<std::mutex>&,const std::function<void(size_t)>&,
+                     const std::function<bool()>&);
 };
 }

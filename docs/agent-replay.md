@@ -2,7 +2,9 @@
 
 [Row 0](multi-agent-cache.md#0-establish-the-workload-and-controls) measures
 how much of a returning conversation Zero can actually reuse. The benchmark
-uses production admission and checkpoint placement by default. The fork
+uses the production queue and checkpoint placement. It keeps independent
+prefill as the historical control. Pass `--share-prefill` to reproduce
+the current server default for eligible multi-slot text requests. The fork
 oracle and explicit routing and placement flags exercise alternatives.
 KV precision and inference arithmetic stay fixed for each comparison.
 
@@ -85,6 +87,19 @@ RAM disables them.
 | `tail` | Keep one optional natural prefill boundary near the end |
 | `space64`, `space256` | Thin intermediate snapshots in aligned 64- or 256-token intervals |
 | `cap3` | Aim for three snapshots on each history, subject to protected entries |
+
+For [row 5](prefix-prefill.md), use `--prefix-pair linear tree` to
+compare registry lookups or `--prefix-pair linear share` to compare
+independent and coordinated prefill. Put this option after any routing
+and placement pairs. On an individual run use `--prefix-tree` or
+`--share-prefill`. Sharing requires periodic placement and RAM-only text.
+For a cold fork, `--verify` with sharing overlaps the first two admissions
+and serializes their model execution for full logit reads. Use a separate
+diagnostic without verification to observe simultaneous execution.
+`prefill_offer` records the producer's attempted checkpoint and
+`waited_for` records a follower's target. Check `source` and `cached`
+for the actual restore. A skipped checkpoint can leave `source` at
+`none` and `cached` at zero.
 
 The [comparison script](../scripts/bench_agent_replay.sh) expects two build
 directories containing the timing executable. It snapshots a trace and

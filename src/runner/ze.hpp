@@ -156,6 +156,11 @@ class Qwen4Ze {
   [[nodiscard]] Status flush_disk_cache();
   // Host memory checkpoints leave free for everything else: the oldest go, or none is kept, rather than take it.
   void set_checkpoint_reserve(uint64_t bytes) { reserve_=bytes; }
+  // Siblings receive this registry only after their shared layout is verified.
+  const void* prefill_group() const {
+    return pool_ && !options_.draft && !options_.disk_cache && options_.checkpoints.bytes &&
+           options_.checkpoints.count ? registry_.get() : nullptr;
+  }
   size_t shared_checkpoint(SharedCheckpointProbe& view) const;
   [[nodiscard]] std::optional<size_t> local_checkpoint(std::span<const uint32_t> input) const;
   [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond=0,

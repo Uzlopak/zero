@@ -48,7 +48,7 @@ Status check_placeholders(Replay& replay,const CacheInspection& inspection,const
 }
 }
 // Serialize logit readbacks. Joint decoding shares scratch and may release the GPU turn before emission.
-Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trace,const std::string& directory,bool split_seeds) {
+Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trace,const std::string& directory,bool split_seeds,bool pair) {
   const auto path=directory+"/logits.f32";
   std::ofstream output(path,std::ios::binary|std::ios::noreplace);
   if(!output) return failure("need a fresh writable verification directory");
@@ -60,7 +60,8 @@ Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trac
       return failure("cannot save logit bits");
     return {};
   };
-  for(size_t i=0;i<trace.size();++i) {
+  if (pair) ZERO_CHECK(replay.verify_pair(trace,saved));
+  for(size_t i=pair?2:0;i<trace.size();++i) {
     auto& r=saved[i];
     r.arrival=Clock::now();
     // Hold the first slot out of admission for the second seed. Logits can

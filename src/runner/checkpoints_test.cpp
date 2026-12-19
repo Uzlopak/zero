@@ -155,8 +155,9 @@ void pooled() {
   test_require(!off.add(off.attach(a),make(1)) && a.entries().empty(),"zero RAM keeps no entries");
 }
 
-void registry() {
+void registry(bool tree) {
   CheckpointRegistry ram;
+  if (tree) ram.index_layout(27);
   auto metrics=std::make_shared<CheckpointMetrics>();
   CheckpointStore owner({2,300},{},metrics);
   const auto input=run(9);
@@ -167,6 +168,11 @@ void registry() {
   auto pending=checkpoint(run(8),{lazy});
   ram.remember(27,pending);
   test_require(!ram.find(27,input,0),"never share live GPU rows");
+  auto compacted=checkpoint(run(8),{segment(1,8,50)});
+  auto truncated=checkpoint(run(8),{segment(0,7,50)});
+  ram.remember(27,compacted);
+  ram.remember(27,truncated);
+  test_require(!ram.find(27,input,0),"a registry ignores missing initial or final KV rows");
   for (const auto& entry:{short_entry,longer}) {
     owner.add(entry);
     ram.remember(27,entry);
@@ -175,6 +181,10 @@ void registry() {
                "longest proper immutable prefix");
   test_require(!ram.find(27,input,8) && !ram.find(28,input,0) && !ram.find(27,run(9,1),0),
                "respect live state, layout and token identity");
+  auto collision=run(9); collision[7]^=1;
+  test_require(ram.find(27,collision,0)==short_entry, "same first token and divergent span cannot alias");
+  ram.remember(28,longer);
+  test_require(ram.find(28,input,0)==longer,"unindexed layouts still use their own snapshots");
   {
     const auto unrelated=run(9,1);
     SharedCheckpointProbe miss(unrelated);
@@ -182,7 +192,7 @@ void registry() {
     test_require(ram.probe(27,miss)==0 && longer.use_count()==owners,"an unrelated prompt pins no snapshots");
     SharedCheckpointProbe view(input),shorter{std::span(input).first(8)};
     test_require(ram.probe(27,view)==8 && ram.probe(27,shorter)==4,"proper shared prefix for each admission");
-    test_require(ram.probe(28,view)==0,"shared admission isolates layouts");
+    test_require(ram.probe(29,view)==0,"shared admission isolates layouts");
     CheckpointRegistry other;
     test_require(other.probe(27,shorter)==0,"different registries cannot reuse a probe");
   }
@@ -335,7 +345,8 @@ void file() {
 int main() {
   retention();
   pooled();
-  registry();
+  registry(false);
+  registry(true);
   blocks();
   finding();
   same_tokens_and_ends();

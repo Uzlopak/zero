@@ -396,16 +396,21 @@ Keep an extra checkpoint only when later reuse justifies its cost.
 
 ## 5. Find shared prefixes and deduplicate cold prefill
 
-The [standalone prefix index](../src/runner/prefix_index.cpp) borrows
-token spans from weakly referenced checkpoints. Its [tests](../src/runner/prefix_index_test.cpp)
-compare lookup with an independent linear scan across 30,000-token prefixes.
-The caller still needs to scope each index to compatible state and verify
-model-specific layout. The [waiting-request selector](../src/serve/waiting_prefix.cpp)
-and [its tests](../src/serve/waiting_prefix_test.cpp) choose the earliest
-eligible producer from an immutable FIFO view. The live registry still
-uses linear lookup and the queue still admits each cold request separately.
+Row 5 enables shared cold prefill by default for eligible server requests.
+In [five measured pairs](prefix-prefill.md#paired-timing) four simultaneous
+30,000-token prefixes required 30,064 total evaluations instead of
+120,064. Shared prefill reduced median workflow time from 225.79 to
+61.32 seconds. The server keeps linear lookup. Replay selects prefill
+sharing and tree lookup independently. The [compressed index](../src/runner/prefix_index.cpp)
+borrows token spans from weakly referenced checkpoints in one verified
+layout. The [admission queue](../src/serve/prefill_queue.cpp) can arrange
+for one producer to publish a checkpoint before generating its answer.
+The [concurrency tests](../src/serve/prefill_flight_test.cpp) exercise
+early wakeup, FIFO admission, incomplete publication and cancellation.
+Followers restore their own device rows. Direct device copies and physical
+sharing remain separate experiments in rows 6a and 6b.
 
-First compare [the current linear registry](../src/runner/checkpoints.cpp)
+First compare [the linear registry](../src/runner/checkpoint_registry.cpp)
 with a compressed token-prefix tree over the same snapshots. Partition by
 [model and state identity](cache-identity.md). Store spans of immutable
 token storage where practical. Verify exact ordered tokens on every hit,

@@ -21,6 +21,9 @@ Result<CacheInspection> CacheInspection::bind(serve::ServeEngine& engine) {
   ZERO_CHECK(out.resident());
   return out;
 }
+void CacheInspection::index_layout() const {
+  if (!runners.empty()) runners.front()->registry_->index_layout(runners.front()->checkpoint_layout_);
+}
 Status CacheInspection::resident() const {
   for(const auto* r:runners) if(r->options_.max_expert_cache || !r->expert_cache_file().empty() ||
       r->profiling_ || r->expert_reads().requests || r->expert_reads().experts)

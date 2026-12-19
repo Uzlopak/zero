@@ -56,11 +56,15 @@ struct Checkpoint {
   bool materialized() const;
 };
 
+class CheckpointPrefixIndex;
+
 // Sibling runs are serialized, but admission can inspect published tokens
 // during a run. Only slot stores retain snapshots between requests.
 class CheckpointRegistry {
  public:
   using Entry=std::shared_ptr<const Checkpoint>;
+  // Optional lookup accelerator for one compatible layout. Admission still pins linear readers.
+  void index_layout(uint64_t identity);
   void remember(uint64_t identity,const Entry& entry);
   [[nodiscard]] Entry find(uint64_t identity,std::span<const uint32_t> input,size_t beyond) const;
   size_t probe(uint64_t identity,SharedCheckpointProbe& view) const;
@@ -73,6 +77,8 @@ class CheckpointRegistry {
     std::weak_ptr<const Checkpoint> checkpoint;
   };
   std::vector<Publication> entries_;
+  std::shared_ptr<CheckpointPrefixIndex> index_;
+  uint64_t indexed_layout_=0;
 };
 
 struct CheckpointLimits {

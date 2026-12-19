@@ -8,6 +8,7 @@ class Qwen4Ze;
 struct CacheInspection {
   std::vector<Qwen4Ze*> runners;
   [[nodiscard]] static Result<CacheInspection> bind(serve::ServeEngine& engine);
+  void index_layout() const;
   [[nodiscard]] Status resident() const;
   [[nodiscard]] Result<std::span<const float>> logits(size_t slot) const;
   [[nodiscard]] Status memory(std::ostream&) const;
@@ -15,6 +16,6 @@ struct CacheInspection {
 };
 namespace agent {
 [[nodiscard]] Status oracle(Replay&,const CacheInspection&,const std::string& path);
-[[nodiscard]] Status verify(Replay&,const CacheInspection&,const Trace&,const std::string& directory,bool split_seeds=false);
+[[nodiscard]] Status verify(Replay&,const CacheInspection&,const Trace&,const std::string& directory,bool split_seeds=false,bool pair=false);
 }
 }

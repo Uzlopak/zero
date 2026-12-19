@@ -111,7 +111,7 @@ add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 include(cmake/Civetweb.cmake)
 add_library(zero_serve STATIC src/serve/checkpoint_placement.cpp src/serve/resume_cost.cpp src/serve/json.cpp src/serve/json_schema.cpp src/serve/json_document.cpp src/serve/grammar.cpp src/serve/constraints.cpp
   src/serve/tool_schema.cpp src/serve/request.cpp src/serve/image.cpp src/serve/constrained_history.cpp src/serve/reply.cpp src/serve/reply_call.cpp
-  src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/sequences.cpp src/serve/scheduler.cpp src/serve/joint_schedule.cpp src/serve/model_trace.cpp src/serve/draft_budget.cpp src/serve/metrics.cpp src/serve/experts.cpp src/serve/request_history.cpp src/serve/device.cpp src/serve/gpu_sensors.cpp src/serve/api.cpp src/serve/routes.cpp src/serve/fake.cpp src/serve/mcp_origins.cpp src/serve/http.cpp)
+  src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/sequences.cpp src/serve/prefill_queue.cpp src/serve/waiting_prefix.cpp src/serve/scheduler.cpp src/serve/joint_schedule.cpp src/serve/model_trace.cpp src/serve/draft_budget.cpp src/serve/metrics.cpp src/serve/experts.cpp src/serve/request_history.cpp src/serve/device.cpp src/serve/gpu_sensors.cpp src/serve/api.cpp src/serve/routes.cpp src/serve/fake.cpp src/serve/mcp_origins.cpp src/serve/http.cpp)
 target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson zero_schema)
 add_executable(logprobs_test src/serve/logprobs_test.cpp)
 target_link_libraries(logprobs_test PRIVATE zero_serve simdjson)
@@ -565,6 +565,7 @@ target_include_directories(qwen4_state_file_test PRIVATE src)
 add_dependencies(qwen4_state_file_test no_exceptions_policy)
 add_test(NAME qwen4_state_file COMMAND qwen4_state_file_test)
 add_executable(qwen4_checkpoints_test src/runner/checkpoints_test.cpp src/runner/checkpoints.cpp
+    src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
     src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp
     src/runner/checkpoint_file.cpp src/model/state_file.cpp)
 target_include_directories(qwen4_checkpoints_test PRIVATE src)
@@ -963,6 +964,7 @@ endforeach()
 add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file.cpp src/runner/expert_scatter.cpp src/runner/expert_split.cpp src/runner/expert_reclaim.cpp
   src/runner/penalties.cpp
     src/runner/expert_cache.cpp src/runner/expert_place.cpp src/runner/expert_reader.cpp src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/runner/checkpoints.cpp
+    src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
   src/runner/grammar.cpp src/runner/filters.cpp src/runner/advanced.cpp src/runner/grammar_runtime.cpp
     src/runner/checkpoint_file.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp

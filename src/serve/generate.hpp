@@ -19,6 +19,7 @@
 namespace zero::serve {
 class ServeModel;
 class SlotFile;
+struct PrefillFlight;
 struct ModelStep { ServeModel* model;uint32_t token,maximum;bool drafts; };
 // Drafts verified and accepted: since a model was created, or for one request.
 struct Speculation {
@@ -49,6 +50,8 @@ struct CheckpointUse {
 class ServeModel {
  public:
   virtual ~ServeModel() = default;
+  // A non-null group identifies runners sharing one compatible RAM registry.
+  virtual const void* prefill_group() const { return nullptr; }
   [[nodiscard]] virtual Status set_vision(const VisionPrompt&) { return failure("this model does not support images",ErrorCode::unsupported); }
   // Per-slot recurrent backup for a visual prompt. Never use a token-only cache for this.
   [[nodiscard]] virtual Result<bool> keep_vision() { return false; }
@@ -119,6 +122,8 @@ struct PromptCache {
   bool observed_forks = false;  // Also keep a missing branch boundary reached during replay.
   bool turn_ends=false, near_tail=false;
   size_t interval=0, path_cap=0;
+  bool share_prefill=true;
+  size_t prefill_wait_ms=120000;
 };
 
 enum class Finish { stop, length };
@@ -153,6 +158,8 @@ class Session {
   [[nodiscard]] Status save();
   [[nodiscard]] Result<size_t> save_slot(const std::string& path);
   [[nodiscard]] Result<size_t> erase_slot();
+  void prefill_flight(PrefillFlight* flight) { flight_=flight; }
+  bool can_share_prefill() const { return !pending_ && !visual_ && !cold_start_ && cache_.file.empty(); }
   void restore_slot(std::shared_ptr<const SlotFile> file) { pending_=std::move(file); }
   size_t restore_match(std::span<const uint32_t> prompt) const;
   struct Boundaries { size_t live,local,shared; };
@@ -188,6 +195,7 @@ class Session {
   const uint32_t context_;
   std::function<bool(int32_t)> is_stop_;
   PromptCache cache_;
+  PrefillFlight* flight_=nullptr;  // Owned by the current slot lease.
   MessageStarts message_starts_;
   bool restore_tried_ = false;  // the file is read for the first request only
   bool cold_start_=false;

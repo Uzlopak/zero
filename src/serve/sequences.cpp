@@ -1,5 +1,6 @@
 #include "core/cache_trace.hpp"
 #include "serve/sequences.hpp"
+#include "serve/prefill_flight.hpp"
 #include "serve/json.hpp"
 #include <algorithm>
 #include <format>
@@ -18,27 +19,38 @@ SequenceSlots::SequenceSlots(ServeModel& first,std::span<const std::unique_ptr<S
     slots_.push_back(std::move(slot));
   };
   add(first);for (const auto& model:others)add(*model);
+  if (cache.share_prefill && !others.empty() && cache.file.empty() && !first.draft_width()) {
+    const auto group=first.prefill_group();
+    if (group && std::ranges::all_of(others,[&](const auto& m){return !m->draft_width() && m->prefill_group()==group;}))
+      wait_limit_ms_=cache.prefill_wait_ms;
+  }
   if(routing_!=ResumePolicy::token_match) candidates_.reserve(3*slots_.size());
 }
 SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, const std::string& id,
                                             const std::function<void(size_t)>& queued,const VisionIdentity* image) {
+  auto admitted=acquire_while(prompt,id,queued,image,{});
+  return std::move(*admitted);
+}
+std::optional<SequenceSlots::Lease> SequenceSlots::acquire_while(std::span<const uint32_t> prompt,
+    const std::string& id,const std::function<void(size_t)>& queued,const VisionIdentity* image,
+    const std::function<bool()>& wanted) {
   auto* trace=CacheTrace::current;
   if(trace) trace->ready=CacheTrace::Clock::now();
   SharedCheckpointProbe shared(prompt);  // Readers must outlive the lock.
   std::unique_lock lock(mutex_);
-  double queue_ms = 0;
-  const auto available = [&] { return std::ranges::any_of(slots_, [](const auto& slot){return !slot->busy;}); };
-  if (!waiting_.empty() || !available()) {
-    waiting_.push_back({id, std::chrono::steady_clock::now()});
-    const auto position = waiting_.size();
-    // Never hold admission or GPU locks across a network write.
-    lock.unlock();
-    queued(position);
-    lock.lock();
-    ready_.wait(lock,[&]{return waiting_.front().id == id && available();});
-    queue_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waiting_.front().since).count();
-    waiting_.pop_front();
+  bool eligible=wait_limit_ms_ && !image && prompt.size()>PrefillFlight::minimum &&
+                prompt.size()<=PrefillFlight::maximum && !id.empty();
+  if (eligible) for (const auto& slot:slots_) if (!slot->busy) {
+    if (!slot->session->can_share_prefill() || slot->session->prefix_match(prompt)>=PrefillFlight::minimum) {
+      eligible=false;
+      break;
+    }
   }
+  Waiting request{id,Clock::now(),eligible?prompt:std::span<const uint32_t>{},{},{}};
+  const bool immediate=waiting_.empty() && std::ranges::any_of(slots_,[](const auto& slot){return !slot->busy;});
+  if (!wait_for_slot(request,lock,queued,wanted)) return {};
+  const double queue_ms=immediate && !request.producer?0:
+      std::chrono::duration<double,std::milli>(Clock::now()-request.since).count();
   size_t best=slots_.size(),score=0,restore=0;
   bool probe=!image && !prompt.empty() && routing_!=ResumePolicy::token_match;
   // With one destination only restore needs to compare boundaries. Diagnostics
@@ -89,6 +101,11 @@ SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, co
   slots_[best]->busy=true;slots_[best]->used=++uses_;
   auto& slot = *slots_[best];
   slot.request = id;
+  if (eligible && !request.producer && !restore && slot.session->can_share_prefill()) {
+    slot.flight=std::make_shared<PrefillFlight>(mutex_,ready_,prompt);
+    slot.session->prefill_flight(slot.flight.get());
+    for (auto* waiter:waiting_) join_prefill(*waiter);
+  }
   slot.total = uint32_t(prompt.size());
   slot.cached = slot.processed = 0;
   slot.start.reset();
@@ -116,7 +133,14 @@ SequenceSlots::Lease::~Lease() {
   if (!owner_)return;
   owner_->slots_[index_]->model.inactive();
   const std::lock_guard lock(owner_->mutex_);
-  owner_->slots_[index_]->busy=false;owner_->ready_.notify_all();
+  auto& slot=*owner_->slots_[index_];
+  if (slot.flight) {
+    slot.flight->done=true;
+    slot.session->prefill_flight(nullptr);
+    slot.flight.reset();
+  }
+  slot.busy=false;
+  owner_->ready_.notify_all();
 }
 void SequenceSlots::Lease::progress(const Generation& generation, uint32_t processed) {
   const std::lock_guard lock(owner_->mutex_);
@@ -131,10 +155,10 @@ std::string SequenceSlots::queue_json() {
   std::string out = "[";
   size_t position = 0;
   const auto now = std::chrono::steady_clock::now();
-  for (const auto& [id, since] : waiting_) {
+  for (const auto* waiter:waiting_) {
     if (position) out += ',';
     out += std::format(R"({{"request_id":{},"phase":"queued","position":{},"queue_ms":{:.3f}}})",
-                       json_quote(id), ++position, std::chrono::duration<double, std::milli>(now - since).count());
+                       json_quote(waiter->id), ++position, std::chrono::duration<double, std::milli>(now - waiter->since).count());
   }
   return out + "]";
 }

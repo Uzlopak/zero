@@ -15,7 +15,7 @@ Replay::Replay(ServeEngine engine,bool chat,ApiOptions options):context_(engine.
         engine_->is_stop,engine_->cache,engine_->message_starts,0,options.routing,options.resume_timing);
   }
 }
-Status Replay::request(const Turn& t,Row& row,size_t id,bool diagnostics) {
+Status Replay::request(const Turn& t,Row& row,size_t id,bool diagnostics,SequenceSlots::Lease* admitted) {
   if(bool(api_)!=!t.messages.empty()) return failure("wrong replay transport");
   SessionTrace::Scope scope(diagnostics?&row:nullptr);
   Time last{};
@@ -42,8 +42,13 @@ Status Replay::request(const Turn& t,Row& row,size_t id,bool diagnostics) {
   if(t.reject) return failure("expected an over-context request");
   if(t.limit>context_-t.tokens.size()) return failure("output budget does not fit context");
   for(auto token:t.tokens) if(token>=vocab_) return failure("token outside model vocabulary");
-  row.ready=Clock::now();
-  auto lease=slots_->acquire(t.tokens,std::to_string(id),[](size_t){});
+  std::optional<SequenceSlots::Lease> local;
+  if (!admitted) {
+    row.ready=Clock::now();
+    local.emplace(slots_->acquire(t.tokens,std::to_string(id),[](size_t){}));
+    admitted=&*local;
+  }
+  auto& lease=*admitted;
   if(!diagnostics) row.acquired=Clock::now();
   SamplingParams params;
   params.temperature=t.temperature;params.seed=t.seed;params.max_tokens=t.limit;
@@ -52,6 +57,34 @@ Status Replay::request(const Turn& t,Row& row,size_t id,bool diagnostics) {
   }));
   row.result=g;
   row.finish=row.cancelled?"cancelled":g.finish==Finish::length?"length":"stop";
+  return {};
+}
+// Only admission overlaps. GPU generation and the shared logit readback
+// remain serial, including when a follower wakes before first selection.
+Status Replay::verify_pair(const Trace& trace,Rows& saved) {
+  if (!slots_ || slots_->size()<2 || trace.size()<2 || saved.size()<2)
+    return failure("prefix verification needs two slots and two token requests");
+  std::optional<SequenceSlots::Lease> producer,follower;
+  saved[0].arrival=saved[1].arrival=Clock::now();
+  {
+    SessionTrace::Scope scope(&saved[0]);
+    producer.emplace(slots_->acquire(trace[0].tokens,"0",[](size_t){}));
+  }
+  std::latch ready(1);
+  std::jthread worker([&]{
+    SessionTrace::Scope scope(&saved[1]);
+    bool queued=false;
+    follower.emplace(slots_->acquire(trace[1].tokens,"1",[&](size_t){queued=true;ready.count_down();}));
+    if (!queued) ready.count_down();
+  });
+  ready.wait();
+  auto result=request(trace[0],saved[0],0,true,&*producer);
+  saved[0].end=Clock::now();
+  producer.reset();
+  worker.join();
+  ZERO_CHECK(result);
+  ZERO_CHECK(request(trace[1],saved[1],1,true,&*follower));
+  saved[1].end=Clock::now();
   return {};
 }
 Result<Rows> Replay::run(const Trace& trace,bool closed,bool diagnostics) {

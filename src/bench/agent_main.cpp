@@ -22,12 +22,12 @@ Status execute(int argc,char** argv) {
     return {};
   }
   if(argc<6) return failure("expected --fixture NAME PREFIX BRANCHES or MODEL PLE SLOTS CONTEXT TRACE "
-                            "[--closed] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
+                            "[--closed] [--prefix-tree] [--share-prefill] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
   ZERO_ASSIGN(slots,parse_number<uint32_t>(argv[3],"slots"));
   ZERO_ASSIGN(context,parse_number<uint32_t>(argv[4],"context"));
   if(!slots || slots>8 || !context) return failure("invalid slots or context");
   const bool check=std::string_view(argv[5])=="--oracle";
-  bool closed=false,split_seeds=false;
+  bool closed=false,split_seeds=false,tree=false,share=false;
   std::string_view placement;
   auto routing=serve::ResumePolicy::token_match;
   uint32_t ram=2048;
@@ -41,6 +41,8 @@ Status execute(int argc,char** argv) {
     for(int i=6;i<argc;++i) {
       const std::string_view flag=argv[i];
       if(flag=="--closed") closed=true;
+      else if(flag=="--prefix-tree") tree=true;
+      else if(flag=="--share-prefill") share=true;
       else if(flag=="--observed-forks" || (flag=="--placement" && i+1<argc)) {
         if (!placement.empty()) return failure("select one checkpoint placement policy");
         placement=flag=="--observed-forks"?"observed":argv[++i];
@@ -63,6 +65,11 @@ Status execute(int argc,char** argv) {
   }
   if(!placement.empty() && placement!="periodic" && (!projector.empty() || !disk.empty()))
     return failure("experimental placement requires RAM-only text replay");
+  if(share && (!projector.empty() || !disk.empty() || (!placement.empty() && placement!="periodic")))
+    return failure("shared prefill requires periodic RAM-only text replay");
+  const bool pair=share && !verify_dir.empty() && slots>=2 && trace.size()>=2 && trace.front().messages.empty()
+                  && !trace[1].after && !trace[1].arrival_ms && !trace[1].parent;
+  if (pair && split_seeds) return failure("cannot split seeds during concurrent verification");
   serve::ApiOptions api;
   if(split_seeds && (verify_dir.empty() || slots!=2 || trace.size()<3 || !trace.front().messages.empty()))
     return failure("--split-seeds needs two slots and a verified token trace with at least three turns");
@@ -91,6 +98,8 @@ Status execute(int argc,char** argv) {
   ZERO_ASSIGN(engine,serve::load_engine(options));
   if(engine.context!=context || engine.sequences.size()+1!=slots) return failure("backend changed workload dimensions");
   ZERO_ASSIGN(inspection,CacheInspection::bind(engine));
+  if (tree) inspection.index_layout();
+  engine.cache.share_prefill=share && ram;
   if (ram) {
     engine.cache.observed_forks=placement=="observed";
     engine.cache.turn_ends=placement=="turns";
@@ -107,7 +116,7 @@ Status execute(int argc,char** argv) {
   if(check) {
     ZERO_CHECK(oracle(replay,inspection,argv[6]));
   } else if(!verify_dir.empty()) {
-    ZERO_CHECK(verify(replay,inspection,trace,verify_dir,split_seeds));
+    ZERO_CHECK(verify(replay,inspection,trace,verify_dir,split_seeds,pair));
   } else {
     ZERO_ASSIGN(rows,replay.run(trace,closed,diagnostics));
     ZERO_CHECK(inspection.resident());

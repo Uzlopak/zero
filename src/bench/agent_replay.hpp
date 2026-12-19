@@ -22,7 +22,9 @@ class Replay {
   Replay(serve::ServeEngine engine,bool chat,serve::ApiOptions options={});
   [[nodiscard]] Status clear_slots();
   [[nodiscard]] Result<Rows> run(const Trace&,bool closed,bool diagnostics);
-  [[nodiscard]] Status request(const Turn&,Row&,size_t id,bool diagnostics);
+  [[nodiscard]] Status request(const Turn&,Row&,size_t id,bool diagnostics,
+                               serve::SequenceSlots::Lease* admitted=nullptr);
+  [[nodiscard]] Status verify_pair(const Trace&,Rows&);
   [[nodiscard]] Status api_request(const Turn&,Row&,bool diagnostics);
   serve::SequenceSlots* slots() {return api_?&api_->slots_:slots_.get();}
   Time epoch{};

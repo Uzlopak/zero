@@ -35,10 +35,18 @@ int main() {
   }
   auto tokens=test_value(parse_trace(test_value(fixture("fork",16,2))));
   for(auto& t:tokens) for(auto& token:t.tokens) token%=250;
+  for(auto& t:tokens) t.tokens.back()=257;  // End the prompt with the echo model’s answer marker.
   Replay direct(serve::fake_engine(128,2),false);
   auto fork=test_value(direct.run(tokens,false,true));
   test_ok(direct.clear_slots());
   test_require(fork[1].arrival>=fork[0].end && fork[2].arrival>=fork[0].end,"fixed dependencies");
+  Rows paired(2);
+  test_ok(direct.verify_pair(tokens,paired));
+  test_require(!paired[0].ids.empty() && !paired[1].ids.empty() && paired[0].slot!=paired[1].slot && paired[0].result.prompt_tokens==tokens[0].tokens.size() &&
+               paired[1].result.prompt_tokens==tokens[1].tokens.size() &&
+               paired[0].ids==fork[0].ids && paired[1].ids==fork[1].ids,
+               "concurrent verification admits both slots but serializes output");
+  test_ok(direct.clear_slots());
   tokens[0].tokens.resize(128);
   test_require(!direct.run(tokens,false,true),"context overflow must fail");
   tokens[0].reject=true;

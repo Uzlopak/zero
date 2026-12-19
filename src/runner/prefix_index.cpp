@@ -2,19 +2,6 @@
 #include <algorithm>
 
 namespace zero {
-namespace {
-bool complete(const Checkpoint& entry) {
-  size_t covered = 0;
-  for (const auto& segment : entry.segments) {
-    if (!segment || segment->rows.empty() || segment->from > covered ||
-        segment->to <= covered || segment->to > entry.tokens.size())
-      return false;
-    covered = segment->to;
-  }
-  return covered && covered == entry.tokens.size();
-}
-}
-
 CheckpointPrefixIndex::Entry CheckpointPrefixIndex::Node::representative() const {
   if (auto entry = backing.lock()) return entry;
   for (const auto& member : members) {
@@ -28,7 +15,7 @@ CheckpointPrefixIndex::Entry CheckpointPrefixIndex::Node::representative() const
 }
 
 Status CheckpointPrefixIndex::add(const Entry& entry) {
-  if (!entry || !complete(*entry)) return failure("prefix index needs a complete checkpoint");
+  if (!entry || !entry->materialized()) return failure("prefix index needs a complete checkpoint");
 
   const std::span<const uint32_t> tokens = entry->tokens;
   auto* node = &root_;
@@ -46,6 +33,11 @@ Status CheckpointPrefixIndex::add(const Entry& entry) {
       return {};
     }
     const auto label = std::span(existing->tokens).subspan(node->end, child->end - node->end);
+    // Most later publications traverse the same long, already split edge.
+    if (tokens.size() >= child->end && std::ranges::equal(label, tokens.subspan(node->end, label.size()))) {
+      node = &*child;
+      continue;
+    }
     const auto mismatch = std::ranges::mismatch(label, tokens.subspan(node->end));
     if (mismatch.in1 != label.end()) {
       const auto split = node->end + static_cast<size_t>(mismatch.in1 - label.begin());

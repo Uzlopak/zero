@@ -56,52 +56,15 @@ size_t Checkpoint::bytes() const {
 }
 
 bool Checkpoint::materialized() const {
-  return !tokens.empty() && !segments.empty() &&
-         std::ranges::all_of(segments,[](const auto& segment) { return segment && !segment->rows.empty(); });
-}
-
-void CheckpointRegistry::remember(uint64_t identity,const Entry& entry) {
-  if (!entry || !entry->materialized()) return;
-  const std::lock_guard lock(mutex_);
-  std::erase_if(entries_,[](const auto& item) { return item.checkpoint.expired(); });
-  const auto token=entry->tokens.front();
-  for (const auto& [model,first,weak]:entries_)
-    if (model==identity && first==token && weak.lock()==entry) return;
-  entries_.push_back({identity,token,entry});
-}
-
-CheckpointRegistry::Entry CheckpointRegistry::find(uint64_t identity,std::span<const uint32_t> input,size_t beyond) const {
-  return lookup(identity,input,beyond,nullptr);
-}
-
-size_t CheckpointRegistry::probe(uint64_t identity,SharedCheckpointProbe& view) const {
-  if (view.group_!=this || view.identity_!=identity) {
-    const auto best=lookup(identity,view.input_,0,&view);
-    view.group_=this;
-    view.identity_=identity;
-    view.boundary_=best?best->tokens.size():0;
+  size_t covered=0;
+  for (const auto& segment:segments) {
+    // Adjacent captures can overlap one MTP row. No gap or truncated
+    // history is a complete shared prefix, even if every buffer exists.
+    if (!segment || segment->rows.empty() || segment->from>covered ||
+        segment->to<=covered || segment->to>tokens.size()) return false;
+    covered=segment->to;
   }
-  return view.boundary_;
-}
-
-CheckpointRegistry::Entry CheckpointRegistry::lookup(uint64_t identity,std::span<const uint32_t> input,
-                                                     size_t beyond,SharedCheckpointProbe* view) const {
-  if (input.empty()) return {};
-  const std::lock_guard lock(mutex_);
-  Entry best;
-  for (const auto& [model,first,weak]:entries_) {
-    if (model!=identity || first!=input.front()) continue;
-    if (view && view->readers_.empty()) view->readers_.reserve(entries_.size());
-    auto entry=weak.lock();
-    // Concurrent eviction can leave this reader as the last owner of a
-    // Level Zero host allocation, even for an unrelated prefix.
-    if (entry && view) view->readers_.push_back(entry);
-    if (!entry || entry->tokens.size()<=beyond || entry->tokens.size()>=input.size()) continue;
-    if (!std::ranges::equal(entry->tokens,input.first(entry->tokens.size()))) continue;
-    beyond=entry->tokens.size();
-    best=std::move(entry);
-  }
-  return best;
+  return covered && covered==tokens.size();
 }
 
 size_t CheckpointStore::bytes() const {

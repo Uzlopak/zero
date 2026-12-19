@@ -41,7 +41,7 @@ if [[ $# == 2 && $1 == --summarize ]]; then
   exit
 fi
 if (( $# < 6 )); then
-  echo "usage: $0 BASELINE_DIR CANDIDATE_DIR TRACE SLOTS CONTEXT OUTPUT_DIR [--routing-pair BEFORE AFTER] [--placement-pair BEFORE AFTER] [--closed] [--ram MIB] [--mmproj FILE]" >&2
+  echo "usage: $0 BASELINE_DIR CANDIDATE_DIR TRACE SLOTS CONTEXT OUTPUT_DIR [--routing-pair BEFORE AFTER] [--placement-pair BEFORE AFTER] [--prefix-pair BEFORE AFTER] [--closed] [--ram MIB] [--mmproj FILE]" >&2
   exit 2
 fi
 : "${MODEL:?Set MODEL to the Qwen4 GGUF}" "${PLE:?Set PLE to its engram file}"
@@ -76,6 +76,18 @@ if [[ ${1:-} == --placement-pair ]]; then
     esac
   done
 fi
+first_prefix=linear
+second_prefix=linear
+if [[ ${1:-} == --prefix-pair ]]; then
+  if (( $# < 3 )); then echo "expected two prefix policies" >&2; exit 2; fi
+  first_prefix=$2; second_prefix=$3; shift 3
+  for policy in "$first_prefix" "$second_prefix"; do
+    case "$policy" in
+      linear|tree|share) ;;
+      *) echo "expected linear, tree or share" >&2; exit 2 ;;
+    esac
+  done
+fi
 mkdir -p "$out"
 run_dir=$(mktemp -d "$out/waves.XXXXXXXX")
 echo "$run_dir"
@@ -102,6 +114,10 @@ for wave in 0 1 2 3 4 5; do
     if [[ $variant == candidate ]]; then placement=$second_placement; fi
     if [[ $placement == observed ]]; then command+=(--observed-forks)
     elif [[ $placement != periodic ]]; then command+=(--placement "$placement"); fi
+    prefix=$first_prefix
+    if [[ $variant == candidate ]]; then prefix=$second_prefix; fi
+    if [[ $prefix == tree ]]; then command+=(--prefix-tree); fi
+    if [[ $prefix == share ]]; then command+=(--share-prefill); fi
     printf 'ZERO_KERNELS=%q ' "$kernels" > "$file.command"
     printf '%q ' "${command[@]}" >> "$file.command"
     printf '\n' >> "$file.command"
