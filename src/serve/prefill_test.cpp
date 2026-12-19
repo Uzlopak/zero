@@ -17,6 +17,10 @@ ApiTestResponse post(ServeApi& api,std::string path,std::string body) {
   return out;
 }
 struct TestProjector final:Projector {
+  TestProjector():Projector({'[','*',']'},'*',1,32) {}
+  bool corrupt=false;
+  const float* rows=nullptr;
+  const uint8_t* bytes=nullptr;
   size_t inspected=0,encoded=0;
   [[nodiscard]] Result<VisionPrompt> prepare(std::span<const int32_t> tokens,std::span<const ImageBytes> images,bool encode) override {
     test_require(images.size()==1 && images.front()==ImageBytes{1,2,3},"image bytes must reach projector once");
@@ -25,14 +29,21 @@ struct TestProjector final:Projector {
     if(encode) {
       ++encoded;
       plan.embeddings={1,2,3,4};
+      if (corrupt) plan.positions.back().row=1;
+      rows=plan.embeddings.data();
+      bytes=images.front().data();
     } else ++inspected;
     return plan;
   }
 };
 struct ImageModel final:ServeModel {
+  TestProjector* projector=nullptr;
   bool installed=false;
   [[nodiscard]] Status configure(const SamplingParams&) override { return {}; }
   [[nodiscard]] Status set_vision(const VisionPrompt& input) override {
+    test_require(input.embeddings.data()==projector->rows && input.identity.images->front().data()==projector->bytes &&
+                 projector->retained_bytes()>=input.positions.size()*sizeof(VisionPosition),
+                 "the queued lease owns the original image and rows through synchronous upload");
     installed=input.embeddings==std::vector<float>{1,2,3,4};
     return {};
   }
@@ -50,7 +61,9 @@ void images() {
   auto projector=std::make_shared<TestProjector>();
   engine.projector=projector;
   engine.vision=true;
-  engine.model=std::make_unique<ImageModel>();
+  auto model=std::make_unique<ImageModel>();
+  model->projector=projector.get();
+  engine.model=std::move(model);
   engine.encode_chat=[](const std::string& json)->Result<ChatRequest> {
     test_require(json.contains(R"({"type":"image"})") && !json.contains("AQID"),"no payload in template");
     ChatRequest request;
@@ -64,9 +77,16 @@ void images() {
   const auto inspect=post(api,"/apply-template",body);
   test_require(inspect.body==R"({"prompt":"[****]"})" && projector->inspected==2 && !projector->encoded,
       "inspection must skip the encoder");
+  test_require(!projector->retained_bytes(),"count and template inspection retain no input");
+  projector->corrupt=true;
+  test_require(post(api,chat,body).status==500 && !projector->retained_bytes(),
+               "malformed output must fail before admission and release its buffers");
+  projector->corrupt=false;
   const auto reply=post(api,chat,body);
-  test_require(reply.status==200 && test_value(reply.reply()).content=="Y" && projector->encoded==1 &&
+  test_require(reply.status==200 && test_value(reply.reply()).content=="Y" && projector->encoded==2 &&
       reply.body.contains(R"("prompt_tokens":6)"),"generation encodes once and agrees with inspection");
+  test_require(projector->retained_bytes()>=3 && projector->retained_bytes()<32*sizeof(VisionPosition),
+               "only compressed identity survives the upload");
 }
 void continuation() {
   ApiOptions options;

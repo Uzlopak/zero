@@ -25,8 +25,8 @@ class MtmdProjector final:public Projector {
   Owner<mtmd_context,mtmd_free> ctx{nullptr,mtmd_free};
   std::mutex encoder;
   ProjectionCache cache;
-  VisionTokens ids{};
-  uint32_t context=0,hidden=0;
+  MtmdProjector(VisionTokens markers,uint32_t ple,uint32_t hidden,uint32_t context)
+      :Projector(markers,ple,hidden,context) {}
 
   [[nodiscard]] Result<Chunks> preprocess(const ImageBytes& bytes) const {
     if(bytes.empty()) return failure("empty image");
@@ -57,6 +57,7 @@ class MtmdProjector final:public Projector {
       std::span<const ImageBytes> images,bool encode) override {
     // mtmd owns one mutable graph and output arena. Text requests need neither.
     const std::lock_guard lock(encoder);
+    const auto context=scope_->context,hidden=scope_->hidden_size;
     std::array<std::optional<Chunks>,max_images> chunks;
     auto decode=[&](size_t i)->Result<VisionGrid> {
       ZERO_ASSIGN(parts,preprocess(images[i]));
@@ -79,7 +80,7 @@ class MtmdProjector final:public Projector {
         return failure("non-finite image embeddings",ErrorCode::internal);
       return rows;
     };
-    return project_images(cache,tokens,ids,images,context,hidden,encode,decode,project);
+    return project_images(cache,tokens,scope_->markers,images,context,hidden,encode,decode,project);
   }
 };
 }
@@ -110,10 +111,7 @@ Result<std::shared_ptr<Projector>> Projector::open(const std::string& path,const
     ZERO_ASSIGN(n,sections->second.int32_at(i));
     if(n!=(i<2?11:i==2?10:0)) return failure("expected Qwen4 rotary sections [11,11,10,0]");
   }
-  auto p=std::make_shared<MtmdProjector>();
-  p->ids={*start,*pad,*end};
-  p->context=context;
-  p->hidden=c.hidden;
+  auto p=std::make_shared<MtmdProjector>(VisionTokens{*start,*pad,*end},c.ple.image,c.hidden,context);
   const auto log=[](ggml_log_level level,const char* text,void*) {
     if(level==GGML_LOG_LEVEL_WARN || level==GGML_LOG_LEVEL_ERROR) std::fputs(text,stderr);
   };

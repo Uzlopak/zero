@@ -85,17 +85,17 @@ void image_isolation() {
   VisionPrompt image;
   const TokenSink collect=[](int32_t)->Result<bool>{return true;};
   image.identity.spans={{1,1,1}};
-  image.identity.images={{23},{24}};
+  image.identity.images=std::make_shared<const std::vector<ImageBytes>>(std::vector<ImageBytes>{{23},{24}});
   const std::vector<uint32_t> longer{1,2,3,4,5,6};
   image.embeddings={1.f};
   const auto run=[&](const auto& prompt) {
-    return test_value(session.run(prompt,params,collect,{},{},{},&image)).cached_tokens;
+    return test_value(session.run(prompt,params,collect,{},{},{},std::make_shared<const VisionPrompt>(image))).cached_tokens;
   };
   test_require(!run(tokens) && run(longer)==4 && model.installed.size()==1 && model.state==longer,
       "reuse complete visual history including recurrent state");
   test_require(!session.prefix_match(longer) && !session.save_slot("unused"),"never publish image state as text");
   test_require(!run(tokens),"shorter visual prompts must start fresh");
-  std::reverse(image.identity.images.begin(),image.identity.images.end());
+  image.identity.images=std::make_shared<const std::vector<ImageBytes>>(std::vector<ImageBytes>{{24},{23}});
   test_require(!run(longer),"same shape and different image order must miss");
   test_require(!run(tokens),"rewind to shorter history");
   image.identity.spans[0].start=2;
@@ -115,14 +115,14 @@ void image_isolation() {
   model.installed.clear();
   for(float color:{1.f,2.f}) {
     image.embeddings={color};
-    image.identity.images={{uint8_t(color)}};
-    const auto result=test_value(session.run(tokens,params,collect,{},{},{},&image));
+    image.identity.images=std::make_shared<const std::vector<ImageBytes>>(std::vector<ImageBytes>{{uint8_t(color)}});
+    const auto result=test_value(session.run(tokens,params,collect,{},{},{},std::make_shared<const VisionPrompt>(image)));
     test_require(!result.cached_tokens && model.state==tokens && !session.save_slot("unused"),
         "image requests must bypass token-only state");
   }
   const TokenSink error=[](int32_t)->Result<bool>{return failure("disconnected");};
-  test_require(!session.run(tokens,params,error,{},{},{},&image) && model.state.empty(),"failed image cleanup");
-  const auto cancelled=test_value(session.run(tokens,params,collect,[]{return false;},{},{},&image));
+  test_require(!session.run(tokens,params,error,{},{},{},std::make_shared<const VisionPrompt>(image)) && model.state.empty(),"failed image cleanup");
+  const auto cancelled=test_value(session.run(tokens,params,collect,[]{return false;},{},{},std::make_shared<const VisionPrompt>(image)));
   test_require(cancelled.interrupted && model.state.empty() && !model.loads &&
       model.installed==std::vector<float>{1,2,2,2},"cancellation must discard image state");
   test_require(!test_value(session.run(tokens,params,collect)).cached_tokens && model.state==tokens,

@@ -314,7 +314,7 @@ size_t Session::restore_match(std::span<const uint32_t> prompt) const {
 
 Result<Generation> Session::run(std::span<const uint32_t> prompt, const SamplingParams& params, const TokenSink& emit,
                                 const std::function<bool()>& wanted, const PromptProgress& progress,
-                                     const std::function<bool()>& in_reasoning,const VisionPrompt* vision) {
+                                     const std::function<bool()>& in_reasoning,std::shared_ptr<const VisionPrompt> vision) {
   struct Release {
     PrefillFlight* flight;
     ~Release() { if (flight) flight->finish(); }
@@ -340,10 +340,14 @@ Result<Generation> Session::run(std::span<const uint32_t> prompt, const Sampling
     ZERO_CHECK(erase_slot());
     pending_=std::move(pending);
   }
+  // set_vision synchronously finishes both device copies. A live continuation
+  // needs neither upload. Only the exact compressed key remains in the slot.
+  const bool visual=bool(vision);
+  vision.reset();
   auto* trace=SessionTrace::active;
   if(trace) {
     trace->previous=consumed_.size();
-    trace->visual=vision!=nullptr;
+    trace->visual=visual;
     trace->input.assign(prompt.begin(),prompt.end());
   }
   TokenSink observed;
@@ -354,11 +358,11 @@ Result<Generation> Session::run(std::span<const uint32_t> prompt, const Sampling
   };
   // Joint work may run on another worker. Attach the observation to the
   // leased model only for the synchronous generation, including errors.
-  const bool watch=trace && trace->growth && !vision;
+  const bool watch=trace && trace->growth && !visual;
   if (watch) model_.observe_growth(&*trace->growth);
-  auto result = generate(prompt, params, observed?observed:emit, wanted, progress, in_reasoning,vision!=nullptr);
+  auto result = generate(prompt, params, observed?observed:emit, wanted, progress, in_reasoning,visual);
   if (watch) model_.observe_growth(nullptr);
-  if (vision && (!result || result->interrupted || (wanted && !wanted()))) ZERO_CHECK(erase_slot());
+  if (visual && (!result || result->interrupted || (wanted && !wanted()))) ZERO_CHECK(erase_slot());
   const auto end = std::chrono::steady_clock::now();
   if (result) {
     const auto first = first_token_ == std::chrono::steady_clock::time_point{} ? end : first_token_;

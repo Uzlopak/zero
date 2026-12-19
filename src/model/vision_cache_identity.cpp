@@ -1,4 +1,4 @@
-#include "model/vision_cache_identity.hpp"
+#include "model/projector.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -9,14 +9,16 @@ std::unexpected<Error> invalid(std::string message) {
   return failure(std::move(message), ErrorCode::validation);
 }
 
-[[nodiscard]] Status validate_layout(const VisionCacheScope& scope, const VisionPrompt& prompt) {
+[[nodiscard]] Status validate_layout(const VisionCacheScope& scope, const VisionPrompt& prompt,
+                                     std::span<const ImageBytes> images) {
   const auto [start, pad, end] = scope.markers;
   if (start < 0 || pad < 0 || end < 0 || start == pad || start == end || pad == end ||
       uint32_t(pad) != scope.ple_image_id || !scope.hidden_size)
     return invalid("incompatible visual scope or PLE image marker");
 
-  const auto& [spans, images] = prompt.identity;
-  if (images.empty() || spans.size() != images.size() ||
+  const auto& spans=prompt.identity.spans;
+  if (prompt.identity.scope || prompt.identity.images || images.empty() || images.size()>max_images ||
+      spans.size() != images.size() ||
       std::ranges::any_of(images, [](const auto& image) { return image.empty(); }))
     return invalid("visual prompt is missing compressed image bytes or spans");
 
@@ -70,23 +72,45 @@ template <class Element>
   return {};
 }
 
-[[nodiscard]] Result<size_t> retained_bytes(const VisionPrompt& prompt) {
-  size_t bytes = 0;
-  ZERO_CHECK(charge(prompt.tokens, bytes));
-  ZERO_CHECK(charge(prompt.positions, bytes));
-  ZERO_CHECK(charge(prompt.embeddings, bytes));
-  ZERO_CHECK(charge(prompt.identity.spans, bytes));
-  ZERO_CHECK(charge(prompt.identity.images, bytes));
-  for (const auto& image : prompt.identity.images) ZERO_CHECK(charge(image, bytes));
-  return bytes;
+// The session can retain the compressed key after the last upload. Separate
+// owners let the prompt's much larger row and position buffers go immediately.
+template<class T>
+std::shared_ptr<const T> retain(const std::shared_ptr<const VisionCacheScope>& scope,size_t bytes,T&& value) {
+  struct Owner {
+    std::shared_ptr<const VisionCacheScope> scope;
+    size_t bytes;
+    T value;
+    ~Owner() { scope->retained.fetch_sub(bytes,std::memory_order_relaxed); }
+  };
+  auto owner=std::make_shared<Owner>(scope,bytes,std::move(value));
+  scope->retained.fetch_add(bytes,std::memory_order_relaxed);
+  return {owner,&owner->value};
 }
 }
 
-Result<VisionCacheEntry> VisionCacheEntry::create(std::shared_ptr<const VisionCacheScope> scope, VisionPrompt&& prompt) {
+Result<VisionCacheEntry> VisionCacheEntry::create(std::shared_ptr<const VisionCacheScope> scope, VisionPrompt&& prompt,
+                                                   std::vector<ImageBytes>&& images) {
   if (!scope) return invalid("missing visual projector configuration");
-  ZERO_CHECK(validate_layout(*scope, prompt));
-  ZERO_ASSIGN(bytes, retained_bytes(prompt));
-  return VisionCacheEntry(std::move(scope), {std::make_shared<const VisionPrompt>(std::move(prompt)), bytes});
+  ZERO_CHECK(validate_layout(*scope, prompt,images));
+  size_t bytes=0;
+  ZERO_CHECK(charge(images,bytes));
+  for (const auto& image:images) ZERO_CHECK(charge(image,bytes));
+  const auto key_bytes=bytes;
+  ZERO_CHECK(charge(prompt.tokens,bytes));
+  ZERO_CHECK(charge(prompt.positions,bytes));
+  ZERO_CHECK(charge(prompt.embeddings,bytes));
+  ZERO_CHECK(charge(prompt.identity.spans,bytes));
+  prompt.identity.scope=scope;
+  prompt.identity.images=retain(scope,key_bytes,std::move(images));
+  auto held=retain(scope,bytes-key_bytes,std::move(prompt));
+  return VisionCacheEntry(std::move(scope), {std::move(held),bytes});
+}
+
+Result<VisionCacheLease> Projector::prepare_lease(std::span<const int32_t> tokens,std::vector<ImageBytes>&& images) {
+  ZERO_ASSIGN(plan,prepare(tokens,images,true));
+  auto entry=VisionCacheEntry::create(scope_,std::move(plan),std::move(images));
+  if (!entry) return failure(entry.error().message,ErrorCode::internal);
+  return std::move(*entry).release();
 }
 
 std::optional<VisionCacheLease> VisionCacheEntry::acquire(const VisionCacheScope* scope, const VisionPrompt* key) const {

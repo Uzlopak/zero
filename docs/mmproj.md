@@ -137,8 +137,23 @@ on the command line.
 5. [Session isolation](../src/serve/generate.cpp) keeps the live KV and
    recurrent state for a strict extension of the consumed tokens. The same
    slot must have exactly the same ordered compressed image bytes and grid
-   spans. Projector and preprocessing settings are fixed for the lifetime
-   of this server. Before decoding the first reply token, the slot can
+   spans from the same loaded projector. The [HTTP lease](../src/model/vision_cache_identity.cpp)
+   owns the original compressed inputs, expanded tokens, positions and
+   contiguous FP32 rows while the request waits. An eviction from the
+   projector LRU cannot invalidate these buffers. The projector accounts
+   for their vector capacities separately from the LRU. The queue is
+   bounded by HTTP worker count and request and grid limits. Count and
+   template requests acquire no lease.
+
+   [Upload](../src/runner/vision.cpp) uses the [synchronous Level Zero
+   command list](../src/ze/context.cpp). Once both copies finish, or
+   a valid continuation skips upload, the session releases the host
+   prompt and keeps the grid spans and a shared reference to the original
+   compressed bytes. The last reference releases their charge. Cancelling
+   before admission releases the entire request. The CLI keeps its
+   input files in memory for `/reset` and uploads directly without queueing.
+
+   Before decoding the first reply token, the slot can
    keep one host copy of recurrent state at the prompt boundary. It uses
    the existing checkpoint count, byte and free-memory limits. If rendering
    the reply changes its tokenization, the slot can restore this snapshot,

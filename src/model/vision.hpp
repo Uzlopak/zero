@@ -1,5 +1,6 @@
 #pragma once
 #include "core/status.hpp"
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -19,10 +20,15 @@ struct VisionSpan {
 };
 // The enclosing server fixes the projector and preprocessing settings. Compare
 // compressed input bytes exactly, including their order, even for equal grids.
+struct VisionCacheScope;
 struct VisionIdentity {
   std::vector<VisionSpan> spans;
-  std::vector<ImageBytes> images;
-  bool operator==(const VisionIdentity&) const = default;
+  std::shared_ptr<const std::vector<ImageBytes>> images;
+  std::shared_ptr<const VisionCacheScope> scope;
+  bool operator==(const VisionIdentity& other) const {
+    return scope==other.scope && spans==other.spans &&
+        (images==other.images || (images && other.images && *images==*other.images));
+  }
 };
 struct VisionPrompt {
   VisionIdentity identity;

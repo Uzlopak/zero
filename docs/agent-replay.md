@@ -788,6 +788,62 @@ build ran throughout this comparison. Treat these as approximate
 regression checks. The solo path exercises neither eviction nor idle
 slot reclamation.
 
+### Visual cache ownership
+
+Save `qwen4_agent_replay` and `qwen4_agent_diagnostics` from the row 10
+build in a separate directory before rebuilding. Set `MODEL`, `PLE` and
+`MMPROJ` as in the [image guide](mmproj.md). Use the same kernels and
+mtmd libraries for both builds. A baseline run on the Arc 140T aborted
+in the SYCL pool destructor while unmapping memory. The comparison used
+the following setting for both processes. Server defaults are unchanged.
+
+```bash
+export GGML_SYCL_ENABLE_VMM=0
+cmake --build build --parallel 4 --target qwen4_agent_replay qwen4_agent_diagnostics
+scripts/bench_vision_cache.sh "$BASE_DIR" --verify
+scripts/bench_vision_cache.sh "$BASE_DIR" --timed
+```
+
+The [script](../scripts/bench_vision_cache.sh) extends the vision fixture
+with a follow-up that renders a short assistant answer and asks another
+question about the same image. Both builds used two 512-token slots,
+FP32 KV, the F16 projector and resident experts. All eight turns matched
+the original output IDs, finish reasons, cache boundaries and full logit
+bits. The same-slot follow-up restored 45 tokens and evaluated 18. The
+exact repeat hit the projector cache and evaluated all 45 prompt tokens
+on the other slot. All seven text-only placeholder controls reused zero
+visual tokens. Each build also passed its own cold replay.
+
+The [queue test](../src/serve/vision_queue_test.cpp) forces another
+image to evict the queued projection before the slot becomes available.
+It checks the original row address through upload, cancellation before
+admission, release of the host rows before selection and release of the
+compressed key on erase. The [layout tests](../src/model/vision_cache_identity_test.cpp)
+independently check the full position map, including the continuation.
+
+The timed run alternates builds in forward and reverse order. Initial
+use includes mtmd startup work on the first image. Fresh measures the
+first blue image after warming up on red. Times run from request arrival
+to the first visible streamed token. The final image turn overlaps an
+independent text request. Effective text prefill includes queueing and
+first selection. Generation counts the subsequent tokens until completion.
+
+| Build and run | Initial, ms | Fresh, ms | Projector hit, ms | Follow-up, ms | Concurrent text prefill, tokens/s | Concurrent generation, tokens/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Row 10, first | 8,247 | 318 | 344 | 271 | 374 | 12.98 |
+| Leased, first | 7,198 | 266 | 317 | 250 | 410 | 12.82 |
+| Leased, second | 7,185 | 234 | 315 | 274 | 231 | 14.13 |
+| Row 10, second | 7,005 | 261 | 379 | 302 | 286 | 12.44 |
+
+Fresh, projector-hit and follow-up latencies improved in both orders
+on these small PNGs. The sample is too small to predict a general
+speedup. Both first runs delivered the text token before the image
+token and both second runs delivered the image token first. The text
+request evaluated 355 tokens and generated 32 in every run. Effective
+text prefill moved in opposite directions between pairs. Total time for
+the concurrent pair was 3.34 and 3.73 seconds before, 3.28 and 3.73
+seconds after. No consistent concurrent slowdown was observed.
+
 ### Long tails and admission
 
 For the near-limit chat run, keep the arrival times, cancellation and

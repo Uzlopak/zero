@@ -1,5 +1,5 @@
 #pragma once
-#include "model/vision.hpp"
+#include "model/vision_cache_identity.hpp"
 #include <memory>
 
 namespace zero {
@@ -14,5 +14,11 @@ class Projector {
       const GgufFile&,const Qwen4Config&,const Tokenizer&,uint32_t context);
   [[nodiscard]] virtual Result<VisionPrompt> prepare(std::span<const int32_t> tokens,
       std::span<const ImageBytes> images,bool encode)=0;
+  [[nodiscard]] Result<VisionCacheLease> prepare_lease(std::span<const int32_t>,std::vector<ImageBytes>&&);
+  size_t retained_bytes() const { return scope_->retained.load(std::memory_order_relaxed); }
+ protected:
+  Projector(VisionTokens markers,uint32_t ple,uint32_t hidden,uint32_t context)
+      :scope_(std::make_shared<const VisionCacheScope>(markers,ple,hidden,context)) {}
+  const std::shared_ptr<const VisionCacheScope> scope_;
 };
 }

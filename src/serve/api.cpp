@@ -94,7 +94,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   };
   if (!present()) return;
   ChatRequest encoded;
-  std::optional<VisionPrompt> vision;
+  std::shared_ptr<const VisionPrompt> vision;
   {
     // Rendering is shared CPU setup; each leased sequence owns all generation state.
     const std::lock_guard lock(generating_);
@@ -110,11 +110,15 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   }
   if (!request->images.empty()) {
     const bool encode=call.path!="/v1/chat/completions/count_tokens" && call.path!="/apply-template";
-    auto prepared=engine_.projector->prepare(encoded.tokens,request->images,encode);
-    if (!prepared) return reject(out,prepared.error().code==ErrorCode::internal?500:400,prepared.error().message);
-    vision.emplace(std::move(*prepared));
-    vision->identity.images=std::move(request->images);
-    encoded.tokens=vision->tokens;
+    if (encode) {
+      auto prepared=engine_.projector->prepare_lease(encoded.tokens,std::move(request->images));
+      if (!prepared) return reject(out,prepared.error().code==ErrorCode::internal?500:400,prepared.error().message);
+      vision=std::move(prepared->prompt);
+    } else {
+      auto plan=engine_.projector->prepare(encoded.tokens,request->images,false);
+      if (!plan) return reject(out,plan.error().code==ErrorCode::internal?500:400,plan.error().message);
+      encoded.tokens=std::move(plan->tokens);
+    }
   }
   if (call.path=="/v1/chat/completions/count_tokens") {
     const size_t count=encoded.tokens.size();
@@ -130,7 +134,8 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     out.send(200,"application/json","{\"prompt\":"+json_quote(*rendered)+"}");
     return;
   }
-  const std::vector<uint32_t> prompt(encoded.tokens.begin(), encoded.tokens.end());
+  const auto& ids=vision?vision->tokens:encoded.tokens;
+  const std::vector<uint32_t> prompt(ids.begin(),ids.end());
   if (prompt.empty()) return reject(out, 400, "the prompt is empty");
   if (prompt.size() >= engine_.context)
     return reject(out, 400, "the prompt has " + std::to_string(prompt.size()) + " tokens; the context holds " +
@@ -260,7 +265,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     const bool single_call = !request->parallel_tool_calls && !delta.calls.empty();
     ZERO_CHECK(deliver(std::move(delta), false));
     return alive && present() && !cancelled_ && !stops.stopped() && !single_call;
-  }, [&] { return present() && !cancelled_; }, progress, [&] {return parser->in_reasoning();},vision?&*vision:nullptr);
+  }, [&] { return present() && !cancelled_; }, progress, [&] {return parser->in_reasoning();},std::move(vision));
   Status status;
   if (generation) {
     const auto use=slots_.checkpoint_use();

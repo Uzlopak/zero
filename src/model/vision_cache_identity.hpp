@@ -1,5 +1,6 @@
 #pragma once
 #include "model/vision.hpp"
+#include <atomic>
 #include <memory>
 
 namespace zero {
@@ -9,6 +10,7 @@ namespace zero {
 struct VisionCacheScope {
   const VisionTokens markers;
   const uint32_t ple_image_id, hidden_size, context;
+  mutable std::atomic<size_t> retained{0};
 };
 
 struct VisionCacheLease {
@@ -21,7 +23,9 @@ class VisionCacheEntry {
  public:
   // Validates the complete prompt before moving its backing allocations.
   [[nodiscard]] static Result<VisionCacheEntry> create(
-      std::shared_ptr<const VisionCacheScope> scope, VisionPrompt&& prompt);
+      std::shared_ptr<const VisionCacheScope> scope, VisionPrompt&& prompt, std::vector<ImageBytes>&& images);
+
+  [[nodiscard]] VisionCacheLease release() && { return std::move(lease_); }
 
   // The key may be prepared without embedded rows. A null key is a text request.
   // Keep the returned ownership while queued and pass it to submitted work until completion.

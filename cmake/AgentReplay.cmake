@@ -50,7 +50,7 @@ add_test(NAME waiting_prefix COMMAND waiting_prefix_test)
 add_executable(kv_write_transaction_test src/runner/kv_write_transaction_test.cpp
   src/runner/kv_write_transaction.cpp src/runner/kv_write_plan.cpp)
 add_test(NAME kv_write_transaction COMMAND kv_write_transaction_test)
-add_executable(vision_cache_identity_test src/model/vision_cache_identity_test.cpp src/model/vision_cache_identity.cpp)
+add_executable(vision_cache_identity_test src/model/vision_cache_identity_test.cpp)
 target_link_libraries(vision_cache_identity_test PRIVATE zero_core)
 add_test(NAME vision_cache_identity COMMAND vision_cache_identity_test)
 add_executable(resume_routing_test src/serve/resume_routing_test.cpp)

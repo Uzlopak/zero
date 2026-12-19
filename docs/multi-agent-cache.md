@@ -928,11 +928,18 @@ permissions. Do not expose another conversation through cache inspection.
 
 ## 11. Define multimodal cache interfaces
 
-The [standalone visual lease](../src/model/vision_cache_identity.cpp)
-and [its tests](../src/model/vision_cache_identity_test.cpp) check
-configuration identity, ordered image bytes, positions, complete rows
-and buffer lifetime through eviction and cancellation. The current mtmd
-path still needs integration and performance checks.
+The cache-project portion of row 11 is complete. Native cross-slot
+vision reuse and ASR integration remain with their respective projects.
+The [HTTP handler](../src/serve/api.cpp) now takes an immutable
+[visual lease](../src/model/vision_cache_identity.cpp) from the current
+mtmd projector before entering the slot queue. It validates the complete
+position map, ordered spans, marker IDs and finite FP32 rows. Each
+projector load has its own scope. The session can share the compressed
+key without keeping the host row buffer after synchronous upload.
+[Queue tests](../src/serve/vision_queue_test.cpp) cover eviction while
+waiting, cancellation, upload lifetime, changed scope and slot erasure.
+The [replay procedure](agent-replay.md#visual-cache-ownership) compares
+the current implementation against the row 10 build.
 
 **During the cache project**, exercise the existing mtmd implementation
 through [VisionPrompt and VisionIdentity](../src/model/vision.hpp) and

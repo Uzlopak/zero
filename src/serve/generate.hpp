@@ -205,12 +205,12 @@ class Session {
   // `wanted`, when given, is asked before each prompt chunk.
   [[nodiscard]] Result<Generation> run(std::span<const uint32_t> prompt, const SamplingParams&, const TokenSink&,
                                        const std::function<bool()>& wanted = {}, const PromptProgress& progress = {},
-                                       const std::function<bool()>& in_reasoning = {},const VisionPrompt* vision=nullptr);
+                                       const std::function<bool()>& in_reasoning = {},std::shared_ptr<const VisionPrompt> vision={});
   std::span<const TokenProbability> probabilities() const { return model_.probabilities(output_row_); }
   uint32_t context() const { return context_; }
   size_t prefix_match(std::span<const uint32_t> prompt,const VisionIdentity* image=nullptr) const {
     if (dirty_ || bool(image)!=visual_.has_value()) return 0;
-    if (image && (image->images.empty() || *visual_!=*image)) return 0;
+    if (image && (!image->images || image->images->empty() || *visual_!=*image)) return 0;
     size_t n=0;
     while (n<consumed_.size()&&n<prompt.size()&&consumed_[n]==prompt[n])++n;
     if (!image || (n==consumed_.size() && n<prompt.size())) return n;

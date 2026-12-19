@@ -80,7 +80,8 @@ target_sources(zero_core PRIVATE
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
   src/format/safetensors.cpp src/core/parallel.cpp src/format/read_ahead.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/preset.cpp src/cli/options.cpp src/cli/model_sampler.cpp
   src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp
-  src/model/config.cpp src/model/vision.cpp src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
+  src/model/config.cpp src/model/vision.cpp src/model/vision_cache_identity.cpp
+  src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
 target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
 target_link_libraries(zero_core PUBLIC rapidyaml)
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
@@ -1177,6 +1178,10 @@ include(cmake/MediaValidation.cmake)
 add_executable(projection_batch_test src/model/projection_batch_test.cpp)
 target_link_libraries(projection_batch_test PRIVATE zero_core)
 add_test(NAME projection_batch COMMAND projection_batch_test)
+add_executable(vision_queue_test src/serve/vision_queue_test.cpp)
+target_link_libraries(vision_queue_test PRIVATE zero_serve)
+add_test(NAME vision_queue COMMAND vision_queue_test)
+set_tests_properties(vision_queue PROPERTIES TIMEOUT 20)
 foreach(kernel IN ITEMS vision_embed vision_attn_prep vision_qsa_keys vision_expert_rank)
   zero_ze_kernel(${kernel})
   add_dependencies(qwen4_ze ze_kernel_${kernel})
