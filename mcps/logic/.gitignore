@@ -1,2 +1,3 @@
-node_modules/
-.env
+/target/
+/node_modules/
+/.z3/

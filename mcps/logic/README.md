@@ -1,156 +1,146 @@
-# Zero Logic
+# Zero Logic (Rust)
 
-Zero Logic checks rules, finds counterexamples, schedules tasks and solves
-SMT-LIB 2 problems locally. The npm package includes Z3 WebAssembly. Node.js
-26.13 or later in the 26.x series runs the TypeScript sources directly.
+This is the Rust implementation of the Logic MCP server. It provides
+`check_logic`, `solve_schedule`, and `solve_smtlib` with the input and output
+schemas in `schemas/`. The TypeScript implementation remains in `../logic`.
 
-## Start the server
+## Requirements and build
+
+Install Rust 1.88 or newer and obtain a **static** Z3 5.5.0 library for the
+build. The package builds two executables: `zero-logic` and
+`zero-logic-worker`. The worker statically links Z3, so neither a system `z3`
+executable nor `libz3.so` is needed at runtime. Keep both executables in the
+same directory. They still use the platform C and C++ runtime libraries.
+Z3 5.5.0 is the version used by the TypeScript server. Include
+[`Z3-LICENSE.txt`](Z3-LICENSE.txt) when distributing the worker.
+
+On Linux x86-64 with glibc 2.43 or newer, the helper downloads the official
+Z3 5.5.0 release archive, verifies its SHA-256 digest and extracts `libz3.a`.
+It requires `curl`, `sha256sum` and `unzip`.
 
 ```sh
-cd mcps/logic
-npm ci
-npm start
+cd mcps/logic-rust
+./scripts/fetch-z3.sh
+CARGO_BUILD_JOBS=1 cargo build --release --locked
+./target/release/zero-logic
 ```
 
-For a runtime-only install, use `npm ci --omit=dev`. No system Z3 installation
-or solver service is required.
+For other platforms or older glibc versions, provide a compatible Z3 5.5.0
+static library and set `Z3_LIBRARY_PATH_OVERRIDE` to the directory containing
+`libz3.a` (or `libz3.lib` on MSVC) for all builds and tests. The helper's
+prebuilt archive targets glibc 2.43; it is not portable to older glibc systems.
+It also contains AVX instructions, so verify CPU compatibility for other
+machines. Building Z3 from source may require substantial CPU time.
 
-1. Add `--mcp-origin http://127.0.0.1:3102` to your existing `zero serve` command.
-2. Open Zero chat at `http://127.0.0.1:8080`. In **Settings**, turn on **Enable MCP**.
-3. In **MCP → Add New Server**, enter **Zero Logic** and `http://127.0.0.1:3102/mcp`.
-4. Select a tool under **+ → Tools**. Try “Use check_logic to decide whether
-   wet follows from rain and rain implies wet.” Review the proposed rules and
-   select **Allow once**.
+The default transport is **stdio**. For an MCP client, use the absolute path
+of `target/release/zero-logic` as the command with no arguments. `--stdio` is
+also accepted. HTTP settings are ignored in stdio mode.
 
-The HTTP server binds to `127.0.0.1` on the browser's computer. Set `LOGIC_PORT`
-to change the port and update both URLs above. Set `LOGIC_ORIGIN` to the exact
-chat origin if it differs from `http://127.0.0.1:8080`. Omit the trailing slash.
-Set `LOGIC_TOKEN` to require a bearer token and enter the same token in chat.
+The default build includes HTTP, selected at runtime with:
 
-For stdio use `node` as the command with the absolute path to `mcps/logic/main.ts`
-and `--stdio` as arguments. This mode opens no socket and ignores the HTTP
-settings. Only protocol messages go to stdout.
-
-## Check rules and claims
-
-Pass the following arguments to `check_logic` to prove a claim.
-
-```json
-{"rules":["rain -> wet","rain"],"claim":"wet"}
+```sh
+./target/release/zero-logic --http
 ```
 
-The verdict is `valid`. Z3 searches for a case where all the premises hold
-and the claim is false. The underlying `status` is therefore `unsat` when the
-claim follows. The proof applies only to the rules supplied. Review the
-translation of your question into rules before relying on the result.
+It binds to `127.0.0.1:3102`. Set `LOGIC_PORT`, `LOGIC_ORIGIN` and optionally
+`LOGIC_TOKEN` to configure the port, allowed browser origin and bearer token.
+For Zero chat, allow `http://127.0.0.1:3102` with `--mcp-origin` and add
+`http://127.0.0.1:3102/mcp` in the MCP settings. The HTTP transport validates
+hosts and origins and limits request bodies to 64 KiB.
 
-| Inputs | Possible verdicts for a completed check |
-| --- | --- |
-| `rules` only | `satisfiable` with assignments or `unsatisfiable` |
-| `claim` with optional rules | `valid`, `counterexample` or `inconsistent` |
-| `claim` and `equivalent_to` with optional rules | `equivalent`, `different` or `inconsistent` |
+For a smaller stdio-only build with no HTTP dependencies:
 
-For example, compare two expressions with
-`{"claim":"!(a && b)","equivalent_to":"!a || !b"}`. When the rules contradict
-each other, the server reports `inconsistent` before attempting a proof.
-
-For configuration constraints, give numeric variables explicit sorts.
-
-```json
-{
-  "variables": {"replicas":"Int","unit_cost":"Real"},
-  "rules": ["replicas >= 1","fast","fast -> replicas = 3","unit_cost = 2.5","replicas * unit_cost <= 10"]
-}
+```sh
+CARGO_BUILD_JOBS=1 cargo build --release --locked --no-default-features
 ```
 
-Names are case-sensitive ASCII identifiers up to 64 characters. They may
-contain digits after the first character and underscores. Undeclared names
-are Boolean. Use `Bool`, `Int` and `Real` for explicit sorts. Model values are
-SMT strings to preserve exact integers and fractions.
+This build reports an error for `--http`. Rebuild with default features or
+`--features http` to restore it.
 
-Use parentheses, `true`, `false`, integers and decimals. From highest to lowest
-precedence, operators are unary `!` / `not` / minus, `*`, `+` / `-`, comparisons
-(`=`, `==`, `!=`, `<`, `<=`, `>`, `>=`), `and` / `&&`, `xor`, `or` / `||`,
-implication (`->` or `=>`) and equivalence (`<->` or `<=>`). Implication groups
-to the right. Use up to 128 rules and 128 variables. Each expression allows
-1,024 characters, 256 tokens and 32 parser levels.
+To optimize the Rust code for the CPU on the build machine, optionally set
+`RUSTFLAGS` when building:
 
-## Find a schedule
-
-Pass integer times in a consistent unit to `solve_schedule`. This example
-uses minutes since midnight.
-
-```json
-{
-  "slot_start": 540, "slot_end": 600,
-  "tasks": [
-    {"name":"build","duration":30,"latest":570},
-    {"name":"review","duration":30,"after":["build"]},
-    {"name":"backup","duration":60,"resource":"other"}
-  ]
-}
+```sh
+RUSTFLAGS='-C target-cpu=native' CARGO_BUILD_JOBS=1 cargo build --release --locked --no-default-features
 ```
 
-The server returns one `feasible` schedule in start order, or `infeasible`.
-Tasks run continuously. Tasks on the same resource cannot overlap, and
-back-to-back tasks are allowed. The default resource is `default`. An
-`after` list names tasks that must finish first, even on different resources.
-Use `earliest` for the earliest start and `latest` for the latest finish.
-The solver accepts 1–32 uniquely named tasks with positive durations. It
-finds a feasible solution without optimizing makespan.
+Omit `--no-default-features` if HTTP support is needed. A native build may use
+instructions unavailable on other CPUs. The supplied prebuilt Z3 library is
+unchanged by this flag; optimizing Z3 itself requires rebuilding it from source.
 
-## Solve SMT-LIB 2
+To build Z3 itself for the current CPU on Linux, first obtain and verify its
+5.5.0 source archive, then build only the static library:
 
-Use `solve_smtlib` for general constraints, including arrays and bit vectors.
-
-```json
-{"smtlib":"(declare-const x Int) (assert (! (> x 3) :named lower)) (assert (! (< x 3) :named upper)) (check-sat) (get-unsat-core)"}
+```sh
+mkdir -p .z3/native
+curl -fsSL https://codeload.github.com/Z3Prover/z3/tar.gz/refs/tags/z3-5.5.0 -o .z3/native/z3.tar.gz
+printf '%s  %s\n' 9de78863789c12a2ff50e6498634aee51590b022593cddbf03c5b645c53c9ff2 .z3/native/z3.tar.gz | sha256sum --check
+tar -xzf .z3/native/z3.tar.gz -C .z3/native
+cmake -S .z3/native/z3-z3-5.5.0 -B .z3/native/build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -DZ3_INCLUDE_GIT_HASH=OFF -DZ3_INCLUDE_GIT_DESCRIBE=OFF \
+  -DZ3_BUILD_PYTHON_BINDINGS=OFF -DZ3_ENABLE_EXAMPLE_TARGETS=OFF \
+  '-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -march=native'
+cmake --build .z3/native/build --target libz3 --parallel 1
+Z3_LIBRARY_PATH_OVERRIDE="$PWD/.z3/native/build" RUSTFLAGS='-C target-cpu=native' \
+  CARGO_BUILD_JOBS=1 cargo build --release --locked --no-default-features
 ```
 
-This returns `unsat` with `lower` and `upper` in the conflict set. Satisfiable
-problems return a Z3 model as text. Z3 uses strict sorts. Use real literals
-such as `(/ 1.0 3.0)` or explicit `to_real` conversions for mixed arithmetic.
+Z3 compilation can take a long time. On systems with a user systemd instance,
+replace the CMake build command above with the following to limit it to one
+logical CPU and lower its priority:
 
-- Supply one problem per call. Start with an optional `set-logic`, then use
-  `declare-const`, `declare-fun`, `declare-sort`, `define-fun` or `define-sort`
-  before one or more assertions. Outer `:named` labels must be unique.
-- The server runs the check and fetches its result. It accepts a trailing
-  `check-sat` with an optional `get-model` or `get-unsat-core`. Setting
-  `:produce-models` or `:produce-unsat-cores` to true is optional.
-- File access, session commands, arbitrary options and other commands are
-  rejected. The reader accepts up to 32,768 characters, 12,000 tokens, 64
-  nesting levels and 512 assertions. Numeric indices are limited to 4,096.
+```sh
+systemd-run --user --scope -p CPUQuota=100% -p CPUWeight=10 nice -n 19 \
+  cmake --build .z3/native/build --target libz3 --parallel 1
+```
 
-## Results and limits
+The resulting worker depends on the build CPU's supported instructions; a
+native build is not suitable for arbitrary other machines.
 
-The server returns JSON in text and structured content. When Z3 reports
-`unsat`, the server uses the remaining budget to extract an `unsat_core`.
-It can contain named assertions, one-based `assertion_N` or `rule_N` labels,
-`negated_claim`, `difference`, or scheduling constraints. The core is a
-conflicting subset and may include redundant constraints.
+## Solver behavior and limits
 
-Set `timeout_ms` from 1 to 30,000 on any tool. The default solver budget is
-5,000 ms. An inconclusive check returns `unknown` with a reason. Correct
-invalid input using the error's `code`, `message` and `hint`.
+The server starts its bundled worker executable on demand and runs the linked
+Z3 library on a worker thread in that child. It uses strict SMT-LIB sorts and
+performs one solver operation at a time. Z3 is configured with one SMT thread and
+parallel solving disabled. There can be eight waiting calls; further calls
+return a `busy` error. Timeout or cancellation terminates the active child, and
+subsequent calls start a fresh process. The default budget is 5,000 ms and
+`timeout_ms` accepts 1–30,000 ms. Queue time is separate from the solver budget.
+Z3 uses CPU during a solve; a limit of one active solver is not a CPU usage cap.
 
-A dedicated worker loads Z3 on the first request and reuses it across
-independent checks. Eight calls can wait for the active check. Queue time
-is separate from solving time. The worker watchdog allows 2.5 extra seconds
-for startup and cleanup. Active cancellation or a watchdog timeout discards
-the worker. The next request starts a new one. Output is capped at 32,768
-characters. HTTP requests are limited to 64 KiB.
+Expressions, task counts, SMT-LIB commands, numeric indices and output are
+bounded. The input and result formats are documented in the existing
+[Logic server README](../logic/README.md). Models and unsat cores are not
+necessarily unique, and may vary across Z3 versions or runs.
 
 ## Tests
 
+After preparing the static library, run both transport configurations:
+
 ```sh
-npm run check
-npm test
-ZERO_BROWSER_TEST=1 node --test browser.test.ts
+CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked
+CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked --no-default-features
+cargo fmt --check
 ```
 
-The optional chat approval test uses `build/zero serve --fake`, Chrome with GPU
-acceleration disabled, the chat app's Playwright dependency, and port 18551.
-The solver tests use real Z3, including comparisons with independent truth tables.
+Tests cover independent truth tables and witnesses, scheduling, SMT input
+validation, models and cores, strict sorts, queue limits, cancellation,
+process termination and restart, stdio and optional HTTP security.
 
-The structured tools draw on [z39](https://github.com/alejandroqh/z39).
-The SMT-LIB interface draws on [yuwakisa-z3solver-mcp](https://www.npmjs.com/package/yuwakisa-z3solver-mcp).
+## Memory observation
+
+On the development machine, three stdio runs of ten sequential checks of
+`rain -> wet` and `rain` against `wet` used these median proportional set
+sizes (PSS), including the solver worker when it was alive:
+
+| State | TypeScript and Z3 WASM 5.5.0 | Rust release and native Z3 5.5.0 |
+| --- | ---: | ---: |
+| Idle before the first call | 82.5 MiB | 1.7 MiB |
+| After ten calls | 213.4 MiB | 2.5 MiB |
+
+The TypeScript worker stays resident; the Rust worker exits after each solver
+operation. The Rust process tree reached a median sampled maximum of about
+50 MiB PSS while solving, using roughly 5 ms samples. Short-lived peaks can
+be missed, and harder problems, other platforms and concurrent applications
+can produce different results. These figures do not represent a memory limit.
