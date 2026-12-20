@@ -93,6 +93,11 @@ Result<Sample> measure(serve::ServeEngine& engine,const Prepared& fixture,std::s
   std::vector<serve::ServeModel*> models{engine.model.get()};
   for (const auto& peer:engine.sequences) models.push_back(peer.get());
   Sample sample;
+  if (auto it=engine.info.find("max_expert_cache_slots_per_layer");it!=engine.info.end()) {
+    ZERO_ASSIGN(slots,parse_number<uint32_t>(it->second,"expert slots"));
+    sample.expert_slots=slots;
+    sample.expert_file=engine.expert_cache_file;
+  }
   sample.rows.resize(models.size());
   for (size_t i=0;i<models.size();++i) {
     auto& model=*models[i];
@@ -126,6 +131,7 @@ Result<Sample> measure(serve::ServeEngine& engine,const Prepared& fixture,std::s
     serve::Session session(model,engine.context-uint32_t(depth.size()),stop,{},engine.message_starts);
     auto sampling=params;
     sampling.seed+=i;
+    serve::SequenceScheduler::PromptScope active(models.size()>1?&scheduler:nullptr);
     ready.arrive_and_wait();
     auto result=session.run(fixture.prompt,sampling,[&](int32_t id)->Result<bool>{
       if (!fixture.synthetic) row.tokens.push_back(id);
@@ -141,7 +147,9 @@ Result<Sample> measure(serve::ServeEngine& engine,const Prepared& fixture,std::s
   workers.clear();
   sample.seconds=std::chrono::duration<double>(end-start).count();
   if (!(sample.seconds>0)) return failure("invalid benchmark interval",ErrorCode::internal);
-  sample.joint_batches=scheduler.joint_stats().batches;
+  const auto joint=scheduler.joint_stats();
+  sample.joint_batches=joint.batches;
+  sample.paired_prefill_batches=joint.prefill_batches;
   for (const auto& s:status) ZERO_CHECK(s);
   for (auto& row:sample.rows) {
     if (!fixture.synthetic) ZERO_CHECK(validate(engine,fixture,row));

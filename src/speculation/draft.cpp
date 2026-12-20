@@ -3,7 +3,7 @@
 // trunk-style block (full attention with its own KV cache, then the experts), the block's head mixer and the
 // trunk's output matrix with a greedy choice, then granit's draft-length rule on the choice's probability
 // (draft_gate.hpp). Every block matrix is Q5_K (the modules' q5k paths).
-#include "runner/ze.hpp"
+#include "runner/group.hpp"
 #include "runner/shared.hpp"
 #include "layers/dense.hpp"
 
@@ -35,8 +35,13 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
     *buffer=made;
   }
   if (options_.screen) {
-    ZERO_ASSIGN(raw,weights_->source("output.weight",GgufType::Q6_K,c_.vocab,c_.hidden));
-    ZERO_ASSIGN(screen,Qwen4ZeScreen::create(ze,directory,raw,c_.vocab,c_.hidden));
+    std::span<const uint8_t> raw;
+    if (!group_->screen_table) {
+      ZERO_ASSIGN(source,weights_->source("output.weight",GgufType::Q6_K,c_.vocab,c_.hidden));
+      raw=source;
+    }
+    ZERO_ASSIGN(screen,Qwen4ZeScreen::create(ze,directory,raw,c_.vocab,c_.hidden,group_->screen_table));
+    group_->screen_table=screen.table();
     screen_.emplace(std::move(screen));
   }
   ZERO_ASSIGN(gate,Qwen4ZeDraftGate::create(ze,directory,c_.vocab));
@@ -113,7 +118,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   return {};
 }
 
-Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const DraftIo& io) {
+Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const DraftIo& io,bool defer_screen) {
   batch.set_section("mtp block");
   auto& w=*weights_;
   const Shared& s=*s_;
@@ -191,6 +196,7 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
   if (screen_) {
     ZERO_CHECK(hc_->mix(batch,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
         {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},false));
+    if (defer_screen) return screen_->pack(batch,*s.mixed);
     return screen_->record(batch,{*s.mixed,*s.output,*s.draft_logits,*s.draft_partials,*io.state});
   }
   return head_->record(batch,*hc_,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
@@ -212,15 +218,19 @@ Status Qwen4Ze::draft(uint32_t token) {
 Status Qwen4Ze::run_block(ZeBatch& batch, uint32_t token, uint32_t drafts) {
   if (drafts<1 || drafts-1>chain_steps_.size()) return failure("Qwen4: too many chained drafts");
   ZERO_CHECK(weights_->prepare_write(draft_position_,std::min<size_t>(positions_,size_t(draft_position_)+drafts)));
+  prepare_draft(token,drafts);
+  ZERO_CHECK(batch.run(profiling_));
+  ZERO_CHECK(collect(batch,"draft "));
+  draft_position_+=drafts;
+  return {};
+}
+
+void Qwen4Ze::prepare_draft(uint32_t token,uint32_t drafts) {
   *draft_ids_.data<uint32_t>()=token;
   for (uint32_t i=0;i<drafts;++i) {
     const uint32_t values[4]{draft_position_+i,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
     std::memcpy((i==0?draft_step_:chain_steps_[i-1]).mapped(),values,sizeof values);
   }
-  ZERO_CHECK(batch.run(profiling_));
-  ZERO_CHECK(collect(batch,"draft "));
-  draft_position_+=drafts;
-  return {};
 }
 
 Status Qwen4Ze::follow(uint32_t token, size_t position) {

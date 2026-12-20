@@ -48,6 +48,7 @@ struct ServeEngine {
   MessageStarts message_starts;  // where a chat prompt's messages begin, see generate.hpp
   std::shared_ptr<const ExpertActivity> experts;
   std::shared_ptr<const ExpertLoadMetrics> expert_loads;
+  std::string expert_cache_file;
   std::shared_ptr<const CheckpointMetrics> checkpoint_metrics;
 };
 struct HttpCall {

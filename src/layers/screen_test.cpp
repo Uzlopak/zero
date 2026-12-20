@@ -45,8 +45,52 @@ void pack_activation(ZeContext& context, const char* directory) {
       "screen activation scale, byte order or padding changed");
 }
 
-// Move a single nonzero code through all 32 positions. Distinct signed bytes
-// expose a transposed dot operand, and the nonzero sum tests the -3 bias.
+// The same codes must give the two original score vectors, including a
+// partial SIMD8 row tile. A closed gate must leave its destination alone.
+void paired_screen(ZeContext& context,const char* directory) {
+  const auto solo=test_value(Qwen4ZeKernel::load(context,directory,"screen"));
+  const auto pair=test_value(Qwen4ZeKernel::load(context,directory,"screen_pair"));
+  const auto& info=pair.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes && !info.private_bytes,
+      "paired screen must use native SIMD8 without scratch");
+  constexpr uint32_t rows=259,padded=272,width=2048,blocks=width/32;
+  std::vector<uint32_t> codes(2*padded*blocks),a(blocks*9),b(blocks*9);
+  std::vector<uint16_t> steps(padded*blocks);
+  for (uint32_t i=0;i<codes.size();++i) codes[i]=(i+11)*0x9e3779b9u;
+  for (uint32_t i=0;i<steps.size();++i) steps[i]=uint16_t(0x2200+i%3000);
+  for (uint32_t i=0;i<a.size();++i) {
+    a[i]=i<blocks?std::bit_cast<uint32_t>(0.12f/float(i+1)):i*0x3c6ef372u;
+    b[i]=i<blocks?std::bit_cast<uint32_t>(0.03f*float(i+3)):i*0xb5297a4du;
+  }
+  const auto x=qwen4_test_upload(context,a),z=qwen4_test_upload(context,b);
+  const auto packed=qwen4_test_upload(context,codes),scales=qwen4_test_upload(context,steps);
+  const auto output=[&]{return qwen4_test_upload(context,std::vector<float>(padded,-777.f));};
+  auto ya=output(),yb=output();
+  const auto u=ZeArg::u32;
+  auto reference=test_value(ZeBatch::create(context,2));
+  test_ok(reference.add("left",solo.kernel,{3,1,1},{128,1,1},{x,packed,scales,ya,u(width),u(rows)}));
+  test_ok(reference.add("right",solo.kernel,{3,1,1},{128,1,1},{z,packed,scales,yb,u(width),u(rows)}));
+  test_ok(reference.prepare());
+  test_ok(reference.run());
+  for (uint32_t mask:{0u,1u,2u,3u,4u}) {
+    auto out_a=output(),out_b=output();
+    auto ga=qwen4_test_upload(context,std::vector<uint32_t>{mask&1});
+    auto gb=qwen4_test_upload(context,std::vector<uint32_t>{mask&2});
+    auto batch=test_value(ZeBatch::create(context,1));
+    test_ok(batch.add("pair",pair.kernel,{3,1,1},{128,1,1},
+        {x,packed,scales,out_a,u(width),u(rows),z,out_b,ga,gb,u(mask!=4)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    for (uint32_t i=0;i<padded;++i) {
+      const auto bits=[](float v){return std::bit_cast<uint32_t>(v);};
+      test_require(bits(out_a.data<float>()[i])==bits(mask&5?ya.data<float>()[i]:-777.f) &&
+                   bits(out_b.data<float>()[i])==bits(mask&6?yb.data<float>()[i]:-777.f),
+                   "paired screen gate "+std::to_string(mask)+" row "+std::to_string(i));
+    }
+  }
+}
+
+// Move a single nonzero code through all 32 positions to expose a transposed dot operand.
 void single_block(ZeContext& context, const char* directory) {
   constexpr uint32_t rows=35, padded=48;
   std::vector<uint32_t> x(9), codes(2*padded);
@@ -155,6 +199,7 @@ int main(int argc, char** argv) {
   auto context=test_value(ZeContext::create());
   pack_activation(*context,argv[1]);
   single_block(*context,argv[1]);
+  paired_screen(*context,argv[1]);
   unpack_codes(*context,argv[1]);
   std::mt19937 rng(31);
   // The last SIMD8 subgroup has three live rows in a padded 16-row tile.
@@ -179,15 +224,20 @@ int main(int argc, char** argv) {
       full=upload(std::vector<float>(rows)), logits=upload(std::vector<float>(rows)),
       partials=upload(std::vector<float>((rows+1023)/1024*2)), token=upload(std::vector<int32_t>{-1});
   auto screen=test_value(Qwen4ZeScreen::create(*context,argv[1],raw,rows,width));
+  auto sibling=test_value(Qwen4ZeScreen::create(*context,argv[1],{},rows,width,screen.table()));
+  test_require(sibling.table()==screen.table() && sibling.scores().mapped()!=screen.scores().mapped(),
+               "share screen weights but retain private scores");
+  test_require(!Qwen4ZeScreen::create(*context,argv[1],{},rows+1,width,screen.table()),
+               "reject a mismatched screen table");
   auto dense=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q6k"));
   auto batch=test_value(ZeBatch::create(*context,8));
   test_ok(qwen4_ze_dense(batch,dense.kernel,x_b,output,full,width,rows));
-  test_ok(screen.record(batch,{x_b,output,logits,partials,token}));
+  test_ok(sibling.record(batch,{x_b,output,logits,partials,token}));
   test_ok(batch.prepare());
   test_ok(batch.run());
 
   std::vector<float> scores(rows);
-  test_ok(context->copy(scores.data(),screen.scores().mapped(),rows*4));
+  test_ok(context->copy(scores.data(),sibling.scores().mapped(),rows*4));
   for (uint32_t r=0;r<rows;++r) {
     const float want=screen_score(pack,x,r);
     test_require(std::fabs(scores[r]-want)<=1e-3f*(1.f+std::fabs(want)),"screen score of row "+std::to_string(r));

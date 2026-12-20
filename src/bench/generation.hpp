@@ -3,6 +3,7 @@
 
 #include <iosfwd>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -37,7 +38,9 @@ struct Row {
 };
 struct Sample {
   double seconds=0;
-  uint64_t joint_batches=0;
+  uint64_t joint_batches=0,paired_prefill_batches=0;
+  std::optional<uint32_t> expert_slots;
+  std::string expert_file;
   std::vector<Row> rows;
 };
 

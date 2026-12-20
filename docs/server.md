@@ -149,6 +149,12 @@ receive one each. Configured draft ceilings remain in force. A lone sequence
 uses its normal speculative path. `--draft-budget N` (1 to 8, default 0 for
 automatic) optionally lowers the row budget; mandatory rows take priority.
 
+With the MTP vocabulary screen enabled, the runner pairs ready proposals
+at the same draft depth. Both slots read one copy of the screening weights.
+Each keeps its own MTP state, scores, exact rescore and acceptance decision.
+A shorter chain can stop while its peer continues. An unpaired proposal
+uses the original path. See the [paired MTP measurements](joint-decoding.md#paired-mtp-proposals).
+
 Completed prefill pieces (at most 1024 tokens) alternate with decode passes.
 Decode/control calls receive bounded priority: after eight sequence steps a
 waiting prefill piece runs. The scheduler waits at most 200 microseconds for

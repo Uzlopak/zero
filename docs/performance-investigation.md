@@ -197,13 +197,12 @@ ZERO_KERNELS="$PWD/build/ze" ./build/zero bench -m "$MODEL" --ple "$PLE" \
   -ctk nvfp4 -ctv nvfp4 --expert-cache-max-slots 0 -p 512 -n 32 -r 3 --seed 42 -o json
 ```
 
-### Next experiment
+### Paired MTP proposals
 
-Batch MTP proposals at the same draft depth. The [joint runner](../src/runner/joint.cpp)
-builds proposals per participant, verifies together and follows accepted
-tokens per participant. The trace shows both proposal segments before the
-shared target. Preserve per-slot caps, acceptance, RNG draws and rollback.
-Test zero-draft peers, uneven acceptance and early exits.
+The [proposal recorder](../src/speculation/propose_joint.cpp) now pairs
+the vocabulary screen at each common draft depth. The other block operations
+and exact rescoring remain local to each chain. See the [benchmark and
+correctness checks](joint-decoding.md#paired-mtp-proposals).
 
 ## Independent media work
 

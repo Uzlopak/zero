@@ -80,7 +80,13 @@ void report(std::ostream& out,const Options& options,const Config& config,const 
   const auto& params=options.sampling;
   const auto& penalties=params.penalties;
   out<<"{\"benchmark\":\"generation\",\"profiled\":false,\"synthetic_acceptance\":"<<(synthetic?"true":"false")<<",\"revision\":"
-     <<json_quote(ZERO_SOURCE_REVISION)<<",\"tree\":"<<json_quote(ZERO_SOURCE_TREE)
+     <<json_quote(ZERO_SOURCE_REVISION)<<",\"tree\":"<<json_quote(ZERO_SOURCE_TREE);
+  if (!samples.empty() && samples.front().expert_slots) {
+    const auto& first=samples.front();
+    out<<",\"runtime\":{\"profiling\":false,\"max_expert_cache_slots_per_layer\":"<<*first.expert_slots
+       <<",\"expert_cache_file\":"<<(first.expert_file.empty()?"null":json_quote(first.expert_file))<<"}";
+  }
+  out
      <<",\"model\":"<<json_quote(options.model)<<",\"ple\":"<<json_quote(options.ple)
      <<",\"kv\":"<<json_quote(options.kv)<<",\"context\":"<<options.context
      <<",\"fixture\":"<<json_quote(file.path)<<",\"request_file\":"<<(file.request?"true":"false")
@@ -112,7 +118,7 @@ void report(std::ostream& out,const Options& options,const Config& config,const 
     Totals totals;
     totals.add(s);
     if (i) out<<',';
-    out<<"{\"joint_batches\":"<<s.joint_batches;
+    out<<"{\"joint_batches\":"<<s.joint_batches<<",\"paired_prefill_batches\":"<<s.paired_prefill_batches;
     totals.write(out);
     out<<",\"requests\":[";
     for (size_t j=0;j<s.rows.size();++j) {

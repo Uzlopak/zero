@@ -35,15 +35,27 @@ Result<Qwen4ScreenPack> qwen4_screen_pack(std::span<const uint8_t> raw, uint32_t
   return pack;
 }
 
+struct Qwen4ZeScreen::Table {
+  const ZeContext* context;
+  uint32_t rows,width;
+  ZeBuffer codes,steps;
+};
+
+size_t Qwen4ZeScreen::scratch_bytes(uint32_t rows,uint32_t width) {
+  return (width/32+width/4)*4+size_t(rows)*4+4;
+}
+
 size_t Qwen4ZeScreen::device_bytes(uint32_t rows, uint32_t width) {
   const size_t groups=size_t((rows+15)/16)*16*(width/32);
-  return groups*10+(width/32+width/4)*4+size_t(rows)*4+4;
+  return groups*10+scratch_bytes(rows,width);
 }
 
 Result<Qwen4ZeScreen> Qwen4ZeScreen::create(ZeContext& context, const std::string& directory,
-                                            std::span<const uint8_t> raw, uint32_t rows, uint32_t width) {
+                                            std::span<const uint8_t> raw, uint32_t rows, uint32_t width,
+                                            std::shared_ptr<const Table> shared) {
   if (width%256) return failure("Qwen4 screen: the width must be whole Q6_K blocks");
-  ZERO_ASSIGN(pack,qwen4_screen_pack(raw,rows,width));
+  if (shared && (shared->context!=&context || shared->width!=width || shared->rows!=rows || !raw.empty()))
+    return failure("Qwen4 screen: incompatible shared table");
   ZERO_ASSIGN(screen_pack,Qwen4ZeKernel::load(context,directory,"screen_pack"));
   ZERO_ASSIGN(screen,Qwen4ZeKernel::load(context,directory,"screen"));
   ZERO_ASSIGN(greedy,Qwen4ZeKernel::load(context,directory,"greedy"));
@@ -56,25 +68,53 @@ Result<Qwen4ZeScreen> Qwen4ZeScreen::create(ZeContext& context, const std::strin
     buffer=std::move(created);
     return source?context.copy(buffer.mapped(),source,bytes):context.fill_zero(buffer.mapped(),bytes);
   };
-  // The steps are read as 32-bit words, two halves each: an odd count gets a zero half.
-  pack.steps.resize((pack.steps.size()+1)/2*2);
-  ZERO_CHECK(device(made.codes_,pack.codes.size()*4,pack.codes.data()));
-  ZERO_CHECK(device(made.steps_,pack.steps.size()*2,pack.steps.data()));
+  if (!shared) {
+    ZERO_ASSIGN(pack,qwen4_screen_pack(raw,rows,width));
+    auto table=std::make_shared<Table>(Table{&context,rows,width,{},{}});
+    // The steps are read as 32-bit words, two halves each: an odd count gets a zero half.
+    pack.steps.resize((pack.steps.size()+1)/2*2);
+    ZERO_CHECK(device(table->codes,pack.codes.size()*4,pack.codes.data()));
+    ZERO_CHECK(device(table->steps,pack.steps.size()*2,pack.steps.data()));
+    shared=std::move(table);
+  }
+  made.table_=std::move(shared);
   ZERO_CHECK(device(made.activation_,size_t(width/32+width/4)*4,nullptr));
   ZERO_CHECK(device(made.scores_,size_t(rows)*4,nullptr));
   ZERO_CHECK(device(made.best_,4,nullptr));
   return made;
 }
 
-Status Qwen4ZeScreen::record(ZeBatch& batch, const Buffers& b) const {
-  const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  const uint32_t tiles=(rows_+15)/16, argmax_tiles=(rows_+1023)/1024;
+Status Qwen4ZeScreen::pack(ZeBatch& batch,const ZeBuffer& x) const {
   // The screen reads a single vector with one activation scale per 32 channels.
-  ZERO_CHECK(batch.add("screen pack",pack_.kernel,{(width_/32+127)/128,1,1},{128,1,1},
-      {b.x,activation_,u(width_/32)}));
+  return batch.add("screen pack",pack_.kernel,{(width_/32+127)/128,1,1},{128,1,1},
+      {x,activation_,ZeArg::u32(width_/32)});
+}
+
+Status Qwen4ZeScreen::record(ZeBatch& batch, const Buffers& b) const {
+  const auto u=ZeArg::u32;
+  const uint32_t tiles=(rows_+15)/16;
+  ZERO_CHECK(pack(batch,b.x));
   // The approximate logits: two SIMD8 subgroups per tile of 16 rows, eight tiles per group.
   ZERO_CHECK(batch.add("screen",screen_.kernel,{(tiles+7)/8,1,1},{128,1,1},
-      {activation_,codes_,steps_,scores_,u(width_),u(rows_)}));
+      {activation_,table_->codes,table_->steps,scores_,u(width_),u(rows_)}));
+  return finish(batch,b);
+}
+
+Status Qwen4ZeScreen::score_pair(ZeBatch& batch,const ZeKernel& kernel,const Qwen4ZeScreen& peer,
+                                const ZeGate* left,const ZeGate* right) const {
+  if (&peer==this || table_!=peer.table_ || bool(left)!=bool(right))
+    return failure("incompatible MTP screens");
+  const auto u=ZeArg::u32;
+  // The first depth is unconditional. Later depths read each chain's
+  // first indirect grid, which the preceding decision clears on stop.
+  return batch.add("screen pair",kernel,{(rows_+127)/128,1,1},{128,1,1},
+      {activation_,table_->codes,table_->steps,scores_,u(width_),u(rows_),peer.activation_,peer.scores_,
+       left?left->args:activation_,right?right->args:peer.activation_,u(left!=nullptr)});
+}
+
+Status Qwen4ZeScreen::finish(ZeBatch& batch,const Buffers& b) const {
+  const auto u=ZeArg::u32;
+  const uint32_t argmax_tiles=(rows_+1023)/1024;
   const auto greedy=[&](const ZeBuffer& logits, const ZeBuffer& token)->Status {
     ZERO_CHECK(batch.add("greedy",greedy_.kernel,{argmax_tiles,1,1},{128,1,1},
         {logits,b.partials,token,u(rows_),u(0),u(argmax_tiles)}));

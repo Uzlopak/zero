@@ -105,6 +105,10 @@ Model graphs, expert weights and OS file caches can stay warm across waves.
   Each `joint_batches` entry counts completed target passes shared by two
   or more sequences, including any shared final prompt rows. Requests that
   the scheduler groups but the runner executes separately contribute zero.
+  `paired_prefill_batches` counts shared multi-token prompt passes separately.
+  On Qwen4, check `runtime.max_expert_cache_slots_per_layer` is zero,
+  `runtime.expert_cache_file` is null and `runtime.profiling` is false
+  before comparing resident throughput.
 
 For a performance decision, repeat baseline and candidate runs with the
 same prompts and timing settings, alternate their order and use the

@@ -16,6 +16,7 @@ Qwen4Ze::~Qwen4Ze() {
   if (bound_prefix_) weights_->prefix_.reset();
 }
 void Qwen4Ze::invalidate_joint() {
+  if (group_) std::erase_if(group_->drafts,[this](const auto& d){return d->left==this || d->right==this;});
   if (group_ && (group_->prompt.first==this || group_->prompt.second==this)) group_->prompt={};
   if(group_)std::erase_if(group_->entries,[&](const auto& entry){
     return std::ranges::any_of(entry.key,[&](const auto& p){return p.first==reinterpret_cast<uintptr_t>(this);});
@@ -74,12 +75,10 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
   };
   std::vector<Plan> plans;plans.reserve(steps.size());uint32_t width=0;
   const auto work=[&]()->Result<std::vector<std::vector<uint32_t>>> {
+    ZERO_ASSIGN(proposals,propose_joint(steps));
     for(const auto& input:steps) {
       auto& s=*input.sequence;const size_t pos=s.tokens_.size();
-      std::optional<DispatchTrace::Scope> stage;
-      if(auto* trace=s.profiling_?DispatchTrace::current():nullptr)
-        stage.emplace(*trace,std::string(trace->context())+" | proposal segment "+std::to_string(plans.size()));
-      ZERO_ASSIGN(proposal,s.propose(input.pending,input.maximum));
+      auto& proposal=proposals[plans.size()];
       Plan p{&s,std::move(proposal),pos,width,0,{},{},{}};
       if (p.proposal.tokens.size()>writes[plans.size()].end-pos)
         return failure("proposal exceeded reserved joint rows",ErrorCode::internal);

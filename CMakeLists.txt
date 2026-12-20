@@ -458,7 +458,7 @@ target_link_libraries(ze_proj_bench PRIVATE zero_core zero_ze)
 add_dependencies(ze_proj_bench ze_kernel_dense_proj_q8)
 add_executable(ze_screen_bench src/ze/screen_bench.cpp)
 target_link_libraries(ze_screen_bench PRIVATE zero_core zero_ze)
-add_dependencies(ze_screen_bench ze_kernel_screen ze_kernel_screen_pack)
+add_dependencies(ze_screen_bench ze_kernel_screen ze_kernel_screen_pair ze_kernel_screen_pack)
 # The probe and the screen bench refuse arguments they cannot work with.
 function(zero_refuses test message)
   add_test(NAME ${test} COMMAND ${ARGN})
@@ -477,6 +477,7 @@ zero_ze_kernel(sample)
 zero_ze_kernel(sample_mass)
 zero_ze_kernel(sample_pick_pairs)
 zero_ze_kernel(screen)
+zero_ze_kernel(screen_pair)
 target_link_libraries(zero PRIVATE zero_ze)
 
 # Qwen4: configuration, tensor check and the on-disk engram table.
@@ -964,7 +965,7 @@ add_dependencies(qwen4_ze_head_test ze_kernel_embed_q5k ze_kernel_dense_q6k ze_k
   ze_kernel_dense_proj_q8 ze_kernel_hc_down_q8 ze_kernel_hc_mix ze_kernel_hc_combine ze_kernel_hc_up_q6k)
 add_executable(qwen4_ze_screen_test src/layers/screen_test.cpp src/layers/screen.cpp src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_screen_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_screen_test ze_kernel_screen_pack ze_kernel_screen ze_kernel_greedy ze_kernel_dense_q6k
+add_dependencies(qwen4_ze_screen_test ze_kernel_screen_pack ze_kernel_screen ze_kernel_screen_pair ze_kernel_greedy ze_kernel_dense_q6k
   ze_kernel_dense_q6k_screened)
 foreach(name ple head screen)
   add_test(NAME qwen4_ze_${name} COMMAND qwen4_ze_${name}_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
@@ -982,7 +983,7 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_pair.cpp src/runner/prefill_record.cpp src/speculation/draft.cpp
   src/speculation/mtp_prefill.cpp src/speculation/mtp_cache.cpp
-  src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/layers/screen.cpp
+  src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/propose_joint.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 target_sources(qwen4_ze PRIVATE src/runner/fit.cpp src/runner/fit_model.cpp src/cli/fit.cpp)
@@ -1060,7 +1061,7 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join_m ze_kernel_dense_q5k_m8
   ze_kernel_hc_down_q8_m8 ze_kernel_hc_up_q6k_m8 ze_kernel_dense_proj_q8_m8 ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_hc_down_q8_m32 ze_kernel_hc_pack_f32 ze_kernel_moe_hc_pack
-  ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m8 ze_kernel_screen ze_kernel_dense_q6k_screened
+  ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m8 ze_kernel_screen ze_kernel_screen_pair ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m8 ze_kernel_moe_q4k_m8
   ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_row
   ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_score_nvfp4_pair ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)

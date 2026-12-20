@@ -38,7 +38,7 @@ uint64_t prompt_bytes(const Qwen4Config& c,uint32_t positions,uint64_t row) {
   const uint64_t positions=o.context;
   if (o.draft) {
     const auto screen=Qwen4ZeScreen::device_bytes(c.vocab,c.hidden);
-    s.draft+=parallel*(screen+16*mib);
+    s.draft+=screen+(parallel-1)*Qwen4ZeScreen::scratch_bytes(c.vocab,c.hidden)+parallel*16*mib;
     s.loading+=screen;
   }
   if (!o.drafter.empty()) {

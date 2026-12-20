@@ -90,7 +90,7 @@ Status check(int argc,char** argv) {
       };
       // Exercise joint widths 2, 3 and 4, including a peer with no draft.
       // Every third round still runs the sequences separately.
-      constexpr uint32_t first_caps[]{0,1,3,1},second_caps[]{0,0,3,1};
+      constexpr uint32_t first_caps[]{0,1,3,1,3,1,2},second_caps[]{0,0,3,1,2,0,3};
       add(a.get(),got_a,round<std::size(first_caps)?first_caps[round]:3u);
       add(b.get(),got_b,round<std::size(second_caps)?second_caps[round]:3u);
       std::vector<std::vector<uint32_t>> known;
@@ -108,6 +108,8 @@ Status check(int argc,char** argv) {
       if(got_a.size()<24)got_a.insert(got_a.end(),known[i].begin(),known[i].end()),++i;
       if(got_b.size()<24)got_b.insert(got_b.end(),known[i].begin(),known[i].end());
     }
+    if (profile_joint && options.draft && !a->profile().contains("draft screen pair"))
+      return failure("missing paired MTP screening in joint profile",ErrorCode::validation);
     if (profile_joint && !a->profile().contains(packed?"joint q8_xmx_verify":"joint dense_q5k_m8"))
       return failure("missing shared target projection in joint profile",ErrorCode::validation);
     if(got_a!=want_a.tokens||got_b!=want_b.tokens)return failure("joint token sequence differs",ErrorCode::validation);

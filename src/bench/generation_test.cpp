@@ -120,6 +120,7 @@ void draft() {
 void sample() {
   const auto o=test_value(parse({"-n","3","--parallel","2","-o","json","--top-k","11","--min-p","0.03"}));
   auto engine=serve::fake_engine(256,2);
+  engine.info["max_expert_cache_slots_per_layer"]="0";
   auto prepared=test_value(prepare(engine,o,{"code.txt",false},"hello"));
   test_require(prepared.prompt.size()==6 && prepared.request.sampling.filters.top_k==11 &&
     prepared.request.sampling.filters.min_p==0.03,"chat template markers and server sampling defaults");
@@ -143,6 +144,9 @@ void sample() {
   test_require(!parser.parse(json).get(record),"JSON generation result");
   uint64_t field=0;
   test_require(!record.at_pointer("/top_k").get(field) && field==11 &&
+    !record.at_pointer("/runtime/max_expert_cache_slots_per_layer").get(field) && !field &&
+    record.at_pointer("/runtime/expert_cache_file").is_null() &&
+    !record.at_pointer("/samples/0/paired_prefill_batches").get(field) && !field &&
     !record.at_pointer("/samples/0/output_tokens").get(field) && field==6 &&
     !record.at_pointer("/samples/0/accepted_at/0").get(field) && field==1 &&
     !record.at_pointer("/samples/0/requests/0/completion_tokens").get(field) && field==3,

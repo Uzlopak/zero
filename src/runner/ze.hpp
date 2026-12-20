@@ -252,8 +252,11 @@ class Qwen4Ze {
   [[nodiscard]] Status host_snapshots(std::vector<std::shared_ptr<const Checkpoint>>&) const;
   struct Proposal { std::vector<uint32_t> tokens;std::vector<float> chances;bool dflash=false; };
   [[nodiscard]] Result<Proposal> propose(uint32_t pending,uint32_t maximum);
+  [[nodiscard]] Result<Proposal> read_proposal(uint32_t pending,uint32_t cap);
+  [[nodiscard]] static Result<std::vector<Proposal>> propose_joint(std::span<const BatchStep>);
+  [[nodiscard]] Status record_pair(ZeBatch&,std::deque<ZeGate>&,Qwen4Ze&,uint32_t,uint32_t);
+  void prepare_draft(uint32_t token,uint32_t drafts);
   struct Group;
-  std::shared_ptr<Group> group_;
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_logits(ZeBatch&);
   [[nodiscard]] Result<Qwen4Penalties*> penalty_history(uint32_t rows);
@@ -301,7 +304,7 @@ class Qwen4Ze {
   };
   // The MTP block; with `head`, its head mixer, the output matrix and the greedy draft after it. Its input is
   // the trunk's residual (s_->residual), or with `chained` the block's own output of the last draft.
-  [[nodiscard]] Status record_draft(ZeBatch&, bool head, bool chained, const DraftIo&);
+  [[nodiscard]] Status record_draft(ZeBatch&, bool head, bool chained, const DraftIo&,bool defer_screen=false);
   // Runs `drafts` block positions from the next one: the first on `token` and the residual in s_->residual.
   [[nodiscard]] Status run_block(ZeBatch&, uint32_t token, uint32_t drafts=1);
   // With options.draft, before the trunk takes `token` at `position`: the block without its head on it and the
@@ -336,6 +339,8 @@ class Qwen4Ze {
   std::shared_ptr<ZeContext> context_;
   std::optional<ZeBuffer> synthetic_;
   std::shared_ptr<Qwen4ZeWeights> weights_;
+  // Shared MTP tables and recorded commands must be released before the Level Zero context.
+  std::shared_ptr<Group> group_;
   static constexpr size_t expert_stride=256;  // max(256 experts, 8 rows * 16 choices * 2 words)
   std::shared_ptr<ExpertActivity> activity_;
   ZeBuffer expert_host_;

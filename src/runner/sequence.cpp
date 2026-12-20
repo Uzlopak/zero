@@ -5,7 +5,7 @@ namespace zero {
 Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::new_sequence() {
   // State and prompt scratch still cost memory; weight sharing never justifies unchecked allocation.
   ZERO_ASSIGN(free,available_memory());
-  const uint64_t screen=options_.draft&&options_.screen?Qwen4ZeScreen::device_bytes(c_.vocab,c_.hidden):0;
+  const uint64_t screen=screen_?Qwen4ZeScreen::scratch_bytes(c_.vocab,c_.hidden):0;
   const auto required=(uint64_t(2)<<30)+screen;
   if (free<required) return failure("not enough memory for another sequence: short by "+
       std::to_string(required-free)+" bytes",ErrorCode::unsupported);

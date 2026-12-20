@@ -120,3 +120,77 @@ RAM and disk prompt caching enabled processed a 321-token cold prompt.
 While slot 0 was busy repeating it, slot 1 reused 320 tokens and returned
 the same eight-token completion as the cold request. The server reported
 eight shared passes and 16 participating sequences.
+
+## Paired MTP proposals
+
+The [recorder](../src/speculation/propose_joint.cpp) pairs ready screened
+MTP chains within a joint target pass. It submits one command list per pair,
+in draft-depth order. Each chain computes its own block, packs its head
+activation and retains its own KV. At a shared depth the
+[SIMD8 screen](../shaders/qwen4/speculation/screen_pair/.text.screen_pair.asm)
+loads each tile once and applies the same two complementary integer dots
+to both activations with `dpas.8x2`. Each slot keeps the original FP32
+accumulation order, greedy choice, exact Q6_K rescore and adaptive threshold.
+A stopped chain leaves its scores untouched. With both gates closed, the
+screen exits before reading weights. A longer chain uses the one-row
+screen past its peer's cap.
+
+The cache holds up to eight recordings per model group, keyed by both
+sequences and their draft caps. Reversing the same pair can reuse a
+recording. Rebinding or destroying either slot removes it. Siblings
+share the immutable screen codes and steps even when generating alone.
+For 248,320 rows of width 2,048 this saves 158,924,800 device bytes
+(151.6 MiB) per additional slot. Activations and scores stay private.
+
+### Arc 140T results
+
+With resident Qwen4-35B-A3B UD-IQ4_XS, BF16 engram, NVFP4 KV and three
+drafts per slot, two simultaneous 64-token completions gained **8.8%**
+in aggregate throughput. The same generation harness, prompt scheduling,
+screen weight allocation and kernel directory were used for both arms.
+The control linked the serial proposal loop from `97e2b4d` in
+`src/runner/joint.cpp` against the current runner. Launch order was
+control, paired, paired, control. Each launch had one warmup and three
+measured repetitions. Rates include prompt processing and generation.
+
+| Metric across six repetitions | Serial proposals | Paired proposals |
+|---|---:|---:|
+| Total output tokens / total wall seconds | 32.99 tok/s | 35.90 tok/s |
+| Median repetition | 33.35 tok/s | 36.18 tok/s |
+| Repetition range | 30.15–35.31 tok/s | 34.12–36.71 tok/s |
+| Mean first-token latency | 446 ms | 445 ms |
+| Accepted / offered | 360 / 636 | 360 / 636 |
+
+Every request matched its control's output IDs, finish reason and per-depth
+acceptance counts. Each wave used one paired prefill. The separate
+fixed-input `--draft` controls measured 624.2 vs 636.5 prompt tokens/s
+and 22.69 vs 22.64 generated tokens/s. Fixed inputs exercise MTP cache
+maintenance only. The isolated screen took 4.59 ms for two serial calls
+and 2.35 ms for the pair, with identical score bits. The compiler's
+paired DP4A version took 2.39 ms. Sharing the weight read accounts for
+most of the gain.
+
+### Reproduce
+
+Use the same model paths and kernel directory for both executables.
+Inspect `samples[].requests[].token_ids`, `accepted_at` and `proposed_at`
+along with throughput. Use a fresh output directory for each trace.
+
+```bash
+cmake --build build --parallel 4 --target zero ze_screen_bench qwen4_joint_check qwen4_parallel_trace
+export ZERO_KERNELS="$PWD/build/ze"
+args=(-m "$MODEL" --ple "$PLE" -ctk nvfp4 -ctv nvfp4 --expert-cache-max-slots 0 --seed 42 -o json)
+./build/zero bench --generate "${args[@]}" --parallel 2 --modes mtp \
+  --prompt-file prompts/bench-prose.txt -c 256 -n 64 --warmups 1 -r 3
+./build/zero bench "${args[@]}" --draft -p 512 -n 32 -r 3
+./build/ze_screen_bench build/ze build/ze 248320 2048 --pair
+./build/qwen4_joint_check "$MODEL" "$PLE" build/ze --mtp --nvfp4 --short --profile-joint --penalties
+./build/qwen4_parallel_trace "$MODEL" "$PLE" build/mtp-trace \
+  --independent --context 4096 --tokens 96 --mtp
+```
+
+The independent API trace used different prompts and compared its two
+answers against an unprofiled pass. The original and paired runs emitted
+the same answers, accepting 64/94, 24/55 and 4/19 drafts by depth.
+The profiled graph shows `screen pair` between the two activation packs
+and the private rescoring paths. Profiled durations are diagnostic.

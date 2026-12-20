@@ -81,6 +81,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   if (!options.synthetic_rates.empty()) ZERO_CHECK(runner->install_synthetic(options.synthetic_rates,options.synthetic_seed));
   engine.experts = runner->expert_activity();
   engine.expert_loads = runner->expert_load_metrics();
+  engine.expert_cache_file=runner->expert_cache_file();
   engine.info = {{"architecture", "qwen4"}, {"kv", parsed.kv == KvCacheType::nvfp4 ? "nvfp4" : "f32"}, {"context", std::to_string(engine.context)},
                  {"draft", parsed.draft ? "mtp" : parsed.drafter.empty() ? "none" : "dflash2"}, {"ngram", std::to_string(parsed.ngram)},
                  {"draft_tokens", speculating ? std::to_string(parsed.drafts) : "0"}};
