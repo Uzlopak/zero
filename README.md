@@ -63,6 +63,12 @@ for tokenizer normalization. Set `ZERO_UTF8PROC_DIR` to a matching source
 directory for an offline build.
 
 ## Run Qwen4
+Download the tested weights, BF16 engram, and vision projector, and Qwen3-ASR-0.6B with `./scripts/download-models.sh`
+(after building). They are stored in the git-ignored `models/` directory.
+Pass a Hugging Face revision as the first argument to pin the Qwen4 download;
+the ASR checkpoint uses its main revision.
+Existing files are skipped; verify their checksums against a trusted source.
+
 
 Zero supports the `qwen4exp` architecture and expects a specific tensor
 layout. The tested `UD-IQ4_XS` release uses two files. Set these paths to

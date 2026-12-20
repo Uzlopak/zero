@@ -1,5 +1,6 @@
 # Build outputs and model artifacts.
 build/
+/models/
 *.spv
 *.gguf
 *.experts/
