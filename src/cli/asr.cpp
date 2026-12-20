@@ -4,7 +4,9 @@
 namespace zero::cli {
 std::string_view asr_help() {
   return "usage: zero asr --model DIR --audio FILE [--language LANGUAGE] [--context TEXT] "
-         "[--max-tokens N] [--output text|json] [--stream]\n"
+         "[--max-tokens N] [--output text|json] [--stream | --chunk-seconds N]\n"
+         "--chunk-seconds targets 1 to 1200 seconds per offline chunk (default 1200). "
+         "Each chunk resets recognition context and gets its own token limit.\n"
          "--stream emits JSON lines every two seconds. Use --audio - for raw mono PCM16LE at 16 kHz.\n"
          "Transcribe an audio file. Language is detected automatically when omitted; "
          "the default token limit is 1024.\n";
@@ -12,7 +14,7 @@ std::string_view asr_help() {
 
 Result<AsrOptions> parse_asr(std::span<const std::string_view> args) {
   AsrOptions options;
-  std::array<bool, 6> seen{};
+  std::array<bool, 7> seen{};
   for (size_t i = 0; i < args.size(); ++i) {
     auto flag = args[i];
     if (flag == "--stream") {
@@ -33,6 +35,8 @@ Result<AsrOptions> parse_asr(std::span<const std::string_view> args) {
       id = 4;
     else if (flag == "--output")
       id = 5;
+    else if (flag == "--chunk-seconds")
+      id = 6;
     else
       return failure("unknown ASR option: " + std::string(flag));
     if (seen[id]) return failure("duplicate ASR option: " + std::string(flag));
@@ -66,9 +70,16 @@ Result<AsrOptions> parse_asr(std::span<const std::string_view> args) {
       else if (value != "text")
         return failure("--output must be text or json");
       break;
+    case 6: {
+      ZERO_ASSIGN(n, parse_number<uint32_t>(value, flag));
+      if (!n || n > 1200) return failure("--chunk-seconds must be between 1 and 1200");
+      options.chunk_seconds = n;
+      break;
+    }
     }
   }
   if (!seen[0] || !seen[1]) return failure("--model and --audio are required");
+  if (options.stream && seen[6]) return failure("--chunk-seconds requires offline transcription");
   if (options.stream && seen[5] && !options.json) return failure("--stream requires JSON output");
   if (options.audio == "-" && !options.stream) return failure("raw PCM on stdin requires --stream");
   if (options.stream) options.json = true;

@@ -10,6 +10,12 @@ namespace zero::asr {
 struct AudioChunk {
   size_t offset, frames, padding;
 };
+struct RecordingChunk {
+  AudioChunk audio;
+  size_t end; // Exclusive source position before skipping silent edge windows.
+};
+[[nodiscard]] Result<RecordingChunk> recording_chunk(const audio::Pcm16View& pcm, size_t offset,
+                                                      uint32_t seconds, std::stop_token stop = {});
 // Sample-count limits allow boundary behavior to be exercised on short fixtures.
 struct ChunkLimits {
   size_t maximum, search, window, minimum;

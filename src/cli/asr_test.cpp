@@ -28,6 +28,13 @@ int main() {
                "dash in context");
   auto stream = test_value(parse({"-m","m","--audio","-","--stream"}));
   test_require(stream.stream && stream.json,"streaming JSON lines");
+  test_require(defaults.chunk_seconds == 1200 &&
+                   test_value(parse({"-m","m","--audio","x","--chunk-seconds","60"})).chunk_seconds == 60,
+               "offline chunk target");
+  for (auto value : {"0", "-1", "1201", "60s", "1.5"})
+    reject({"-m","m","--audio","x","--chunk-seconds",value});
+  reject({"-m","m","--audio","x","--chunk-seconds","60","--stream"});
+  reject({"-m","m","--audio","x","--chunk-seconds","60","--chunk-seconds","10"});
   reject({"-m","m","--audio","-"});
   reject({"-m","m","--audio","x","--stream","--stream"});
   reject({"-m","m","--audio","x","--stream","--output","text"});

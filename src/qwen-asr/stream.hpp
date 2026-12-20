@@ -16,6 +16,7 @@ struct Transcription {
   double first_ms, decode_ms;
   uint32_t reused_rows = 0;
   size_t retained_kv_bytes = 0;
+  size_t peak_kv_bytes = 0;
 };
 struct StreamUpdate {
   uint32_t frames;

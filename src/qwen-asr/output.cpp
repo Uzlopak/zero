@@ -96,6 +96,15 @@ Result<std::string> normalize_language(std::string_view language) {
   return failure("unsupported ASR language: " + std::string(language), ErrorCode::invalid_argument);
 }
 
+void append_segment(std::string& text, std::string_view next, std::string_view previous_language,
+                    std::string_view language) {
+  // parse_output trims both ends. Restore a word separator for independent same-language phrases.
+  if (!text.empty() && !next.empty() && !language.empty() && language == previous_language &&
+      language != "Chinese" && language != "Cantonese" && language != "Japanese" && language != "Thai")
+    text += ' ';
+  text += next;
+}
+
 Transcript parse_output(std::string_view raw, std::string_view forced_language) {
   std::string text = fix_repetitions(trim(raw));
   if (text.empty()) return {};

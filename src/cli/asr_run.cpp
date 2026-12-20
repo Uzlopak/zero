@@ -55,7 +55,8 @@ Result<int> run_asr(std::span<const std::string_view> args) {
     return failure("ASR currently requires a 16000 Hz WAV file", ErrorCode::unsupported);
   if (options.stream) return stream_audio(options, &pcm);
   ZERO_ASSIGN(transcriber, asr::Transcriber::load(options.model));
-  ZERO_ASSIGN(result, transcriber.transcribe(pcm, options.language, options.context, options.max_tokens));
+  ZERO_ASSIGN(result, transcriber.transcribe_file(wav, options.language, options.context, options.max_tokens,
+                                                  options.chunk_seconds));
   ZERO_ASSIGN(formatted, format_asr(result.language, result.text, result.exhausted, options.json));
   std::cout << formatted;
   if (!std::cout) return failure("cannot write ASR output", ErrorCode::io);

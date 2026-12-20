@@ -81,7 +81,7 @@ For **every row** of the table below, finish this cycle before moving on.
 | 9 | Audio insertion and first causal decoder block | Compare GPU copy and direct use of projected rows. Include prefill, a cached step and KV bytes per token. |
 | 10 | All 28 decoder blocks, output head and GPU argmax | Compare materialized final logits with tiled selection. Check first-token latency, subsequent tokens/s, exact logits and selections. |
 | 11 | Offline transcription CLI | First request, warm requests with fresh audio, real-time factor and transcript accuracy |
-| 12 | Long recordings | Compare chunk views and bounded streaming reads. Check throughput, peak memory and missing or repeated words at boundaries. |
+| 12 | [Long recordings, complete](README.md#long-recordings) | [Sustained speech and joins](README.md#sustained-speech) and [bounded uploads](README.md#recording-uploads) measured on Arc 140T. |
 | 13 | HTTP transcription and optional Qwen4 handoff | Compare isolated and shared contexts. Measure queue time, latency, concurrent memory and text/image controls. |
 | 14 | Streaming | Compare full replay and proven reuse. Measure first partial result, update and finalization latency, revisions, bytes retained per stream and sustained real-time factor. |
 
@@ -368,21 +368,18 @@ the benchmark. Use this same implementation for all entry points.
    ./build/zero asr --model "$ASR_DIR" --audio speech.wav --language German --output json
    ```
 
-2. **Long recordings in validation.** The [planner](chunks.cpp) and WAV mapping are integrated.
-   The [production-boundary check](README.md#long-recordings) recovers both
-   languages after skipping whole silent edge windows. Measure sustained
-   speech separately. Compare smaller recognition segments with full-chunk
-   prefill, tracking changed context, duplicated words and dropped words.
-   [Shorter segments](README.md#segment-comparison) cost more on a 15-second clip.
-   Sending PCM in smaller transfers leaves the decoder attention cost unchanged.
-   Follow the reference's low-energy splitting around
-   1,200 seconds, preserve original sample offsets and pad short tails as
-   specified. Reuse input spans and retain only the boundary search region
-   and active chunk when reading incrementally. Preserve recording-wide
-   normalization with a preliminary peak scan when needed. Check context
-   capacity before submission. Test chunk joins for missing or duplicated
-   speech and language changes. Word timestamps
-   require a separate aligner. Keep chunk offsets distinct from word timing.
+2. **Long recordings complete for offline PCM16 WAV.** The [planner](chunks.cpp)
+   selects one low-energy boundary at a time and preserves source offsets.
+   The file path releases consumed pages after encoding. PCM16 downmix has a
+   fixed scale across the recording. Each prompt and output budget must fit
+   the decoder context before submission. The [1,201-second bilingual check](README.md#long-recordings)
+   reproduced both isolated transcripts. On [three minutes of sustained speech](README.md#sustained-speech),
+   a 30-second target cut median latency by 53% and peak decoder KV by 56%.
+   All 541 normalized words matched the continuous decode. A 60-second
+   target changed some wording away from the joins.
+   Keep 1,200 seconds by default and offer shorter targets through
+   `--chunk-seconds`. These offsets describe source samples. Word timestamps
+   still require a separate aligner.
 3. **Serving in validation.** [HTTP transcription](README.md#http-transcription)
    implements `--asr-model DIR`, opt-in `POST /v1/audio/transcriptions` and
    ordered user `input_audio` parts. The separate context has no waiting

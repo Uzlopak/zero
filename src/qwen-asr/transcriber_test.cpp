@@ -42,6 +42,16 @@ int main(int argc, char** argv) {
   test_require(!asr::Transcriber::load("build/asr-no-such-model"), "missing ASR model");
   if (const char* root = std::getenv("ZERO_ASR_TEST_MODEL")) {
     auto model = test_value(asr::Transcriber::load(root));
+    if (const char* path = std::getenv("ZERO_ASR_TEST_RECORDING")) {
+      auto file = test_value(audio::WavFile::open(path));
+      std::stop_source cancel;
+      auto interrupted = model.transcribe_file(file, "", "", 1, 1, cancel.get_token(),
+          [&](const auto&, const auto&) { cancel.request_stop(); });
+      test_require(!interrupted && cancel.stop_requested(), "cancel between recording segments");
+      auto limited = test_value(model.transcribe_file(file, "", "", 1, 1));
+      test_require(limited.exhausted && limited.ids.size() >= 2 && limited.peak_kv_bytes > 0,
+                   "one budget per chunk and successful restart");
+    }
     if (argc == 2) {
       auto dir = std::getenv("ZERO_ASR_CORPUS");
       test_require(dir != nullptr, "missing corpus directory");

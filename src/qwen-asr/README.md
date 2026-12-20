@@ -37,6 +37,28 @@ exercised multi-batch prefill.
 
 ### Long recordings
 
+Use `--chunk-seconds N` for offline files to target 1–1,200 seconds per
+recognition prompt. The default is 1,200. The search radius is the smaller
+of five seconds and one quarter of the target, so chunks can exceed the
+target. The CLI plans one cut at a time and releases consumed file pages
+after encoding. PCM16 conversion uses the same fixed scale throughout.
+The model stays loaded. Each chunk receives the supplied context, language
+setting and full token budget with fresh decoder state. Check `exhausted`
+for truncation in any chunk. An exhausted chunk is still followed by the
+next chunk. Shorter targets can help when speech exceeds the token budget.
+They cannot guarantee a complete transcript.
+
+```bash
+build/zero asr --model "$ASR_DIR" --audio speech.wav --chunk-seconds 60 --output json
+```
+
+Default joins follow Qwen's literal concatenation. With shorter targets,
+the CLI inserts a space between nonempty pieces in the same recognized
+language except Chinese, Cantonese, Japanese and Thai. It retains repeated
+words. The boundaries are source sample positions. Word timestamps require
+a separate aligner.
+This option is independent of live streaming and cannot be used with `--stream`.
+
 The split planner preserves every sample and original offset. On recordings
 that need multiple chunks, the transcriber then skips whole eight-second
 windows of digital silence at either edge of each chunk. Every channel
@@ -51,7 +73,8 @@ Reproduce the production boundary case with the two corpus WAVs.
 cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON
 cmake --build build --target asr_transcribe_bench asr_pcm asr_long_recording
 build/asr_pcm build/ze/asr_pcm16_to_f32.bin --long
-build/asr_long_recording build/asr_transcribe_bench "$ASR_DIR" build/qwen-asr/corpus
+build/asr_long_recording build/asr_transcribe_bench "$ASR_DIR" build/qwen-asr/corpus \
+  --save-wav build/asr-boundary.wav
 ```
 
 The 1,201.2-second test places the JFK clip immediately before the first
@@ -61,8 +84,103 @@ only the Chinese text. After skipping those windows the same file took
 1.80 s excluding model load. Both transcripts matched their isolated
 runs exactly, in order, with language labels `English,Chinese`. The process
 peaked at 1.85 GiB RSS including startup. RSS excludes device allocations.
-This fixture measures recovery of sparse speech. Continuous speech still
-creates a long decoder prompt and needs a separate throughput test.
+This fixture measures recovery of sparse speech. Omit `--save-wav` to
+repeat without exporting the file. The tool refuses to overwrite a file.
+
+### Sustained speech
+
+The [Qwen reference](https://github.com/QwenLM/Qwen3-ASR/blob/main/qwen_asr/inference/utils.py)
+targets 1,200 seconds. [vLLM's Qwen3-ASR adapter](https://github.com/vllm-project/vllm/blob/main/vllm/model_executor/models/qwen3_asr.py)
+uses the checkpoint's [30-second chunk length](https://huggingface.co/Qwen/Qwen3-ASR-0.6B/blob/main/preprocessor_config.json)
+and [searches before the limit](https://github.com/vllm-project/vllm/blob/main/vllm/multimodal/audio.py).
+The 30-second experiment below uses Zero's symmetric pause search.
+All timings come from Zero.
+
+The Arc 140T experiment used seconds 30–210 of Chris Goringe's
+[LibriVox reading](https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_01-03_austen.mp3)
+of *Pride and Prejudice*. Each setting ran three times without profiling,
+including the first transcription and two warm repetitions. Model load
+was excluded. The baseline used the original full-file path at `de12e21`.
+The new default reproduced its transcript and 644-token count.
+
+| Target | Wall median (range) | First token median | Audio seconds/s | Peak decoder KV | Tokens |
+|---|---:|---:|---:|---:|---:|
+| Single prompt | 49.30 s (49.30–49.69) | 10.68 s | 3.65 | 369.6 MiB | 644 |
+| 60 s near pauses | 28.15 s (26.56–28.33) | 1.75 s | 6.39 | 202.8 MiB | 658 |
+| 30 s near pauses | 23.15 s (23.02–23.49) | 0.78 s | 7.78 | 161.9 MiB | 676 |
+
+All settings produced stable text without exhaustion. Peak process RSS
+including startup was about 1.85 GiB. KV figures are the largest
+allocated decoder K/V buffers summed across layers for one chunk. They
+exclude weights, encoder and scratch. The CLI returns text at completion.
+First-token latency measures the internal decoder.
+
+The 30-second target produced seven chunks, including a 0.64-second
+tail. All 541 normalized words matched the single prompt in order, with
+no repeated words at the six joins. Case and punctuation differed.
+For long speech, try `--chunk-seconds 30` first and check the wording.
+
+With a 60-second target, cuts at 58.638 and 121.338 s had no repeated words and no
+edits within five words of either join relative to the single prompt.
+Elsewhere, “nonsense” became “nonce” and “over scrupulous” became
+“overscrupulous”. Hard cuts at 60 and 120 s also changed “Morris” to
+“orders” at the first join. Against 544 normalized words from the
+[printed text](https://www.gutenberg.org/ebooks/1342), the single prompt
+had 2 insertions, 5 deletions and 14 substitutions. Both 60-second variants
+had 2, 6 and 16 respectively. The book is an approximate reference and
+includes spelling and abbreviation differences. This is one reader and
+one excerpt. Keep shorter targets opt-in.
+
+With the optional reference tools enabled, save the linked MP3 as
+`source.mp3`. The 180-second WAV has SHA-256
+`a96c22891200ef5e27db72808d988c764fa105038fa7fee5dcf32894976e2f85`.
+The excerpt below uses the Gutenberg file with SHA-256
+`3f6bb9d6f78e0293b56acd4714dd68cb7d6d1d293402031ce9d5a216bcaf9d75`.
+Check the excerpt boundaries if that edition changes.
+
+```bash
+cmake --build build --parallel 4 --target asr_speech_fixture asr_transcribe_bench asr_segment_sweep
+build/asr_speech_fixture source.mp3 build/speech180.wav 180
+curl -fLsS https://www.gutenberg.org/cache/epub/1342/pg1342.txt -o build/novel.txt
+sed -n '707,785p' build/novel.txt | \
+  sed '/^\[Illustration:/,/^\[_Copyright/d; s/--though.*//; s/_//g; s/\r//g' >build/known.txt
+for target in 1200 60 30; do
+  build/asr_transcribe_bench "$ASR_DIR" build/speech180.wav 3 1024 "$target" build/known.txt
+done
+build/asr_segment_sweep --bench build/asr_transcribe_bench --model "$ASR_DIR" \
+  --audio build/speech180.wav --seconds 60 --runs 2 --reference build/known.txt
+```
+
+The optional final argument scores the decoded pieces after timing.
+`chunks[].end` is the exclusive split point. `offset` and `frames` describe
+the retained source interval after edge trimming. All counts including
+`padding` are in frames per channel.
+
+### Recording uploads
+
+Use the WAV exported by the bilingual check. The [upload benchmark](../bench/asr_recording_io.cpp)
+plans the same 22 raw ranges for each path, including zeros, and times
+delivery of 38,438,526 bytes to one reusable device buffer. Each process
+uses one warmup and 15 timed passes. Running in both orders gave the
+following medians. These timings exclude planning and inference.
+
+| Source | Median per pass, forward / reverse | Peak process RSS | Extra host staging |
+|---|---:|---:|---:|
+| Mapped views | 51.8 / 48.6 ms | 109.6 MiB | 0 |
+| Release consumed pages | 44.0 / 49.7 ms | 74.9 MiB | 0 |
+| Bounded `pread` | 25.0 / 19.4 ms | 74.7 MiB | 1,760,000 bytes |
+
+The production file path releases pages. It limits resident input without
+an additional staging allocation. Explicit reads won the upload test but
+the saving was only tens of milliseconds for 20 minutes of PCM. No
+end-to-end speedup from an extra staging copy has been established.
+
+```bash
+cmake --build build --target asr_recording_io
+for mode in view discard pread pread discard view; do
+  build/asr_recording_io build/asr-boundary.wav 60 "$mode"
+done
+```
 
 ### Upload versus decoder context
 
@@ -82,10 +200,8 @@ Median time to the first token over three warm runs was 354 ms, 1,467 ms
 and 3,426 ms respectively. These runs stop at one token and do not
 measure transcription accuracy.
 
-Streaming PCM can overlap capture and encoding. To bound attention work,
-compare shorter independently decoded speech segments with the current
-long prompt. Check words spanning cuts, changes of language, and partial
-versus final text before choosing a segmentation policy.
+The [sustained speech comparison](#sustained-speech) measures the effect
+of bounding decoder attention work through independent prompts.
 
 ### Segment comparison
 

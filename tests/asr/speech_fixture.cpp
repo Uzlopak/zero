@@ -1,5 +1,6 @@
-// Reproduce the 50-second continuous-speech benchmark fixture from its original recording.
+// Reproduce the continuous-speech benchmark fixtures from the original recording.
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -7,6 +8,7 @@
 #include <numbers>
 #include <numeric>
 #include <sndfile.h>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -26,7 +28,7 @@ std::vector<double> taps() {
   return h;
 }
 
-bool extract(const char* source, const char* destination) {
+bool extract(const char* source, const char* destination, int seconds) {
   SF_INFO input{};
   using File = std::unique_ptr<SNDFILE, decltype(&sf_close)>;
   File file(sf_open(source, SFM_READ, &input), sf_close);
@@ -36,8 +38,8 @@ bool extract(const char* source, const char* destination) {
   std::error_code ec;
   if (std::filesystem::equivalent(source, destination, ec))
     return false;
-  constexpr int frames = 50 * 44100;
-  std::vector<double> stereo(frames * 2), pcm(50 * 16000);
+  const int frames = seconds * 44100;
+  std::vector<double> stereo(size_t(frames) * 2), pcm(size_t(seconds) * 16000);
   if (sf_readf_double(file.get(), stereo.data(), frames) != frames)
     return false;
   file.reset();
@@ -63,10 +65,19 @@ bool extract(const char* source, const char* destination) {
 }
 } // namespace
 int main(int argc, char** argv) {
-  if (argc == 3 && extract(argv[1], argv[2]))
+  int seconds = 50;
+  if (argc == 4) {
+    std::string_view value(argv[3]);
+    auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), seconds);
+    if (ec != std::errc{} || end != value.data() + value.size() || seconds < 1 || seconds > 300) {
+      std::fputs("Expected an integer duration of 1 to 300 seconds.\n", stderr);
+      return 1;
+    }
+  }
+  if ((argc == 3 || argc == 4) && extract(argv[1], argv[2], seconds))
     return 0;
   std::fputs("Expected readable 44.1 kHz stereo source and writable WAV. Usage: asr_speech_fixture SOURCE "
-             "OUTPUT.wav\n",
+             "OUTPUT.wav [SECONDS]\n",
              stderr);
   return 1;
 }

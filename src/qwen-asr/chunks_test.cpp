@@ -74,7 +74,40 @@ static void pcm_tests() {
     std::vector<uint8_t> silence(size_t(count) * channels * 2);
     audio::Pcm16View pcm{silence, 16000, channels, channels * 2, count};
     eq(test_value(audio_chunks(pcm)), {{0, 1195u * 16000u, 0}, {1195u * 16000u, 5u * 16000u + 1, 0}});
+    auto first = test_value(recording_chunk(pcm, 0, 1200));
+    auto last = test_value(recording_chunk(pcm, first.end, 1200));
+    test_require(first.end == 1195u * 16000u && last.end == count &&
+                     first.audio.offset == 149u * 8 * 16000 && first.audio.frames == 3 * 16000 &&
+                     last.audio.offset == first.end && last.audio.frames == 5 * 16000 + 1,
+                 "incremental split preserves source positions through silence trimming");
   }
+}
+static void recording_tests() {
+  constexpr uint32_t rate = 16000, frames = 29 * rate + 1;
+  std::vector<uint8_t> bytes(frames * 2, 1);
+  for (auto cut : {11u, 19u, 28u})
+    std::fill_n(bytes.begin() + cut * rate * 2, 3200, uint8_t(0));
+  audio::Pcm16View pcm{bytes, rate, 1, 2, frames};
+  auto full = test_value(audio_chunks(pcm, {10 * rate, 5 * rate / 2, 1600, 8000}));
+  size_t offset = 0;
+  for (auto chunk : full) {
+    auto next = test_value(recording_chunk(pcm, offset, 10));
+    test_require(next.audio.offset == chunk.offset && next.audio.frames == chunk.frames &&
+                     next.audio.padding == chunk.padding && next.end == chunk.offset + chunk.frames,
+                 "incremental and whole-file planning agree before and after the target");
+    offset = next.end;
+  }
+  test_require(offset == frames && !recording_chunk(pcm, frames, 10) &&
+                   !recording_chunk(pcm, 0, 0) && !recording_chunk(pcm, 0, 1201), "recording bounds");
+  pcm.frames = 10 * rate + 1;
+  pcm.bytes = pcm.bytes.first(pcm.frames * 2);
+  auto tail = test_value(recording_chunk(pcm, 10 * rate, 10));
+  test_require(tail.audio.frames == 1 && tail.audio.padding == 7999, "pad only a short split tail");
+  std::stop_source stop;
+  stop.request_stop();
+  test_require(!recording_chunk(pcm, 0, 10, stop.get_token()), "cancelled recording step");
+  pcm.bytes = pcm.bytes.first(10);
+  test_require(!recording_chunk(pcm, 0, 10), "truncated PCM rejected before slicing");
 }
 static void inference_windows() {
   constexpr size_t w = 8 * 16000, frames = 1200 * 16000 + 1;
@@ -99,6 +132,7 @@ static void inference_windows() {
 }
 
 int main() {
+  recording_tests();
   inference_windows();
   pcm_tests();
   ChunkLimits limits{20, 5, 4, 8};

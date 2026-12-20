@@ -42,6 +42,12 @@ int main(int argc, char **argv) {
   auto result = run(cmd);
   test_require(result.code == 0, result.err);
   test_require(result.out.contains("hello世界"), "boundary and isolated transcripts");
+  auto copy = cmd;
+  const auto path = t.path + "/fixture.wav";
+  copy.insert(copy.end(), {"--save-wav", path});
+  test_require(run(copy).code == 0 && test_value(audio::WavFile::open(path)).pcm().frames == 1201 * 16000 + 1,
+               "export the same production boundary fixture for upload benchmarks");
+  test_require(run(copy).code != 0, "do not replace an existing WAV");
   const auto saved = t.path + "/saved.json";
   write(
       saved,

@@ -94,24 +94,25 @@ struct ResultRow {
 }
 [[nodiscard]] Status run(int argc, char **argv) {
   if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
-    std::cout << "usage: asr_long_recording BENCH MODEL CORPUS [--result FILE]\n";
+    std::cout << "usage: asr_long_recording BENCH MODEL CORPUS [--result FILE] [--save-wav FILE]\n";
     return {};
   }
   std::vector<std::string> positional;
-  std::string saved;
+  std::string saved, export_path;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
-    if (arg == "--result") {
-      if (!saved.empty() || ++i == argc)
-        return failure("invalid --result option");
-      saved = argv[i];
+    if (arg == "--result" || arg == "--save-wav") {
+      auto& path = arg == "--result" ? saved : export_path;
+      if (!path.empty() || ++i == argc || !argv[i][0] || std::string_view(argv[i]).starts_with("--"))
+        return failure("invalid path for " + std::string(arg));
+      path = argv[i];
     } else if (arg.starts_with('-'))
       return failure("unknown option");
     else
       positional.emplace_back(arg);
   }
   if (positional.size() != 3)
-    return failure("usage: asr_long_recording BENCH MODEL CORPUS [--result FILE]");
+    return failure("usage: asr_long_recording BENCH MODEL CORPUS [--result FILE] [--save-wav FILE]");
   const auto left = (fs::path(positional[2]) / "jfk.wav").string(),
              right = (fs::path(positional[2]) / "asr_zh.wav").string();
   ZERO_ASSIGN(a, audio::WavFile::open(left));
@@ -122,6 +123,10 @@ struct ResultRow {
   Temp temp{name};
   const auto wav = temp.path + "/boundary.wav";
   ZERO_CHECK(boundary(wav, a.pcm(), b.pcm()));
+  if (!export_path.empty()) {
+    std::error_code ec;
+    if (!fs::copy_file(wav, export_path, ec)) return failure("cannot save fixture: " + ec.message(), ErrorCode::io);
+  }
   std::string json;
   if (!saved.empty()) {
     std::ifstream in(saved);

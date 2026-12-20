@@ -7,7 +7,11 @@ namespace zero::audio {
 class WavFile {
  public:
   [[nodiscard]] static Result<WavFile> open(const std::string& path);
-  [[nodiscard]] Pcm16View pcm() const { return pcm_; }
+  [[nodiscard]] Pcm16View pcm() const { return data_ ? pcm_ : Pcm16View{}; }
+  [[nodiscard]] size_t pcm_offset() const {
+    return data_ ? size_t(pcm_.bytes.data() - static_cast<const uint8_t*>(data_.get())) : 0;
+  }
+  [[nodiscard]] Status discard(size_t begin_frame, size_t end_frame) const;
 
  private:
   struct Unmap {

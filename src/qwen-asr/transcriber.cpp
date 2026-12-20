@@ -13,6 +13,27 @@
 namespace zero::asr {
 namespace {
 using Clock = std::chrono::steady_clock;
+struct ChunkSource {
+  std::span<const AudioChunk> planned{};
+  const audio::WavFile* file = nullptr;
+  uint32_t seconds = 1200;
+  std::stop_token stop{};
+  const Transcriber::ChunkObserver* observe = nullptr;
+  size_t offset = 0;
+
+  bool more() const { return file ? offset < file->pcm().frames : !planned.empty(); }
+  [[nodiscard]] Result<RecordingChunk> next() {
+    if (file) return recording_chunk(file->pcm(), offset, seconds, stop);
+    auto chunk = planned.front();
+    planned = planned.subspan(1);
+    return RecordingChunk{chunk, chunk.offset + chunk.frames};
+  }
+  [[nodiscard]] Status consumed(size_t end) {
+    if (file && (offset || end < file->pcm().frames)) ZERO_CHECK(file->discard(offset, end));
+    offset = end;
+    return {};
+  }
+};
 Result<Tokenizer> read_model(const std::string& root) {
   const auto read = [&](const char* name) {
     std::ifstream in(root + "/" + name);
@@ -40,15 +61,28 @@ struct Transcriber::Impl {
   AudioEncoder encoder;
   Decoder decoder;
 
-  [[nodiscard]] Result<Transcription> run(const std::vector<AudioChunk>& chunks, std::string_view language,
+  [[nodiscard]] Status encode_pcm(const audio::Pcm16View& pcm, AudioChunk c, const ZeBuffer& dst) {
+    auto part = pcm;
+    part.frames = uint32_t(c.frames + c.padding);
+    part.bytes = pcm.bytes.subspan(c.offset * pcm.stride, c.frames * pcm.stride);
+    if (!c.padding) return encoder.encode(part, dst);
+    std::vector<uint8_t> padded(part.bytes.begin(), part.bytes.end());
+    padded.resize(size_t(part.frames) * pcm.stride);
+    part.bytes = padded;
+    return encoder.encode(part, dst);
+  }
+
+  [[nodiscard]] Result<Transcription> run(ChunkSource source, std::string_view language,
                                           std::string_view context, uint32_t budget, const auto& cancelled,
                                           const auto& encode, Clock::time_point start,
                                           std::string* history = nullptr, bool tail = false,
                                           StreamCache* cache = nullptr) {
     Transcription out{};
     std::string previous;
-    for (const auto chunk : chunks) {
+    while (source.more()) {
       if (cancelled()) return failure("ASR transcription cancelled");
+      ZERO_ASSIGN(piece, source.next());
+      const auto chunk = piece.audio;
       ZERO_ASSIGN(rows, audio_encoder_rows(chunk.frames + chunk.padding));
       ZERO_ASSIGN(prompt, prepare_prompt(tokenizer, context, language, rows, budget));
       std::string prefix;
@@ -65,11 +99,13 @@ struct Transcriber::Impl {
       if (cache && !state.restored()) cache->windows = {};
       ZERO_ASSIGN(audio, state.audio_view());
       ZERO_CHECK(encode(chunk, audio));
+      ZERO_CHECK(source.consumed(piece.end));
       if (cache) {
         if (cancelled()) return failure("ASR transcription cancelled");
         ZERO_CHECK(state.prepare_kv(*ctx, cache->windows.reused));
         out.reused_rows = cache->windows.reused;
       }
+      out.peak_kv_bytes = std::max(out.peak_kv_bytes, state.kv_bytes());
       // Bound the command lists (including timestamp events) on long prompts.
       const auto limit = 4 * state.tile_rows();
       for (uint32_t first = state.resume_position(); first < state.prompt_rows(); first += limit) {
@@ -107,12 +143,14 @@ struct Transcriber::Impl {
         *history = std::move(prefix);
       }
       auto part = parse_output(history ? *history : raw, prompt.language);
+      if (source.observe && *source.observe) (*source.observe)(piece, part.text);
+      if (source.seconds == 1200) out.text += part.text;
+      else append_segment(out.text, part.text, previous, part.language);
       if (!part.language.empty() && part.language != previous) {
         if (!out.language.empty()) out.language += ',';
         out.language += part.language;
         previous = std::move(part.language);
       }
-      out.text += part.text;
     }
     out.decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count() - out.first_ms;
     return out;
@@ -142,20 +180,20 @@ Result<Transcription> Transcriber::transcribe(const audio::Pcm16View& pcm, std::
   auto start = Clock::now();
   ZERO_ASSIGN(chunks, inference_chunks(pcm, stop));
   return impl_->run(
-      chunks, language, context, budget, [&] { return stop.stop_requested() || (disconnected && disconnected()); },
-      [&](AudioChunk c, const ZeBuffer& dst) {
-        audio::Pcm16View part = pcm;
-        part.frames = uint32_t(c.frames + c.padding);
-        part.bytes = pcm.bytes.subspan(c.offset * pcm.stride, c.frames * pcm.stride);
-        std::vector<uint8_t> padded;
-        if (c.padding) {
-          padded.assign(part.bytes.begin(), part.bytes.end());
-          padded.resize(size_t(part.frames) * pcm.stride);
-          part.bytes = padded;
-        }
-        return impl_->encoder.encode(part, dst);
-      },
+      {chunks}, language, context, budget, [&] { return stop.stop_requested() || (disconnected && disconnected()); },
+      [&](AudioChunk c, const ZeBuffer& dst) { return impl_->encode_pcm(pcm, c, dst); },
       start);
+}
+
+Result<Transcription> Transcriber::transcribe_file(const audio::WavFile& file, std::string_view language,
+    std::string_view context, uint32_t budget, uint32_t seconds, std::stop_token stop, const ChunkObserver& observe) {
+  if (!impl_ || stop.stop_requested()) return failure("ASR unavailable or cancelled");
+  const auto start = Clock::now();
+  const auto pcm = file.pcm();
+  if (!pcm.frames) return failure("empty ASR recording");
+  return impl_->run({.file = &file, .seconds = seconds, .stop = stop, .observe = &observe},
+                    language, context, budget, [&] { return stop.stop_requested(); },
+                    [&](AudioChunk c, const ZeBuffer& dst) { return impl_->encode_pcm(pcm, c, dst); }, start);
 }
 
 Result<Transcription> Transcriber::transcribe(std::span<const float> mono, std::string_view language,
@@ -164,7 +202,7 @@ Result<Transcription> Transcriber::transcribe(std::span<const float> mono, std::
   auto start = Clock::now();
   ZERO_ASSIGN(chunks, inference_chunks(mono, stop));
   return impl_->run(
-      chunks, language, context, budget, [&] { return stop.stop_requested(); },
+      {chunks}, language, context, budget, [&] { return stop.stop_requested(); },
       [&](AudioChunk c, const ZeBuffer& dst) {
         auto part = mono.subspan(c.offset, c.frames);
         if (!c.padding) return impl_->encoder.encode(part, dst);
@@ -191,8 +229,9 @@ Result<Stream> Transcriber::stream(uint32_t channels, std::string language, std:
         // The stream only appends PCM. Context, language and all tokens preceding the audio are fixed.
         const auto& model = session->owner;
         auto* cache = mode == StreamMode::reuse && pcm.frames > 128000 ? &session->cache : nullptr;
+        const AudioChunk chunk{0, pcm.frames, 0};
         return model->run(
-            {{0, pcm.frames, 0}}, language, context, budget, [&] { return stop.stop_requested(); },
+            {std::span(&chunk, 1)}, language, context, budget, [&] { return stop.stop_requested(); },
             [&](AudioChunk, const ZeBuffer& dst) {
               return model->encoder.encode(pcm, dst, cache ? &cache->windows : nullptr);
             },

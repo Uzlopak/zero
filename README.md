@@ -45,6 +45,10 @@ local checkpoint directory and a 16 kHz mono or stereo PCM16 WAV file.
 ./build/zero asr --model "$ASR_DIR" --stream --audio - < microphone.pcm
 ```
 
+For [long recordings](src/qwen-asr/README.md#long-recordings), add
+`--chunk-seconds 30` to reduce decoder memory and time to the first token.
+Each cut resets the decoder and can change the wording. The default target is 1,200 seconds.
+
 [Streaming](src/qwen-asr/README.md#streaming-transcription) accepts a WAV
 file or raw 16 kHz mono PCM16LE on stdin. Each JSON line replaces the
 previous transcript until `final` is true.

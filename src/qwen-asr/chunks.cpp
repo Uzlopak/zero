@@ -126,7 +126,6 @@ namespace {
 // eight-second encoder windows at the edges, leaving at least the minimum tail.
 Status select_windows(std::span<AudioChunk> chunks, std::stop_token stop, const auto& silent) {
   constexpr size_t window = 8 * 16000, minimum = 16000 / 2;
-  if (chunks.size() < 2) return {};
   for (auto& chunk : chunks) {
     for (bool leading : {true, false}) {
       while (chunk.frames >= window + minimum) {
@@ -142,18 +141,43 @@ Status select_windows(std::span<AudioChunk> chunks, std::stop_token stop, const 
 }
 } // namespace
 
-Result<std::vector<AudioChunk>> inference_chunks(const audio::Pcm16View& pcm, std::stop_token stop) {
-  ZERO_ASSIGN(chunks, audio_chunks(pcm, stop));
-  ZERO_CHECK(select_windows(chunks, stop, [&](size_t first, size_t count) {
+static Status select_pcm(std::span<AudioChunk> chunks, const audio::Pcm16View& pcm, std::stop_token stop) {
+  return select_windows(chunks, stop, [&](size_t first, size_t count) {
     const auto bytes = pcm.bytes.subspan(first * pcm.stride, count * pcm.stride);
     return std::ranges::all_of(bytes, [](uint8_t b) { return b == 0; });
-  }));
+  });
+}
+
+Result<RecordingChunk> recording_chunk(const audio::Pcm16View& pcm, size_t offset, uint32_t seconds,
+                                        std::stop_token stop) {
+  if (!seconds || seconds > 1200 || offset >= pcm.frames || pcm.stride > 4 ||
+      pcm.bytes.size() != size_t(pcm.frames) * pcm.stride)
+    return failure("invalid recording interval or PCM extent");
+  const size_t target = size_t(seconds) * 16000, search = std::min<size_t>(5 * 16000, target / 4);
+  auto part = pcm;
+  part.frames = uint32_t(std::min<size_t>(target + search, pcm.frames - offset));
+  part.bytes = pcm.bytes.subspan(offset * pcm.stride, size_t(part.frames) * pcm.stride);
+  ZERO_ASSIGN(chunks, audio_chunks(part, {target, search, 1600, 8000}, stop));
+  auto chunk = chunks.front();
+  chunk.offset += offset;
+  const size_t end = offset + chunk.frames;
+  if (pcm.frames > target) {
+    if (chunk.frames < 8000) chunk.padding = 8000 - chunk.frames;
+    ZERO_CHECK(select_pcm(std::span(&chunk, 1), pcm, stop));
+  }
+  return RecordingChunk{chunk, end};
+}
+
+Result<std::vector<AudioChunk>> inference_chunks(const audio::Pcm16View& pcm, std::stop_token stop) {
+  ZERO_ASSIGN(chunks, audio_chunks(pcm, stop));
+  if (chunks.size() > 1) ZERO_CHECK(select_pcm(chunks, pcm, stop));
   return chunks;
 }
 
 Result<std::vector<AudioChunk>> inference_chunks(std::span<const float> mono, std::stop_token stop) {
   if (stop.stop_requested()) return failure("ASR chunk planning cancelled");
   ZERO_ASSIGN(chunks, audio_chunks(mono, 16000));
+  if (chunks.size() < 2) return chunks;
   ZERO_CHECK(select_windows(chunks, stop, [&](size_t first, size_t count) {
     return std::ranges::all_of(mono.subspan(first, count), [](float x) { return x == 0; });
   }));
