@@ -23,7 +23,8 @@ public:
   // Streams retain the model. Serialize calls across all streams using the same queue.
   [[nodiscard]] Result<Stream> stream(uint32_t channels, std::string language, std::string context,
                                       uint32_t max_tokens, uint32_t capacity = Stream::maximum,
-                                      StreamMode mode = StreamMode::reuse);
+                                      StreamMode mode = StreamMode::reuse,
+                                      StreamPolicy policy = StreamPolicy::pauses);
   ~Transcriber();
   Transcriber(Transcriber&&) noexcept;
 

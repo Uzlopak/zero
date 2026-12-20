@@ -398,8 +398,14 @@ the benchmark. Use this same implementation for all entry points.
    model boundary. Allocate no ASR resources when disabled.
 4. **Streaming in validation.** [The CLI and C++ API](README.md#streaming-transcription)
    implement replay and reuse. [Paired runs](README.md#streaming-benchmarks)
-   matched native replay, including the late peak and short tail. Check
-   longer conversations and the frontend punctuation difference before
+   matched native replay, including the late peak and short tail. The
+   [three-minute streaming experiment](README.md#streaming-with-independent-windows)
+   found growing latency with continuous history. Independent 30-second
+   streams met the two-second update deadline and had fewer word edits
+   than five-second streams on one reading. Streaming now resets after
+   100 ms of relative quiet between 25 and 35 seconds, with a hard cutoff
+   at 35 seconds. All 91 emitted events matched replay on the same reading.
+   Check multi-speaker recordings and the frontend punctuation difference before
    declaring reference parity. Mirror the [reference streaming behavior](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/inference/qwen3_asr.py)
    with two-second updates, two initial chunks without a fixed prefix,
    five-token rollback and a final partial-chunk flush. Track provisional

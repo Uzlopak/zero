@@ -109,12 +109,36 @@ int16_t sample(std::span<const uint8_t> data, size_t n) {
   }
   return {};
 }
+[[nodiscard]] Status split(const std::string &path, const fs::path &output, uint32_t seconds) {
+  ZERO_ASSIGN(wav, audio::WavFile::open(path));
+  const auto pcm = wav.pcm();
+  if (pcm.sample_rate != rate || pcm.frames < 201) return failure("expected at least 201 frames at 16 kHz");
+  std::error_code ec;
+  if (!fs::create_directories(output, ec))
+    return failure("a new output directory is required for split windows", ErrorCode::io);
+  size_t offset = 0;
+  for (size_t i = 0; offset < pcm.frames; ++i) {
+    const size_t remaining = pcm.frames - offset;
+    size_t frames = std::min<size_t>(remaining, seconds * rate);
+    // A final stream needs at least 201 frames for reflection padding.
+    if (remaining > frames && remaining - frames < 201) frames = remaining - 201;
+    std::ofstream out(output / ("part" + std::to_string(i) + ".wav"), std::ios::binary | std::ios::noreplace);
+    ZERO_CHECK(header(out, uint32_t(frames), pcm.channels));
+    const auto bytes = pcm.bytes.subspan(offset * pcm.stride, frames * pcm.stride);
+    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    out.close();
+    if (!out) return failure("cannot write split WAV", ErrorCode::io);
+    offset += frames;
+  }
+  return {};
+}
 [[nodiscard]] Status run(int argc, char **argv) {
   std::string path, out;
+  uint32_t seconds = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--help" || flag == "-h") {
-      std::cout << "usage: asr_stream_fixtures --wav WAV --out DIR\n";
+      std::cout << "usage: asr_stream_fixtures --wav WAV --out DIR [--split-seconds N]\n";
       return {};
     }
     if (++i == argc)
@@ -123,12 +147,16 @@ int16_t sample(std::span<const uint8_t> data, size_t n) {
       path = argv[i];
     else if (flag == "--out" && out.empty())
       out = argv[i];
-    else
+    else if (flag == "--split-seconds" && !seconds) {
+      ZERO_ASSIGN(n, parse_number<uint32_t>(argv[i], flag));
+      if (!n || n > 1200) return failure("window length must be 1 to 1200 seconds");
+      seconds = n;
+    } else
       return failure("unknown or duplicate option: " + std::string(flag));
   }
   if (path.empty() || out.empty())
     return failure("--wav and --out are required");
-  return generate(path, out);
+  return seconds ? split(path, out, seconds) : generate(path, out);
 }
 } // namespace
 int main(int argc, char **argv) {

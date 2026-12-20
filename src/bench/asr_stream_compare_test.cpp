@@ -72,6 +72,46 @@ int main() {
   auto all = paired();
   auto ok = check(dir, all);
   test_require(ok.code == 0 && ok.out.contains("Matched 3 events per run"), "valid pairs");
+  const auto words = dir.path + "/words.txt", part = dir.path + "/bench.jsonl";
+  write(words, "last last");
+  auto joined = run({MEDIA_TOOL_PATH, "--windows", words, part, part});
+  test_require(joined.code == 0 && joined.out.contains(R"("distance":0)") &&
+               joined.out.contains(R"("repeated_words":["last"])"), "score one final transcript per window");
+  auto cut = all;
+  for (auto& e : cut) {
+    if (e.frames == 64000) e.text = "last";
+    if (e.final) e.text = "last last";
+  }
+  auto committed = [&](bool change) {
+    std::string log;
+    for (auto e : cut) {
+      if (change && e.final) e.text = "lost last";
+      const auto prefix = e.frames >= 64000 ? "\"committed_frames\":63000,\"committed_bytes\":4," :
+                                             "\"committed_frames\":0,\"committed_bytes\":0,";
+      log += "{" + std::string(prefix) + e.json().substr(1) + "\n";
+    }
+    write(part, log);
+    return run({MEDIA_TOOL_PATH, "--windows", words, part});
+  };
+  auto scored = committed(false);
+  test_require(scored.code == 0 && scored.out.contains(R"("repeated_words":["last"])"),
+               "score the actual internal join once");
+  rejected(committed(true), "committed prefix");
+  std::string sequence;
+  for (auto window : {0, 1})
+    for (const auto& event : all)
+      sequence += "{\"window\":" + std::to_string(window) + "," + event.json().substr(1) + "\n";
+  write(part, sequence);
+  auto combined = run({MEDIA_TOOL_PATH, "--windows", words, part});
+  test_require(combined.code == 0 && combined.out == joined.out &&
+               combined.out.contains(R"("median_total_ms": 123.0)"), "combine consecutive independent streams");
+  test_require(run({MEDIA_TOOL_PATH, part}).code != 0, "multiple windows require a join comparison");
+  write(part, "{\"window\":1," + all.front().json().substr(1));
+  rejected(run({MEDIA_TOOL_PATH, "--windows", words, part}), "missing stream window");
+  auto different = all;
+  different.back().text = "drift";
+  rejected(check(dir, different), "differs", true);
+  test_require(run({MEDIA_TOOL_PATH, "--windows", words, part}).code != 0, "reject unverified window");
   for (auto s : {R"("runs": 2)", R"("reused_updates": 2)", R"("peak_retained_kv_bytes": 900)",
                  R"("peak_retained_pcm_bytes": 128000)", R"("max_revised_bytes": 2)", R"("median_total_ms": 61.5)",
                  R"("real_time_factor": 0.0153)", R"("partial_max_ms": 21)", R"("partial_over_2s_count": 0)"})
@@ -82,6 +122,21 @@ int main() {
   auto deadlines = check(dir, slow);
   test_require(deadlines.code == 0 && deadlines.out.contains(R"("partial_max_ms": 2001)") &&
                deadlines.out.contains(R"("partial_over_2s_count": 1)"), "partial deadline summary");
+  auto misses = paired();
+  for (auto& e : misses) {
+    if (e.mode != "reuse") continue;
+    if (e.final) e.time = 3100;
+    else if (e.frames == 64000) {
+      e.time = 2100;
+      if (e.run == 1) e.reused = 0;
+    }
+  }
+  auto breakdown = check(dir, misses);
+  test_require(breakdown.code == 0 && breakdown.out.contains(R"("reused_over_2s_count": 1)") &&
+               breakdown.out.contains(R"("rebuilt_updates": 1, "rebuilt_over_2s_count": 1)") &&
+               breakdown.out.contains(R"("first_late_audio_s": 4.0)") &&
+               breakdown.out.contains(R"("longest_late_streak": 1)"),
+               "distinguish slow cached hops and rebuilds, excluding initial cache creation and final events");
   for (const auto* duration : {"-1", "NaN", "Infinity", "-Infinity", "1e9999", "true", "null"})
     rejected(check_raw(dir, all, R"("update_ms":10)", std::string("\"update_ms\":") + duration), "invalid update_ms");
   auto late = all;
@@ -109,6 +164,8 @@ int main() {
   }
   auto queued = check(dir, backlog);
   test_require(queued.code == 0 && queued.out.contains(R"("simulated_max_queue_ms": 3400.0)") &&
+               queued.out.contains(R"("first_late_audio_s": 2.0)") &&
+               queued.out.contains(R"("longest_late_streak": 2)") &&
                queued.out.contains(R"("simulated_max_partial_lag_ms": 3900.0)") &&
                queued.out.contains(R"("simulated_late_partials": 2)") &&
                queued.out.contains(R"("simulated_max_final_lag_ms": 3430.0)"), "simulated exact-hop backlog");

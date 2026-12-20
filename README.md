@@ -50,8 +50,10 @@ For [long recordings](src/qwen-asr/README.md#long-recordings), add
 Each cut resets the decoder and can change the wording. The default target is 1,200 seconds.
 
 [Streaming](src/qwen-asr/README.md#streaming-transcription) accepts a WAV
-file or raw 16 kHz mono PCM16LE on stdin. Each JSON line replaces the
-previous transcript until `final` is true.
+file or raw 16 kHz mono PCM16LE on stdin. It updates the transcript every
+two seconds and starts a fresh recognition window at a quiet pause near
+30 seconds, with a 35-second cutoff. Each JSON line replaces the previous
+transcript until `final` is true.
 
 Add `--asr-model "$ASR_DIR"` to `zero serve` to enable
 [WAV uploads and audio in chat](src/qwen-asr/README.md#http-transcription).

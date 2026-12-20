@@ -22,8 +22,10 @@ void compare(Transcriber& model) {
   constexpr uint32_t step = Stream::interval;
   constexpr size_t slab_bytes = size_t(256) * 28 * 2 * 2048;
   constexpr uint32_t max_updates = 24;
-  auto full = test_value(model.stream(1, "English", "", 8, max_updates * step + 1, StreamMode::replay));
-  auto fast = test_value(model.stream(1, "English", "", 8, max_updates * step + 1, StreamMode::reuse));
+  auto full = test_value(model.stream(1, "English", "", 8, max_updates * step + 1, StreamMode::replay,
+                                      StreamPolicy::continuous));
+  auto fast = test_value(model.stream(1, "English", "", 8, max_updates * step + 1, StreamMode::reuse,
+                                      StreamPolicy::continuous));
   StreamUpdate expected{};
   auto capture = [&](const StreamUpdate& update) -> Status {
     expected = update;

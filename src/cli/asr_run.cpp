@@ -13,7 +13,9 @@ namespace {
 Status report(const asr::StreamUpdate& update) {
   const auto& result = update.result;
   ZERO_ASSIGN(json, format_asr(result.language, result.text, result.exhausted, true));
-  std::cout << "{\"frames\":" << update.frames << ",\"final\":" << (update.final ? "true" : "false") << ","
+  std::cout << "{\"frames\":" << update.frames << ",\"committed_frames\":" << update.committed_frames
+            << ",\"committed_bytes\":" << update.committed_bytes
+            << ",\"final\":" << (update.final ? "true" : "false") << ","
             << std::string_view(json).substr(1) << std::flush;
   if (!std::cout) return failure("cannot write ASR stream", ErrorCode::io);
   return {};

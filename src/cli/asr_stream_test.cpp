@@ -22,12 +22,14 @@ using Clock = std::chrono::steady_clock;
 [[nodiscard]] Status validate(std::string_view line, uint32_t expected, bool final) {
   simdjson::dom::parser parser;
   simdjson::dom::element row;
-  uint64_t frames;
+  uint64_t frames, committed_frames, committed_bytes;
   bool finished, exhausted;
   std::string_view text, language;
   if (parser.parse(line.data(), line.size()).get(row) || row["frames"].get(frames) || frames != expected ||
       row["final"].get(finished) || finished != final || row["exhausted"].get(exhausted) ||
-      row["text"].get(text) || row["language"].get(language))
+      row["text"].get(text) || row["language"].get(language) ||
+      row["committed_frames"].get(committed_frames) || committed_frames > frames ||
+      row["committed_bytes"].get(committed_bytes) || committed_bytes > text.size())
     return failure("invalid stream event fields or boundaries");
   return {};
 }

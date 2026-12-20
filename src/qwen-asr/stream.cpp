@@ -1,4 +1,6 @@
 #include "qwen-asr/stream.hpp"
+#include "qwen-asr/stream_pause.hpp"
+#include "qwen-asr/output.hpp"
 #include "qwen-asr/tokenizer.hpp"
 #include <algorithm>
 #include <cstring>
@@ -37,68 +39,107 @@ Result<std::string> stream_prefix(const Tokenizer& tokenizer, std::string_view p
   return std::string{};
 }
 
-Result<Stream> Stream::create(uint32_t channels, Replay replay, uint32_t capacity) {
+Result<Stream> Stream::create(uint32_t channels, Replay replay, uint32_t capacity, StreamPolicy policy,
+                              std::function<void()> reset) {
   if ((channels != 1 && channels != 2) || !replay || capacity < 201 || capacity > maximum)
     return failure("invalid ASR stream configuration");
   Stream s;
   s.stride_ = 2 * channels;
   s.limit_ = size_t(capacity) * s.stride_;
-  // Leave pages untouched until arrival. The growing PCM view never relocates or copies prior blocks.
-  s.pcm_.reset(new (std::nothrow) uint8_t[s.limit_]);
+  s.policy_ = policy;
+  const auto frames = policy == StreamPolicy::pauses ? std::min(capacity, pause::limit) : capacity;
+  s.pcm_.reset(new (std::nothrow) uint8_t[size_t(frames) * s.stride_]);
   if (!s.pcm_) return failure("cannot reserve ASR stream storage", ErrorCode::io);
   s.replay_ = std::move(replay);
+  s.reset_ = std::move(reset);
   return s;
 }
 
-Status Stream::update(bool tail, std::stop_token stop) {
-  const uint32_t frames = uint32_t(used_ / stride_);
+Status Stream::update(bool tail, bool commit, std::stop_token stop) {
   if (stop.stop_requested()) return failure("ASR stream cancelled");
-  if (last_.frames < 2 * interval) history_.clear();
-  const audio::Pcm16View pcm{{pcm_.get(), used_}, 16000, stride_ / 2, stride_, frames};
+  if (updates_ < 2) history_.clear();
+  auto frames = uint32_t(used_ / stride_);
+  // EOF can follow a reset by only one sample. Padding never advances source time.
+  if (frames < 201) {
+    frames = 8000;
+    std::memset(pcm_.get() + used_, 0, size_t(frames) * stride_ - used_);
+  }
+  const audio::Pcm16View pcm{{pcm_.get(), size_t(frames) * stride_}, 16000, stride_ / 2, stride_, frames};
   ZERO_ASSIGN(result, replay_(pcm, history_, tail, stop));
   if (stop.stop_requested()) return failure("ASR stream cancelled");
   if (result.exhausted) {
     ZERO_CHECK(trim_incomplete(history_));
     ZERO_CHECK(trim_incomplete(result.text));
   }
-  last_ = {frames, tail, std::move(result)};
+  ++updates_;
+  result.exhausted |= exhausted_;
+  if (!committed_text_.empty()) {
+    std::string joined = committed_text_;
+    append_segment(joined, result.text, previous_language_, result.language);
+    result.text = std::move(joined);
+  }
+  if (!result.language.empty() && result.language != previous_language_) {
+    if (commit) previous_language_ = result.language;
+    if (!languages_.empty()) result.language = languages_ + ',' + result.language;
+  } else {
+    result.language = languages_;
+  }
+  const auto received = uint32_t(total_ / stride_);
+  if (commit) {
+    if (reset_) reset_();
+    result.retained_kv_bytes = 0;
+    committed_text_ = result.text;
+    languages_ = result.language;
+    exhausted_ = result.exhausted;
+    used_ = 0;
+    updates_ = 0;
+    history_.clear();
+  }
+  last_ = {received, false, std::move(result), received - uint32_t(used_ / stride_), committed_text_.size()};
   return {};
 }
 
 void Stream::release() {
   replay_ = {};
+  reset_ = {};
   pcm_.reset();
   used_ = 0;
   history_.clear();
+  committed_text_.clear();
   last_.result.retained_kv_bytes = 0;
+}
+
+Status Stream::consume(std::span<const uint8_t> bytes, const Sink& emit, std::stop_token stop) {
+  const auto block = interval * stride_;
+  while (!bytes.empty()) {
+    if (stop.stop_requested()) return failure("ASR stream cancelled");
+    size_t n = std::min(bytes.size(), block - total_ % block);
+    if (policy_ == StreamPolicy::pauses) {
+      const auto first = (pause::start + pause::length) * stride_;
+      const auto step = pause::step * stride_;
+      n = std::min(n, used_ < first ? first - used_ : step - used_ % step);
+    }
+    std::memcpy(pcm_.get() + used_, bytes.data(), n);
+    used_ += n;
+    total_ += n;
+    bytes = bytes.subspan(n);
+    const bool hop = total_ % block == 0;
+    const bool cut = policy_ == StreamPolicy::pauses && used_ % stride_ == 0 &&
+                     pause::detected({pcm_.get(), used_}, stride_, reference_energy_);
+    if (hop || cut) ZERO_CHECK(update(!hop, cut, stop));
+    if (hop) ZERO_CHECK(emit(last_));
+  }
+  return {};
 }
 
 Status Stream::push(std::span<const uint8_t> bytes, const Sink& emit, std::stop_token stop) {
   if (!pcm_ || closed_ || !emit) return failure("invalid or closed ASR stream");
-  if (bytes.size() > limit_ - used_) return failure("ASR stream exceeds its frame limit");
-  // A failure after a partial emission cannot be retried without duplicating output.
+  if (bytes.size() > limit_ - total_) return failure("ASR stream exceeds its frame limit");
   closed_ = true;
-  if (stop.stop_requested()) {
-    release();
-    return failure("ASR stream cancelled");
-  }
-  const size_t block = interval * stride_;
-  while (!bytes.empty()) {
-    const size_t n = std::min(bytes.size(), block - used_ % block);
-    std::memcpy(pcm_.get() + used_, bytes.data(), n);
-    used_ += n;
-    bytes = bytes.subspan(n);
-    if (used_ % block == 0) {
-      auto status = update(false, stop);
-      if (status) status = emit(last_);
-      if (!status) {
-        release();
-        return status;
-      }
-    }
-  }
-  closed_ = false;
-  return {};
+  auto status = stop.stop_requested() ? Status(failure("ASR stream cancelled")) : consume(bytes, emit, stop);
+  if (!status) release();
+  else closed_ = false;
+  return status;
 }
 
 Result<StreamUpdate> Stream::finish(std::stop_token stop) {
@@ -107,10 +148,10 @@ Result<StreamUpdate> Stream::finish(std::stop_token stop) {
   Status status;
   if (stop.stop_requested())
     status = failure("ASR stream cancelled");
-  else if (used_ % stride_ || used_ / stride_ < 201)
+  else if (total_ % stride_ || total_ / stride_ < 201)
     status = failure("incomplete or too short PCM16 stream");
-  else if (used_ / stride_ != last_.frames)
-    status = update(true, stop);
+  else if (total_ / stride_ != last_.frames)
+    status = update(true, false, stop);
   else
     last_.result.reused_rows = 0;
   release();

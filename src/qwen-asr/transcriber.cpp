@@ -214,7 +214,7 @@ Result<Transcription> Transcriber::transcribe(std::span<const float> mono, std::
 }
 
 Result<Stream> Transcriber::stream(uint32_t channels, std::string language, std::string context, uint32_t budget,
-                                   uint32_t capacity, StreamMode mode) {
+                                   uint32_t capacity, StreamMode mode, StreamPolicy policy) {
   if (!impl_ || !budget) return failure("invalid streaming transcriber or output budget");
   ZERO_CHECK(prepare_prompt(impl_->tokenizer, context, language, 1, budget));
   struct Session {
@@ -224,7 +224,7 @@ Result<Stream> Transcriber::stream(uint32_t channels, std::string language, std:
   auto session = std::make_shared<Session>(impl_, Impl::StreamCache{});
   return Stream::create(
       channels,
-      [session = std::move(session), language = std::move(language), context = std::move(context), budget,
+      [session, language = std::move(language), context = std::move(context), budget,
        mode](const audio::Pcm16View& pcm, std::string& history, bool tail, std::stop_token stop) {
         // The stream only appends PCM. Context, language and all tokens preceding the audio are fixed.
         const auto& model = session->owner;
@@ -237,6 +237,6 @@ Result<Stream> Transcriber::stream(uint32_t channels, std::string language, std:
             },
             Clock::now(), &history, tail, cache);
       },
-      capacity);
+      capacity, policy, [session] { session->cache = {}; });
 }
 } // namespace zero::asr

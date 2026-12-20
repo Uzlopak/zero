@@ -234,8 +234,9 @@ build/zero asr --model "$ASR_DIR" --audio - --stream < microphone.pcm
 The WAV path accepts mono or stereo. Stdin accepts signed little-endian
 mono PCM16 at 16 kHz without a header. Each line is a complete replacement
 hypothesis with `frames` per channel, `final`, `language`, `text` and
-`exhausted`. The first partial is flushed after 32,000 frames. The first
-two partials can change freely. Later updates roll back five tokens and
+`exhausted`. The first partial is flushed after 32,000 frames. Updates
+continue at two-second intervals across recognition windows. The first
+two partials of each window can change freely. Later updates roll back five tokens and
 back up further if needed to preserve UTF-8. A short last chunk keeps at
 least one prior token when possible. EOF flushes the tail or marks the
 last exact hop final without decoding it again. The minimum is 201 frames,
@@ -243,10 +244,26 @@ the maximum is 1,200 seconds, and partial PCM samples at EOF are rejected.
 Live input is available through the CLI and [C++ API](transcriber.hpp).
 HTTP uploads still take a complete WAV.
 
+The [pause detector](stream_pause.hpp) starts listening for a quiet
+100 ms interval after 25 seconds. Every 20 ms it compares the energy
+of the last 100 ms across all channels with the 90th percentile of
+100 ms blocks in the first 25 seconds. The threshold relaxes from
+about 30 dB below that reference to 18 dB below it by 30 seconds.
+The first qualifying interval ends the window. At 35 seconds the
+window ends even during speech. No future samples are needed.
+
+At each cut, the transcriber finishes the current text, releases its KV
+and clears the rollback history. It keeps the model and supplied context.
+`committed_frames` counts source frames through the last cut.
+`committed_bytes` is the length of the stable UTF-8 prefix in `text`.
+When `final` is true, the entire text is final. A truncated committed
+window keeps `exhausted` true. An EOF fragment shorter than 201 frames
+after a cut gets zero padding without advancing the source clock.
+
 One stream owns its PCM and decoder KV. Serialize operations on streams
-sharing a transcriber. The PCM allocation reserves at most 38.4 MB mono or
-76.8 MB stereo, touching pages as samples arrive. Each update still uploads
-the accumulated signal and recomputes the frontend. A four-byte mel peak
+sharing a transcriber. The default PCM allocation reserves at most
+1,120,000 bytes mono or 2,240,000 bytes stereo. Each update uploads
+the current window and recomputes the frontend. A four-byte mel peak
 readback determines whether the global clipping floor changed. Reuse starts
 only after a complete eight-second encoder window plus 40 samples of right
 context. For every stable window, skip 104 tower rows and their decoder KV
@@ -254,7 +271,9 @@ prefill. Always recompute the mutable audio and text suffix. A peak change
 forces full replay. When KV grows in 256-position units, the decoder copies
 only the fixed prompt and stable audio prefix on the GPU. It replaces one
 key or value buffer at a time to limit temporary storage. Closing the
-stream releases the PCM and retained KV.
+stream releases the PCM and retained KV. For comparisons with unbounded
+history within the 1,200-second input limit, the C++ API also accepts
+`StreamPolicy::continuous`. This policy reserves the full stream capacity.
 
 ### Streaming benchmarks
 
@@ -295,7 +314,7 @@ The [fixture tool](../../tests/asr/speech_fixture.cpp) decodes the
 44.1 kHz stereo interval, averages channels in FP64, and resamples to
 16 kHz mono PCM16. The resulting WAV has SHA-256
 `fe69cfbaaaa78c35c0817779fcdbb4829afa06fd30686ca7ac3d90b89b4e7ca6`.
-Use the same benchmark with `1 both`. All 26 events matched across modes.
+Use the same benchmark with `1 both --continuous`. All 26 events matched across modes.
 Replay took 31.00 s and reuse took 21.29 s. Reuse skipped work on 17 of
 25 partials and retained up to 140 MiB of KV. At 48 s the KV allocation
 grew from 112 to 140 MiB and prefill restarted. That update took 2.09 s.
@@ -336,6 +355,91 @@ late impulse, 11 of 13 events matched. A comma in place of a semicolon
 at 10 seconds on JFK carried through to the final result. With
 `--native-features build` the same CPU backend matched all 13 events.
 The ordinary reference comparison reports the mismatch as a failure.
+
+### Streaming with independent windows
+
+The default streaming policy uses pauses. On the [three-minute reading](#sustained-speech)
+it cut at 30.28, 65.28, 100.18, 131.24 and 162.12 seconds. The second cut
+used the 35-second fallback. Four cuts found a quiet interval. One paired
+Arc 140T run matched all 91 emitted events across replay and reuse,
+including the committed prefix, token IDs, language, text and exhaustion.
+
+| Policy | Total processing | Partial p50 / p95 / max | Late partials | Peak retained KV |
+|---|---:|---:|---:|---:|
+| Pause cuts, replay | 84.02 s | 869 / 1,593 / 1,889 ms | 0 | 0 |
+| Pause cuts, reuse | 58.68 s | 629 / 983 / 1,301 ms | 0 | 112 MiB |
+
+Reuse skipped work on 56 of 90 partials. The final transcript had 20
+word edits against the approximate book reference, the same count as
+fixed 30-second cuts. No join repeated a word. The only edits within
+five words of a join were “new comers” rendered as “newcomers” near
+162 seconds. Every partial met the simulated two-second deadline on
+this clip. A general accuracy advantage over fixed cuts remains unproven.
+
+```bash
+build/asr_stream_bench "$ASR_DIR" build/speech180.wav 1 both >build/pauses.jsonl
+build/asr_stream_compare --windows build/known.txt build/pauses.jsonl
+```
+
+The same input exposed a latency limit with growing history. In a
+diagnostic continuous reuse run, the first update over two
+seconds arrived at 74 s. It took 3.47 s with zero reused rows. At 80 s an
+update took 2.04 s despite reusing 936 audio rows. The last observed update
+at 142 s took 4.45 s. We stopped this run to benchmark shorter windows.
+The continuous run has no final transcript or paired replay measurement.
+
+The benchmark can open a fresh stream for each fixed window while keeping
+the normal two-second update interval. A five-second window flushes its
+last second at close. A 30-second window ends on an exact update. These
+cuts use no lookahead or pause search. Pass `--continuous` to suppress
+additional cuts inside each fixed window.
+
+| Window | Joins | Processing time | Partial p95 / max | Peak retained KV | Insert / delete / substitute |
+|---|---:|---:|---:|---:|---:|
+| 5 s | 35 | 46.54 s | 687 / 798 ms | 0 | 4 / 9 / 18 |
+| 30 s | 5 | 57.22 s | 938 / 1,292 ms | 112 MiB | 2 / 5 / 13 |
+
+These are single paired runs on Arc 140T with reuse enabled for the timed
+column. Timing sums all updates and closes, excluding startup, capture,
+file handling and stream creation. The 30-second test used a fresh process
+per window. The five-second test kept the weights loaded. All 108 and 96
+events respectively matched their own full replay in token IDs, text,
+language and exhaustion. Replay took 46.22 s and 74.31 s respectively.
+Five seconds is too short to reuse an eight-second encoder window. The
+zero indicates no KV retained between updates. The 30-second streams
+reused rows on 58 of 90 partials.
+
+Neither setting missed a simulated two-second partial deadline. Comparing
+the joined transcripts to 544 normalized book words gave 31 edits at five
+seconds and 20 at 30 seconds. At 125 s, the shorter windows repeated
+“of” between “share of” and “of beauty”. The 30-second joins had no repeated
+words or insertions or deletions within five words of a boundary.
+Differences elsewhere can also come from changed context. These results
+cover one reader and an approximate reference. Longer conversations with
+several speakers still need validation.
+
+To repeat with one model load per window size, use the WAV and text from
+[sustained speech](#sustained-speech) and a fresh output directory.
+
+```bash
+cmake --build build --parallel 4 --target asr_stream_bench asr_stream_fixtures asr_stream_compare
+root=$(mktemp -d build/asr-windows.XXXXXX)
+for seconds in 5 30; do
+  dir="$root/$seconds"
+  build/asr_stream_fixtures --wav build/speech180.wav --out "$dir" --split-seconds "$seconds"
+  mapfile -t parts < <(printf '%s\n' "$dir"/part*.wav | sort -V)
+  build/asr_stream_bench "$ASR_DIR" "${parts[0]}" 1 both "${parts[@]:1}" --continuous >"$dir/events.jsonl"
+  build/asr_stream_compare --windows build/known.txt "$dir/events.jsonl"
+done
+```
+
+The comparison verifies every replay/reuse pair before scoring one final
+transcript per window. It also accepts multiple logs in recording order.
+The simulated timeline carries unfinished work across each close. The
+summary separates updates that reused audio rows from rebuilds following
+a retained cache. `first_late_audio_s` and `longest_late_streak` include
+queueing delay. A tail below 201 frames borrows just enough samples from
+the previous window to meet the encoder minimum.
 
 ## HTTP transcription
 

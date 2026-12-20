@@ -8,6 +8,7 @@ std::string_view asr_help() {
          "--chunk-seconds targets 1 to 1200 seconds per offline chunk (default 1200). "
          "Each chunk resets recognition context and gets its own token limit.\n"
          "--stream emits JSON lines every two seconds. Use --audio - for raw mono PCM16LE at 16 kHz.\n"
+         "Streaming starts a new window at a 100 ms pause after 25 seconds or at 35 seconds.\n"
          "Transcribe an audio file. Language is detected automatically when omitted; "
          "the default token limit is 1024.\n";
 }

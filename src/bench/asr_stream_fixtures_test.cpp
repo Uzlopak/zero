@@ -90,8 +90,37 @@ void errors() {
   auto stereo = parse(result);
   test_require(sample(stereo, 0) == 0 && sample(stereo, 1) == 1, "silent stereo channels differ");
 }
+void windows() {
+  TempDir t;
+  const auto src = t.path + "/in.wav", out = t.path + "/parts";
+  wav(src, 2 * 480000 + 201, 2);
+  const auto split = [&](std::string value) {
+    return run({MEDIA_TOOL_PATH, "--wav", src, "--out", out, "--split-seconds", value});
+  };
+  for (auto value : {"0", "-1", "1201", "1.5"}) test_require(split(value).code != 0, "bad window length");
+  test_require(split("30").code == 0, "split stereo into 30-second streams");
+  auto original = read(src);
+  auto pcm = parse(original);
+  size_t offset = 0;
+  for (const auto& name : {"part0.wav", "part1.wav", "part2.wav"}) {
+    auto file = read(out + "/" + name);
+    auto part = parse(file);
+    test_require(part.channels == 2 && part.frames == (offset < 2 * 480000 * 4 ? 480000 : 201) &&
+                     std::ranges::equal(part.bytes, pcm.bytes.subspan(offset, part.bytes.size())),
+                 "preserve all channels and the short final window");
+    offset += part.bytes.size();
+  }
+  test_require(offset == pcm.bytes.size() && split("30").code != 0, "no loss or overwrite");
+  const auto tiny = t.path + "/tail.wav", tail = t.path + "/tail";
+  wav(tiny, 80001);
+  test_require(run({MEDIA_TOOL_PATH, "--wav", tiny, "--out", tail, "--split-seconds", "5"}).code == 0 &&
+                   parse(read(tail + "/part0.wav")).frames == 79800 &&
+                   parse(read(tail + "/part1.wav")).frames == 201,
+               "leave enough samples for the last stream without adding silence");
+}
 } // namespace
 int main() {
   fixtures();
+  windows();
   errors();
 }
