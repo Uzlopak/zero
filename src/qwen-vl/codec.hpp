@@ -12,5 +12,6 @@ struct ImageSource {
   wuffs_base__image_config config;
 };
 
+[[nodiscard]] wuffs_base__image_decoder::unique_ptr webp_decoder();
 [[nodiscard]] Result<ImageSource> read_image_source(std::span<const uint8_t> bytes, ImageLabels labels);
 }

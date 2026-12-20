@@ -1,12 +1,19 @@
 #include "serve/request.hpp"
+#include "qwen-vl/image_format.hpp"
 #include <array>
 
 namespace zero::serve {
 Result<ImageBytes> image_data_url(std::string_view url) {
-  constexpr std::string_view png="data:image/png;base64,", jpeg="data:image/jpeg;base64,";
-  if (url.starts_with(png)) url.remove_prefix(png.size());
-  else if (url.starts_with(jpeg)) url.remove_prefix(jpeg.size());
-  else return failure("image_url requires an inline base64 PNG or JPEG data URL");
+  constexpr std::string_view base64=";base64,";
+  const auto marker=url.find(base64);
+  if (!url.starts_with("data:image/") || marker==url.npos || marker>64)
+    return failure("image_url requires an inline base64 image data URL");
+  const auto mime=url.substr(5,marker-5);
+  bool known=false;
+  for (const auto& format:vl::image_formats())
+    for (const auto label:format.mime_types) known |= label==mime;
+  if (!known) return failure("unsupported image MIME type");
+  url.remove_prefix(marker+base64.size());
   if (url.empty() || url.size()%4 || url.size()/4*3>max_image_bytes+2)
     return failure("invalid base64 image size");
   static constexpr auto table=[] {
@@ -32,6 +39,7 @@ Result<ImageBytes> image_data_url(std::string_view url) {
     }
   }
   if ((bits & ((1u<<live)-1)) || data.size()>max_image_bytes) return failure("invalid base64 image padding or size");
+  ZERO_CHECK(vl::identify_image(data,{{},mime}));
   return data;
 }
 }

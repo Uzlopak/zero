@@ -65,6 +65,10 @@ int main() {
                !Qwen4ZePrefill::single_batch(8,false,false),"preserve the single-slot and streaming schedules");
   test_require(Qwen4ZePrefill::single_batch(320,false,true) && Qwen4ZePrefill::single_batch(8,false,true),
                "resident multi-slot prefill must avoid a command queue per layer and width");
+  const auto grouped=Qwen4ZePrefill::group_layers;
+  test_require(grouped(true,false,false,true) && grouped(true,false,true,false) &&
+               !grouped(false,false,false,true) && !grouped(true,true,false,true) && !grouped(true,false,false,false),
+               "group multi-slot vision and NVFP4 queues while preserving activity capture and solo schedules");
   const auto midpoint=Qwen4ZePrefill::midpoint;
   test_require(midpoint(1024,40,false,true)==19 && midpoint(1024,1,false,true)==0 &&
                !midpoint(512,40,false,true) && !midpoint(1024,40,true,true) && !midpoint(1024,40,false,false),

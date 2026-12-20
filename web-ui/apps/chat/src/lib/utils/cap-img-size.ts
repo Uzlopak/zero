@@ -1,3 +1,4 @@
+import { zeroImageType } from './zero-images';
 import { getJpegOrientationFromDataUrl, isJpegMimeType } from './jpeg-orientation';
 import { BASE64_IMAGE_URI_REGEX, IMAGE } from '#lib/constants/index.ts';
 import { MimeTypeImage } from '#lib/enums/index.ts';
@@ -28,6 +29,16 @@ export function capImageDataUrlSize(
 			}
 
 			const mimeType = mimeMatch[1] as MimeTypeImage;
+
+			// Keep animations intact for server-side rejection. Preview-only formats
+			// may have no browser decoder. Only PNG and JPEG use the canvas path.
+			if (
+				zeroImageType(mimeType) &&
+				mimeType !== MimeTypeImage.PNG &&
+				mimeType !== MimeTypeImage.JPEG
+			) {
+				return resolve(base64UrlImage);
+			}
 
 			if (!Object.values(MimeTypeImage).includes(mimeType)) {
 				return reject(new Error(`Unsupported image MIME type: ${mimeType}`));

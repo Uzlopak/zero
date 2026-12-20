@@ -11,7 +11,13 @@ using zero::test_require;
 using zero::test_value;
 
 void set_u32(Bytes& bytes, size_t offset, uint32_t value) {
+  test_require(offset <= bytes.size() && bytes.size() - offset >= 4, "u32 fixture bounds");
   for (size_t i = 0; i < 4; ++i) bytes[offset + i] = uint8_t(value >> (8 * i));
+}
+void set_u16(Bytes& bytes, size_t offset, uint16_t value) {
+  test_require(offset <= bytes.size() && bytes.size() - offset >= 2, "u16 fixture bounds");
+  bytes[offset] = uint8_t(value);
+  bytes[offset + 1] = uint8_t(value >> 8);
 }
 
 void append_chunk(Bytes& bytes, std::string_view id, std::span<const uint8_t> data) {
@@ -47,6 +53,24 @@ void check_pcm() {
                    pcm.bytes[2] == 0xff && pcm.bytes[3] == 0x7f,
                "preserve signed PCM sample bytes");
   test_require(!parse_wav(bytes, 2) && !parse_wav(bytes, 0), "reject over the frame budget");
+}
+
+void check_stereo_and_rates() {
+  for (const uint32_t rate : {44100u, 48000u}) {
+    auto format = kPcmFormat;
+    set_u16(format, 2, 2);
+    set_u32(format, 4, rate);
+    set_u32(format, 8, rate * 4);
+    set_u16(format, 12, 4);
+    auto bytes = wave(format, Bytes{0, 0x80, 0xff, 0x7f, 0, 0, 1, 0});
+    const auto pcm = test_value(parse_wav(bytes, 2));
+    test_require(pcm.sample_rate == rate && pcm.channels == 2 && pcm.stride == 4 && pcm.frames == 2,
+                 "borrow interleaved stereo PCM at its original sample rate");
+    test_require(pcm.bytes.data() == bytes.data() + 44, "stereo samples are not copied");
+    test_require(!parse_wav(wave(format, Bytes{0, 0, 0, 0, 0, 0}), 2), "reject partial stereo frame");
+    set_u32(format, 8, rate * 2);
+    test_require(!parse_wav(wave(format, Bytes{0, 0, 0, 0}), 2), "reject inconsistent stereo byte rate");
+  }
 }
 
 void check_chunks_and_silence() {
@@ -122,6 +146,7 @@ void check_bad_format() {
 
 int main() {
   check_pcm();
+  check_stereo_and_rates();
   check_chunks_and_silence();
   check_bad_structure();
   check_bad_format();

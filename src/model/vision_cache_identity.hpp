@@ -25,6 +25,9 @@ class VisionCacheEntry {
   [[nodiscard]] static Result<VisionCacheEntry> create(
       std::shared_ptr<const VisionCacheScope> scope, VisionPrompt&& prompt, std::vector<ImageBytes>&& images);
 
+  [[nodiscard]] static Result<VisionCacheEntry> create_shared(
+      std::shared_ptr<const VisionCacheScope> scope, VisionPrompt&& prompt, VisionKeys images);
+
   [[nodiscard]] VisionCacheLease release() && { return std::move(lease_); }
 
   // The key may be prepared without embedded rows. A null key is a text request.

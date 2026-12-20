@@ -23,7 +23,7 @@ check_build() {
   grep -Fx "ZERO_BUILD_WEB_UI:BOOL=$ui" "$work/build/CMakeCache.txt"
 }
 
-check_build "$HOME/workspace/llama.cpp" ON
+check_build "" ON
 check_build "$work/custom llama" OFF "-DZERO_LLAMA_CPP_DIR=$work/custom llama" -DZERO_BUILD_WEB_UI=OFF
 check_build "" ON -DZERO_LLAMA_CPP_DIR=
-check_build "$HOME/workspace/llama.cpp" ON
+check_build "" ON

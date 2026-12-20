@@ -13,6 +13,7 @@
 #include "ze/kernels.hpp"
 #include "runner/ze.hpp"
 #include "model/projector.hpp"
+#include "qwen-vl/image_format.hpp"
 #include <fstream>
 #include <iostream>
 
@@ -48,9 +49,8 @@ Status generate(const CliOptions& o) {
       if (bytes<=0 || bytes>std::streamoff(max_image_bytes)) return failure("cannot read image or exceeds 16 MiB: "+path);
       auto& image=images.emplace_back(size_t(bytes));
       if (!in.seekg(0).read(reinterpret_cast<char*>(image.data()),bytes)) return failure("failed reading "+path,ErrorCode::io);
+      ZERO_CHECK(vl::identify_image(image,{path,{}}));
     }
-    ZERO_ASSIGN(loaded,Projector::open(o.mmproj,o.gguf,file,config,tokenizer,std::min(config.context,o.context)));
-    projector=std::move(loaded);
   }
   ZERO_ASSIGN(constraint,o.grammar_file.empty()?load_cli_schema(o.json_schema_file):load_cli_grammar(o.grammar_file,o.grammar_depth,&tokenizer));
   // Sparse attention keeps each token's cost bounded; the KV caches take -c positions.
@@ -76,6 +76,11 @@ Status generate(const CliOptions& o) {
   LoadingBar loading(std::cerr,is_terminal(stderr));
   StartupScope creating("Create model");
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
+  if (!o.mmproj.empty()) {
+    ZERO_ASSIGN(loaded,Projector::open_device(o.mmproj,file,config,tokenizer,context,
+                                              model->vision_context(),ze_kernel_directory()));
+    projector=std::move(loaded);
+  }
   ZERO_CHECK(model->set_filters(o.filters,&tokenizer));
   creating.finish();
   loading_phase.reset();
@@ -93,6 +98,12 @@ Status generate(const CliOptions& o) {
     ZERO_ASSIGN(ids,qwen4_prompt(tok,user,first,first?images.size():0));
     if (!first || !projector) return ids;
     const std::vector<int32_t> input(ids.begin(),ids.end());
+    if (!o.chat) {
+      ZERO_ASSIGN(lease,projector->prepare_lease(input,std::move(images)));
+      ZERO_CHECK(model->set_vision(*lease.prompt));
+      return std::vector<uint32_t>(lease.prompt->tokens.begin(),lease.prompt->tokens.end());
+    }
+    // A reset starts another first turn with the original attachments.
     ZERO_ASSIGN(plan,projector->prepare(input,images,true));
     ZERO_CHECK(model->set_vision(plan));
     return std::vector<uint32_t>(plan.tokens.begin(),plan.tokens.end());

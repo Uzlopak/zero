@@ -2,6 +2,18 @@
 #include <algorithm>
 
 namespace zero {
+VisionKeys vision_keys(std::vector<ImageBytes>&& images) {
+  VisionKeys keys;
+  keys.reserve(images.size());
+  for (auto& bytes:images) {
+    auto same=std::ranges::find_if(keys,[&](const auto& key){return *key==bytes;});
+    if (same==keys.end()) keys.push_back(std::make_shared<const ImageBytes>(std::move(bytes)));
+    else keys.push_back(*same);
+  }
+  images.clear();  // Release duplicate compressed payloads before an HTTP request queues.
+  return keys;
+}
+
 Result<VisionPrompt> vision_prompt(std::span<const int32_t> input,VisionTokens ids,
                                    std::span<const VisionGrid> grids,uint32_t context) {
   if (input.size()>context) return failure("image prompt exceeds the context");

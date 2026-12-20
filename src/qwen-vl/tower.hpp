@@ -1,0 +1,65 @@
+#pragma once
+#include "core/status.hpp"
+#include "model/vision.hpp"
+#include "qwen-vl/tower_cache.hpp"
+#include "qwen-vl/weights.hpp"
+#include "ze/batch.hpp"
+#include <functional>
+#include <optional>
+#include <array>
+#include <cstdint>
+namespace zero::vl {
+struct TowerPlan {
+  VisionGrid grid;
+  uint32_t rows;
+  uint64_t input_bytes, residual_bytes, qkv_bytes, mlp_f32_bytes, mlp_f16_bytes, attention_bytes, shared_f32_bytes, shared_f16_bytes, total_bytes;
+};
+// One stable input, attention output, two residuals and two shared scratch buffers.
+[[nodiscard]] Result<TowerPlan> plan_tower(VisionGrid grid,bool fused_mlp=false);
+
+struct TowerKernels {
+  const ZeKernel& norm_pack;
+  const ZeKernel& qkv;
+  const ZeKernel& rope;
+  const ZeKernel& attention;
+  const ZeKernel& attention_pack;
+  const ZeKernel& attention_projection;
+  const ZeKernel& mlp_up;
+  std::optional<std::reference_wrapper<const ZeKernel>> mlp_gelu_pack;
+  const ZeKernel& mlp_down;
+  const ZeKernel* attention_interleave=nullptr;
+  const ZeKernel* attention_small=nullptr;
+};
+
+// Borrowed resources and the context outlive this object; runs are serialized.
+// The returned output is borrowed and valid only until the next run or growth.
+class Tower {
+ public:
+  [[nodiscard]] static Result<Tower> create(ZeContext& ctx,const ProjectorWeights& weights,
+                                             TowerKernels kernels,size_t max_recordings=2);
+  Tower(Tower&&) noexcept = default;
+  Tower& operator=(Tower&&) = delete;
+  Tower(const Tower&) = delete;
+  Tower& operator=(const Tower&) = delete;
+  [[nodiscard]] Result<const ZeBuffer*> run(VisionGrid grid,const ZeBuffer& input,bool reuse=true);
+  size_t retained_bytes() const;
+  size_t recording_count() const { return recordings_.size(); }
+  uint32_t capacity_rows() const { return capacity_rows_; }
+ private:
+  struct Layer {
+    const ZeBuffer *ln1_weight{},*ln1_bias{},*qkv_weight{},*qkv_bias{},*attn_weight{},*attn_bias{};
+    const ZeBuffer *ln2_weight{},*ln2_bias{},*up_weight{},*up_bias{},*down_weight{},*down_bias{};
+  };
+  Tower(ZeContext& ctx,TowerKernels kernels,size_t capacity)
+    : ctx_(ctx),kernels_(kernels),recordings_(capacity) {}
+  [[nodiscard]] Status ensure(uint32_t rows);
+  [[nodiscard]] Result<ZeBatch> record(VisionGrid grid);
+  ZeContext& ctx_;
+  TowerKernels kernels_;
+  std::array<Layer,ProjectorConfig::layers> layers_{};
+  uint32_t capacity_rows_=0;
+  ZeBuffer input_,attention_,post_attention_,output_,scratch_f32_,scratch_f16_,qkv_,packed_,output_view_;
+  // Destroy recorded command lists before views and their backing allocations.
+  TowerCache<ZeBatch> recordings_;
+};
+}

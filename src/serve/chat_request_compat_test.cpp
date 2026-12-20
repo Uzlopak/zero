@@ -25,14 +25,14 @@ ApiTestResponse send(ServeApi& api,std::string_view messages,bool stream,uint32_
   return response;
 }
 void invalid_shapes() {
-  const std::string image=R"({"messages":[{"role":"user","content":[{"type":"text","text":"first"},{"type":"image_url","image_url":{"url":"data:image/png;base64,QUJDRA=="}},{"type":"text","text":"last"}]}]})";
+  const std::string image=R"({"messages":[{"role":"user","content":[{"type":"text","text":"first"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}},{"type":"text","text":"last"}]}]})";
   test_require(!parse_chat_request(image,{}),"image without a projector");
   RequestDefaults vision; vision.vision=true;
   auto parsed=test_value(parse_chat_request(image,vision));
-  test_require(parsed.images==std::vector<std::vector<uint8_t>>{{65,66,67,68}} && !parsed.template_json.contains("QUJD") &&
+  test_require(parsed.images==std::vector<std::vector<uint8_t>>{{137,80,78,71,13,10,26,10}} && !parsed.template_json.contains("iVBOR") &&
       parsed.template_json.contains(R"({"type":"image"})"),"image content is split from template input");
   for(const char* url:{"http://example.org/a.png","file:///etc/hosts","data:image/png;base64,AB==","data:image/png;base64,!!!!"}) {
-    auto bad=image; bad.replace(bad.find("data:"),std::string_view("data:image/png;base64,QUJDRA==").size(),url);
+    auto bad=image; bad.replace(bad.find("data:"),std::string_view("data:image/png;base64,iVBORw0KGgo=").size(),url);
     test_require(!parse_chat_request(bad,vision),"unsafe or malformed image URL");
   }
   auto assistant=image;
@@ -41,7 +41,7 @@ void invalid_shapes() {
   std::string many=R"({"messages":[{"role":"user","content":[)";
   for(size_t i=0;i<max_images+1;++i) {
     if (i) many+=',';
-    many+=R"({"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AQID"}})";
+    many+=R"({"type":"image_url","image_url":{"url":"data:image/jpeg;base64,/9j/"}})";
     if(i+1==max_images) test_require(test_value(parse_chat_request(many+"]}]}",vision)).images.size()==max_images,
         "image count at the limit");
   }

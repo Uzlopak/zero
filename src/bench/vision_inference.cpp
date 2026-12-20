@@ -9,8 +9,24 @@
 
 namespace {
 using namespace zero;
+// Vary only metadata so every sample misses the row cache and sees identical pixels.
+[[nodiscard]] Result<ImageBytes> fresh_image(const ImageBytes& bytes,uint8_t tag) {
+  const std::string_view input(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+  if (input.size()<12 || !input.starts_with("RIFF") || input.substr(8,4)!="WEBP") return tagged_jpeg(bytes,tag);
+  if (bytes.size()>max_image_bytes-10) return failure("invalid WebP benchmark size");
+  uint32_t size=0;
+  for (size_t i=0;i<4;++i) size|=uint32_t(bytes[4+i])<<(8*i);
+  if (size!=bytes.size()-8) return failure("invalid WebP RIFF length");
+  ImageBytes copy;
+  copy.reserve(bytes.size()+10);
+  copy.insert(copy.end(),bytes.begin(),bytes.end());
+  copy.insert(copy.end(),{'J','U','N','K',1,0,0,0,tag,0});
+  for (size_t i=0;i<4;++i) copy[4+i]=uint8_t((size+10)>>(8*i));
+  return copy;
+}
+
 [[nodiscard]] Status run(int argc,char** argv) {
-  if (argc!=6) return failure("usage: vision_inference_bench MODEL PLE MMPROJ KERNELS NEWSPAPER");
+  if (argc!=6) return failure("usage: vision_inference_bench MODEL PLE MMPROJ KERNELS JPEG_OR_WEBP");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
@@ -19,8 +35,8 @@ using namespace zero;
   options.positions=1024;
   options.max_expert_cache=0;
   options.model_path=argv[1];
-  ZERO_ASSIGN(projector,Projector::open(argv[3],argv[1],file,config,tokenizer,options.positions));
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[4],options));
+  ZERO_ASSIGN(projector,Projector::open_device(argv[3],file,config,tokenizer,options.positions,gpu->vision_context(),argv[4]));
   if (!gpu->expert_cache_file().empty() || gpu->expert_load_metrics()->loaded!=uint64_t(config.layers)*config.experts)
     return failure("the benchmark requires all experts in memory");
   ZERO_ASSIGN(ids,qwen4_prompt(tokenizer,"Describe the details of the image in 200 words.",true,1));
@@ -31,7 +47,7 @@ using namespace zero;
   std::array<int32_t,40> expected{};
   std::cout<<"sample,prompt_tokens,prepare_ms,upload_ms,prefill_ms,decode_tokens_per_second,total_ms\n";
   for (uint8_t sample=0;sample<7;++sample) {
-    ZERO_ASSIGN(image,tagged_jpeg(paper,sample));
+    ZERO_ASSIGN(image,fresh_image(paper,sample));
     gpu->reset();
     const auto start=Clock::now();
     ZERO_ASSIGN(plan,projector->prepare(input,{&image,1},true));

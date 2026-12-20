@@ -34,11 +34,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
 
   ServeEngine engine;
   engine.context = std::min(config.context, options.context ? options.context : Qwen4Ze::default_positions);
-  if (!parsed.mmproj.empty()) {
-    ZERO_ASSIGN(projector,Projector::open(parsed.mmproj,options.gguf,files->file,config,*files->tokenizer,engine.context));
-    engine.projector=std::move(projector);
-    engine.vision=true;
-  }
+  engine.vision=!parsed.mmproj.empty();
   Qwen4ZeOptions gpu;
   gpu.positions = engine.context;
   gpu.adaptive=options.synthetic_rates.empty();
@@ -55,6 +51,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.expert_cache_memory_reserve_mib = parsed.expert_cache_memory_reserve_mib;
   gpu.expert_cache_read_threads = parsed.expert_cache_read_threads;
   if (!options.parallel||options.parallel>8) return failure("--parallel must be from 1 to 8");
+  gpu.vision_server=engine.vision;
   gpu.paged_state=options.parallel>1;
   if (gpu.paged_state && gpu.nvfp4_kv && parsed.cache_disk.empty() && !engine.vision)
     gpu.share_kv=KvSharing::release_pages;
@@ -76,6 +73,11 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
     if (gpu.nvfp4_kv && !gpu.max_expert_cache) gpu.checkpoint_replay_ms=1000/653.63;
   }
   ZERO_ASSIGN(runner, Qwen4Ze::create(files->file, keep->engram, ze_kernel_directory(), gpu));
+  if (engine.vision) {
+    ZERO_ASSIGN(projector,Projector::open_device(parsed.mmproj,files->file,config,*files->tokenizer,
+                                                 engine.context,runner->vision_context(),ze_kernel_directory()));
+    engine.projector=std::move(projector);
+  }
   if (!options.synthetic_rates.empty()) ZERO_CHECK(runner->install_synthetic(options.synthetic_rates,options.synthetic_seed));
   engine.experts = runner->expert_activity();
   engine.expert_loads = runner->expert_load_metrics();

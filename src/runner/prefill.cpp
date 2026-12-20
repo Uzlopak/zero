@@ -30,7 +30,8 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
 
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, const Qwen4Engram& engram, uint32_t positions,
-    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair, const VisionBuffers* vision) {
+    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair, const VisionBuffers* vision,
+    bool vision_server) {
   const uint32_t tile=vision && width>1?projection_width(width):width;
   ZERO_CHECK(check(config,layers,positions,tile,wider));
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
@@ -109,9 +110,11 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   const bool stream=weights.experts()!=nullptr;
   // A queue per layer and width costs several GiB at four slots. Keep activity
   // capture on its original schedule since it supplies separate count buffers.
-  const bool paged_nvfp4=nvfp4 && weights.paged_state() && !weights.captures_experts();
-  const bool together=single_batch(width,stream,paged_nvfp4);
-  const bool per_layer=stream || paged_nvfp4;
+  // Dynamic visual widths borrow their lender's per-layer counts layout.
+  const bool grouped=group_layers(weights.paged_state(),weights.captures_experts(),nvfp4,
+                                  wider ? !wider->layer_counts_.empty() : vision_server);
+  const bool together=single_batch(width,stream,grouped);
+  const bool per_layer=stream || grouped;
   const size_t lists=config.experts*(stream?2u:1u);
   const std::pair<const char*,size_t> sizes[]{
       {"residual",m*wide},{"block",m*hidden},{"norms",m*config.hc_count},{"low",m*(config.hc_rank+16)},
@@ -154,7 +157,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
   // Both lists bind this sequence's existing activations. Submit them
   // together unless the scheduler offers a bounded decode window.
-  p->midpoint_=midpoint(width,layers,stream,paged_nvfp4);
+  p->midpoint_=midpoint(width,layers,stream,grouped && nvfp4);
   p->batches_.reserve(together?(p->midpoint_?2:1):layers);
   for (uint32_t i=0;i<layers;++i) {
     if (per_layer) {

@@ -222,7 +222,7 @@ Extend the tests to longer histories and tool requests. Check outputs
 and acceptance by position and repeat unprofiled PP and TG measurements
 before changing inference defaults.
 
-[Qwen4 image input](mmproj.md) is available through the optional mtmd build.
+[Qwen4 image input](mmproj.md) uses Wuffs and native Level Zero kernels.
 Additional model families, GPU backends, CPU inference, distributed execution,
 audio and video input, LoRA management, multi-model routing, embeddings and reranking
 remain deferred to keep the current focus on Qwen4 and Arc 140T.

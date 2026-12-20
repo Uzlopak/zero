@@ -13,7 +13,7 @@ using namespace zero;
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
-  ZERO_ASSIGN(projector,Projector::open(argv[2],argv[1],file,config,tokenizer,1024));
+  ZERO_ASSIGN(projector,Projector::open(argv[2],file,config,tokenizer,1024));
   ZERO_ASSIGN(red,vision_fixture(argv[3]));
   ZERO_ASSIGN(blue,vision_fixture(argv[4]));
   ZERO_ASSIGN(paper,vision_fixture(argv[5]));
@@ -29,7 +29,7 @@ using namespace zero;
       const auto start=Clock::now();
       ZERO_ASSIGN(plan,projector->prepare(input,images,encode));
       const std::chrono::duration<double,std::micro> elapsed=Clock::now()-start;
-      if (plan.embeddings.empty()==encode) return failure("unexpected projector output");
+      if (bool(plan.device)!=encode) return failure("unexpected projector output");
       if (!name.empty()) std::cout<<name<<','<<i<<','<<plan.tokens.size()<<','<<elapsed.count()<<'\n';
     }
     return {};

@@ -1,3 +1,4 @@
+import { ZERO_UI } from '#lib/constants/app.constants.ts';
 import { isServerDecodableAudio } from './audio-format';
 import { convertToWav, createAudioFile } from './audio-recording';
 import { heicFileToJpegDataUrl, isHeicMimeType } from './heic-to-jpeg';
@@ -79,7 +80,7 @@ export async function processFilesToChatUploaded(
 					} catch (err) {
 						console.error('Failed to convert SVG to PNG:', err);
 					}
-				} else if (isWebpMimeType(file.type)) {
+				} else if (!ZERO_UI && isWebpMimeType(file.type)) {
 					try {
 						preview = await imageBase64UrlToPngDataUrl(preview);
 					} catch (err) {

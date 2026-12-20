@@ -1,4 +1,4 @@
-# Only the native Qwen-VL checks need this dependency. See licenses/Wuffs-MIT.txt.
+# Image-enabled builds and the standalone Qwen-VL checks use this dependency. See licenses/Wuffs-MIT.txt.
 enable_language(C)
 set(ZERO_WUFFS_DIR "" CACHE PATH "Offline directory containing the pinned wuffs-v0.4.c")
 set(wuffs_tag v0.4.0-alpha.13)

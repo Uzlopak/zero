@@ -24,14 +24,29 @@ copy, conversion, temporary buffer and cached allocation.
 
 ## Performance determines when to move on
 
-| Order | Functionality to implement | Compare against the same work in mtmd |
+**Row 10 production integration.** The CLI and HTTP server now use the
+[native projector](projector.cpp) for all 13 formats. It shares the
+decoder context, caches immutable device rows and transfers each unique image
+once into stable decoder storage. Count and template requests skip the tower.
+The optional mtmd tools remain available for reference captures. The
+[updated pipeline comparison](pipeline.md) reached parity with mtmd on the
+newspaper JPEG and pattern PNG after tuning the QKV and MLP assembly.
+With resident experts, median fresh JPEG preparation fell from 368.6 to
+304.6 ms and the full 40-token request fell from 2,720.8 to 2,654.7 ms.
+Keep the [queued cache measurements](projection_cache.md) separate from
+real concurrent HTTP latency, which still needs a paired measurement.
+
+On Arc 140T a two-slot FP32 server exhausted GPU memory during a mixed-format
+sweep when it allocated one queue per layer and width. Grouping the layers
+per width preserved all 248,320 captured logits and let both slots complete
+the sweep with all experts resident. Reproduce with `--parallel 2 -c 2048`
+and [the HTTP checks](../../docs/mmproj.md#verification).
+
+| Row | Functionality to implement | Compare against the same work in mtmd |
 |---|---|---|
 | 1 | Projector validation, context ownership and weight upload | Compare shared and separate Level Zero contexts. Measure startup, peak memory and delivery of captured rows to the existing decoder. |
 | 2a | PNG and JPEG decode | Time from compressed bytes through dimension checks to ready RGB, separately per codec and fixture size |
 | 2b | Single-frame GIF decode | Compare with standalone Wuffs on indexed, transparent and interlaced fixtures. Include animation detection. |
-| 2c | Still WebP decode | Compare with standalone Wuffs on lossy, lossless and transparent fixtures. Measure large images separately. |
-| 2d | BMP, TGA, Netpbm, QOI and WBMP | Repeat the decode benchmark and correctness checks for each format before starting the next. |
-| 2e | ETC2, Handsum, NIE and ThumbHash | Test each Wuffs-supported representation separately. Verify actual decoded dimensions and pixels, including thumbnail inputs. |
 | 3 | Grid calculation and bicubic resize | Compare CPU and GPU resize, including direct GPU reads of decoded pixels versus one device copy. Time count-only requests separately. |
 | 4 | GPU input and patch embedding | Compare separate and fused resize, normalization and patch preparation. Time through position addition from both compressed input and decoded pixels. Compare fresh recording with replay. |
 | 5 | First LayerNorm, QKV and vision RoPE | Compare strided Q/K/V views and writing rotated Q/K directly in attention order. Include all layout costs. |
@@ -40,6 +55,9 @@ copy, conversion, temporary buffer and cached allocation.
 | 8 | All 27 blocks | Compare recording per request with bounded reuse by grid. Measure first use, repeated and changing grids, scratch and retained memory. |
 | 9 | Post-norm, merger and embedding handoff | Compare host readback and upload, device copy and direct device consumption. Time last residual through the decoder's first embedding overlay. |
 | 10 | Projector, cache and caller integration | Compare host and device row caches on fresh, cached, repeated, queued and evicted images. Check end-to-end image latency, count-only requests and text throughput. |
+| 2c | Still WebP decode | Compare with standalone Wuffs on lossy, lossless and transparent fixtures. Measure large images separately. |
+| 2d | BMP, TGA, Netpbm, QOI and WBMP | Repeat the decode benchmark and correctness checks for each format before starting the next. |
+| 2e | ETC2, Handsum, NIE and ThumbHash | Test each Wuffs-supported representation separately. Verify actual decoded dimensions and pixels, including thumbnail inputs. |
 
 ### Repeat for every row
 
@@ -111,10 +129,10 @@ independent of that checkout in the finished build.
 
 | Boundary | Implementation decision |
 |---|---|
-| [Projector](../model/projector.hpp) | Keep `prepare(tokens, images, encode)` and the logical prompt layout. Move the factory from [projector.cpp](../model/projector.cpp) to `src/qwen-vl/projector.cpp`. Pass the kernel directory and execution context selected in row 1 in place of the redundant language model path. |
+| [Projector](../model/projector.hpp) | Keep `prepare(tokens, images, encode)` and the logical prompt layout. Use the [native factory](projector.cpp). Pass the kernel directory and execution context selected in row 1 in place of the redundant language model path. |
 | Language model | Read special IDs from Zero's `Tokenizer` and validate against the existing `GgufFile` and `Qwen4Config`. Remove the vocabulary-only llama model, backend initialization and global log callbacks. |
-| [Batch planner](../model/projection_batch.hpp) | Plan grids before encoding. Prepare each unique miss once. Let the winning resize and merger paths determine where pixels and FP32 rows live. Preserve prompt order and count every occurrence. |
-| [Cache](../model/projection_cache.hpp) | Preserve exact compressed-byte keys, 16 entries, 64 MiB total, LRU eviction and publication only after the whole batch succeeds. Protect live rows until their last consumer finishes. |
+| [Batch planner](projection_batch.hpp) | Plan grids before encoding. Prepare each unique miss once. Let the winning resize and merger paths determine where pixels and FP32 rows live. Preserve prompt order and count every occurrence. |
+| [Cache](projection_cache.hpp) | Preserve exact compressed-byte keys, 16 entries, 64 MiB total, LRU eviction and publication only after the whole batch succeeds. Protect live rows until their last consumer finishes. |
 | [Prompt](../model/vision.cpp) and [runner](../runner/vision.cpp) | Preserve PLE pad IDs, grid spans, decoder positions, KV addressing and session reuse. Let `VisionPrompt` carry owned host rows or a lifetime-safe device handle during the comparison. |
 
 Keep the current exclusions for DeepStack, other projector families, audio,
@@ -154,7 +172,7 @@ Capture the complete mtmd baseline now as well. Run
 `build/`. Compare first use separately from subsequent requests. Use
 fresh measurements on this machine as the targets.
 
-Zero currently accepts only PNG and JPEG. For rows 2b through 2e,
+The original mtmd adapter accepted only PNG and JPEG. For rows 2b through 2e,
 measure the pinned Wuffs decoder directly with equivalent checks
 and RGB output. Record the overhead of Zero's wrapper. For downstream
 parity, pass the same decoded RGB to the reference tower. Recheck PNG and
@@ -222,7 +240,7 @@ Require `clip`, `mmproj`, a vision encoder, `qwen3vl_merger`, merge size 2,
 27 false DeepStack flags, 16 heads, GELU, valid normalization metadata and
 output width equal to the decoder's hidden size. Preserve the checks for
 `<|vision_start|>`, `<|image_pad|>`, `<|vision_end|>` and the PLE image ID.
-The [Qwen4 decoder checks](../model/projector.cpp) for 64 rotary dimensions
+The [Qwen4 decoder checks](config.cpp) for 64 rotary dimensions
 and sections `[11,11,10,0]` apply only to the language model. Test missing
 or duplicate tensors, invalid spans, wrong types, malformed arrays,
 incompatible model pairs and partial upload failure. Report the offending
@@ -271,7 +289,7 @@ Use one format table for Wuffs identifiers, file detection, MIME types,
 accepted variants and fixtures. Follow the [Wuffs decoder selection](https://github.com/google/wuffs/blob/v0.4.0-alpha.13/release/c/wuffs-v0.4.c)
 and verify each format against the pinned source. A filename or MIME type
 can guide selection when signatures are ambiguous. Require successful
-header and pixel validation. The [cache](../model/projection_cache.hpp) and
+header and pixel validation. The [cache](projection_cache.hpp) and
 [prompt identity](../model/vision.hpp) use compressed bytes alone. Ensure
 identical bytes always select the same interpretation. Reject unresolved
 ambiguity and check label restrictions before a cache hit can bypass them.
@@ -449,13 +467,13 @@ compressed bytes across request identity and cache keys where possible.
 Bound live allocations independently of the LRU limit so queued readers
 cannot keep an unlimited number of evicted buffers alive. Charge compressed
 keys and row storage together against the 64 MiB cache budget. Extend the
-[batch tests](../model/projection_batch_test.cpp) with a cached hit and two
+[batch tests](projection_batch_test.cpp) with a cached hit and two
 misses. Inject NaN or infinity into the last miss. Verify no overlay or
 publication occurs, the hit survives and a retry recomputes both misses.
 
-- Extend [inline image parsing](../serve/image.cpp) using the shared format
-  table, including `image/gif` and `image/webp`. Document accepted MIME
-  types and test the CLI and HTTP paths per format. Let the browser send
+- Retain [inline image parsing](../serve/image.cpp) and the shared format
+  table. Recheck all [documented MIME types](../../docs/mmproj.md#supported-still-images)
+  and test the CLI and HTTP paths per format. Let the browser send
   the original bytes even when it cannot preview a format. Test animated
   GIF and WebP through upload, saved chat reload and send with image size
   capping enabled. Check [WebP conversion](../../web-ui/apps/chat/src/lib/utils/convert-files-to-extra.ts)

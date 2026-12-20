@@ -23,7 +23,7 @@ struct Tensor {
 };
 enum class Fault {
   none, no_architecture, wrong_projector, audio, no_gelu, wrong_merge, wrong_output,
-  deepstack_element, deepstack_type, deepstack_count, std_zero, std_nan, mean_inf,
+  deepstack_element, deepstack_type, deepstack_count, std_zero, std_nan, mean_inf, std_other, mean_other, epsilon_other,
   missing_tensor, duplicate_tensor, wrong_type, wrong_shape, unexpected_tensor,
   unaligned_tensor, overlapping_tensors, outside_file,
 };
@@ -109,7 +109,7 @@ Result<GgufFile> fixture(Fault fault = Fault::none) {
   uint("clip.vision.block_count", 27);
   uint("clip.vision.attention.head_count", 16);
   key("clip.vision.attention.layer_norm_epsilon", 6);
-  number(metadata, std::bit_cast<uint32_t>(1e-6f), 4);
+  number(metadata, std::bit_cast<uint32_t>(fault == Fault::epsilon_other ? 1e-5f : 1e-6f), 4);
   const uint64_t layers = fault == Fault::deepstack_count ? 26 : 27;
   array("clip.vision.is_deepstack_layers", fault == Fault::deepstack_type ? 0 : 7, layers);
   for (uint64_t i = 0; i < layers; ++i) number(metadata, i == 7 && fault == Fault::deepstack_element, 1);
@@ -117,9 +117,9 @@ Result<GgufFile> fixture(Fault fault = Fault::none) {
     array(name, 6, 3);
     for (const float x : {first, 0.5f, 0.5f}) number(metadata, std::bit_cast<uint32_t>(x), 4);
   };
-  color("clip.vision.image_mean", fault == Fault::mean_inf ? std::numeric_limits<float>::infinity() : 0.5f);
+  color("clip.vision.image_mean", fault == Fault::mean_inf ? std::numeric_limits<float>::infinity() : fault == Fault::mean_other ? 0.4f : 0.5f);
   color("clip.vision.image_std", fault == Fault::std_zero ? 0.0f :
-      fault == Fault::std_nan ? std::numeric_limits<float>::quiet_NaN() : 0.5f);
+      fault == Fault::std_nan ? std::numeric_limits<float>::quiet_NaN() : fault == Fault::std_other ? 0.6f : 0.5f);
 
   const auto ts = tensors(fault);
   Bytes b{'G', 'G', 'U', 'F'};
@@ -174,6 +174,8 @@ void check_schema() {
       {deepstack_element, "clip.vision.is_deepstack_layers"}, {deepstack_type, "clip.vision.is_deepstack_layers"},
       {deepstack_count, "clip.vision.is_deepstack_layers"}, {std_zero, "clip.vision.image_std"},
       {std_nan, "clip.vision.image_std"}, {mean_inf, "clip.vision.image_mean"},
+      {mean_other, "clip.vision.image_mean"}, {std_other, "clip.vision.image_std"},
+      {epsilon_other, "clip.vision.attention.layer_norm_epsilon"},
       {missing_tensor, "v.patch_embd.weight"}, {wrong_type, "v.patch_embd.weight"},
       {wrong_shape, "v.patch_embd.weight"}, {unexpected_tensor, "mm.extra"},
       {unaligned_tensor, "v.patch_embd.weight.1"}, {overlapping_tensors, "v.patch_embd.weight.1"},

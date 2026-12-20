@@ -2,8 +2,9 @@
 #include "model/config.hpp"
 #include "text/tokenizer.hpp"
 
-#ifdef ZERO_MTMD
+#include "bench/vision_mtmd_projector.hpp"
 #include "model/projection_batch.hpp"
+#include "qwen-vl/count.hpp"
 #include <mtmd-helper.h>
 #include <gguf.h>
 #include <algorithm>
@@ -18,6 +19,26 @@ namespace {
 template<class T,void (*Free)(T*)>
 using Owner=std::unique_ptr<T,decltype(Free)>;
 using Chunks=Owner<mtmd_input_chunks,mtmd_input_chunks_free>;
+using Bitmap=Owner<mtmd_bitmap,mtmd_bitmap_free>;
+
+[[nodiscard]] Result<Bitmap> native_bitmap(const ImageBytes& bytes) {
+  vl::DecodeWorkspace workspace;
+  ZERO_ASSIGN(view,vl::decode_image(bytes,workspace));
+  auto* pixels=workspace.pixels.data();
+  // mtmd copies packed RGB. Compact straight RGBA in place before handing off
+  // and release the decode workspace before mtmd allocates its resized image.
+  if(view.channels==4) {
+    const size_t count=size_t(view.header.width)*view.header.height;
+    for(size_t i=0;i<count;++i) {
+      pixels[3*i]=pixels[4*i];
+      pixels[3*i+1]=pixels[4*i+1];
+      pixels[3*i+2]=pixels[4*i+2];
+    }
+  }
+  Bitmap bitmap(mtmd_bitmap_init(view.header.width,view.header.height,pixels),mtmd_bitmap_free);
+  if(!bitmap) return failure("could not create RGB bitmap",ErrorCode::internal);
+  return bitmap;
+}
 
 class MtmdProjector final:public Projector {
  public:
@@ -28,11 +49,7 @@ class MtmdProjector final:public Projector {
   MtmdProjector(VisionTokens markers,uint32_t ple,uint32_t hidden,uint32_t context)
       :Projector(markers,ple,hidden,context) {}
 
-  [[nodiscard]] Result<Chunks> preprocess(const ImageBytes& bytes) const {
-    if(bytes.empty()) return failure("empty image");
-    const std::string_view data(reinterpret_cast<const char*>(bytes.data()),bytes.size());
-    if(bytes.size()>max_image_bytes || !(data.starts_with("\x89PNG\r\n\x1a\n") || data.starts_with("\xff\xd8\xff")))
-      return failure("expected a PNG or JPEG up to 16 MiB");
+  [[nodiscard]] Result<Bitmap> original_bitmap(const ImageBytes& bytes) const {
     auto opt=mtmd_helper_init_opt_default();
     // Disable the helper's external video fallback even if the image is corrupt.
     const mtmd_helper_video_decoder disabled{};
@@ -43,8 +60,13 @@ class MtmdProjector final:public Projector {
        std::max(meta.width,meta.height)>200*std::min(meta.width,meta.height))
       return failure("invalid image or dimensions exceed 32 megapixels or 200:1 aspect ratio");
     auto decoded=mtmd_helper_bitmap_init_from_buf(ctx.get(),bytes.data(),bytes.size(),false,opt);
-    Owner<mtmd_bitmap,mtmd_bitmap_free> bitmap(decoded.bitmap,mtmd_bitmap_free);
+    Bitmap bitmap(decoded.bitmap,mtmd_bitmap_free);
     if(!bitmap) return failure("could not decode image");
+    return bitmap;
+  }
+
+  [[nodiscard]] Result<Chunks> preprocess(const ImageBytes& bytes,bool native) const {
+    ZERO_ASSIGN(bitmap,native?native_bitmap(bytes):original_bitmap(bytes));
     Chunks chunks(mtmd_input_chunks_init(),mtmd_input_chunks_free);
     const mtmd_input_part part{nullptr,bitmap.get()};
     const mtmd_input_part* parts[]{&part};
@@ -60,7 +82,13 @@ class MtmdProjector final:public Projector {
     const auto context=scope_->context,hidden=scope_->hidden_size;
     std::array<std::optional<Chunks>,max_images> chunks;
     auto decode=[&](size_t i)->Result<VisionGrid> {
-      ZERO_ASSIGN(parts,preprocess(images[i]));
+      ZERO_ASSIGN(info,vl::identify_image(images[i]));
+      const bool native=info->format!=vl::ImageFormat::png && info->format!=vl::ImageFormat::jpeg;
+      if(native && !encode) {
+        vl::DecodeWorkspace workspace;
+        return vl::count_image(images[i],context,workspace);
+      }
+      ZERO_ASSIGN(parts,preprocess(images[i],native));
       const auto* chunk=mtmd_input_chunks_get(parts.get(),1);
       const auto* grid=mtmd_input_chunk_get_tokens_image(chunk);
       const size_t count=mtmd_input_chunk_get_n_tokens(chunk);
@@ -85,7 +113,7 @@ class MtmdProjector final:public Projector {
 };
 }
 
-Result<std::shared_ptr<Projector>> Projector::open(const std::string& path,const std::string& model,
+Result<std::shared_ptr<Projector>> open_mtmd_projector(const std::string& path,const std::string& model,
     const GgufFile& file,const Qwen4Config& c,const Tokenizer& tokenizer,uint32_t context) {
   ZERO_ASSIGN(proj,GgufFile::open(path));
   const auto meta=[&](const char* key)->GgufMetadata {
@@ -139,11 +167,3 @@ Result<std::shared_ptr<Projector>> Projector::open(const std::string& path,const
   return p;
 }
 }
-#else
-namespace zero {
-Result<std::shared_ptr<Projector>> Projector::open(const std::string&,const std::string&,
-    const GgufFile&,const Qwen4Config&,const Tokenizer&,uint32_t) {
-  return failure("--mmproj needs a build with -DZERO_LLAMA_CPP_DIR=/path/to/llama.cpp",ErrorCode::unsupported);
-}
-}
-#endif

@@ -78,8 +78,8 @@ void report(Qwen4Ze& gpu,const char* stage) {
   options.positions=1024;
   options.max_expert_cache=16;
   options.model_path=argv[1];
-  ZERO_ASSIGN(projector,Projector::open(argv[3],argv[1],file,config,tokenizer,options.positions));
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[4],options));
+  ZERO_ASSIGN(projector,Projector::open_device(argv[3],file,config,tokenizer,options.positions,gpu->vision_context(),argv[4]));
   ZERO_ASSIGN(ids,qwen4_prompt(tokenizer,"Describe the image in one sentence.",true,1));
   const std::vector<int32_t> input(ids.begin(),ids.end());
   for (int i=5;i<argc;++i) {

@@ -10,11 +10,16 @@ inline constexpr size_t max_image_bytes=16u<<20, max_images=8;
 class Projector {
  public:
   virtual ~Projector()=default;
-  [[nodiscard]] static Result<std::shared_ptr<Projector>> open(const std::string& path,const std::string& model,
-      const GgufFile&,const Qwen4Config&,const Tokenizer&,uint32_t context);
+  [[nodiscard]] static Result<std::shared_ptr<Projector>> open(const std::string& path,
+      const GgufFile&,const Qwen4Config&,const Tokenizer&,uint32_t context,const std::string& directory={});
+  [[nodiscard]] static Result<std::shared_ptr<Projector>> open_device(const std::string& path,
+      const GgufFile&,const Qwen4Config&,const Tokenizer&,uint32_t context,
+      std::shared_ptr<ZeContext>,const std::string& kernel_directory);
+  struct Counters { size_t decodes=0,projections=0; };
+  virtual Counters counters() const { return {}; }
   [[nodiscard]] virtual Result<VisionPrompt> prepare(std::span<const int32_t> tokens,
       std::span<const ImageBytes> images,bool encode)=0;
-  [[nodiscard]] Result<VisionCacheLease> prepare_lease(std::span<const int32_t>,std::vector<ImageBytes>&&);
+  [[nodiscard]] virtual Result<VisionCacheLease> prepare_lease(std::span<const int32_t>,std::vector<ImageBytes>&&);
   size_t retained_bytes() const { return scope_->retained.load(std::memory_order_relaxed); }
  protected:
   Projector(VisionTokens markers,uint32_t ple,uint32_t hidden,uint32_t context)

@@ -34,6 +34,8 @@ class ZeBuffer {
   // Constness applies to this handle, not the storage: like span<T>, a const handle permits writes.
   void* mapped() const noexcept { return pointer_; }
   size_t size() const noexcept { return size_; }
+  // Origin of the backing allocation; views retain it but do not own the allocation.
+  ze_context_handle_t allocation_context() const noexcept { return context_; }
   // Per-handle weight tag for ZeBatch's bandwidth ledger. New views copy it; existing views are unchanged.
   // Tag before creating views, or mark each view directly (as weight views from ZeArena are marked).
   void mark_weights() { weights_=true; }
@@ -49,10 +51,11 @@ class ZeBuffer {
     std::swap(pointer_,other.pointer_);
     std::swap(size_,other.size_);
     std::swap(weights_,other.weights_);
+    std::swap(owns_,other.owns_);
   }
-  ze_context_handle_t context_{};  // null for a view
+  ze_context_handle_t context_{};  // allocation origin, including views
   void* pointer_{};
   size_t size_{};
-  bool weights_=false;
+  bool weights_=false, owns_=false;
 };
 }

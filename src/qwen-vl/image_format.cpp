@@ -1,6 +1,7 @@
 #include "qwen-vl/codec.hpp"
 #include "model/projector.hpp"
 #include <algorithm>
+#include <cstdlib>
 
 namespace zero::vl {
 namespace {
@@ -22,12 +23,24 @@ constexpr ImageFormatInfo kFormats[] = {
     {webp, WUFFS_BASE__FOURCC__WEBP, "WebP", {".webp"}, {"image/webp"}, "still lossy, lossless or extended"},
 };
 
+template<class Codec>
+wuffs_base__image_decoder::unique_ptr initialize_decoder(size_t size) {
+  auto* codec = static_cast<Codec*>(std::malloc(size));
+  if (!codec) return {};
+  // Wuffs initializes its public state and overwrites internal buffers before reading them.
+  if (!codec->initialize(size, WUFFS_VERSION, WUFFS_INITIALIZE__LEAVE_INTERNAL_BUFFERS_UNINITIALIZED).is_ok()) {
+    std::free(codec);
+    return {};
+  }
+  return wuffs_base__image_decoder::unique_ptr(codec->upcast_as__wuffs_base__image_decoder());
+}
+
 wuffs_base__image_decoder::unique_ptr decoder(ImageFormat format) {
   switch (format) {
     case bmp: return wuffs_bmp__decoder::alloc_as__wuffs_base__image_decoder();
     case etc2: return wuffs_etc2__decoder::alloc_as__wuffs_base__image_decoder();
-    case gif: return wuffs_gif__decoder::alloc_as__wuffs_base__image_decoder();
-    case handsum: return wuffs_handsum__decoder::alloc_as__wuffs_base__image_decoder();
+    case gif: return initialize_decoder<wuffs_gif__decoder>(sizeof__wuffs_gif__decoder());
+    case handsum: return initialize_decoder<wuffs_handsum__decoder>(sizeof__wuffs_handsum__decoder());
     case jpeg: return wuffs_jpeg__decoder::alloc_as__wuffs_base__image_decoder();
     case nie: return wuffs_nie__decoder::alloc_as__wuffs_base__image_decoder();
     case netpbm: return wuffs_netpbm__decoder::alloc_as__wuffs_base__image_decoder();
@@ -36,7 +49,7 @@ wuffs_base__image_decoder::unique_ptr decoder(ImageFormat format) {
     case tga: return wuffs_targa__decoder::alloc_as__wuffs_base__image_decoder();
     case thumbhash: return wuffs_thumbhash__decoder::alloc_as__wuffs_base__image_decoder();
     case wbmp: return wuffs_wbmp__decoder::alloc_as__wuffs_base__image_decoder();
-    case webp: return wuffs_webp__decoder::alloc_as__wuffs_base__image_decoder();
+    case webp: return webp_decoder();
   }
   return wuffs_base__image_decoder::unique_ptr(nullptr);
 }
@@ -78,7 +91,12 @@ bool has_label(const auto& labels, std::string_view value) {
 
 std::span<const ImageFormatInfo> image_formats() { return kFormats; }
 
-Result<ImageSource> read_image_source(std::span<const uint8_t> bytes, ImageLabels labels) {
+wuffs_base__image_decoder::unique_ptr webp_decoder() {
+  // Avoid clearing the 3 MiB VP8 workspace on each still or extended-header retry.
+  return initialize_decoder<wuffs_webp__decoder>(sizeof__wuffs_webp__decoder());
+}
+
+Result<const ImageFormatInfo*> identify_image(std::span<const uint8_t> bytes, ImageLabels labels) {
   if (bytes.empty() || bytes.size() > max_image_bytes) return failure("invalid compressed image size");
   // Wuffs' reader takes a mutable pointer. Its image decoders only read the source bytes.
   auto input = wuffs_base__ptr_u8__reader(const_cast<uint8_t*>(bytes.data()), bytes.size(), true);
@@ -94,6 +112,13 @@ Result<ImageSource> read_image_source(std::span<const uint8_t> bytes, ImageLabel
       std::ranges::equal(bytes.subspan(12, 4), std::string_view("VP8X")) && (bytes[20] & 0x02u))
     return failure("animated WebP is unsupported", ErrorCode::unsupported);
 
+  return &info;
+}
+
+Result<ImageSource> read_image_source(std::span<const uint8_t> bytes, ImageLabels labels) {
+  ZERO_ASSIGN(identified, identify_image(bytes, labels));
+  const auto& info = *identified;
+  auto input = wuffs_base__ptr_u8__reader(const_cast<uint8_t*>(bytes.data()), bytes.size(), true);
   auto codec = decoder(info.format);
   if (!codec) return failure("cannot allocate " + std::string(info.name) + " decoder", ErrorCode::internal);
   if (info.format == gif) {
@@ -104,9 +129,25 @@ Result<ImageSource> read_image_source(std::span<const uint8_t> bytes, ImageLabel
     }
   }
   wuffs_base__image_config config{};
+  // QOI's channel count is a hint. Wuffs would discard alpha from later RGBA
+  // opcodes with a three-channel hint. Override only the header, then resume
+  // from the original payload so the returned source owns no temporary bytes.
+  std::array<uint8_t, 14> qoi_header;
+  const bool qoi_rgb = info.format == qoi && bytes.size() >= qoi_header.size() && bytes[12] == 3;
+  if (qoi_rgb) {
+    std::ranges::copy(bytes.first(qoi_header.size()), qoi_header.begin());
+    qoi_header[12] = 4;
+    input = wuffs_base__ptr_u8__reader(qoi_header.data(), qoi_header.size(), false);
+  }
   const auto status = codec->decode_image_config(&config, &input);
   if (!status.is_ok())
     return failure("invalid " + std::string(info.name) + " header: " + status.message(), ErrorCode::validation);
+  if (qoi_rgb) {
+    if (input.meta.ri != qoi_header.size()) return failure("invalid normalized QOI header", ErrorCode::validation);
+    const auto payload = bytes.subspan(qoi_header.size());
+    input = wuffs_base__ptr_u8__reader(const_cast<uint8_t*>(payload.data()), payload.size(), true);
+    input.meta.pos = qoi_header.size();
+  }
   const auto width = config.pixcfg.width(), height = config.pixcfg.height();
   if (!width || !height || uint64_t(width) * height > 32'000'000 ||
       std::max(width, height) > 200 * uint64_t(std::min(width, height)))

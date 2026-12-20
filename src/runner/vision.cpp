@@ -1,37 +1,67 @@
 #include "runner/ze.hpp"
+#include "runner/vision_upload.hpp"
 #include "core/memory.hpp"
 #include <algorithm>
 
 namespace zero {
 Status Qwen4Ze::set_vision(const VisionPrompt& input) {
+  return set_vision_impl(input,nullptr,nullptr);
+}
+
+Status Qwen4Ze::set_vision_rows(const VisionPrompt& input,const ZeBuffer& rows,const ZeContext& owner) {
+  return set_vision_impl(input,&rows,&owner);
+}
+
+Status Qwen4Ze::set_vision_impl(const VisionPrompt& input,const ZeBuffer* device_rows,const ZeContext* owner) {
   static_assert(sizeof(VisionPosition)==16);
   if (!tokens_.empty() || vision_ || options_.draft || dflash_ || options_.ngram || options_.nvfp4_kv ||
       chunks_.empty() || options_.trace || layers_!=c_.layers)
     return failure("image input needs a fresh Qwen4 sequence with FP32 KV and no speculation");
-  if (input.positions.size()!=positions_ || input.tokens.size()>=positions_ || input.embeddings.empty() ||
-      input.embeddings.size()%c_.hidden || input.embeddings.size()>UINT32_MAX)
-    return failure("invalid Qwen4 image embeddings");
+  if (input.positions.size()!=positions_ || input.tokens.size()>=positions_)
+    return failure("invalid Qwen4 image positions");
   size_t rows=0;
   for (size_t i=0;i<input.positions.size();++i) {
     const auto row=input.positions[i].row;
     if (row && (row!=++rows || i>=input.tokens.size() || uint32_t(input.tokens[i])!=c_.ple.image))
       return failure("image row does not match the PLE token");
   }
-  if (rows!=input.embeddings.size()/c_.hidden) return failure("image row count mismatch");
-  const auto upload=[&](ZeBuffer& buffer,const auto& values)->Status {
-    const size_t bytes=std::span(values).size_bytes();
+  if (!rows || rows>UINT32_MAX/c_.hidden) return failure("invalid Qwen4 image row count");
+  VisionUpload plan;
+  if (input.device) {
+    if (device_rows || c_.hidden!=2048) return failure("invalid device image layout");
+    ZERO_ASSIGN(upload,plan_vision_upload(*context_,input,rows));
+    plan=std::move(upload);
+  } else {
+    plan.bytes=rows*c_.hidden*sizeof(float);
+    if (device_rows) {
+      if (owner!=context_.get() || device_rows->size()!=plan.bytes)
+        return failure("invalid Qwen4 image row context or buffer");
+      ZERO_CHECK(check_vision_device_buffer(*context_,*device_rows));
+      plan.unique.push_back(device_rows);
+    } else if (input.embeddings.size()!=rows*c_.hidden) return failure("image row count mismatch");
+  }
+  const auto ensure=[&](ZeBuffer& buffer,size_t bytes)->Status {
     if (buffer.size()<bytes) {
       vision_graphs_={};
       buffer={};
       ZERO_ASSIGN(storage,ZeBuffer::create(*context_,bytes,ZeMemory::device_unfilled));
       buffer=std::move(storage);
     }
-    return context_->copy(buffer.mapped(),values.data(),bytes);
+    return {};
   };
-  // Even when the graph width matches, replace the whole position map
-  // and every referenced embedding before making the request active.
-  ZERO_CHECK(upload(vision_inputs_.positions,input.positions));
-  ZERO_CHECK(upload(vision_inputs_.embeddings,input.embeddings));
+  // Recorded prefill graphs bind stable decoder allocations. Synchronous copies
+  // finish before the queued prompt releases its leases, even after LRU eviction.
+  const auto& positions=plan.remapped.empty()?input.positions:plan.remapped;
+  const auto bytes=std::span(positions).size_bytes();
+  ZERO_CHECK(ensure(vision_inputs_.positions,bytes));
+  ZERO_CHECK(ensure(vision_inputs_.embeddings,plan.bytes));
+  ZERO_CHECK(context_->copy(vision_inputs_.positions.mapped(),positions.data(),bytes));
+  auto* dst=vision_inputs_.embeddings.data<uint8_t>();
+  if (plan.unique.empty()) ZERO_CHECK(context_->copy(dst,input.embeddings.data(),plan.bytes));
+  for (const auto* buffer:plan.unique) {
+    ZERO_CHECK(context_->copy(dst,buffer->mapped(),buffer->size()));
+    dst+=buffer->size();
+  }
   vision_=true;
   return {};
 }

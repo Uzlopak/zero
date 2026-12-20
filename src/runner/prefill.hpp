@@ -64,8 +64,11 @@ class Qwen4ZePrefill {
   }
   uint32_t capacity() const { return capacity_; }
   const uint32_t width;  // live rows, including short visual tails
-  static constexpr bool single_batch(uint32_t tokens,bool streaming,bool paged_nvfp4) {
-    return tokens==1 || streaming || paged_nvfp4;
+  static constexpr bool group_layers(bool paged,bool capture,bool nvfp4,bool vision_server) {
+    return paged && !capture && (nvfp4 || vision_server);
+  }
+  static constexpr bool single_batch(uint32_t tokens,bool streaming,bool grouped) {
+    return tokens==1 || streaming || grouped;
   }
   static constexpr uint32_t midpoint(uint32_t tokens,uint32_t layers,bool streaming,bool paged_nvfp4) {
     if (tokens!=widths.front() || !paged_nvfp4 || streaming) return 0;
@@ -108,7 +111,7 @@ class Qwen4ZePrefill {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,
-      bool qsa_pair=true, const VisionBuffers* vision=nullptr);  // wider: lends its activation buffers; nvfp4: the
+      bool qsa_pair=true, const VisionBuffers* vision=nullptr, bool vision_server=false);  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
   // What create() refuses before loading anything.
   [[nodiscard]] static Status check(const Qwen4Config&, uint32_t layers, uint32_t positions, uint32_t width,

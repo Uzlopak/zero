@@ -152,6 +152,69 @@ Result<Tokenizer> Tokenizer::create(const GgufFile& file) {
   return tokenizer;
 }
 
+Result<Tokenizer> Tokenizer::create_qwen2(ByteBpe source) {
+  if (source.tokens.empty() || source.tokens.size() > size_t(std::numeric_limits<int32_t>::max()) ||
+      source.merges.size() > std::numeric_limits<uint32_t>::max())
+    return failure("invalid Qwen2 tokenizer vocabulary or merges");
+  Tokenizer tokenizer;
+  tokenizer.bpe_ = true;
+  tokenizer.pre_ = "qwen2";
+  tokenizer.owned_tokens_ = std::make_shared<const std::vector<std::string>>(std::move(source.tokens));
+  tokenizer.tokens_.reserve(tokenizer.owned_tokens_->size());
+  for (const auto& token : *tokenizer.owned_tokens_) tokenizer.tokens_.push_back(token);
+  tokenizer.types_.assign(tokenizer.tokens_.size(), kNormal);
+  tokenizer.ids_.reserve(tokenizer.tokens_.size());
+  for (size_t i = 0; i < tokenizer.tokens_.size(); ++i)
+    if (!tokenizer.ids_.emplace(tokenizer.tokens_[i], static_cast<int32_t>(i)).second)
+      return failure("duplicate Qwen2 tokenizer token at index " + std::to_string(i));
+  for (const auto id : source.special_ids) {
+    if (id < 0 || size_t(id) >= tokenizer.tokens_.size()) return failure("Qwen2 special ID out of range");
+    const auto spelling = tokenizer.tokens_[size_t(id)];
+    tokenizer.special_.emplace(spelling, id);
+  }
+  for (const auto id : source.added_ids) {
+    if (id < 0 || size_t(id) >= tokenizer.tokens_.size() || tokenizer.tokens_[size_t(id)].empty() ||
+        tokenizer.special_.contains(tokenizer.tokens_[size_t(id)]))
+      return failure("Qwen2 added ID is invalid");
+    tokenizer.added_ids_.push_back(id);
+  }
+  for (auto id : {source.bos, source.eos, source.pad})
+    if (id && (*id < 0 || size_t(*id) >= tokenizer.tokens_.size() ||
+               !tokenizer.special_.contains(tokenizer.tokens_[size_t(*id)])))
+      return failure("Qwen2 named special ID is invalid");
+  tokenizer.bos_ = source.bos;
+  tokenizer.eos_ = source.eos;
+  tokenizer.pad_ = source.pad;
+  for (const auto& [spelling, id] : tokenizer.special_) {
+    if (!spelling.empty()) tokenizer.special_prefix_[static_cast<unsigned char>(spelling.front())].push_back(spelling);
+  }
+  for (auto& candidates : tokenizer.special_prefix_)
+    std::ranges::sort(candidates, std::greater{}, &std::string_view::size);
+  for (const auto& [name, id] : {std::pair{"bos_token", source.bos}, {"eos_token", source.eos},
+                                  {"pad_token", source.pad}})
+    if (id) tokenizer.named_tokens_.emplace_back(name, tokenizer.tokens_[size_t(*id)]);
+  tokenizer.byte_ids_.fill(-1);
+  for (unsigned byte = 0; byte < tokenizer.byte_ids_.size(); ++byte)
+    tokenizer.byte_ids_[byte] = tokenizer.normal_id(byte_alphabet().pieces[byte]);
+  tokenizer.merges_.reserve(source.merges.size());
+  std::string joined;
+  for (size_t i = 0; i < source.merges.size(); ++i) {
+    const std::string_view entry = source.merges[i];
+    const size_t split = entry.find(' ');
+    if (split == std::string_view::npos || split == 0 || split + 1 == entry.size() ||
+        entry.find(' ', split + 1) != std::string_view::npos)
+      return failure("invalid Qwen2 BPE merge at index " + std::to_string(i));
+    const auto left = entry.substr(0, split), right = entry.substr(split + 1);
+    joined.assign(left);
+    joined.append(right);
+    const auto a = tokenizer.normal_id(left), b = tokenizer.normal_id(right), id = tokenizer.normal_id(joined);
+    if (a < 0 || b < 0 || id < 0)
+      return failure("Qwen2 BPE merge references missing token at index " + std::to_string(i));
+    tokenizer.merges_.try_emplace(pair_key(a, b), Merge{id, static_cast<uint32_t>(i)});
+  }
+  return tokenizer;
+}
+
 Status Tokenizer::initialize(const GgufFile& file) {
   const auto& metadata = file.metadata();
   const auto find = [&](const std::string& key) -> const GgufMetadata* {
@@ -304,6 +367,23 @@ Result<int32_t> Tokenizer::byte_id(unsigned char byte) const {
 Result<std::vector<int32_t>> Tokenizer::encode(std::string_view text, bool add_bos) const {
   std::vector<int32_t> ids;
   if (add_bos && bos_) ids.push_back(*bos_);
+  while (!text.empty() && !added_ids_.empty()) {
+    size_t pos = text.size(), length = 0;
+    int32_t match = -1;
+    for (const auto id : added_ids_) {
+      const auto spelling = tokens_[size_t(id)];
+      const auto found = text.find(spelling);
+      if (found != std::string_view::npos && (found < pos || (found == pos && spelling.size() > length))) {
+        pos = found;
+        length = spelling.size();
+        match = id;
+      }
+    }
+    if (match < 0) break;
+    if (pos) ZERO_CHECK(encode_bpe(text.substr(0, pos), ids));
+    ids.push_back(match);
+    text.remove_prefix(pos + length);
+  }
   if (!text.empty()) {
     if (bpe_) { ZERO_CHECK(encode_bpe(text, ids)); }
     else { ZERO_CHECK(encode_spm(text, ids)); }

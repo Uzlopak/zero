@@ -18,12 +18,13 @@ ApiTestResponse post(ServeApi& api,std::string path,std::string body) {
 }
 struct TestProjector final:Projector {
   TestProjector():Projector({'[','*',']'},'*',1,32) {}
-  bool corrupt=false;
+  bool corrupt=false,device_lost=false;
   const float* rows=nullptr;
   const uint8_t* bytes=nullptr;
   size_t inspected=0,encoded=0;
   [[nodiscard]] Result<VisionPrompt> prepare(std::span<const int32_t> tokens,std::span<const ImageBytes> images,bool encode) override {
-    test_require(images.size()==1 && images.front()==ImageBytes{1,2,3},"image bytes must reach projector once");
+    test_require(images.size()==1 && images.front()==ImageBytes{137,80,78,71,13,10,26,10},"image bytes must reach projector once");
+    if (device_lost) return failure("device unavailable",ErrorCode::level_zero);
     const VisionGrid grid{2,2};
     ZERO_ASSIGN(plan,vision_prompt(tokens,{'[','*',']'},{&grid,1},32));
     if(encode) {
@@ -41,7 +42,7 @@ struct ImageModel final:ServeModel {
   bool installed=false;
   [[nodiscard]] Status configure(const SamplingParams&) override { return {}; }
   [[nodiscard]] Status set_vision(const VisionPrompt& input) override {
-    test_require(input.embeddings.data()==projector->rows && input.identity.images->front().data()==projector->bytes &&
+    test_require(input.embeddings.data()==projector->rows && input.identity.images->front()->data()==projector->bytes &&
                  projector->retained_bytes()>=input.positions.size()*sizeof(VisionPosition),
                  "the queued lease owns the original image and rows through synchronous upload");
     installed=input.embeddings==std::vector<float>{1,2,3,4};
@@ -65,19 +66,23 @@ void images() {
   model->projector=projector.get();
   engine.model=std::move(model);
   engine.encode_chat=[](const std::string& json)->Result<ChatRequest> {
-    test_require(json.contains(R"({"type":"image"})") && !json.contains("AQID"),"no payload in template");
+    test_require(json.contains(R"({"type":"image"})") && !json.contains("iVBORw0KGgo="),"no payload in template");
     ChatRequest request;
     request.tokens={'[','*',']'};
     return request;
   };
   ServeApi api(std::move(engine),{});
-  const auto body=R"({"max_tokens":1,"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AQID"}}]}]})";
+  const auto body=R"({"max_tokens":1,"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]}]})";
   const auto count=post(api,"/v1/chat/completions/count_tokens",body);
   test_require(count.status==200 && count.body.contains(R"("prompt_tokens":6)"),"count expanded pads");
   const auto inspect=post(api,"/apply-template",body);
   test_require(inspect.body==R"({"prompt":"[****]"})" && projector->inspected==2 && !projector->encoded,
       "inspection must skip the encoder");
   test_require(!projector->retained_bytes(),"count and template inspection retain no input");
+  projector->device_lost=true;
+  test_require(post(api,chat,body).status==500 && !projector->retained_bytes(),
+               "a GPU failure is a server error and releases the pending request");
+  projector->device_lost=false;
   projector->corrupt=true;
   test_require(post(api,chat,body).status==500 && !projector->retained_bytes(),
                "malformed output must fail before admission and release its buffers");

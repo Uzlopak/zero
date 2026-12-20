@@ -2,7 +2,8 @@
 # Opt-in Qwen4-35B-A3B test. Keep the trace separate from throughput measurements.
 set -euo pipefail
 build=$1
-paper=$2
+paper=${2:-${ZERO_VISION_JPEG:-${JPEG:-}}}
+: "${paper:?Set ZERO_VISION_JPEG to the newspaper JPEG for the OCR check}"
 fixtures=$(cd -- "$(dirname -- "$0")" && pwd)
 export ZERO_KERNELS="$build/ze"
 : "${ZERO_MODEL:?Set ZERO_MODEL}" "${ZERO_PLE:?Set ZERO_PLE}" "${ZERO_MMPROJ:?Set ZERO_MMPROJ}"

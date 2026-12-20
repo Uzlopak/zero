@@ -14,12 +14,14 @@ Result<ZeBuffer> ZeBuffer::create(ZeContext& ctx, size_t bytes, ZeMemory memory,
   if (memory==ZeMemory::host) {
     ZERO_CHECK(ze_check(zeMemAllocHost(ctx.context(),&host,bytes,alignment,&buffer.pointer_),"zeMemAllocHost"));
     buffer.context_=ctx.context();
+    buffer.owns_=true;
     buffer.size_=bytes;
     return buffer;
   }
   if (memory==ZeMemory::device || memory==ZeMemory::device_unfilled) {
     ZERO_CHECK(ze_check(zeMemAllocDevice(ctx.context(),&device,bytes,alignment,ctx.device(),&buffer.pointer_),"zeMemAllocDevice"));
     buffer.context_=ctx.context();
+    buffer.owns_=true;
     buffer.size_=bytes;
     if (memory==ZeMemory::device) ZERO_CHECK(ctx.fill_zero(buffer.pointer_,bytes));
     return buffer;
@@ -27,6 +29,7 @@ Result<ZeBuffer> ZeBuffer::create(ZeContext& ctx, size_t bytes, ZeMemory memory,
   ZERO_CHECK(ze_check(zeMemAllocShared(ctx.context(),&device,&host,bytes,alignment,ctx.device(),&buffer.pointer_),
                       "zeMemAllocShared"));
   buffer.context_=ctx.context();
+  buffer.owns_=true;
   buffer.size_=bytes;
   std::memset(buffer.pointer_,0,bytes);
   return buffer;
@@ -37,12 +40,13 @@ Result<ZeBuffer> ZeBuffer::view(const ZeBuffer& owner, size_t offset, size_t byt
     return failure("view outside its buffer");
   ZeBuffer buffer;
   buffer.pointer_=static_cast<char*>(owner.pointer_)+offset;
+  buffer.context_=owner.context_;
   buffer.weights_=owner.weights_;
   buffer.size_=bytes;
   return buffer;
 }
 
 ZeBuffer::~ZeBuffer() {
-  if (pointer_ && context_) zeMemFree(context_,pointer_);
+  if (pointer_ && owns_) zeMemFree(context_,pointer_);
 }
 }

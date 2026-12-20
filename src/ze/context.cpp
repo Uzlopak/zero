@@ -92,12 +92,14 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create(bool query_metrics) {
 
 Status ZeContext::fill_zero(void* destination, size_t bytes) {
   if (!bytes) return {};
+  const std::lock_guard lock(immediate_mutex_);
   const uint8_t zero=0;
   return ze_check(zeCommandListAppendMemoryFill(immediate_,destination,&zero,1,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryFill");
 }
 
 Status ZeContext::copy(void* destination, const void* source, size_t bytes) {
   if (!bytes) return {};
+  const std::lock_guard lock(immediate_mutex_);
   return ze_check(zeCommandListAppendMemoryCopy(immediate_,destination,source,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryCopy");
 }
 

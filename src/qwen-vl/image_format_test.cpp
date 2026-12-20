@@ -65,6 +65,8 @@ void check_formats() {
     const auto header = test_value(inspect_image(bytes));
     test_require(header == ImageHeader{format, width, height}, filename);
     test_require(test_value(inspect_image(bytes, labels)) == header, "labels preserve byte-derived identity");
+    test_require(test_value(inspect_image(bytes, {"no_extension", ""})) == header, "extensionless label changes identity");
+    test_require(test_value(inspect_image(bytes, {"file.unknown", ""})) == header, "unrecognized extension changes identity");
 
     const ImageLabels conflicting = format == png ? ImageLabels{"a.jpg", "image/jpeg"} : ImageLabels{"a.png", "image/png"};
     test_require(!inspect_image(bytes, conflicting), "conflicting filename and MIME");

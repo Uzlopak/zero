@@ -70,7 +70,7 @@
 		</h1>
 
 		<p class="text-muted-foreground md:text-title md:font-normal">
-			{#if ZERO_UI && serverStore.props?.modalities?.vision}Ask a question or attach a PNG or JPEG.
+			{#if ZERO_UI && serverStore.props?.modalities?.vision}Ask a question or attach a still image.
 			{:else if ZERO_UI}Ask a question or attach a text file.
 			{:else}
 				{serverStore.props?.modalities?.audio ? 'Record audio, type a message ' : 'Type a message'} or

@@ -13,6 +13,15 @@ struct VisionPosition {
   bool operator==(const VisionPosition&) const = default;
 };
 using ImageBytes=std::vector<uint8_t>;
+using VisionKeys=std::vector<std::shared_ptr<const ImageBytes>>;
+[[nodiscard]] VisionKeys vision_keys(std::vector<ImageBytes>&& images);
+class ZeContext;
+class ZeBuffer;
+struct VisionDeviceRows {
+  // The context outlives every pin, even if an HTTP request outlives the cache.
+  std::shared_ptr<ZeContext> context;
+  std::vector<std::shared_ptr<const ZeBuffer>> buffers;
+};
 struct VisionSpan {
   size_t start;
   uint32_t width,height;
@@ -23,11 +32,18 @@ struct VisionSpan {
 struct VisionCacheScope;
 struct VisionIdentity {
   std::vector<VisionSpan> spans;
-  std::shared_ptr<const std::vector<ImageBytes>> images;
+  std::shared_ptr<const VisionKeys> images;
   std::shared_ptr<const VisionCacheScope> scope;
   bool operator==(const VisionIdentity& other) const {
-    return scope==other.scope && spans==other.spans &&
-        (images==other.images || (images && other.images && *images==*other.images));
+    if (scope!=other.scope || spans!=other.spans) return false;
+    if (images==other.images) return true;
+    if (!images || !other.images || images->size()!=other.images->size()) return false;
+    for (size_t i=0;i<images->size();++i) {
+      const auto& a=(*images)[i];
+      const auto& b=(*other.images)[i];
+      if (a!=b && (!a || !b || *a!=*b)) return false;
+    }
+    return true;
   }
 };
 struct VisionPrompt {
@@ -35,6 +51,7 @@ struct VisionPrompt {
   std::vector<int32_t> tokens;
   std::vector<VisionPosition> positions;
   std::vector<float> embeddings;
+  std::shared_ptr<const VisionDeviceRows> device;
 };
 [[nodiscard]] Result<VisionPrompt> vision_prompt(std::span<const int32_t>,VisionTokens,
                                                  std::span<const VisionGrid>,uint32_t context);

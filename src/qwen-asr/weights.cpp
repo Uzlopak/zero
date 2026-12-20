@@ -1,4 +1,5 @@
 #include "qwen-asr/config.hpp"
+#include "qwen-asr/weights.hpp"
 
 #include "format/safetensors.hpp"
 
@@ -104,5 +105,14 @@ Status validate_weights(const SafeTensorsFile& file) {
   if (file.tensors().size() != kTensorCount)
     return failure("Qwen3-ASR checkpoint has unexpected tensors", ErrorCode::validation);
   return {};
+}
+
+Result<bool> vocabulary_payloads_equal(const SafeTensorsFile& file) {
+  ZERO_ASSIGN(embedding, file.find("thinker.model.embed_tokens.weight"));
+  ZERO_ASSIGN(head, file.find("thinker.lm_head.weight"));
+  if (embedding->dtype != head->dtype || embedding->shape != head->shape ||
+      embedding->bytes.size() != head->bytes.size())
+    return failure("Qwen3-ASR vocabulary matrices have incompatible layouts", ErrorCode::validation);
+  return std::ranges::equal(embedding->bytes, head->bytes);
 }
 }

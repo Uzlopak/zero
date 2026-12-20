@@ -1,0 +1,9 @@
+ElfType 64b
+Section name, Section type
+.text.vl_merger_matmul_slm96, 1
+.symtab, 2
+.spv, 4278190089
+.note.intelgt.metrics, 7
+.rel.text.vl_merger_matmul_slm96, 9
+.ze_info, 4278190097
+.note.intelgt.compat, 7

@@ -3,13 +3,14 @@
  * Ensures only compatible file types are processed based on model capabilities
  */
 
+import { labelZeroUpload, zeroImageType } from './zero-images';
 import { ZERO_UI } from '#lib/constants/app.constants.ts';
 import { FileTypeCategory } from '#lib/enums/index.ts';
 import type { ModalityCapabilities } from '#lib/types/index.ts';
 import { getFileTypeCategory } from '#lib/utils/index.ts';
 
 function supportsImage(mimeType: string | undefined) {
-	return !ZERO_UI || mimeType === 'image/png' || mimeType === 'image/jpeg';
+	return !ZERO_UI || zeroImageType(mimeType ?? '');
 }
 
 /** Whether the model takes a file of this type: images, audio and video need its modality. */
@@ -48,7 +49,13 @@ export function filterFilesByModalities(
 	const modalityReasons: Record<string, string> = {};
 	const { hasAudio, hasVideo, hasVision } = capabilities;
 
-	for (const file of files) {
+	for (const original of files) {
+		const file = labelZeroUpload(original);
+		if (!file) {
+			unsupportedFiles.push(original);
+			modalityReasons[original.name] = 'Image type and filename extension disagree';
+			continue;
+		}
 		const category = getFileTypeCategory(file.type);
 
 		let isSupported = true;
@@ -61,7 +68,7 @@ export function filterFilesByModalities(
 					reason = 'Images require a vision-capable model';
 				} else if (!supportsImage(file.type)) {
 					isSupported = false;
-					reason = 'Attach a PNG or JPEG image';
+					reason = 'Attach a supported still image';
 				}
 
 				break;

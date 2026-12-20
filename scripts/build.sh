@@ -7,9 +7,8 @@ usage() {
 usage: scripts/build.sh [-DNAME=VALUE ...]
 
 Build zero and its assembled kernels (build/ze) in the repository's
-build/ directory. Defaults to Release with the bundled web UI and mmproj
-using the GPU-enabled mtmd build in $HOME/workspace/llama.cpp. For SYCL,
-source /opt/intel/oneapi/setvars.sh before building and running zero.
+build/ directory. Defaults to Release with the bundled web UI and native
+Qwen-VL support. ZERO_LLAMA_CPP_DIR enables optional reference tools.
 Run from any directory. Pass -D options to override the defaults.
 
 Environment:
@@ -34,7 +33,7 @@ done
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cmake -S "$repo" -B "$repo/build" -DCMAKE_BUILD_TYPE=Release \
-  -DZERO_LLAMA_CPP_DIR="$HOME/workspace/llama.cpp" -DZERO_BUILD_WEB_UI=ON "$@"
+  -DZERO_LLAMA_CPP_DIR= -DZERO_BUILD_WEB_UI=ON "$@"
 cmake --build "$repo/build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" --target zero
 
 printf '\nBuilt engine: %s/build/zero\n' "$repo"

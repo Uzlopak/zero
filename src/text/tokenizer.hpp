@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -19,6 +20,13 @@ class Tokenizer {
   // The vocabulary borrows the file mapping for the lifetime of the tokenizer.
   [[nodiscard]] static Result<Tokenizer> create(const GgufFile& file);
   [[nodiscard]] static Result<Tokenizer> create(GgufFile&&) = delete;
+
+  struct ByteBpe {
+    std::vector<std::string> tokens, merges;
+    std::vector<int32_t> special_ids, added_ids;
+    std::optional<int32_t> bos, eos, pad;
+  };
+  [[nodiscard]] static Result<Tokenizer> create_qwen2(ByteBpe);
 
   size_t size() const { return tokens_.size(); }
   bool byte_bpe() const { return bpe_; }  // individual pieces have no sentence-prefix adjustment
@@ -49,12 +57,14 @@ class Tokenizer {
   bool bpe_{};
   bool add_space_prefix_{};
   std::string_view pre_;
+  std::shared_ptr<const std::vector<std::string>> owned_tokens_;
   std::vector<std::string_view> tokens_;
   std::vector<int32_t> types_;
   std::vector<float> scores_;
   std::unordered_map<std::string_view, int32_t> ids_;
   std::unordered_map<std::string_view, int32_t> special_;
   std::vector<int32_t> user_defined_;
+  std::vector<int32_t> added_ids_;
   std::unordered_map<uint64_t, Merge> merges_;
   std::array<int32_t, 256> byte_ids_{};
   std::optional<int32_t> bos_, eos_, pad_, unk_;

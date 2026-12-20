@@ -1,3 +1,4 @@
+import { zeroImageType, zeroImageMime } from './zero-images';
 import {
 	AUDIO_FILE_TYPES,
 	IMAGE_FILE_TYPES,
@@ -23,6 +24,7 @@ function normalizeMimeType(mimeType: string): string {
 }
 
 export function getFileTypeCategory(mimeType: string): FileTypeCategory | null {
+	if (zeroImageType(normalizeMimeType(mimeType))) return FileTypeCategory.IMAGE;
 	switch (normalizeMimeType(mimeType)) {
 		// Images
 		case MimeTypeImage.JPEG:
@@ -113,6 +115,7 @@ export function getFileTypeCategory(mimeType: string): FileTypeCategory | null {
 }
 
 export function getFileTypeCategoryByExtension(filename: string): FileTypeCategory | null {
+	if (zeroImageMime(filename)) return FileTypeCategory.IMAGE;
 	const extension = filename.toLowerCase().substring(filename.lastIndexOf('.'));
 
 	switch (extension) {
@@ -228,6 +231,8 @@ export function getFileTypeByExtension(filename: string): string | null {
  * video or PDF. Null for anything else.
  */
 export function getAttachableMimeTypeByExtension(filename: string): string | null {
+	const imageMime = zeroImageMime(filename);
+	if (imageMime) return imageMime;
 	const extension = filename.toLowerCase().substring(filename.lastIndexOf('.'));
 
 	for (const types of [IMAGE_FILE_TYPES, AUDIO_FILE_TYPES, VIDEO_FILE_TYPES, PDF_FILE_TYPES]) {

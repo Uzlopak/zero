@@ -195,6 +195,24 @@ maximum before applying the floor, then compare in-place scaling with
 scaling on the first convolution's input load. Preserve the reference
 cast point. Never normalize each tile independently.
 
+**Row 4 numerical acceptance.** Against the pinned Torch frontend, allow
+bounded rounding differences only in the final normalized FP32 log-mel
+matrix for identical 16 kHz PCM. FFT order, mel summation and logarithm
+implementations can change the last bits. Require matching dimensions,
+finite values, exact silence, identical masks and the same encoder cast
+point. Check both maximum and mean absolute error per clip using
+[`feature_compare.hpp`](feature_compare.hpp). Track outliers separately
+and investigate them before changing either bound. Keep native optimization
+comparisons bit-exact and preserve all other precision requirements.
+
+Feed each pair of feature matrices to the same pinned greedy Qwen model
+with identical prompts and masks. Require exact generated token IDs,
+language and transcript on a corpus covering multiple languages, clean
+and noisy recordings and mixed-language speech. A passing feature error
+alone cannot waive a transcript difference. Repeat with the native encoder
+and decoder when available. This comparison checks agreement with the
+reference independently of accuracy against human transcripts.
+
 **Convolution.** In `stem`, split valid mel frames into groups of 100.
 Match the reference padding to the longest group, including a lone short
 group. Run three biased 3 × 3 convolutions with stride 2, padding 1,

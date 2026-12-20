@@ -1,4 +1,5 @@
 #include "qwen-asr/config.hpp"
+#include "qwen-asr/weights.hpp"
 #include "core/test_support.hpp"
 #include "format/safetensors.hpp"
 
@@ -139,12 +140,40 @@ void check_schema() {
   test_require(!wrong && wrong.error().code == zero::ErrorCode::validation,
                "reject inconsistent tensor offsets before checking schema");
 }
+
+void check_vocabulary_payloads() {
+  std::FILE* file = std::tmpfile();
+  test_require(file != nullptr, "create vocabulary fixture");
+  const std::string header = R"({"thinker.model.embed_tokens.weight":{"dtype":"BF16","shape":[2],"data_offsets":[0,4]},"thinker.lm_head.weight":{"dtype":"BF16","shape":[2],"data_offsets":[4,8]}})";
+  std::array<uint8_t, 8> length{};
+  for (size_t i = 0; i < length.size(); ++i) length[i] = uint8_t(uint64_t(header.size()) >> (8 * i));
+  const std::array<uint8_t, 8> bytes = {1, 2, 3, 4, 1, 2, 3, 4};
+  test_require(std::fwrite(length.data(), 1, length.size(), file) == length.size() &&
+                   std::fwrite(header.data(), 1, header.size(), file) == header.size() &&
+                   std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size() &&
+                   std::fflush(file) == 0, "write vocabulary fixture");
+  const std::string path = "/proc/self/fd/" + std::to_string(fileno(file));
+  {
+    const auto tensors = test_value(SafeTensorsFile::open(path));
+    test_require(test_value(zero::asr::vocabulary_payloads_equal(tensors)), "equal vocabulary payloads");
+  }
+  test_require(pwrite(fileno(file), "\x05", 1, static_cast<off_t>(8 + header.size() + 7)) == 1,
+               "change vocabulary payload");
+  {
+    const auto tensors = test_value(SafeTensorsFile::open(path));
+    test_require(!test_value(zero::asr::vocabulary_payloads_equal(tensors)), "different vocabulary payloads");
+  }
+  std::fclose(file);
+}
 }
 
 int main() {
   check_schema();
+  check_vocabulary_payloads();
   if (const char* path = std::getenv("ZERO_ASR_TEST_MODEL")) {
     const auto file = test_value(SafeTensorsFile::open(std::string(path) + "/model.safetensors"));
     test_ok(validate_weights(file));
+    std::printf("Vocabulary checkpoint payloads: %s\n",
+                test_value(zero::asr::vocabulary_payloads_equal(file)) ? "equal" : "different");
   }
 }

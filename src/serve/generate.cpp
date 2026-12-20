@@ -340,8 +340,8 @@ Result<Generation> Session::run(std::span<const uint32_t> prompt, const Sampling
     ZERO_CHECK(erase_slot());
     pending_=std::move(pending);
   }
-  // set_vision synchronously finishes both device copies. A live continuation
-  // needs neither upload. Only the exact compressed key remains in the slot.
+  // set_vision synchronously finishes all device copies. A live continuation
+  // skips the upload. Only the exact compressed key remains in the slot.
   const bool visual=bool(vision);
   vision.reset();
   auto* trace=SessionTrace::active;

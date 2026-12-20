@@ -29,7 +29,7 @@ void check_identity() {
   const auto key=[&](std::vector<ImageBytes> data=images(),std::span<const VisionGrid> grids=kGrids) {
     auto plan=fixture(grids);
     plan.identity.scope=current;
-    plan.identity.images=std::make_shared<const std::vector<ImageBytes>>(std::move(data));
+    plan.identity.images=std::make_shared<const VisionKeys>(vision_keys(std::move(data)));
     return plan;
   };
   auto query = key();
@@ -111,7 +111,7 @@ void check_leases() {
   const auto current = scope();
   auto query = fixture();
   query.identity.scope=current;
-  query.identity.images=std::make_shared<const std::vector<ImageBytes>>(images());
+  query.identity.images=std::make_shared<const VisionKeys>(vision_keys(images()));
   for (const bool submit : {false, true}) {
     auto prompt = fixture();
     prompt.embeddings.reserve(64);
@@ -122,7 +122,7 @@ void check_leases() {
     std::optional entry(test_value(VisionCacheEntry::create(current, std::move(prompt),std::move(data))));
     auto queued = entry->acquire(current.get(), &query);
     test_require(queued && queued->prompt->embeddings.data() == rows &&
-                 queued->prompt->identity.images->front().data() == bytes, "lease retains buffers without copying");
+                 queued->prompt->identity.images->front()->data() == bytes, "lease retains buffers without copying");
     test_require(current->retained==queued->retained_bytes,"one charge for multiple owners");
     test_require(queued->retained_bytes >= reserved_rows + sizeof(VisionPosition) * kContext,
                  "lease reports retained buffer capacity");

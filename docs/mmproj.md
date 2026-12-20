@@ -1,60 +1,74 @@
 # Qwen4 image input with mmproj
 
-Zero accepts PNG and JPEG images in terminal chat, OpenAI chat completions and the
-[embedded web UI](server.md#optional-embedded-browser-assets). The optional
-llama.cpp `mtmd` library decodes the files and runs the vision tower and
-projector on a GPU-enabled backend.
-Zero runs the language model on Level Zero, including embedding replacement,
-multimodal rotary positions, prompt processing and generation.
+Zero accepts [13 still-image formats](#supported-still-images) in terminal chat,
+OpenAI chat completions and the [embedded web UI](server.md#optional-embedded-browser-assets).
+Wuffs decodes the image into packed pixels in host memory. Zero runs the
+vision tower, merger and language decoder in the same Level Zero context.
+Projected rows remain on the device through prompt processing.
 
 **Scope.** This implementation targets Qwen4-35B-A3B and its Qwen3-VL merger
 without DeepStack. It requires the usual first model shard and PLE table, plus
 a separate projector. Other projectors, video, audio, speculative decoding
 and NVFP4 KV with `--mmproj` are unsupported. Use FP32 KV and leave drafting off.
-A text-only build has no llama.cpp dependency.
+Without `--mmproj`, Zero skips projector weights, kernels and scratch allocations.
 
 ## Build and run
 
-Use the [normal build prerequisites and model paths](../README.md#run-qwen4)
-and a oneAPI shell. The commands below use the local llama.cpp checkout
-`191ce2bbe06fb680b0a962145f38b15ccb3e9212`. Build the shared libraries once
-or use an existing matching GPU build. Keep the headers and libraries at the
-same revision because the mtmd API changes.
+Use the [normal build prerequisites and model paths](../README.md#run-qwen4).
+Set `IMAGE` to a local JPEG for the examples.
 
 ```sh
-source /opt/intel/oneapi/setvars.sh
-export ONEAPI_DEVICE_SELECTOR=level_zero:gpu
-LLAMA="$HOME/workspace/llama.cpp"
-cmake -S "$LLAMA" -B "$LLAMA/build" -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_CXX_COMPILER=icpx -DGGML_SYCL=ON -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TOOLS=ON
-cmake --build "$LLAMA/build" --target mtmd --parallel 4
-
-# Run from the Zero source root. The script uses $HOME/workspace/llama.cpp.
+IMAGE=/path/to/image.jpg
 CMAKE_BUILD_PARALLEL_LEVEL=4 ./scripts/build.sh
 
 MMPROJ="$MODEL_DIR/mmproj-F16.gguf"
 ./build/zero download --repo unsloth/Qwen4-35B-A3B-GGUF \
   --file mmproj-F16.gguf --output "$MMPROJ"
 ./build/zero -m "$MODEL" --ple "$PLE" --mmproj "$MMPROJ" \
-  --image "$LLAMA/tools/mtmd/test-1.jpeg" --expert-cache-max-slots 0 \
+  --image "$IMAGE" --expert-cache-max-slots 0 \
   -p 'Describe the image in one sentence.' -n 64
 
 ./build/zero serve -m "$MODEL" --ple "$PLE" --mmproj "$MMPROJ" \
   --expert-cache-max-slots 0 -c 4096 --port 8080
 ```
 
-Zero links `mtmd`, `llama`, `ggml` and `ggml-base` from `$LLAMA/build/bin`.
-Keep the SYCL and oneAPI runtime libraries available when running this build.
-For another checkout, pass `-DZERO_LLAMA_CPP_DIR="$LLAMA"` to the build script.
-Pass `-DZERO_BUILD_WEB_UI=OFF` for CLI and HTTP only, or
-`-DZERO_LLAMA_CPP_DIR=` to disable vision. The examples keep
-all experts in unified RAM. Allow extra space for image input because the current
-`--fit` estimate excludes the projector and its scratch space.
+Pass `-DZERO_BUILD_WEB_UI=OFF` for CLI and HTTP only. The optional
+`-DZERO_LLAMA_CPP_DIR=/path/to/llama.cpp` enables separate reference capture
+tools. The production executable needs neither llama.cpp nor oneAPI.
+The examples keep all experts in unified RAM. Allow extra space for image input
+because the current `--fit` estimate excludes the projector and its scratch space.
 
 Repeat `--image FILE` to attach files in order to the first user turn. In
 interactive chat, `/reset` starts again with those files. CLI image requests
 reject persistent prompt caches. Text-only HTTP requests still work on the
 vision server.
+
+### Supported still images
+
+| Input | Extensions | Data URL MIME types |
+|---|---|---|
+| PNG | `.png` | `image/png` |
+| JPEG | `.jpeg`, `.jpg`, `.jpe` | `image/jpeg` |
+| Single-frame GIF | `.gif` | `image/gif` |
+| Still WebP | `.webp` | `image/webp` |
+| BMP | `.bmp` | `image/bmp`, `image/x-ms-bmp` |
+| TGA | `.tga` | `image/x-tga`, `image/x-targa` |
+| Binary Netpbm P5 or P6 | `.pgm`, `.ppm`, `.pnm` | `image/x-portable-graymap`, `image/x-portable-pixmap`, `image/x-portable-anymap` |
+| QOI | `.qoi` | `image/qoi`, `image/x-qoi` |
+| Monochrome WBMP | `.wbmp` | `image/vnd.wap.wbmp` |
+| ETC2 in PKM | `.pkm` | `image/x-pkm` |
+| Handsum | `.handsum` | `image/x-handsum` |
+| Still NIE | `.nie` | `image/x-nie` |
+| Signature-prefixed ThumbHash | `.thumbhash` | `image/x-thumbhash` |
+
+Handsum and ThumbHash provide reconstructed previews. Their decoded dimensions
+determine the token count. Animated GIF, WebP and NIA inputs are rejected.
+Recognized CLI filename extensions and HTTP MIME types must agree with the
+bytes, including when a previous request has already cached the image.
+
+The browser sends the original files for the 11 additional formats, even
+when it cannot display them. This preserves animation for server-side rejection.
+The browser size cap applies to PNG and JPEG. JPEG orientation handling is unchanged.
 
 ### Browser and API
 
@@ -71,14 +85,14 @@ on the command line.
 ```sh
 {
   printf '%s' '{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,'
-  base64 -w0 "$LLAMA/tools/mtmd/test-1.jpeg"
+  base64 -w0 "$IMAGE"
   printf '%s' '"}},{"type":"text","text":"Read the headline."}]}],"temperature":0,"max_tokens":32}'
 } | curl -sS http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' --data-binary @-
 ```
 
 - Only user messages accept `image_url` parts. Supply inline base64 data URLs
-  with `image/png` or `image/jpeg`. The server never fetches a URL or reads
+  with a [supported MIME type](#supported-still-images). The server never fetches a URL or reads
   a client-specified file path. The decoder checks the bytes and dimensions.
 - At most eight images across the request, 16 MiB per file, 32 million pixels
   and a maximum aspect ratio of 200 to 1. The HTTP transport also limits the
@@ -92,25 +106,21 @@ on the command line.
 
 ## Implementation and invariants
 
-1. [Projector startup](../src/model/projector.cpp) validates the GGUF
+1. [Projector startup](../src/qwen-vl/projector.cpp) validates the GGUF
    architecture, merger, output width, DeepStack flags, special tokens, PLE
-   image ID and rotary sections. A vocabulary-only llama model is created
-   from the first shard's metadata. No second decoder or second model shard
-   is loaded. A GPU backend is required.
-2. [Request parsing](../src/serve/request.cpp) separates image bytes from
-   template data. The template sees an ordered image part for each file.
-   The CLI emits the same framed pad. The [projector](../src/model/projector.cpp)
-   owns a mutex protecting the mtmd graph, output buffer and
-   [cache](../src/model/projection_cache.hpp). Its settings are fixed, so an
-   exact match of the compressed bytes restores both the validated grid and
-   the FP32 rows, even at another prompt position. The
-   [batch planner](../src/model/projection_batch.hpp) decodes and resizes each
-   unique miss once. It charges every occurrence against the context and
-   rebuilds all positions. It copies hits and repeated rows into prompt order
-   before inserting misses, so an insertion cannot evict a pending hit.
-   The cache holds up to 16 entries and 64 MiB of compressed bytes plus
-   projected rows. It evicts least recently used entries first and never
-   writes them to disk. Text-only requests bypass the projector.
+   image ID, normalization constants and all 334 tensor layouts. The
+   [loader](../src/qwen-vl/weights.cpp) uploads weights through a reusable
+   3 MiB staging buffer in the decoder's context.
+2. [Request parsing](../src/serve/request.cpp) separates compressed bytes
+   from the ordered placeholders seen by the template. The projector serializes
+   its mutable tower workspace and recordings across HTTP workers. The
+   [batch planner](../src/qwen-vl/projection_batch.cpp) validates the expanded
+   prompt before encoding each unique miss. It publishes only after all
+   projections pass the GPU finiteness check. Exact compressed-byte matches
+   reuse the validated grid and immutable FP32 rows. The
+   [LRU cache](../src/qwen-vl/projection_cache.cpp) retains at most 16 entries
+   and 64 MiB of keys and device rows. A 128 MiB live limit includes pending
+   writes and evicted entries still pinned by requests. Text bypasses the tower.
 3. [Prompt planning](../src/model/vision.cpp) expands each framed image pad
    to one ID per merged row. The IDs remain visible to PLE. Each physical
    slot carries a four-word record `(time, height, width, row)`. Row zero
@@ -119,8 +129,10 @@ on the command line.
    The next text position is `B + max(width, height)`. A 20 by 15 image
    occupies 300 physical slots and advances the logical position by 20.
    The map covers generated tokens too.
-4. [Vision execution](../src/runner/vision.cpp) uploads the FP32 rows and
-   position map into device buffers once per sequence. The slot reuses
+4. [Vision execution](../src/runner/vision.cpp) copies each unique device row
+   allocation once into stable decoder storage and uploads the position map.
+   Repeated images reuse offsets in that private map while the prompt retains
+   its original logical row numbers and rotary coordinates. The slot reuses
    up to three recorded widths. With resident experts, a reset can retain
    those commands and their device allocations for the next image if the
    embeddings fit in one prefill chunk. Reset clears sequence state. Each
@@ -133,20 +145,22 @@ on the command line.
    interleaved axes for 32 rotary pairs with sections `[11,11,10,0]`.
    KV writes still use physical slots. A pooled QSA key uses the coordinates
    of the first token of its four-token block. The ordinary text graphs
-   retain their original kernels.
+   retain their original kernels. Multi-slot vision servers group prefill
+   layers into one command list per width to reduce GPU queue memory.
+   Expert activity capture retains the original schedule.
 5. [Session isolation](../src/serve/generate.cpp) keeps the live KV and
    recurrent state for a strict extension of the consumed tokens. The same
    slot must have exactly the same ordered compressed image bytes and grid
    spans from the same loaded projector. The [HTTP lease](../src/model/vision_cache_identity.cpp)
    owns the original compressed inputs, expanded tokens, positions and
-   contiguous FP32 rows while the request waits. An eviction from the
-   projector LRU cannot invalidate these buffers. The projector accounts
-   for their vector capacities separately from the LRU. The queue is
+   shared device row references while the request waits. An eviction from
+   the projector LRU cannot invalidate these buffers. The session tracks
+   host storage separately from the projection cache's live limit. The queue is
    bounded by HTTP worker count and request and grid limits. Count and
    template requests acquire no lease.
 
    [Upload](../src/runner/vision.cpp) uses the [synchronous Level Zero
-   command list](../src/ze/context.cpp). Once both copies finish, or
+   command list](../src/ze/context.cpp). Once the copies finish, or
    a valid continuation skips upload, the session releases the host
    prompt and keeps the grid spans and a shared reference to the original
    compressed bytes. The last reference releases their charge. Cancelling
@@ -254,6 +268,9 @@ subgroup is selected per kernel.
 
 ## Latency on the local Arc 140T
 
+The following measurements used the original mtmd projector. They are
+historical baselines for the native integration.
+
 Use [the resident benchmark](#uncached-images-with-resident-experts) for
 performance comparisons. Earlier experiments below include streamed expert
 configurations. Their timings include expert misses and transfers. In particular,
@@ -312,7 +329,7 @@ The script outputs one JSON row per request and checks the request ID and
 zero slot wait. The follow-up includes the preceding assistant reply.
 
 ```sh
-ZERO_URL=http://127.0.0.1:8080 scripts/benchmark_mmproj.sh red.png blue.png "$LLAMA/tools/mtmd/test-1.jpeg"
+ZERO_URL=http://127.0.0.1:8080 scripts/benchmark_mmproj.sh red.png blue.png "$IMAGE"
 ZERO_URL=http://127.0.0.1:8080 scripts/benchmark_mmproj.sh --replay red.png
 ./build/zero bench -m "$MODEL" --ple "$PLE" --expert-cache-max-slots 16 -p 48 -n 8 -r 3 --seed 42 -o json
 ```
@@ -507,7 +524,7 @@ run the following separately from the throughput measurements. Open
 
 ```sh
 ./build/zero -m "$MODEL" --ple "$PLE" --mmproj "$MMPROJ" \
-  --image "$LLAMA/tools/mtmd/test-1.jpeg" --expert-cache-max-slots 16 \
+  --image "$IMAGE" --expert-cache-max-slots 16 \
   -p 'Describe the image in one sentence.' -n 3 --seed 42 --temp 0 \
   --trace prefill,decode --trace-graph build/moe-trace
 ```
@@ -769,12 +786,12 @@ The [preparation benchmark](../src/bench/vision_prepare.cpp) times
 the projected rows. Model startup, file reads, input tokenization, GPU
 upload to the language model and language-model inference are outside the
 timer. The benchmark uses a 1,024-token context and prepares one JPEG
-before timing to initialize mtmd.
+before timing to initialize the projector.
 
 ```sh
 cmake --build build --parallel 4 --target vision_prepare_bench
 ./build/vision_prepare_bench "$MODEL" "$MMPROJ" tests/vision/red.png \
-  tests/vision/blue.png "$LLAMA/tools/mtmd/test-1.jpeg" >prepare.csv
+  tests/vision/blue.png "$IMAGE" >prepare.csv
 ```
 
 On Arc 140T with the F16 projector, four fresh processes per build ran
@@ -833,7 +850,7 @@ command on an idle device. Check that the text JSON reports
 ```sh
 cmake --build build --parallel 4 --target vision_inference_bench zero
 ./build/vision_inference_bench "$MODEL" "$PLE" "$MMPROJ" build/ze \
-  "$LLAMA/tools/mtmd/test-1.jpeg"
+  "$IMAGE"
 ./build/zero bench -m "$MODEL" --ple "$PLE" --expert-cache-max-slots 0 \
   -p 512 -n 128 -r 2 --seed 42 -o json
 ```
@@ -1103,21 +1120,27 @@ cache and an encoder that overwrites its output on every call. It checks
 failure recovery, duplicate and reordered images, cached context limits
 and an insertion that displaces both later hits.
 
-Run the opt-in quality suite from an mtmd-enabled build with absolute paths.
+For the opt-in quality suite, use absolute paths and set `IMAGE` to the
+640×488 newspaper JPEG. Run the HTTP checks separately on a running vision
+server. Use `--parallel 2` to exercise two slots with concurrent inputs.
 
 ```sh
-ZERO_MODEL="$MODEL" ZERO_PLE="$PLE" ZERO_MMPROJ="$MMPROJ" \
+ZERO_MODEL="$MODEL" ZERO_PLE="$PLE" ZERO_MMPROJ="$MMPROJ" ZERO_VISION_JPEG="$IMAGE" \
   cmake --build build --parallel 4 --target check_vision_quality
+
+# With the server running
+ZERO_URL=http://127.0.0.1:8080 JPEG="$IMAGE" tests/vision/check_codecs.sh
+ZERO_URL=http://127.0.0.1:8080 tests/vision/check_native_http.sh
 ```
 
 The [real-model test](../src/runner/vision_quality_test.cpp) uses the
-two PNGs in `tests/vision` and the configured llama.cpp checkout's
-`tools/mtmd/test-1.jpeg`. It checks ordered colors, the newspaper headline,
+two PNGs in `tests/vision` and the local newspaper fixture (`test-1.jpeg`).
+It checks ordered colors, the newspaper headline,
 and bitwise equality of logits and selections between resident experts and
 8, 16 and 32 slots per layer. These slot limits exercise correctness only.
 The 8-slot run enables expert activity to exercise the grouped path.
-Test-only linker wrappers count bitmap decodes, encoder calls and Level Zero
-module loads. The resident test checks graph reuse with reordered images and
+Projector counters track pixel decodes and encoder calls. A test-only linker
+wrapper counts Level Zero module loads. The resident test checks graph reuse with reordered images and
 repeats the small input after a larger grid forces buffer growth.
 Distinct JPEG comments fill the real cache without another fixture
 dependency. A [separate trace](../scripts/check_vision_graph.sh) checks the
@@ -1133,13 +1156,13 @@ desktop case also checks rejection of a corrupt PNG and the order of two
 JPEGs in one request.
 
 For a real-model logit comparison that exercises streamed expert ranking,
-run this separately in a build with mtmd enabled. Its diagnostic kernel
+run this separately. Its diagnostic kernel
 times are specific to streaming. Use the resident benchmark for performance.
 
 ```sh
 cmake --build build --parallel 4 --target vision_check
 ./build/vision_check "$MODEL" "$PLE" "$MMPROJ" build/ze \
-  red.png "$LLAMA/tools/mtmd/test-1.jpeg" blue.png
+  red.png "$IMAGE" blue.png
 ```
 
 The check uses the CLI prompt with a 1,024-token context and 16 expert

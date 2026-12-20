@@ -55,6 +55,7 @@ struct Qwen4ZeOptions {
   bool draft_prefill=true; // cache-only MTP updates for prompts and follow rows; false: full-block oracle
   bool qsa_pair=true;     // exact two-query NVFP4 score tiles in prefill; false: one-query oracle
   bool nvfp4_kv=false;    // the KV cache as NVFP4 rows (qwen4_kv_row_bytes), 144 bytes a head row instead of 1 KB
+  bool vision_server=false; // share the grouped prefill schedule across text and image widths
   bool paged_state=false; // fixed cache addresses, device pages added as this sequence grows
   KvSharing share_kv=KvSharing::disabled;
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
@@ -109,6 +110,7 @@ class Qwen4Ze {
     return weights_->experts()?weights_->experts()->reads():ExpertReads{};
   }
   uint32_t positions() const { return positions_; }
+  std::shared_ptr<ZeContext> vision_context() const { return context_; }
   std::string device_description() const { return context_->name()+" deviceID="+std::to_string(context_->device_id()); }
   size_t position() const { return tokens_.size(); }
   void reset();
@@ -226,6 +228,7 @@ class Qwen4Ze {
  private:
   friend struct CacheInspection;
   friend struct CheckpointRestoreTest;
+  friend struct VisionHandoffProbe;
   // Expert placement changes weight lookup, not the projection arithmetic.
   // Verification borrows the eight-row graph's kernels and scratch in both modes.
   Qwen4ZePrefill* packed_trunk() const {
@@ -373,6 +376,8 @@ class Qwen4Ze {
     size_t end=0,bytes=0;
   } visual_backup_;
   PromptGraphs<Qwen4ZePrefill,3> vision_graphs_;
+  [[nodiscard]] Status set_vision_rows(const VisionPrompt&,const ZeBuffer& rows,const ZeContext& owner);
+  [[nodiscard]] Status set_vision_impl(const VisionPrompt&,const ZeBuffer* rows,const ZeContext* owner);
   [[nodiscard]] Status vision_prefill(std::span<const uint32_t>,bool select_last);
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;

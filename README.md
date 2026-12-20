@@ -17,20 +17,19 @@ The first build downloads pinned dependencies. The default kernel target is
 `arl-h` (Arc 140T).
 
 `scripts/build.sh` includes the web UI and image input by default. Install
-Node.js 22.18 or newer, npm, gzip and the zlib development files. Build
-[llama.cpp with GPU-enabled mtmd](docs/mmproj.md#build-and-run) in
-`$HOME/workspace/llama.cpp` or pass `-DZERO_LLAMA_CPP_DIR=/path/to/llama.cpp`.
-For SYCL, initialize oneAPI in each shell used to build or run Zero.
+Node.js 22.18 or newer, npm, gzip and the zlib development files for the UI.
+The CLI and server use Wuffs and native Xe kernels for images. CMake downloads
+and verifies the pinned Wuffs source. For an offline build, point
+`ZERO_WUFFS_DIR` at a directory containing the matching `wuffs-v0.4.c`.
 
 ```sh
-source /opt/intel/oneapi/setvars.sh
 CMAKE_BUILD_PARALLEL_LEVEL=4 ./scripts/build.sh
 ./build/zero --help
 ```
 
-For a text-only build without llama.cpp, pass `-DZERO_LLAMA_CPP_DIR=`.
 To skip the web UI and its dependencies, pass `-DZERO_BUILD_WEB_UI=OFF`.
-You can combine both options.
+Image input remains available. Only optional reference capture tools need
+`-DZERO_LLAMA_CPP_DIR=/path/to/llama.cpp`.
 
 The Release build produces `build/zero` and assembles the kernels into
 `build/ze/`. If you move the executable, keep `ze/` beside it or set
@@ -70,9 +69,9 @@ Omit `-p` for interactive chat. Use `/reset` to clear the conversation and
 `/exit` to quit. If the full model does not fit, add
 `--expert-cache-max-slots 64` to either command.
 
-For PNG and JPEG input, see [Qwen4 vision and mmproj](docs/mmproj.md).
-The vision build supports `--mmproj FILE --image FILE` in terminal chat
-and image attachments in the API and browser.
+For still-image input, see [Qwen4 vision and mmproj](docs/mmproj.md).
+Use `--mmproj FILE --image FILE` in terminal chat or start the server with
+`--mmproj FILE` for image input in the API and browser.
 
 ### Control repetition
 

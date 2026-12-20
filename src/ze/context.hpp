@@ -5,6 +5,7 @@
 #include <level_zero/ze_api.h>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -49,6 +50,8 @@ class ZeContext {
  private:
   ZeContext() = default;
   ze_driver_handle_t driver_{};
+  // Server-side image preparation can copy concurrently with decoder slots.
+  std::mutex immediate_mutex_;
   ze_command_list_handle_t immediate_{};
   ze_device_handle_t device_{};
   ze_context_handle_t context_{};

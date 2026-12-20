@@ -14,6 +14,9 @@
 
 namespace zero::serve {
 namespace {
+int vision_status(ErrorCode code) {
+  return code==ErrorCode::level_zero || code==ErrorCode::internal || code==ErrorCode::io ? 500 : 400;
+}
 // A compacted transcript can omit IDs that still exist in the client's session.
 std::string call_prefix() {
   uint64_t instance = 0;
@@ -112,11 +115,11 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     const bool encode=call.path!="/v1/chat/completions/count_tokens" && call.path!="/apply-template";
     if (encode) {
       auto prepared=engine_.projector->prepare_lease(encoded.tokens,std::move(request->images));
-      if (!prepared) return reject(out,prepared.error().code==ErrorCode::internal?500:400,prepared.error().message);
+      if (!prepared) return reject(out,vision_status(prepared.error().code),prepared.error().message);
       vision=std::move(prepared->prompt);
     } else {
       auto plan=engine_.projector->prepare(encoded.tokens,request->images,false);
-      if (!plan) return reject(out,plan.error().code==ErrorCode::internal?500:400,plan.error().message);
+      if (!plan) return reject(out,vision_status(plan.error().code),plan.error().message);
       encoded.tokens=std::move(plan->tokens);
     }
   }

@@ -1,3 +1,4 @@
+import { ZERO_UI } from '#lib/constants/app.constants.ts';
 import { imageBase64UrlToPngDataUrl, isSvgMimeType, isWebpMimeType } from './image-to-png';
 import { clampPdfDpi } from './pdf-dpi';
 import { convertPdfToImage, convertPdfToText } from './pdf-processing';
@@ -64,7 +65,7 @@ export async function parseFilesToMessageExtras(
 					} catch (error) {
 						console.error('Failed to convert SVG to PNG for database storage:', error);
 					}
-				} else if (isWebpMimeType(file.type)) {
+				} else if (!ZERO_UI && isWebpMimeType(file.type)) {
 					try {
 						base64Url = await imageBase64UrlToPngDataUrl(base64Url);
 					} catch (error) {

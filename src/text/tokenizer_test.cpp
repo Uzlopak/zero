@@ -75,6 +75,29 @@ void test_gpt2() {
         "decode rejects IDs past the vocabulary");
 }
 
+void test_owned_qwen2() {
+  Tokenizer::ByteBpe source;
+  for (auto piece : byte_vocabulary()) source.tokens.emplace_back(piece);
+  source.tokens.insert(source.tokens.end(), {"ab", "bc", "<ctrl>", "<added>"});
+  source.merges = {"b c", "a b"};
+  source.special_ids = {258};
+  source.added_ids = {259};
+  source.eos = 258;
+  auto tokenizer = test_value(Tokenizer::create_qwen2(std::move(source)));
+  check(encode(tokenizer, "abc") == Ids{'a', 257}, "owned Qwen2 honors merge order");
+  check(tokenizer.special_id("<ctrl>") == 258 && tokenizer.eos_id() == 258, "owned special IDs");
+  check(encode(tokenizer, "<ctrl>") == Ids{'<', 'c', 't', 'r', 'l', '>'}, "literal control is ordinary text");
+  const std::string text = "Grüße e\xcc\x81 123";
+  check(decode(tokenizer, encode(tokenizer, text)) == text, "owned UTF-8 round trip");
+  check(encode(tokenizer, "x<added>y") == Ids{'x', 259, 'y'}, "non-special added token is atomic");
+  check(!tokenizer.is_special(259), "added token remains non-special");
+  auto moved = std::move(tokenizer);
+  check(decode(moved, encode(moved, text)) == text, "owned vocabulary survives move");
+  Tokenizer::ByteBpe bad;
+  bad.tokens = {"a", "a"};
+  check(!Tokenizer::create_qwen2(std::move(bad)), "reject duplicate owned vocabulary");
+}
+
 void test_qwen4_lookup() {
   auto fixture = gpt2("gpt2", "qwen4");
   fixture.strings("merges", {});
@@ -181,6 +204,7 @@ void test_invalid_metadata() {
 
 bool run_tokenizer_tests() {
   test_gpt2();
+  test_owned_qwen2();
   test_qwen4_lookup();
   test_llama();
   test_invalid_metadata();

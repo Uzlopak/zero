@@ -33,6 +33,7 @@ Result<std::unique_ptr<ZePagedMemory>> ZePagedMemory::reserve(ZeContext& ctx,siz
   out->reserved_=(bytes+page-1)/page*page;
   out->granule_=std::max(page,((size_t(2)<<20)+page-1)/page*page);
   ZERO_CHECK(ze_check(zeVirtualMemReserve(ctx.context(),nullptr,out->reserved_,&out->buffer_.pointer_),"zeVirtualMemReserve"));
+  out->buffer_.context_=ctx.context();
   out->buffer_.size_=bytes;
   return out;
 }

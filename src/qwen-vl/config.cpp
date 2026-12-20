@@ -141,15 +141,16 @@ Result<ProjectorConfig> validate_projector(const GgufFile& file, const DecoderVi
 
   constexpr std::string_view epsilon_key = "clip.vision.attention.layer_norm_epsilon";
   const auto* epsilon = metadata(file, epsilon_key);
-  if (!epsilon || epsilon->type != F32 || !std::isfinite(epsilon->real) || epsilon->real <= 0.0)
-    return invalid(epsilon_key, "expected a positive, finite F32 epsilon");
+  if (!epsilon || epsilon->type != F32 || epsilon->real != 1e-6f)
+    return invalid(epsilon_key, "expected F32 epsilon 1e-6");
 
   constexpr std::string_view std_key = "clip.vision.image_std";
   ZERO_ASSIGN(mean, channels(file, "clip.vision.image_mean"));
   ZERO_ASSIGN(stddev, channels(file, std_key));
   for (size_t i = 0; i < stddev.size(); ++i) {
-    if (stddev[i] <= 0.0f || !std::isfinite(mean[i] / stddev[i]) || !std::isfinite((1.0f - mean[i]) / stddev[i]))
-      return invalid(std_key, "expected positive deviations with finite normalized endpoints");
+    // The deployed resize and layer normalization kernels bake in these constants.
+    if (mean[i] != 0.5f) return invalid("clip.vision.image_mean", "expected 0.5 for each channel");
+    if (stddev[i] != 0.5f) return invalid(std_key, "expected 0.5 for each channel");
   }
   ZERO_CHECK(validate_tensors(file));
   return ProjectorConfig{decoder.tokens, mean, stddev, static_cast<float>(epsilon->real)};

@@ -28,6 +28,9 @@ struct ImageHeader {
 
 std::span<const ImageFormatInfo> image_formats();
 
+// Check labels before a byte-keyed cache lookup, without allocating a decoder.
+[[nodiscard]] Result<const ImageFormatInfo*> identify_image(std::span<const uint8_t> bytes, ImageLabels labels = {});
+
 // Inspects the compressed header and enforces size, dimensions and explicit MIME labels.
 // Recognized filename extensions must agree with the byte-derived format. Full pixel
 // and frame validation belong to the decoder.

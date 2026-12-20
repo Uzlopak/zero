@@ -2,13 +2,13 @@
 #include "core/test_support.hpp"
 #include "model/vision_fixtures.hpp"
 #include "runner/ze.hpp"
+#include "runner/vision_fixture_rows.hpp"
 #include <algorithm>
 #include <bit>
 #include <cctype>
 #include <cstring>
 #include <iostream>
 using namespace zero;
-void check_vision_calls(const char* label,unsigned decodes,unsigned projections);
 unsigned vision_module_loads();
 namespace {
 std::string words(std::string_view text) {
@@ -54,13 +54,21 @@ int main(int argc,char** argv) {
   auto cfg=test_value(Qwen4Config::create(file));
   auto tok=test_value(Tokenizer::create(file));
   auto ple=test_value(Qwen4Engram::open(argv[2],cfg));
-  auto proj=test_value(Projector::open(argv[3],argv[1],file,cfg,tok,1024));
+  auto proj=test_value(Projector::open(argv[3],file,cfg,tok,1024,argv[4]));
+  Projector::Counters last{};
+  const auto check_vision_calls=[&](const char* label,size_t decodes,size_t projections) {
+    const auto now=proj->counters();
+    std::cout<<label<<" bitmap_decodes="<<now.decodes-last.decodes
+             <<" vision_encodes="<<now.projections-last.projections<<std::endl;
+    test_require(now.decodes-last.decodes==decodes && now.projections-last.projections==projections,label);
+    last=now;
+  };
   const auto red=test_value(vision_fixture(argv[5])),blue=test_value(vision_fixture(argv[6]));
   const auto paper=test_value(vision_fixture(argv[7]));
   const std::string colors="Name the colors of the three pictures in order. Use only three words.";
   const auto prepare=[&](std::vector<ImageBytes> images,std::string_view question,bool encode=true) {
     auto ids=test_value(qwen4_prompt(tok,question,true,images.size()));
-    return test_value(proj->prepare(std::vector<int32_t>(ids.begin(),ids.end()),images,encode));
+    return readback_vision(test_value(proj->prepare(std::vector<int32_t>(ids.begin(),ids.end()),images,encode)));
   };
   auto count=prepare({red,blue,red},colors,false);
   check_vision_calls("count only",2,0);
