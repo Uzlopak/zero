@@ -1,8 +1,6 @@
-// attn_g8_nvfp4 and attn_qsa_nvfp4 over an NVFP4 cache written by the CPU store (kv_nvfp4.hpp): 150
-// positions whose 16-value groups have magnitudes from 2^-12 to 2^1 (scales from the 2^-9 clamp up), two tokens
-// at positions 148 and 149, eight runs (three hold chunks, five are empty). Each token's partials, merged as
-// attn_merge does, equal the CPU attention (ref_attend) over the loaded rows; attn_qsa_nvfp4 over the list
-// 0..position equals attn_g8_nvfp4 bit for bit, and over a sparse list the CPU attention over those rows.
+// Eight consecutive token positions exercise every remainder of the eight-row value loop.
+// Compare merged results with CPU attention over decoded KV and vision partials
+// with FP32 attention over the same rounded rows, including empty runs.
 #include "reference/base/ops.hpp"
 #include "reference/kv_nvfp4.hpp"
 #include "runner/kernel.hpp"
@@ -16,7 +14,7 @@
 
 namespace {
 using namespace zero;
-constexpr uint32_t kv=2, heads=16, d=256, positions=150, tokens=2, runs=8, row=1+positions;
+constexpr uint32_t kv=2, heads=16, d=256, positions=152, tokens=8, runs=8, row=1+positions;
 constexpr size_t partial=size_t(heads)*runs*(d+2), row_bytes=qwen4_nvfp4_bytes(d);
 
 template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& values) {
@@ -86,14 +84,14 @@ int main(int argc, char** argv) {
   std::vector<uint32_t> steps;
   for (uint32_t t=0;t<tokens;++t) steps.insert(steps.end(),{positions-tokens+t,1,0,0});
   const auto step=upload(*context,steps);
-  // Cell rows: first every position up to the token, then every third position and the last five.
+  // Cell rows: first every position up to the token, then every third position and a growing contiguous tail.
   std::vector<uint32_t> every(size_t(tokens)*row), sparse(size_t(tokens)*row);
   std::vector<std::vector<uint32_t>> picked(tokens);
   for (uint32_t t=0;t<tokens;++t) {
     const uint32_t p=positions-tokens+t;
     every[t*row]=p+1;
     for (uint32_t c=0;c<=p;++c) every[t*row+1+c]=c;
-    for (uint32_t c=0;c<=p;++c) if (c%3==0 || c+5>p) picked[t].push_back(c);
+    for (uint32_t c=0;c<=p;++c) if (c%3==0 || c>=positions-tokens) picked[t].push_back(c);
     sparse[t*row]=uint32_t(picked[t].size());
     std::copy(picked[t].begin(),picked[t].end(),sparse.begin()+t*row+1);
   }
@@ -117,7 +115,7 @@ int main(int argc, char** argv) {
   for (bool sparse_mode:{false,true}) {
     auto fp=test_value(Qwen4ZeKernel::load(*context,argv[1],sparse_mode?"attn_qsa":"attn_g8"));
     auto vision=test_value(Qwen4ZeKernel::load(*context,argv[1],
-        sparse_mode?"vision_attn_qsa_nvfp4":"vision_attn_g8_nvfp4"));
+        sparse_mode?"vision_attn_qsa_rows8_nvfp4":"vision_attn_g8_rows8_nvfp4"));
     const auto& info=vision.kernel.info();
     test_require(info.registers==128 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,
                  "packed vision attention needs SIMD8 and no scratch");

@@ -31,7 +31,7 @@ float4 decode4(uint word, uint first, float scale) {
   return (float4)(e2m1(word >> (4 * first)), e2m1(word >> (4 * first + 4)), e2m1(word >> (4 * first + 8)),
                   e2m1(word >> (4 * first + 12))) * scale;
 }
-#ifdef SPLIT
+#if defined(SPLIT) || defined(VISION_ORDER)
 inline void accumulate_row(global const uchar* row, uint tid, local const float* coeff, uint i, float2* acc) {
   const uint code = row[tid];
   const float2 value = (float2)(e2m1(code), e2m1(code >> 4)) * e4m3(row[128 + tid / 8]);
@@ -119,12 +119,17 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
         if (tid + 1 == here || cells[cells_at + 2 + from + tid] >= boundary) prefix_count = tid + 1;
       } else if (tid == 0) prefix_count = 0;
     }
+#elif defined(VISION_ORDER)
+    // Both K and V use the same byte offset for each selected position.
+    if (tid < here) cell[tid] = cells[cells_at + 1 + from + tid] * stride + kv * 144;
 #else
     if (tid < here) cell[tid] = cells[cells_at + 1 + from + tid];
 #endif
     barrier(CLK_LOCAL_MEM_FENCE);
 #ifdef SPLIT
     const uint cut = prefix_count;
+#endif
+#if defined(SPLIT) || defined(VISION_ORDER)
 #define OFFSET(i) cell[i]
 #else
 #define POSITION(i) cell[i]
@@ -132,6 +137,8 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
 #elif defined(SPLIT)
     const uint cut = min(here, boundary - min(from, boundary));
 #define OFFSET(i) (kv * 144 + (from + (i) - ((i) < cut ? 0u : boundary)) * stride)
+#elif defined(VISION_ORDER)
+#define OFFSET(i) (kv * 144 + (from + (i)) * stride)
 #else
 #define POSITION(i) (from + (i))
 #endif
@@ -140,6 +147,8 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
     for (uint i = subgroup; i < here; i += 16) {
 #ifdef SPLIT
       global const uchar* row = i < cut ? keys + OFFSET(i) : tail_keys + OFFSET(i);
+#elif defined(VISION_ORDER)
+      global const uchar* row = keys + OFFSET(i);
 #else
       global const uchar* row = keys + (kv * 144 + POSITION(i) * stride);
 #endif
@@ -147,7 +156,7 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
       // Match the FP32 vision dot products after rounding K/V. Adjacent lanes
       // share a code word, low four nibbles first, and four lanes share a scale.
       float score[HEADS] = {0.0f};
-      #pragma nounroll
+      #pragma unroll 2
       for (uint j = 0; j < 8; ++j) {
         const uint col = j * 8 + lane;
         const uint word = ((global const uint*)row)[col / 2];
@@ -245,6 +254,25 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
       accumulate_row(tail_values + OFFSET(i), tid, coeff, i, acc);
       ++i;
     }
+#elif defined(VISION_ORDER)
+    // Issue independent loads for eight rows, keeping the FP32 additions in row order.
+    #pragma nounroll
+    for (; i + 8 <= here; i += 8) {
+#ifdef CELLS
+      const uint8 offsets = vload8(0, cell + i);
+#endif
+      #pragma unroll
+      for (uint j = 0; j < 8; ++j) {
+#ifdef CELLS
+        const uint offset = offsets[j];
+#else
+        const uint offset = OFFSET(i + j);
+#endif
+        accumulate_row(values + offset, tid, coeff, i + j, acc);
+      }
+    }
+    #pragma nounroll
+    for (; i < here; ++i) accumulate_row(values + OFFSET(i), tid, coeff, i, acc);
 #else
     #pragma nounroll
     do {

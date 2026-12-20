@@ -1,7 +1,7 @@
 ---
 version:         '1.73'
 kernels:
-  - name:            vision_attn_qsa_nvfp4
+  - name:            vision_attn_qsa_rows8_nvfp4
     user_attributes:
       intel_reqd_sub_group_size: 8
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
@@ -112,7 +112,7 @@ kernels:
         offset:          0
         size:            96
 kernels_misc_info:
-  - name:            vision_attn_qsa_nvfp4
+  - name:            vision_attn_qsa_rows8_nvfp4
     args_info:
       - index:           0
         name:            q4

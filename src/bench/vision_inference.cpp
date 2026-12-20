@@ -26,15 +26,16 @@ using namespace zero;
 }
 
 [[nodiscard]] Status run(int argc,char** argv) {
-  if (argc!=6 && !(argc==7 && std::string_view(argv[6])=="--nvfp4"))
-    return failure("usage: vision_inference_bench MODEL PLE MMPROJ KERNELS JPEG_OR_WEBP [--nvfp4]");
+  const bool sparse=argc==8 && std::string_view(argv[7])=="--sparse";
+  if (argc!=6 && !((argc==7 || sparse) && std::string_view(argv[6])=="--nvfp4"))
+    return failure("usage: vision_inference_bench MODEL PLE MMPROJ KERNELS JPEG_OR_WEBP [--nvfp4 [--sparse]]");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   Qwen4ZeOptions options;
-  options.positions=1024;
-  options.nvfp4_kv=argc==7;
+  options.positions=sparse?4096:1024;
+  options.nvfp4_kv=argc>=7;
   options.max_expert_cache=0;
   options.model_path=argv[1];
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[4],options));
@@ -43,20 +44,26 @@ using namespace zero;
     return failure("the benchmark requires all experts in memory");
   std::cerr<<"{\"runtime\":{\"max_expert_cache_slots_per_layer\":"<<options.max_expert_cache
            <<",\"expert_cache_file\":null,\"kv\":\""<<(options.nvfp4_kv?"nvfp4":"f32")<<"\"}}\n";
-  ZERO_ASSIGN(ids,qwen4_prompt(tokenizer,"Describe the details of the image in 200 words.",true,1));
+  std::string prompt;
+  if (sparse) for (unsigned i=0;i<272;++i) prompt+="This page is part of a newspaper archive.\n";
+  prompt+="Describe the details of the image in 200 words.";
+  ZERO_ASSIGN(ids,qwen4_prompt(tokenizer,prompt,true,1));
   const std::vector<int32_t> input(ids.begin(),ids.end());
   ZERO_ASSIGN(paper,vision_fixture(argv[5]));
   using Clock=std::chrono::steady_clock;
   const auto ms=[](auto duration){return std::chrono::duration<double,std::milli>(duration).count();};
   std::array<int32_t,40> expected{};
   std::cout<<"sample,prompt_tokens,prepare_ms,upload_ms,prefill_ms,decode_tokens_per_second,total_ms\n";
-  for (uint8_t sample=0;sample<7;++sample) {
+  for (uint8_t sample=0;sample<(sparse?4:7);++sample) {
     ZERO_ASSIGN(image,fresh_image(paper,sample));
     gpu->reset();
     const auto start=Clock::now();
     ZERO_ASSIGN(plan,projector->prepare(input,{&image,1},true));
     const auto prepared=Clock::now();
     const std::vector<uint32_t> tokens(plan.tokens.begin(),plan.tokens.end());
+    if (sparse && (tokens.empty() || tokens.size()+expected.size()>options.positions ||
+                   !qwen4_qsa_selects_at(uint32_t(tokens.size()-1),config.indexer_top_k/config.pool)))
+      return failure("benchmark prompt must reach sparse attention and fit the context");
     ZERO_CHECK(gpu->set_vision(plan));
     const auto uploaded=Clock::now();
     ZERO_CHECK(gpu->prefill(tokens));

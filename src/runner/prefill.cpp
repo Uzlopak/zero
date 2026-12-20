@@ -76,8 +76,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const std::string_view op=name;
     auto binary=qwen4_kv_kernel(op,nvfp4);
-    if (vision && (op=="attn_prep" || op=="qsa_keys" || (nvfp4 && (op=="attn_g8" || op=="attn_qsa"))))
+    if (vision && (op=="attn_prep" || op=="qsa_keys"))
       binary="vision_"+binary;
+    if (vision && nvfp4 && (op=="attn_g8" || op=="attn_qsa"))
+      binary="vision_"+std::string(op)+"_rows8_nvfp4";
     if (p->qsa_pair_ && op=="qsa_score") binary="qsa_score_nvfp4_pair";
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,binary.c_str()));
     p->kernels_.emplace(name,std::move(kernel));

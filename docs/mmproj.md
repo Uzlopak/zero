@@ -916,7 +916,11 @@ image tool writes runtime metadata to the first line of stderr and sample
 timings as CSV to stdout.
 It resets the sequence and changes a JPEG comment for every request. This
 forces a fresh decode and projection while keeping the pixels, 300 visual
-rows and 338-token prompt identical. Preparation includes the vision encoder.
+rows and default 338-token prompt identical. Use `--nvfp4 --sparse` to
+extend the same prompt with fixed text to 3,058 tokens on the newspaper
+fixture. The tool checks that the prompt crosses the model's sparse attention
+threshold and runs one cold and three warm samples in a 4,096-token context.
+Preparation includes the vision encoder.
 Upload and language model prefill are separate. Prefill selects the first
 token and the next 39 forward steps determine the generation rate. Total
 time runs from preparation through the last selection.
@@ -925,6 +929,21 @@ Keep sample zero separate. With graph reuse, the first preparation
 took 6.75 s and the first complete request took 9.36 s after model load.
 Command reuse helps subsequent requests on the same slot. A one-shot CLI
 invocation still pays for encoder initialization and graph recording.
+
+To isolate the decoder's NVFP4 vision attention, save the baseline kernel
+directory before rebuilding. The following comparison uses the kernel names
+from commit `8cc2004`. Omit the final two arguments if both builds use the
+current names.
+
+```sh
+cmake --build build --parallel 4 --target vision_kv_bench
+./build/vision_kv_bench "$BASE_KERNELS" build/ze vision_attn_g8_nvfp4 vision_attn_qsa_nvfp4
+```
+
+The diagnostic checks all output bytes on identical inputs before alternating
+the two kernels. It reports median GPU microseconds across 24 dispatches per
+kernel for dense and sparse prefill and decode. Use the unprofiled image
+benchmark above to judge the effect on requests.
 
 An unprofiled comparison interleaved six fresh requests per configuration
 in one process after the first request. The table shows independent medians.
