@@ -86,6 +86,65 @@ for arm in ze qsa-selection/scan qsa-selection/scan ze ze qsa-selection/scan; do
 done
 ```
 
+### Long-context follow-up on Arc 140T
+
+The follow-up used the 512 → 2048 Q8 specialization described in
+[decode performance](decode-performance.md), with NVFP4 KV and all experts
+resident. We ran the parallel rank search again, then tested two hand-edited
+Xe selectors. Both skip groups of eight bins whose cumulative count falls
+strictly below the remaining rank. The original descending walk resolves
+the crossing group. One implementation adds the eight counts serially.
+The other reduces eight counts to four, two and one. Both use the original
+2,208 bytes of SLM, 128 GRFs and no private scratch or spills.
+
+Each variant matched the CPU cell list and guard in 192 cases spanning
+2,048 through 262,144 tokens, one through eight rows and three score
+distributions. The [layer test](../src/layers/qsa_test.cpp) also exercises
+all 256 final radix digits with an exact cutoff and a tie across chunks.
+
+| Single query, broad scores | Parallel rank | Eight-bin serial sum | Eight-bin tree |
+| --- | ---: | ---: | ---: |
+| 24,576 tokens | 92.35 → 58.14 µs | 103.58 → 74.46 µs | 106.70 → 73.42 µs |
+| 65,536 tokens | 194.69 → 160.06 µs | 198.43 → 174.20 µs | 199.78 → 170.66 µs |
+| 262,144 tokens | 771.26 → 720.93 µs | 814.94 → 789.88 µs | 804.86 → 753.90 µs |
+
+Each cell compares a candidate against its own alternating control. These
+are selector timings. Only the 24,576-token depth was tested for full-model
+generation in this follow-up.
+
+The unprofiled model runs used `zero bench` with NVFP4 KV, seed 42, two
+timed repetitions per launch and all experts resident. For TG128 the
+benchmark rebuilt the 24,576-token prefix before warmup and each timed
+repetition. It excluded that prefix from the measured interval. Launch
+order was control, parallel rank, eight-bin tree, control. Control runs
+averaged 20.80 and 20.97 tokens/s. The four control samples spanned
+20.16–21.78 tokens/s, so these data do not establish a small regression
+or a model-level speedup.
+
+| Unprofiled workload, arithmetic mean in tokens/s | Control | Parallel rank | Eight-bin tree |
+| --- | ---: | ---: | ---: |
+| TG128 after 24,576 tokens | 20.88 | 20.66 | 20.36 |
+| PP8192 from empty context | 577.53 | 541.94 | 564.35 |
+
+Prefill used two samples per arm in a separate run. All seven launches
+reported zero expert cache slots, a null cache file and disabled profiling.
+Neither trial improved mean throughput on either task. Keep the production
+selector. The speedups in the isolated benchmark cover only the selection
+step, which accounted for about 2% of the earlier long-context decode trace.
+
+To repeat the long-context comparison, use the same model paths and
+kernel directories as above. Run from the repository root with one GPU
+job at a time. The scan is an isolated build from the existing script.
+
+```bash
+for arm in ze qsa-selection/scan; do
+  for args in "-d 24576 -p 0 -n 128" "-d 0 -p 8192 -n 0"; do
+    ZERO_KERNELS="$PWD/build/$arm" ./build/zero bench -m "$MODEL" --ple "$PLE" \
+      --expert-cache-max-slots 0 -ctk nvfp4 -ctv nvfp4 -r 2 --seed 42 -o json $args
+  done
+done
+```
+
 ## Projection screens
 
 The [verification recorder](../src/speculation/verify_record.cpp) has the
@@ -113,6 +172,33 @@ and each demand load feeds the following DPAS or scaling instructions.
 The final iteration skips lookahead. The trace gives no evidence of an
 extra prefetch stream, so no descriptor or cooperative prefetch change
 was tested. Shared activation reads alone do not quantify cache misses.
+
+### Q8 weight layout follow-up
+
+We tested eight output rows per SIMD8 subgroup with contiguous 256-byte
+weight panels. Each panel holds eight words for each of eight rows in
+`[row group][32-channel block][word][lane]` order. Each scale word holds
+two consecutive FP16 scales in `[row group][block pair][lane]` order.
+A second trial overlapped the next weight pair with the current DPAS.
+Both left activation packing and accumulation order unchanged. The C++
+fixture reconstructed the original weight and scale arrays before dispatch
+and checked every output bit, finiteness and the output guard.
+
+| Q8 projection | Production → packed, µs | Production → pipelined packed, µs |
+| --- | ---: | ---: |
+| 2048 → 512 | 19.45 → 21.22 | 20.59 → 26.88 |
+| 512 → 2048 | 18.10 → 18.41 | 18.30 → 18.82 |
+| 4096 → 2048 | 133.07 → 133.95 | 132.91 → 136.86 |
+| 2048 → 8192 | 255.63 → 263.54 | 253.76 → 260.99 |
+
+These are median GPU event times over two runs with 160 measured
+dispatches per arm per shape per run. Each trial had its own production
+control. At 4096 → 2048, the experimental eight-row mapping with ordinary
+row-major gathers took 185–189 µs. Packing closed most of that gap, but
+neither packed variant beat production on any shape. Prefill and verification
+also consume the original weight layout. Keep the existing single copy and
+the specialized 512 → 2048 kernel. We did not time packing as part of model
+loading or deploy a second copy of these weights.
 
 ## Concurrent serving
 

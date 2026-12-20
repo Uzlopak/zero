@@ -867,6 +867,9 @@ target_link_libraries(qwen4_ze_moe_joint_test PRIVATE qwen4_reference zero_ze)
 zero_ze_kernel(moe_iq4xs_joint)
 zero_ze_kernel(moe_iq4xs_verify)
 zero_ze_kernel(moe_iq4xs_row)
+add_executable(iq4xs_row_bench EXCLUDE_FROM_ALL src/bench/iq4xs_row.cpp src/layers/dense.cpp)
+target_link_libraries(iq4xs_row_bench PRIVATE qwen4_reference zero_ze)
+add_dependencies(iq4xs_row_bench ze_kernel_f16_pack ze_kernel_moe_iq4xs_row)
 add_dependencies(qwen4_ze_moe_joint_test ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_f16_pack
   ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16 ze_kernel_moe_q4k_row ze_kernel_moe_iq4xs_row
   ze_kernel_moe_iq4xs_verify ze_kernel_moe_iq4xs_joint)
@@ -920,6 +923,10 @@ add_dependencies(qwen4_ze_gdn_out_q16_test ze_kernel_gdn_out_sigmoid)
 zero_ze_kernel(q8_xmx_a16)
 zero_ze_kernel(q8_xmx_row)
 zero_ze_kernel(q8_xmx_verify)
+add_executable(decode_projection_bench EXCLUDE_FROM_ALL src/bench/decode_projection.cpp src/layers/dense.cpp)
+target_link_libraries(decode_projection_bench PRIVATE qwen4_reference zero_ze)
+add_dependencies(decode_projection_bench ze_kernel_q16_pack ze_kernel_q8_xmx_row
+  ze_kernel_f16_pack_tiled ze_kernel_dense_q5k_row)
 add_executable(qwen4_ze_q8_a16_test src/layers/q8_a16_test.cpp)
 target_link_libraries(qwen4_ze_q8_a16_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_q8_a16_test ze_kernel_q16_pack ze_kernel_q8_xmx_row ze_kernel_q8_xmx_verify ze_kernel_q8_xmx_a16)
@@ -961,6 +968,9 @@ add_dependencies(qwen4_ze_ple_test ze_kernel_ple_decode ze_kernel_ple_decode_bf1
 add_executable(qwen4_ze_head_test src/layers/head_test.cpp src/layers/head.cpp src/layers/hc.cpp
   src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_head_test PRIVATE qwen4_reference zero_ze)
+add_executable(q6k_head_bench EXCLUDE_FROM_ALL src/bench/q6k_head.cpp)
+target_link_libraries(q6k_head_bench PRIVATE zero_ze)
+add_dependencies(q6k_head_bench ze_kernel_dense_q6k_head)
 add_dependencies(qwen4_ze_head_test ze_kernel_embed_q5k ze_kernel_dense_q6k ze_kernel_dense_q6k_head ze_kernel_greedy ze_kernel_hc_norm
   ze_kernel_dense_proj_q8 ze_kernel_hc_down_q8 ze_kernel_hc_mix ze_kernel_hc_combine ze_kernel_hc_up_q6k)
 add_executable(qwen4_ze_screen_test src/layers/screen_test.cpp src/layers/screen.cpp src/layers/dense.cpp)

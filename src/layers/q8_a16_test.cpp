@@ -25,10 +25,11 @@ int main(int argc,char** argv) {
   const auto row=load("q8_xmx_row",128),verify=load("q8_xmx_verify",128);
   const auto u=[](uint32_t x){return ZeArg::u32(x);};
   std::mt19937 rng(1803);
-  for (auto [m,k,n,flags]:std::array<std::array<uint32_t,4>,11>{{
+  for (auto [m,k,n,flags]:std::array<std::array<uint32_t,4>,12>{{
       {8,256,8,5},{16,256,40,5},{16,4096,2048,5},{24,512,136,7},{24,256,520,5},{24,256,528,7},{24,768,536,5},
       {480,2048,512,5},{512,4096,128,5},{1024,512,128,7},
-      {1024,4096,128,5}}}) {
+      // Exercise shared-expert down with the independent 24-token arithmetic check.
+      {1024,4096,128,5},{24,512,2048,7}}}) {
     auto raw=qwen4_test_blocks(rng,n*k/32,34,{0},0.001f);
     // Repeat a tile so we can check every output of a full prompt against the reference.
     const uint32_t distinct=m==480?16:n;

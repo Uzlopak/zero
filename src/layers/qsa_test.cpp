@@ -49,6 +49,36 @@ void steps(ZeBuffer& step, uint32_t position, uint32_t tokens) {
     s[t*4+3]=std::bit_cast<uint32_t>(base);
   }
 }
+
+// Exercise all final radix bins with both an exact cut and a tie across
+// chunks. The 511 larger blocks leave one slot for the first cutoff key.
+void rank_boundaries(ZeContext& ctx, ZeKernel& selector) {
+  constexpr uint32_t bins=256, rows=2*bins, keep=512, count=keep+2, stride=keep*P+P;
+  constexpr uint32_t guard=0xcacacaca;
+  const Qwen4QsaShape rank_shape{H,W,P,keep,rope,base,epsilon};
+  std::vector<uint32_t> entries(rows*4), expected(rows*stride+32,guard);
+  std::vector<float> scores(rows*count,2.f);
+  for (uint32_t t=0;t<rows;++t) {
+    const uint32_t position=count*P-1+t%P;
+    entries[4*t]=position;
+    auto values=std::span(scores).subspan(t*count,count);
+    values[0]=std::bit_cast<float>(0x3f800000u+t%bins);
+    values[count-2]=t<bins?0.f:values[0];
+    values.back()=0.f;
+    const auto selected=test_value(qwen4_qsa_cells(values,position,rank_shape));
+    expected[t*stride]=uint32_t(selected.size());
+    std::copy(selected.begin(),selected.end(),expected.data()+t*stride+1);
+  }
+  auto x=upload(ctx,scores), s=upload(ctx,entries);
+  auto y=upload(ctx,std::vector<uint32_t>(expected.size(),guard));
+  auto batch=test_value(ZeBatch::create(ctx,1));
+  test_ok(batch.add("qsa_select",selector,{rows,1,1},{128,1,1},
+      {x,y,s,ZeArg::u32(keep),ZeArg::u32(count),ZeArg::u32(stride)}));
+  test_ok(batch.prepare());
+  test_ok(batch.run());
+  test_require(std::equal(expected.begin(),expected.end(),y.data<uint32_t>()),
+               "QSA rank, tie order, tail or guard changed at a radix boundary");
+}
 // One token's attention output from attn_qsa's partials, joined as attn_merge does (without its gate).
 std::vector<float> merged(const float* partials) {
   std::vector<float> out(size_t(heads)*d);
@@ -78,6 +108,7 @@ int main(int argc, char** argv) {
   auto keys_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"qsa_keys"));
   auto score_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"qsa_score"));
   auto select_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"qsa_select"));
+  rank_boundaries(*context,select_kernel.kernel);
   auto attend_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"attn_qsa"));
   auto plain_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"attn_g8"));
   std::mt19937 rng(5);
