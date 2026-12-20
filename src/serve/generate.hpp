@@ -84,6 +84,9 @@ class ServeModel {
   // declines the entire call without consuming tokens or invoking the callback.
   [[nodiscard]] virtual Result<bool> feed_layers(std::span<const uint32_t>,size_t,
                                                  const std::function<void()>&) { return false; }
+  // Both spans have a following token. False leaves both slots untouched.
+  [[nodiscard]] virtual Result<bool> feed_pair(ServeModel&,std::span<const uint32_t>,
+                                               std::span<const uint32_t>) { return false; }
   // A scheduler may yield inside one logical feed. The caller retains
   // checkpoint placement and can observe cancellation after each piece.
   [[nodiscard]] virtual Result<size_t> feed_piece(std::span<const uint32_t> input,size_t following,

@@ -63,6 +63,20 @@ class RunnerModel : public ServeModel {
     position_ += uint32_t(tokens.size());
     return {};
   }
+  [[nodiscard]] Result<bool> feed_pair(ServeModel& peer,std::span<const uint32_t> a,
+                                       std::span<const uint32_t> b) override {
+    if constexpr (requires { runner_->prefill_pair(*runner_,a,b); }) {
+      auto* other=dynamic_cast<RunnerModel*>(&peer);
+      if (!other) return false;
+      ZERO_ASSIGN(done,runner_->prefill_pair(*other->runner_,a,b));
+      if (done) {
+        position_+=uint32_t(a.size());
+        other->position_+=uint32_t(b.size());
+      }
+      return done;
+    }
+    return false;
+  }
   [[nodiscard]] Result<bool> feed_layers(std::span<const uint32_t> p,size_t following,
                                          const std::function<void()>& yield) override {
     if constexpr (requires { runner_->prefill_layers(p,following,yield); }) {

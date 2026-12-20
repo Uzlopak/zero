@@ -52,6 +52,9 @@ class SequenceSlots {
   CheckpointUse checkpoint_use() const;
   size_t reserved_growth() const { return ledger_.usage().reserved; }
   size_t size() const { return slots_.size(); }
+  [[nodiscard]] auto track_prompt(bool text) {
+    return SequenceScheduler::PromptScope(text && slots_.size()>1?&scheduler_:nullptr);
+  }
   SequenceScheduler::JointStats joint_stats() {return scheduler_.joint_stats();}
  private:
   struct Slot {

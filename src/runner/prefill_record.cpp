@@ -83,7 +83,19 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_CHECK(add("ple_gate",{streams,m,1},128,
         {buffer("key_normed"),buffer("query"),buffer("value"),buffer("ple_gated"),u(hidden),u(streams)}));
     ZERO_CHECK(normed(buffer("ple_gated"),*nc,buffer("ple_normed")));
-    if (joint) {
+    if (pair_.peer) {
+      ZERO_ASSIGN(other,pair_.peer->state(p+"ple_history",history->size()));
+      for (uint32_t slot:{0u,1u}) {
+        const uint32_t first=slot?pair_.split:0,count=slot?width-first:pair_.split;
+        const auto& state=slot?*other:*history;
+        const ZeArg x(buffer("ple_normed"),size_t(first)*wide*4);
+        ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},128,
+            {x,ZeArg(buffer("ple_gated"),size_t(first)*wide*4),*conv,state,
+             ZeArg(buffer("residual"),size_t(first)*wide*4),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(count)}));
+        ZERO_CHECK(add("ple_accept",{wide/128,1,1},128,
+            {x,state,ZeArg(step,(width+2+slot)*16),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)}));
+      }
+    } else if (joint) {
       ZERO_CHECK(pending->joint_ple(batch,p,*conv));
     } else {
       ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},128,{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
@@ -204,7 +216,18 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       ZERO_CHECK(xmx(ZeArg(*rates.words,size_t(vh)*hidden),ZeArg(*rates.scales,size_t(vh)*hidden/16),
           *alpha,hidden,vh));
     }
-    if (joint) {
+    if (pair_.peer) {
+      ZERO_ASSIGN(peer_history,pair_.peer->state(p+"history",history->size()));
+      ZERO_ASSIGN(peer_memory,pair_.peer->state(p+"memory",memory->size()));
+      for (uint32_t slot:{0u,1u}) {
+        const size_t first=slot?pair_.split:0;
+        const ZeArg header(step,(width+2+slot)*16),x(*mixed,first*channels*4);
+        ZERO_CHECK(add("conv",{heads,1,1},128,{ZeArg(*input,first*channels*4),*conv,x,
+            slot?*peer_history:*history,header,u(heads),u(2*c_.key_heads),u(0)}));
+        ZERO_CHECK(add("gdn_prefill",{1,vh,1},128,{x,*dt,*a,ZeArg(buffer("delta"),first*inner*4),
+            slot?*peer_memory:*memory,ZeArg(*alpha,first*vh*4),ZeArg(buffer("beta"),first*vh*4),header}));
+      }
+    } else if (joint) {
       ZERO_ASSIGN(deltas,pending->scratch(p+"deltas",size_t(live)*vh*state));
       ZERO_CHECK(pending->joint_gdn(batch,p,*input,*mixed,*alpha,*deltas,*conv,*dt,*a));
     } else {
@@ -252,6 +275,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     batch.set_gate(&*sparse);
     ZERO_CHECK(project(buffer("mixed"),*index_q,buffer("index_q"),iq));
     batch.set_gate(nullptr);
+    if (pair_.peer) {
+      ZERO_CHECK(pair_attention(batch,p,*qn,*kn,*index_qn,*index_kn));
+      return xmx(*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
+    }
     if (joint) {
       ZERO_CHECK(pending->joint_attn(batch,p,*qn,*kn,*index_qn,*index_kn));
       // Segment gates use the full 32-run stride for both dense and sparse

@@ -236,10 +236,51 @@ void interleave_layers() {
     test_require(test_value(session.erase_slot())==1024,"cancelled graph can be reset after it drains");
   }
 }
+void independent_prefill() {
+  for (unsigned mode:{0u,1u,2u,3u,4u,5u}) {
+    SequenceScheduler scheduler(0,512);
+    unsigned calls=0;
+    struct Prompt final:BatchModel {
+      using BatchModel::BatchModel;
+      size_t solo=0;
+      Status feed(std::span<const uint32_t> p,size_t) override {solo+=p.size();return {};}
+      Result<bool> feed_pair(ServeModel& peer,std::span<const uint32_t> a,std::span<const uint32_t> b) override {
+        test_require(&peer!=this && a.size()==64 && b.size()==32 && a.front()==19 && b.front()==42,
+                     "independent prompt boundaries and order");
+        ++batches;
+        if (fail) return failure("prefill failed",ErrorCode::validation,42);
+        return shared;
+      }
+    } a(&scheduler,calls),b(mode==3?static_cast<void*>(&calls):&scheduler,calls);
+    a.shared=mode!=1;a.fail=mode==2;
+    ScheduledModel first(a,scheduler),second(b,scheduler);
+    std::vector<uint32_t> x(64,19),y(32,42);
+    BatchModel decoder(&scheduler,calls);
+    if (mode==4) test_require(bool(scheduler.execute({&decoder,1,0,false})),"activate sibling decoder");
+    std::future<Result<size_t>> left,right;
+    {
+      auto hold=scheduler.turn();
+      left=std::async(std::launch::async,[&]{return first.feed_piece(x,1);});
+      SequenceSchedulerTest::queued(scheduler,1);
+      right=std::async(std::launch::async,[&]{return second.feed_piece(y,mode==5?0:1);});
+      SequenceSchedulerTest::queued(scheduler,2);
+    }
+    auto l=left.get(),r=right.get();
+    if (mode==2) test_require(!l && !r && l.error().native_code==42 && r.error().native_code==42,
+                              "a failed shared prefill wakes both requests without replay");
+    else test_require(test_value(std::move(l))==64 && test_value(std::move(r))==32,"return private progress");
+    const auto stats=scheduler.joint_stats();
+    test_require(calls==(mode<3) && stats.prefill_batches==(mode==0) && stats.prefill_rows==(mode==0?96:0),
+                 "only eligible prompts share a pass and only successes count");
+    test_require(a.solo+b.solo==((mode==0 || mode==2)?0:96),"each declined prompt runs once");
+    test_require(test_value(first.feed_piece(x,1))==64,"single prefill still makes progress");
+  }
+}
 int main() {
   interleave_layers();
   adaptive_prefill();
   joint_calls();
+  independent_prefill();
   cancel_joint();
   separate_groups_and_limits();
   using Work=SequenceScheduler::Work;

@@ -98,6 +98,9 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   };
   if (!present()) return;
   if (!request->audio.empty() && !insert_audio(*request,out)) return;
+  // Rendering is serialized, so a sibling can already be here before it owns a slot.
+  auto prompt_scope=slots_.track_prompt(request->images.empty() && call.path!="/v1/chat/completions/count_tokens" &&
+                                        call.path!="/apply-template");
   ChatRequest encoded;
   std::shared_ptr<const VisionPrompt> vision;
   {

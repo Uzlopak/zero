@@ -130,19 +130,80 @@ final prompt token joined an active decode step. The profiled run shared
 35 batches versus 48 in the control, so the trace describes dispatch
 structure and cannot establish throughput. Both answers matched.
 
-1. Prioritize independent prompt segments. [Scheduled feeds](../src/serve/scheduler.hpp)
-   currently own the prefill turn. Existing prefix reuse can skip matching
-   rows, and yielding can admit decoding, but neither combines unrelated
-   multi-token segments. Start with two ready, disjoint text segments and
-   no delay for a lone request. Share projections and expert work while
-   keeping each segment's positions, attention, recurrent state, PLE history,
-   checkpoint boundaries and cancellation independent. Compare final logits,
-   queue wait, first-token latency, decode gaps and memory against serial feeds.
-2. Then batch MTP proposals at the same draft depth. The [joint runner](../src/runner/joint.cpp)
-   builds proposals per participant, verifies together and follows accepted
-   tokens per participant. The trace shows both proposal segments before the
-   shared target. Preserve per-slot caps, acceptance, RNG draws and rollback.
-   Test zero-draft peers, uneven acceptance and early exits.
+### Paired prefill
+
+The [scheduler](../src/serve/scheduler.cpp) can now submit two independent
+pieces to the [runner](../src/runner/paired_prompt.cpp). It reserves both
+write ranges before changing token histories. The graph shares projections
+and expert work. It records segment-local PLE, convolution, DeltaNet and
+[attention](../src/runner/prefill_pair.cpp) operations. It borrows existing
+scratch, including the attention partials. MTP reads separate views of the
+resulting residuals. Changing either slot's binding invalidates the recording.
+
+```bash
+cmake --build build --parallel 4 --target paired_prefill_bench qwen4_parallel_trace
+./build/paired_prefill_bench "$MODEL" "$PLE" build/ze
+./build/paired_prefill_bench "$MODEL" "$PLE" build/ze --mtp
+./build/paired_prefill_bench "$MODEL" "$PLE" build/ze --edges
+./build/paired_prefill_bench "$MODEL" "$PLE" build/ze --sparse --mtp
+```
+
+The [benchmark](../src/bench/paired_prefill.cpp) alternates serial and
+paired execution, reverses slot order and checks both continuation logits
+byte for byte outside the timed interval. With MTP it also checks draft
+logits. Use iteration zero to examine initial recording costs. The table
+shows mean warm wall time in ms for iterations 1–3 on Arc 140T with both
+prompts starting at position zero, without MTP.
+
+| Tokens per request | Serial | Paired | Time saved |
+|---|---:|---:|---:|
+| 32 + 32 | 281 | 201 | 29% |
+| 64 + 64 | 387 | 285 | 27% |
+| 128 + 64 | 459 | 365 | 20% |
+| 128 + 128 | 537 | 440 | 18% |
+| 256 + 256 | 865 | 761 | 12% |
+| 512 + 512 | 1,523 | 1,452 | 5% |
+
+The first version still ran each leading remainder one token at a time.
+Using the packed graph's existing partial-tile support keeps those tokens
+in the shared pass and pads only projection scratch. In the uneven-length
+check, 30 + 29 tokens at positions 96 and 152 took 660 ms serial and
+192 ms paired on a warm replay. The edge cases include different histories
+and widths. `--sparse` uses a 64-position QSA limit for correctness checks.
+
+For the serving comparison, run `qwen4_parallel_trace` as above with
+`--independent --context 4096 --tokens 64` and omit `--mtp`. Compare
+`baseline/metrics.prom` from the unprofiled pass of each binary. Use the
+profiled schedule only to inspect the split. Across three runs per binary,
+the median of the two-request mean time to first token fell from 2.215 s
+at `14f3d85` to 1.623 s (27% lower). Each optimized run paired 600 rows
+then 59 rows. The last two prompt tokens went through the normal selection
+path. Both answer streams matched the original in every run.
+
+Queue wait was zero. The median run's mean inter-token gap was 75.4 ms
+before and 76.1 ms after, with substantial run-to-run variation. GPU
+residency at the end of the requests was about 20.7 GiB for both binaries.
+These are in-process API measurements on a shared machine. Some runs
+overlapped CPU compilation. They exclude socket and client latency.
+
+For the solo control, an initial comparison during compilation was noisy.
+After the build finished, the candidate, control, control, candidate runs
+averaged 663.6 vs 663.9 prompt tokens/s and 22.76 vs 22.88 generated
+tokens/s (candidate vs control). All four runs used resident experts
+and disabled profiling. Repeat with both binaries using the same kernels.
+
+```bash
+ZERO_KERNELS="$PWD/build/ze" ./build/zero bench -m "$MODEL" --ple "$PLE" \
+  -ctk nvfp4 -ctv nvfp4 --expert-cache-max-slots 0 -p 512 -n 32 -r 3 --seed 42 -o json
+```
+
+### Next experiment
+
+Batch MTP proposals at the same draft depth. The [joint runner](../src/runner/joint.cpp)
+builds proposals per participant, verifies together and follows accepted
+tokens per participant. The trace shows both proposal segments before the
+shared target. Preserve per-slot caps, acceptance, RNG draws and rollback.
+Test zero-draft peers, uneven acceptance and early exits.
 
 ## Independent media work
 

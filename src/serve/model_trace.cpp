@@ -12,6 +12,13 @@ class TracedModel final:public ServeModel {
   [[nodiscard]] Status feed(std::span<const uint32_t> p,size_t following) override {
     return run(ModelTrace::Phase::prefill,label(),p.size(),{model_.get()},[&]{return model_->feed(p,following);});
   }
+  [[nodiscard]] Result<bool> feed_pair(ServeModel& peer,std::span<const uint32_t> a,
+                                       std::span<const uint32_t> b) override {
+    auto* other=dynamic_cast<TracedModel*>(&peer);
+    if (!other || &other->trace_!=&trace_) return false;
+    return run(ModelTrace::Phase::prefill,"paired "+label()+"+"+other->label(),a.size()+b.size(),
+               {model_.get(),other->model_.get()},[&]{return model_->feed_pair(*other->model_,a,b);});
+  }
   [[nodiscard]] Result<size_t> feed_piece(std::span<const uint32_t> p,size_t following,
                                           size_t limit=SIZE_MAX) override {
     return run(ModelTrace::Phase::prefill,label(),p.size(),{model_.get()},
@@ -64,6 +71,7 @@ class TracedModel final:public ServeModel {
     for(auto* model:peers)model->enable_profile(true);
     const auto start=std::chrono::steady_clock::now();auto result=call();const auto end=std::chrono::steady_clock::now();
     for(auto* model:peers)model->enable_profile(false);
+    if constexpr(std::is_same_v<decltype(result),Result<bool>>) if (result && !*result) return result;
     size_t selected=0;
     if(result) {
       if constexpr(std::is_same_v<decltype(result),Result<size_t>>)inputs=*result;

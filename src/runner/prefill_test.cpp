@@ -35,6 +35,10 @@ int main() {
   test_require(slice(0,1023,512,512)==511 && slice(0,769,256,512)==249,
                "keep the leading exact rows and an aligned remainder");
   test_require(slice(0,111,512,512)==111,"no padding of the final partial call");
+  const auto pair=Qwen4ZePrefill::pair_width;
+  test_require(pair(0,311,512)==311 && pair(0,512,512)==512,"preserve live rows in uneven prompt tiles");
+  test_require(!pair(0,7,512) && !pair(0,513,512),"decline tiny or oversized segments");
+  test_require(!pair(2040,32,512) && pair(2052,32,512)==32,"preserve the QSA boundary");
   const auto plan=Qwen4ZePrefill::plan;
   const auto split=plan(523,0,512,520);
   test_require(split.prefix==3 && split.combined==520,"merge only the rows that already used batched arithmetic");

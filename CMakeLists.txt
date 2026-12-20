@@ -974,13 +974,13 @@ endforeach()
 # The whole Qwen4 trunk on Level Zero.
 add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file.cpp src/runner/expert_scatter.cpp src/runner/expert_split.cpp src/runner/expert_reclaim.cpp
   src/runner/penalties.cpp
-    src/runner/expert_cache.cpp src/runner/expert_place.cpp src/runner/expert_reader.cpp src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/runner/checkpoints.cpp
+    src/runner/expert_cache.cpp src/runner/expert_place.cpp src/runner/expert_reader.cpp src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/paired_prompt.cpp src/runner/state.cpp src/runner/checkpoints.cpp
     src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
     src/runner/kv_copy_source.cpp src/runner/kv_copy_range.cpp
   src/runner/grammar.cpp src/runner/filters.cpp src/runner/advanced.cpp src/runner/grammar_runtime.cpp
     src/runner/checkpoint_file.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
-  src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_record.cpp src/speculation/draft.cpp
+  src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_pair.cpp src/runner/prefill_record.cpp src/speculation/draft.cpp
   src/speculation/mtp_prefill.cpp src/speculation/mtp_cache.cpp
   src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
@@ -1039,6 +1039,8 @@ add_executable(qwen4_sequences_check src/runner/sequences_check.cpp)
 target_link_libraries(qwen4_sequences_check PRIVATE qwen4_ze)
 add_executable(qwen4_penalties_check src/runner/penalties_check.cpp)
 target_link_libraries(qwen4_penalties_check PRIVATE qwen4_ze)
+add_executable(paired_prefill_bench EXCLUDE_FROM_ALL src/bench/paired_prefill.cpp)
+target_link_libraries(paired_prefill_bench PRIVATE qwen4_ze)
 add_executable(qwen4_joint_check src/runner/joint_check.cpp)
 target_link_libraries(qwen4_joint_check PRIVATE qwen4_ze zero_serve)
 add_executable(qwen4_cache_ttft src/bench/cache_ttft.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp)

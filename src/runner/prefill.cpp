@@ -31,12 +31,16 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, const Qwen4Engram& engram, uint32_t positions,
     uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair, const VisionBuffers* vision,
-    bool vision_server) {
-  const uint32_t tile=vision && width>1?projection_width(width):width;
+    bool vision_server,Pair pair) {
+  const uint32_t tile=(vision || pair.peer) && width>1?projection_width(width):width;
   ZERO_CHECK(check(config,layers,positions,tile,wider));
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
   p->taps_=taps;
   p->vision_=vision;
+  if (pair.peer && (!nvfp4 || !wider || vision || taps || pair.split<8 || pair.split>=width || width-pair.split<8 ||
+                    pair.peer==&weights || weights.experts() || pair.peer->experts()))
+    return failure("invalid paired prompt graph");
+  p->pair_=pair;
   if (vision) {
     if (config.rope_dims!=64) return failure("unsupported vision attention configuration");
     ZERO_ASSIGN(overlay,Qwen4ZeKernel::load(context,directory,"vision_embed"));
@@ -99,7 +103,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     return {};
   };
   ZERO_CHECK(host(p->ids_,width*4));
-  ZERO_CHECK(host(p->step_,(width+2)*16));
+  ZERO_CHECK(host(p->step_,(width+(pair.peer?4:2))*16));
   ZERO_CHECK(host(p->rows_,width*p->row_bytes_));
   ZERO_ASSIGN(dense,ZeGate::create(context));
   p->dense_gate_.emplace(std::move(dense));
@@ -186,8 +190,9 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     if (!together || i+1==layers || i+1==p->midpoint_) ZERO_CHECK(p->batches_.back().prepare());
   }
   const float epsilon=config.epsilon, base=config.rope_base;
-  for (uint32_t at=0;at<width+2;++at) {
-    const uint32_t tokens=at==0?width:at<=width?1:projection_width(width);
+  for (uint32_t at=0;at<width+(pair.peer?4:2);++at) {
+    const uint32_t tokens=at==0?width:at<=width?1:at==width+1?projection_width(width):
+                          at==width+2?pair.split:width-pair.split;
     const uint32_t values[4]{0,tokens,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)};
     std::memcpy(p->step_.data<uint8_t>()+at*16,values,sizeof values);
   }
@@ -206,19 +211,28 @@ const void* Qwen4ZePrefill::residual(uint32_t t) const {
 }
 
 Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
-                           ZeProfile* profile,const std::function<void()>& yield) {
-  if (tokens.size()!=width) return failure("Qwen4: a prompt chunk has a fixed width");
-  std::memcpy(ids_.mapped(),tokens.data(),width*4);
+                           ZeProfile* profile,const std::function<void()>& yield,
+                           std::span<const uint32_t> peer,uint32_t peer_position) {
+  if (tokens.size()!=(pair_.peer?pair_.split:width) || peer.size()!=width-tokens.size())
+    return failure("Qwen4: a prompt chunk has a fixed width");
+  std::memcpy(ids_.mapped(),tokens.data(),tokens.size_bytes());
   uint32_t* step=step_.data<uint32_t>();
   step[0]=position;
-  for (uint32_t t=0;t<width;++t) step[(t+1)*4]=position+t;
+  for (uint32_t t=0;t<tokens.size();++t) step[(t+1)*4]=position+t;
+  uint32_t end=position+uint32_t(tokens.size());
+  if (pair_.peer) {
+    std::memcpy(ids_.data<uint32_t>()+pair_.split,peer.data(),peer.size_bytes());
+    step[(width+2)*4]=position; step[(width+3)*4]=peer_position;
+    for (uint32_t t=0;t<peer.size();++t) step[(pair_.split+t+1)*4]=peer_position+t;
+    end=std::max(end,peer_position+uint32_t(peer.size()));
+  }
   // All dense gate slots dispatch attn_g8. On each replay set Z before
   // opening the gate, including when a short prompt follows a long one.
-  const uint32_t runs=dense_segments(position,width);
+  const uint32_t runs=dense_segments(0,end);
   auto* grids=dense_gate_->grids.data<uint32_t>();
   for (uint32_t slot=0;slot<dense_gate_->used;++slot)
     grids[slot*(ZeGate::kStrideBytes/sizeof(uint32_t))+2]=runs;
-  ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool));
+  ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,end-1,c_.indexer_top_k/c_.pool));
   if (yield) {
     if (!midpoint_ || profile) return failure("invalid prefill layer yield",ErrorCode::internal);
     ZERO_CHECK(batches_.front().run());

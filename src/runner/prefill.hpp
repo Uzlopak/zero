@@ -30,6 +30,13 @@ class Qwen4ZePrefill {
  public:
   // Widest first so narrower graphs can borrow the first graph's scratch buffers.
   static constexpr std::array<uint32_t,8> widths{1024,512,256,128,64,32,16,8};
+  struct Pair { Qwen4ZeWeights* peer; uint32_t split; };
+  // Only projection scratch is padded. Keep each span on one attention path.
+  static constexpr uint32_t pair_width(uint32_t start,size_t count,uint32_t blocks) {
+    if (count<8 || count>512 || qwen4_qsa_selects_at(start,blocks)!=
+        qwen4_qsa_selects_at(start+uint32_t(count)-1,blocks)) return 0;
+    return uint32_t(count);
+  }
   // Up to 32 runs, attn_g8 assigns one 64-key chunk to each nonempty
   // run. Omitting trailing empties preserves that partition at every row.
   [[nodiscard]] static constexpr uint32_t dense_segments(uint32_t position,uint32_t width) {
@@ -111,7 +118,7 @@ class Qwen4ZePrefill {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,
-      bool qsa_pair=true, const VisionBuffers* vision=nullptr, bool vision_server=false);  // wider: lends its activation buffers; nvfp4: the
+      bool qsa_pair=true, const VisionBuffers* vision=nullptr, bool vision_server=false,Pair pair={nullptr,0});  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
   // What create() refuses before loading anything.
   [[nodiscard]] static Status check(const Qwen4Config&, uint32_t layers, uint32_t positions, uint32_t width,
@@ -123,7 +130,8 @@ class Qwen4ZePrefill {
   const ZeBuffer& residuals() const { return *buffers_.at("residual"); }
   // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position,
-                           ZeProfile* profile=nullptr,const std::function<void()>& yield={});
+                           ZeProfile* profile=nullptr,const std::function<void()>& yield={},
+                           std::span<const uint32_t> peer={},uint32_t peer_position=0);
 
  private:
   Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
@@ -136,6 +144,9 @@ class Qwen4ZePrefill {
   const Qwen4Config& c_;
   const Qwen4ZeTaps* taps_=nullptr;
   const VisionBuffers* vision_=nullptr;
+  Pair pair_{};
+  [[nodiscard]] Status pair_attention(ZeBatch&,const std::string&,const ZeBuffer&,const ZeBuffer&,
+                                      const ZeBuffer&,const ZeBuffer&);
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
   std::vector<ZeBatch> batches_;

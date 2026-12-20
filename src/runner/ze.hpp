@@ -126,6 +126,8 @@ class Qwen4Ze {
   }
   // Advance prompt state without selecting a token or consuming a sampling draw.
   [[nodiscard]] Status prefill_only(std::span<const uint32_t> tokens, size_t following);
+  // False leaves both sequences untouched for independent scheduling.
+  [[nodiscard]] Result<bool> prefill_pair(Qwen4Ze& peer,std::span<const uint32_t>,std::span<const uint32_t>);
   [[nodiscard]] Result<bool> prefill_layers(std::span<const uint32_t>,size_t following,
                                             const std::function<void()>& yield);
   static constexpr size_t prefill_piece=Qwen4ZePrefill::widths.front();  // tokens a call best brings

@@ -1,15 +1,10 @@
-#include "runner/ze.hpp"
+#include "runner/group.hpp"
 #include "runner/shared.hpp"
 #include "model/ple_hash.hpp"
 #include <algorithm>
 #include <iostream>
 
 namespace zero {
-struct Qwen4Ze::Group {
-  struct Entry { std::vector<std::pair<uintptr_t,uint32_t>> key;std::unique_ptr<Qwen4ZeVerify> verify;uint64_t used; };
-  std::vector<Entry> entries;
-  uint64_t clock=0;
-};
 void Qwen4Ze::initialize_group() {if(!group_)group_=std::make_shared<Group>();}
 Qwen4Ze::~Qwen4Ze() {
   if (options_.disk_cache) {
@@ -21,6 +16,7 @@ Qwen4Ze::~Qwen4Ze() {
   if (bound_prefix_) weights_->prefix_.reset();
 }
 void Qwen4Ze::invalidate_joint() {
+  if (group_ && (group_->prompt.first==this || group_->prompt.second==this)) group_->prompt={};
   if(group_)std::erase_if(group_->entries,[&](const auto& entry){
     return std::ranges::any_of(entry.key,[&](const auto& p){return p.first==reinterpret_cast<uintptr_t>(this);});
   });

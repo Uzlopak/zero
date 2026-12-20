@@ -109,6 +109,9 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& out, AudioUpload&
     body+="# HELP zero_sleeping No model is currently available for immediate inference.\n# TYPE zero_sleeping gauge\nzero_sleeping ";
     body+=idle_slots_ ? "1\n" : "0\n";
     const auto joint=slots_.joint_stats();
+    body+="# TYPE zero_paired_prefill_batches_total counter\nzero_paired_prefill_batches_total "+
+      std::to_string(joint.prefill_batches)+"\n# TYPE zero_paired_prefill_rows_total counter\nzero_paired_prefill_rows_total "+
+      std::to_string(joint.prefill_rows)+"\n";
     body+="# HELP zero_joint_batches_total Shared target passes across sequences.\n# TYPE zero_joint_batches_total counter\nzero_joint_batches_total "+std::to_string(joint.batches)+
       "\n# HELP zero_joint_sequences_total Sequence steps in shared target passes.\n# TYPE zero_joint_sequences_total counter\nzero_joint_sequences_total "+std::to_string(joint.sequences)+"\n";
     out.send(200,"text/plain; version=0.0.4",body);

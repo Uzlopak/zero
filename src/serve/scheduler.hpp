@@ -6,6 +6,7 @@
 #include <mutex>
 #include <deque>
 #include <optional>
+#include <atomic>
 
 namespace zero::serve {
 // Completed model calls are the normal scheduling boundary. During a
@@ -15,9 +16,14 @@ class SequenceScheduler {
   enum class Work { decode, prefill, step };
   explicit SequenceScheduler(uint32_t draft_rows=0,size_t contended_prefill=0)
       :draft_rows_(draft_rows),contended_prefill_(contended_prefill) {}
+  struct FeedTask {
+    ServeModel* model;
+    std::span<const uint32_t> tokens;
+    std::optional<Result<size_t>> result;
+  };
   class Turn {
    public:
-    Turn(SequenceScheduler&,Work);
+    Turn(SequenceScheduler&,Work,FeedTask* feed=nullptr);
     ~Turn();
     Turn(const Turn&)=delete;
     Turn& operator=(const Turn&)=delete;
@@ -28,18 +34,30 @@ class SequenceScheduler {
    private:
     SequenceScheduler& scheduler_;
     uint64_t ticket_;
+    bool owns_=true;
     uint32_t limit_=UINT32_MAX;
     size_t prefill_limit_=SIZE_MAX;
   };
   [[nodiscard]] Turn turn(Work work=Work::decode) { return Turn(*this,work); }
   [[nodiscard]] Result<std::vector<uint32_t>> execute(ModelStep);
   void inactive(ServeModel*);
-  struct JointStats {uint64_t batches=0,sequences=0;};
+  class PromptScope {
+   public:
+    explicit PromptScope(SequenceScheduler* s):scheduler_(s) { if (s) ++s->prompts_; }
+    ~PromptScope() { if (scheduler_) --scheduler_->prompts_; }
+    PromptScope(const PromptScope&)=delete;
+    PromptScope& operator=(const PromptScope&)=delete;
+   private:
+    SequenceScheduler* scheduler_;
+  };
+  struct JointStats {uint64_t batches=0,sequences=0,prefill_batches=0,prefill_rows=0;};
   [[nodiscard]] JointStats joint_stats();
  private:
   friend struct SequenceSchedulerTest;
   struct StepTask {ModelStep request;std::optional<Result<std::vector<uint32_t>>> result;};
-  struct Pending { uint64_t ticket;Work work;StepTask* step=nullptr; };
+  struct Pending { uint64_t ticket;Work work;StepTask* step=nullptr;FeedTask* feed=nullptr; };
+  void pair_feed(std::unique_lock<std::mutex>&,FeedTask&);
+  std::atomic<size_t> prompts_=0;
   void run_steps(std::unique_lock<std::mutex>&,ServeModel& leader);
   uint64_t pick() const;
   std::mutex mutex_;
@@ -73,7 +91,10 @@ class ScheduledModel final:public ServeModel {
   [[nodiscard]] Result<size_t> feed_piece(std::span<const uint32_t> p,size_t following,
                                           size_t limit=SIZE_MAX) override {
     scheduler_.inactive(&model_);
-    auto t=scheduler_.turn(SequenceScheduler::Work::prefill);
+    SequenceScheduler::FeedTask task{&model_,p,{}};
+    const bool eligible=following && limit>=p.size() && p.size()>=8 && p.size()<=512 && model_.batch_group();
+    SequenceScheduler::Turn t(scheduler_,SequenceScheduler::Work::prefill,eligible?&task:nullptr);
+    if (task.result) return std::move(*task.result);
     if (t.prefill_limit()==512 && p.size()==1024 && limit>=p.size() && following) {
       if (const auto* group=model_.batch_group()) {
         ZERO_ASSIGN(done,model_.feed_layers(p,following,[&]{t.serve_steps(group);}));

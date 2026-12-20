@@ -159,6 +159,20 @@ and constraints retain the serial result. Joint graphs are cached for up to
 timestamp profiling supports the shared path; layer-by-layer residual tracing
 uses individual steps.
 
+Two independent text prompts can share a GPU prefill pass on the full
+Qwen4 model with resident experts and NVFP4 KV. This works even when the
+prompts have no matching prefix. Each slot keeps its own KV, attention,
+recurrent state, engram history and checkpoints. MTP cache updates also
+stay private. The server pairs nonfinal pieces of 8 to 512 tokens each
+when both use the same attention mode throughout. It reuses one slot's
+scratch and keeps one paired recording per model group.
+
+A lone prompt proceeds immediately. With another concurrent text request
+and no active decoder, the scheduler allows up to 2 ms for the other
+piece to arrive, including time spent rendering the prompt. Active decode,
+vision, split KV prefixes, DFlash2, n-grams and unsupported shapes retain
+the individual prefill path. Matching-prefix reuse runs independently.
+
 Multi-slot caches reserve stable virtual addresses and add zeroed device pages
 as their token counts grow. Idle slots normally retain allocated pages for
 reuse. If no eligible slot can admit a request, the scheduler can unmap unused
@@ -196,6 +210,9 @@ weights and workspaces per slot.
 to count completed shared target passes and their participating sequences.
 The runner confirms sharing after a successful pass. Failed calls and
 groups that run as separate passes leave both counters unchanged.
+For multi-token prefill, `zero_paired_prefill_batches_total` counts
+successful paired passes and `zero_paired_prefill_rows_total` counts
+their combined input tokens, excluding any padding.
 The [packed NVFP4 checks](joint-decoding.md) cover these counters, joint
 throughput and cross-slot prompt reuse. Plain generation was fastest on
 that short fixture and in the [earlier two-stream tests](../tests/structured/README.md).
