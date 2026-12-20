@@ -35,9 +35,9 @@ an improvement for a long recording at the cost of substantial extra KV
 memory. Its example uses a different ASR model, precision and machine and is
 not a performance comparison with zero's model on Arc 140T.
 
-Zero's [transcriber](../src/qwen-asr/transcriber.cpp) walks chunks and records
-individual decoder steps. An analogous shared step could serve multiple
-concurrent ASR requests, or parts that zero already treats as independent.
+Zero's [transcriber](../src/qwen-asr/transcriber.cpp) now pairs ready decoder
+steps across two independent calls. See the [implementation and benchmarks](../src/qwen-asr/README.md#independent-decoder-batching).
+Chunks within one call still run in order.
 Each sequence needs its own prompt position, KV, selected token, stopping
 condition, language and context. Retire completed sequences without changing
 the order of the remaining results. Reserve resources before publishing any

@@ -232,6 +232,7 @@ Result<Options> parse(int argc, char** argv) {
   }
   if (!options.asr_model.empty()) {
     ZERO_ASSIGN(asr_model, asr::Transcriber::load(options.asr_model));
+    engine.asr_pairs = true;
     engine.transcribe = [model=std::make_shared<asr::Transcriber>(std::move(asr_model))](
         const AudioUpload& input, const std::function<bool()>& cancelled) {
       return model->transcribe(input.pcm, input.language, input.prompt, 1024, {}, cancelled);

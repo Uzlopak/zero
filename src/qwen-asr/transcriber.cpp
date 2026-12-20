@@ -2,6 +2,7 @@
 #include "qwen-asr/audio_encoder.hpp"
 #include "qwen-asr/chunks.hpp"
 #include "qwen-asr/decoder.hpp"
+#include "qwen-asr/decoder_queue.hpp"
 #include "qwen-asr/output.hpp"
 #include "qwen-asr/tokenizer.hpp"
 #include "core/file_read.hpp"
@@ -60,6 +61,7 @@ struct Transcriber::Impl {
   Tokenizer tokenizer;
   AudioEncoder encoder;
   Decoder decoder;
+  DecoderQueue queue{};
 
   [[nodiscard]] Status encode_pcm(const audio::Pcm16View& pcm, AudioChunk c, const ZeBuffer& dst) {
     auto part = pcm;
@@ -78,6 +80,9 @@ struct Transcriber::Impl {
                                           std::string* history = nullptr, bool tail = false,
                                           StreamCache* cache = nullptr) {
     Transcription out{};
+    const auto admission = Clock::now();
+    DecoderQueue::Session session(queue);
+    out.queue_ms = std::chrono::duration<double, std::milli>(Clock::now() - admission).count();
     std::string previous;
     while (source.more()) {
       if (cancelled()) return failure("ASR transcription cancelled");
@@ -119,10 +124,8 @@ struct Transcriber::Impl {
       for (uint32_t i = 0; i < budget; ++i) {
         if (cancelled()) return failure("ASR transcription cancelled");
         if (i) {
-          ZERO_ASSIGN(batch, ZeBatch::create(*ctx, Decoder::next_dispatches));
-          ZERO_CHECK(decoder.record_next(batch, state, i));
-          ZERO_CHECK(batch.prepare());
-          ZERO_CHECK(batch.run());
+          ZERO_ASSIGN(paired, session.advance(*ctx, decoder, state, i));
+          out.paired_steps += paired;
         }
         if (cancelled()) return failure("ASR transcription cancelled");
         ZERO_ASSIGN(token, state.token(*ctx, i));

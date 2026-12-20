@@ -17,9 +17,9 @@ Omit `--language` for automatic detection. Text output contains the
 transcript. JSON includes `language`, `text` and `exhausted`. The output
 budget defaults to 1,024 tokens per chunk. Text mode warns on stderr if
 generation reaches this limit. The [transcriber](transcriber.hpp) also
-accepts normalized 16 kHz mono floats and a stop token. Calls on one
-transcriber must be serialized. A stop request takes effect between
-submissions, after any in-flight GPU work finishes.
+accepts normalized 16 kHz mono floats and a stop token. Two independent
+calls can [share decoder steps](#independent-decoder-batching). Additional
+library callers wait for a slot. Cancellation is checked between submissions.
 
 The [WAV mapping](../audio/wav_file.cpp) borrows the original PCM bytes.
 Keep the file unchanged throughout transcription. The [chunk planner](chunks.cpp)
@@ -474,8 +474,8 @@ The data field contains standard base64 of the complete WAV file.
 The server validates all audio parts before inference, transcribes them in
 order and substitutes JSON-escaped text before template rendering, token
 counting and cache lookup. Count and template endpoints therefore run ASR
-too. The ASR context serves one request at a time with fresh decoder state
-per clip. Overlap returns HTTP 429 immediately. Disconnects and shutdown
+too. Native transcription and audio chat share two ASR slots. A third
+request receives HTTP 429 immediately. Disconnects and shutdown
 cancel between submissions. Idle unload drops the ASR model together with
 the chat engine.
 
@@ -487,13 +487,79 @@ The loopback check measures multipart latency, verifies repeatability and
 compares plain text with the transcript handed to the echo chat backend.
 On the 11-second JFK clip, the first request took 1.262 s. Five warm
 requests had median 1.155 s and maximum 1.168 s. These exclude startup.
-The C++ loopback test also checks HTTP 429 on overlap, observes cancellation
+The C++ loopback test also checks both slots and HTTP 429 at capacity, observes cancellation
 after the client disconnects and verifies recovery. The [mixed HTTP
 benchmark](../../docs/mmproj.md#http-mixed-traffic-and-image-cache-measurements)
 requires room for all three models. A two-slot 512-token estimate with
 checkpoints off reached 25,481 MiB including the two additional weight
 payloads, before their scratch and a 2,048 MiB reserve. Only 22,588 MiB
 was available at the time. Mixed throughput remains unmeasured.
+
+## Independent decoder batching
+
+The [queue](decoder_queue.cpp) starts a lone request immediately. A second
+caller can join between generated tokens. Encoding and prompt prefill run
+separately on the same queue, then the [decoder](decoder_select.cpp) combines
+one ready token from each request. When either request finishes, exhausts
+its budget or fails preparation, the other proceeds alone. A failed shared
+GPU submission returns an error to both participants. Audio boundaries,
+prompt history, language and stop decisions remain per request.
+
+The paired [projections](../../shaders/qwen-asr/asr_decoder_linear_pair.cl)
+and [vocabulary head](../../shaders/qwen-asr/asr_decoder_head_pair.cl)
+load the weights once for both inputs. Their Xe assembly uses SIMD8, 128 GRFs
+and no spills. It advances the packed projection offsets by a fixed stride
+and loads four dwords per lane in the head. All 28 layers preserve the
+single-step BF16 rounding and FP32 reduction order. Private normalization,
+attention and activation dispatches can overlap. A barrier after the second
+dispatch protects their consumers. Two steps take 399 dispatches instead
+of 512. The common weights stay resident, while each request allocates its
+own KV, hidden rows, scratch and selected IDs. Offline KV is released at
+the end of each chunk.
+
+On Arc 140T with Qwen3-ASR-0.6B, the unprofiled benchmark alternated serial
+and concurrent waves after one warmup each. Each arm ran six times with a
+1,024-token budget per clip. Wall times cover both complete transcriptions
+from the start of the wave, excluding model load, file opening and HTTP.
+Throughput is total audio duration divided by total wall time. Every ID,
+language, transcript and exhaustion flag matched the serial control.
+
+| Clip pair | Shared steps | Mean wall time, serial → paired | Audio seconds/s, serial → paired | Gain |
+|---|---:|---:|---:|---:|
+| JFK twice, 30 + 30 tokens | 29 | 1.990 → 1.401 s | 11.06 → 15.71 | 42.1% |
+| JFK and Chinese, 30 + 11 tokens | 10 | 1.424 → 1.239 s | 10.67 → 12.27 | 14.9% |
+
+With equal clips the first complete result arrived later (1.000 → 1.369 s).
+The second request started GPU work sooner (1.000 → 0.322 s). Each clip
+used 129.3 MiB of KV, so both live states used 258.6 MiB together. The
+Chinese clip used 119.7 MiB. On the unequal pair the first result arrived
+at 0.777 s versus 1.000 s with JFK first serially. A separate six-run
+solo JFK control averaged 1.004 s before and 1.010 s after the change.
+
+For 143 and 142 projected audio rows, twelve alternating warm runs took
+48.34 ms median for two prepared serial steps and 24.65 ms for the pair.
+Before removing barriers between independent dispatches the pair took
+about 30 ms. The assembly edits together changed that result by less than
+1% after overlap. Profiling uses separate runs because event timestamps
+can serialize the dispatches.
+
+```bash
+cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON
+cmake --build build --parallel 4 --target asr_pair_bench asr_generation_bench \
+  qwen_asr_decoder_pair_test qwen_asr_transcriber_test asr_http_overlap_test
+build/asr_pair_bench "$ASR_DIR" "$JFK_WAV" "$JFK_WAV" 6
+build/asr_pair_bench "$ASR_DIR" "$JFK_WAV" "$CHINESE_WAV" 6
+build/asr_generation_bench "$ASR_DIR/model.safetensors" "$TOWER_BF16" 12 --pair
+build/asr_generation_bench "$ASR_DIR/model.safetensors" "$TOWER_BF16" 12 --profile-pair
+ZERO_ASR_TEST_MODEL="$ASR_DIR" ZERO_ASR_TEST_WAV="$JFK_WAV" \
+  ctest --test-dir build -R '^(qwen_asr_decoder_pair|qwen_asr_transcriber|asr_http_overlap)$' --output-on-failure
+```
+
+Use absolute paths for the test fixtures. The generation benchmark takes
+projected BF16 rows, each 1,024 channels wide. Its second input omits the
+last row when possible. The transcription benchmark reports warmup as run
+zero and peak process RSS as a cumulative high-water mark. Use the separate
+KV byte counts to compare device allocations.
 
 ## Build and tests
 

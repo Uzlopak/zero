@@ -226,5 +226,7 @@ submission and completion but exclude assembling inputs and queue wait.
   [tower](../src/qwen-vl/tower.cpp) must segment attention and reset spatial
   coordinates per image. Benchmark duplicate hits and one-image controls.
 
-These are isolated projection results. Full transcription, image encoding
-and concurrent request speedups remain unmeasured.
+The [ASR follow-up](../src/qwen-asr/README.md#independent-decoder-batching)
+measured full transcription with two independent requests. Aggregate audio
+throughput rose 42.1% for two JFK clips and 14.9% for JFK plus a shorter
+Chinese clip. The fresh-image results above still cover isolated projections.

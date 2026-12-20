@@ -38,6 +38,7 @@ struct ServeEngine {
   std::unique_ptr<ServeModel> model;
   std::shared_ptr<Projector> projector;
   Transcribe transcribe{};
+  bool asr_pairs = false;
   bool vision=false;  // Also advertised by the unloaded idle server.
   std::vector<std::unique_ptr<ServeModel>> sequences;  // additional independent sequences sharing the loaded weights
   std::function<Result<ChatRequest>(const std::string& json)> encode_chat;
@@ -97,7 +98,8 @@ class ServeApi {
   bool handle_control(const HttpCall&, Responder&, AudioUpload&);
   void handle_model(const HttpCall&, Responder&, const AudioUpload&);
   bool transcriptions_ = false;
-  std::mutex asr_mutex_;
+  std::mutex asr_mutex_, asr_peer_;
+  [[nodiscard]] std::unique_lock<std::mutex> acquire_asr();
   void transcribe(const AudioUpload&, Responder&);
   bool insert_audio(ApiRequest&, Responder&);
   explicit ServeApi(const ServeApi&,size_t idle_slots);

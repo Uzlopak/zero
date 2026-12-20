@@ -4,9 +4,46 @@
 #include "core/file_read.hpp"
 #include <fstream>
 #include <cstdio>
+#include <semaphore>
+#include <thread>
 
 namespace {
 using namespace zero;
+void overlap(asr::Transcriber& model, const audio::Pcm16View& pcm) {
+  auto reference = test_value(model.transcribe(pcm, "", "", 64));
+  auto limited = test_value(model.transcribe(pcm, "English", "Independent context", 4));
+  test_require(limited.exhausted && reference.ids.size() > 5, "speech with a short capped peer");
+  const auto same = [](const auto& a, const auto& b) {
+    return a.ids == b.ids && a.language == b.language && a.text == b.text && a.exhausted == b.exhausted;
+  };
+  for (int mode : {0, 1, 2}) {
+    std::binary_semaphore entered(0);
+    unsigned polls = 0;
+    std::optional<Result<asr::Transcription>> result;
+    std::jthread thread([&] {
+      result.emplace(model.transcribe(pcm, "", "", 64, {}, [&] {
+        if (++polls == 1) entered.release();
+        return false;
+      }));
+    });
+    entered.acquire();
+    unsigned checks = 0;
+    auto other = model.transcribe(pcm, mode == 2 ? "NoSuchLanguage" : "English", "Independent context", 4, {},
+                                  [&] { return mode == 1 && ++checks == 6; });
+    thread.join();
+    auto first = test_value(std::move(*result));
+    test_require(same(first, reference), "surviving peer matches all serial IDs");
+    if (mode == 0) {
+      test_require(other && same(*other, limited) && first.paired_steps == 3 && other->paired_steps == 3,
+                   "both participants share the three eligible steps");
+    } else {
+      test_require(!other && (mode == 2 || (other.error().message.contains("cancelled") && first.paired_steps)),
+                   "failed or cancelled peer releases the queue");
+    }
+  }
+  auto solo = test_value(model.transcribe(pcm, "English", "Independent context", 4));
+  test_require(!solo.paired_steps && same(solo, limited), "reuse after cancellation");
+}
 template <class T> std::vector<T> load(const std::string& path) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
   auto bytes = in.tellg();
@@ -42,6 +79,10 @@ int main(int argc, char** argv) {
   test_require(!asr::Transcriber::load("build/asr-no-such-model"), "missing ASR model");
   if (const char* root = std::getenv("ZERO_ASR_TEST_MODEL")) {
     auto model = test_value(asr::Transcriber::load(root));
+    if (const auto* path = std::getenv("ZERO_ASR_TEST_WAV")) {
+      auto file = test_value(audio::WavFile::open(path));
+      overlap(model, file.pcm());
+    }
     if (const char* path = std::getenv("ZERO_ASR_TEST_RECORDING")) {
       auto file = test_value(audio::WavFile::open(path));
       std::stop_source cancel;

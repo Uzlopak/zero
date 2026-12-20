@@ -4,7 +4,8 @@
 #include "audio/wav_file.hpp"
 
 namespace zero::asr {
-// A transcriber owns one serial Level Zero queue. Input is borrowed until return.
+// Two independent calls can share decoder steps on one serial Level Zero queue.
+// Additional callers wait for a slot. Input is borrowed until return.
 class Transcriber {
 public:
   [[nodiscard]] static Result<Transcriber> load(const std::string& model_dir);

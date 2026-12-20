@@ -18,6 +18,8 @@ struct Transcription {
   uint32_t reused_rows = 0;
   size_t retained_kv_bytes = 0;
   size_t peak_kv_bytes = 0;
+  uint32_t paired_steps = 0;
+  double queue_ms = 0;
 };
 struct StreamUpdate {
   uint32_t frames;

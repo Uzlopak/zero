@@ -3,10 +3,16 @@
 #include "serve/json.hpp"
 
 namespace zero::serve {
+std::unique_lock<std::mutex> ServeApi::acquire_asr() {
+  std::unique_lock lock(asr_mutex_, std::try_to_lock);
+  if (!lock && engine_.asr_pairs) return std::unique_lock(asr_peer_, std::try_to_lock);
+  return lock;
+}
+
 void ServeApi::transcribe(const AudioUpload& input, Responder& out) {
   if (cancelled_ || !engine_.transcribe) return reject(out, 503, "transcription unavailable");
   if (!out.alive()) return;
-  std::unique_lock lock(asr_mutex_, std::try_to_lock);
+  auto lock = acquire_asr();
   if (!lock) return reject(out, 429, "transcriber busy");
   auto result = engine_.transcribe(input, [&] { return cancelled_ || !out.alive(); });
   lock.unlock();
@@ -29,7 +35,7 @@ bool ServeApi::insert_audio(ApiRequest& request, Responder& out) {
     return false;
   };
   if (!engine_.transcribe) return refuse(503, "transcription unavailable");
-  std::unique_lock lock(asr_mutex_, std::try_to_lock);
+  auto lock = acquire_asr();
   if (!lock) return refuse(429, "transcriber busy");
   const std::string_view source = request.template_json;
   std::string json;

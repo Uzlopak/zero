@@ -7,7 +7,7 @@ constexpr auto u = ZeArg::u32;
 }
 Status record_decoder_attention(ZeBatch& batch, const ZeKernel& kernel, const ZeBuffer& q, const ZeBuffer& keys,
                                 const ZeBuffer& values, const ZeBuffer& out, const ZeBuffer& scores,
-                                uint32_t first, uint32_t rows) {
+                                uint32_t first, uint32_t rows, bool wait) {
   if (!rows || rows > 128 || first > 65536 - rows || kernel.info().name != "asr_decoder_attention")
     return failure("invalid decoder attention range");
   const auto end = first + rows;
@@ -27,7 +27,7 @@ Status record_decoder_attention(ZeBatch& batch, const ZeKernel& kernel, const Ze
       return failure("attention buffers overlap");
   }
   return batch.add("asr_decoder_attention", kernel, {rows, 16, 1}, {128, 1, 1},
-                   {q, keys, values, out, scores, u(first), u(rows)});
+                   {q, keys, values, out, scores, u(first), u(rows)}, wait);
 }
 
 uint32_t Decoder::prefill_dispatches(const DecoderState& s, uint32_t chunk) const {
@@ -79,30 +79,47 @@ Status Decoder::record_step(ZeBatch& batch, const DecoderState& s, uint32_t toke
 }
 
 Status Decoder::block(ZeBatch& batch, const DecoderState& s, uint32_t first, uint32_t rows, bool step,
-                      uint32_t index) const {
+                      uint32_t index, const DecoderState* peer, uint32_t other) const {
   const auto& l = layers_[index];
-  const auto& kv = s.kv_[index];
   if (!step) batch.set_section("asr.decoder." + std::to_string(index) + ".prefill." + std::to_string(first));
+  // Leave the first private dispatch unfenced, then wait for both before consuming their output.
+  // Attention and rotary positions always address one sequence. Only projections
+  // with the same weights and reduction order share a dispatch.
+  const auto each = [&](const auto& record) -> Status {
+    ZERO_CHECK(record(s, first, s.kv_[index], !peer));
+    if (peer) return record(*peer, other, peer->kv_[index], true);
+    return {};
+  };
   const auto norm = [&](const ZeBuffer& weight, uint32_t heads) -> Status {
-    return batch.add(heads == 1 ? "asr_decoder_norm" : "asr_decoder_qk_rope", kernels_.at("norm").kernel,
-                     {rows, heads, 1}, {64, 1, 1},
-                     {s.hidden_, weight, l.kn, s.temp_, s.work_, kv.keys, u(first), u(heads)});
+    return each([&](const DecoderState& state, uint32_t pos, const auto& kv, bool wait) {
+      return batch.add(heads == 1 ? "asr_decoder_norm" : "asr_decoder_qk_rope", kernels_.at("norm").kernel,
+                       {rows, heads, 1}, {64, 1, 1},
+                       {state.hidden_, weight, l.kn, state.temp_, state.work_, kv.keys, u(pos), u(heads)}, wait);
+    });
   };
   const auto linear = [&](const char* name, const ZeBuffer& weight, uint32_t mode, uint32_t width) -> Status {
+    if (peer)
+      return batch.add(std::string(name) + "_pair", kernels_.at("linear_pair").kernel, {width / 8, 1, 1},
+                       {8, 8, 1}, {s.temp_, peer->temp_, weight, s.work_, s.hidden_, s.kv_[index].values, u(first),
+                                   peer->work_, peer->hidden_, peer->kv_[index].values, u(other), u(mode)});
     return batch.add(name, kernels_.at("linear").kernel, {width / (step ? 8u : 64u), 1, (rows + 15) / 16},
                      {8, 8, 1},
-                     {s.temp_, weight, s.work_, s.hidden_, kv.values, u(first), u(rows), u(mode), u(step)});
+                     {s.temp_, weight, s.work_, s.hidden_, s.kv_[index].values, u(first), u(rows), u(mode), u(step)});
   };
   ZERO_CHECK(norm(l.norm, 1));
   ZERO_CHECK(linear("asr_decoder_qkv", l.qkv, 0, 4096));
   ZERO_CHECK(norm(l.qn, 24));
-  ZERO_CHECK(record_decoder_attention(batch, kernels_.at("attention").kernel, s.work_, kv.keys, kv.values, s.temp_,
-                                      s.scores_.size() ? s.scores_ : s.temp_, first, rows));
+  ZERO_CHECK(each([&](const DecoderState& state, uint32_t pos, const auto& kv, bool wait) {
+    return record_decoder_attention(batch, kernels_.at("attention").kernel, state.work_, kv.keys, kv.values,
+                                    state.temp_, state.scores_.size() ? state.scores_ : state.temp_, pos, rows, wait);
+  }));
   ZERO_CHECK(linear("asr_decoder_out", l.out, 1, 1024));
   ZERO_CHECK(norm(l.post, 1));
   ZERO_CHECK(linear("asr_decoder_gate_up", l.gate_up, 2, 6144));
-  ZERO_CHECK(batch.add("asr_decoder_silu", kernels_.at("silu").kernel, {rows * 6, 1, 1}, {128, 1, 1},
-                       {s.work_, s.temp_}));
+  ZERO_CHECK(each([&](const DecoderState& state, uint32_t, const auto&, bool wait) {
+    return batch.add("asr_decoder_silu", kernels_.at("silu").kernel, {rows * 6, 1, 1}, {128, 1, 1},
+                     {state.work_, state.temp_}, wait);
+  }));
   return linear("asr_decoder_down", l.down, 3, 1024);
 }
 } // namespace zero::asr

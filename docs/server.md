@@ -17,6 +17,12 @@ include inline `image_url` parts. The embedded UI enables image attachments
 when `/props` advertises vision. The 8 MiB request limit includes base64 and
 conversation history.
 
+For [Qwen3-ASR](../src/qwen-asr/README.md#independent-decoder-batching),
+add `--asr-model DIR`. Audio uploads to `/v1/audio/transcriptions` and
+`input_audio` in chat share two transcription slots, independent of the
+text `--parallel` setting. A third audio request receives HTTP 429 while
+both are busy. The two decoders share weight reads and retain private KV.
+
 For OpenCode, see [the project setup and coding-task checks](agentic.md).
 
 Common flags mirror llama.cpp names, but this is a subset: supported values and

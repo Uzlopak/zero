@@ -78,6 +78,23 @@ int main() {
     if (!input.prompt.empty()) test_require(input.prompt == "hint" && input.language == "English", "options");
     return output;
   };
+  auto paired = fake_engine();
+  paired.asr_pairs = true;
+  std::counting_semaphore<2> two(0), finish(0);
+  paired.transcribe = [&](const AudioUpload&, const auto&) -> Result<asr::Transcription> {
+    two.release();
+    finish.acquire();
+    return asr::Transcription{};
+  };
+  ServeApi concurrent(std::move(paired), options);
+  {
+    std::jthread first([&] { test_require(call(concurrent, upload(file)).status == 200, "first ASR"); });
+    std::jthread second([&] { test_require(call(concurrent, upload(file)).status == 200, "second ASR"); });
+    for (int i = 0; i < 2; ++i) test_require(two.try_acquire_for(std::chrono::seconds(5)), "two ASR slots");
+    test_require(call(concurrent, upload(file)).status == 429 && call(concurrent, chat(audio_part(1))).status == 429,
+                 "both audio routes share the admission limit");
+    finish.release(2);
+  }
   ServeApi api(std::move(engine), options);
   auto req = upload(file);
   req.authorization.clear();

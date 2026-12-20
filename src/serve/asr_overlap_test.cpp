@@ -147,4 +147,31 @@ int main() {
     test_require(disconnected.try_acquire_for(6s), "real transcriber did not observe cancellation");
     check_recovery();
   }
+  // The native backend advertises two slots. Hold both callbacks at admission
+  // so a third upload cannot race an early completion.
+  std::counting_semaphore<2> ready(0), release(0);
+  auto paired = fake_engine();
+  paired.asr_pairs = true;
+  paired.transcribe = [&](const AudioUpload& input, const auto& cancelled) -> Result<asr::Transcription> {
+    ready.release();
+    test_require(release.try_acquire_for(10s), "paired admission timeout");
+    if (model) {
+      ZERO_ASSIGN(result, model->transcribe(input.pcm, input.language, input.prompt, 1024, {}, cancelled));
+      test_require(result.paired_steps > 0, "native HTTP requests shared decoder steps");
+      return result;
+    }
+    asr::Transcription result{};
+    result.text = "hello";
+    result.language = "English";
+    return result;
+  };
+  ServeApi paired_api(std::move(paired), {});
+  auto paired_server = test_value(HttpServer::start(paired_api, "127.0.0.1", 0));
+  auto upload = [&] { return send_file(paired_server->port(), wav); };
+  auto a = upload(), b = upload();
+  test_require(ready.try_acquire_for(5s) && ready.try_acquire_for(5s), "two transcriptions admitted");
+  test_require(receive(upload(), 429).contains("busy"), "third transcription rejected");
+  release.release(2);
+  test_require(receive(std::move(a), 200) == baseline && receive(std::move(b), 200) == baseline,
+               "independent HTTP results match serial");
 }

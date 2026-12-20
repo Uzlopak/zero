@@ -12,7 +12,7 @@ namespace zero::asr {
 // Q occupies the first 2048 channels in each 3072-wide Q/K row.
 [[nodiscard]] Status record_decoder_attention(ZeBatch& batch, const ZeKernel& kernel, const ZeBuffer& q,
                                               const ZeBuffer& keys, const ZeBuffer& values, const ZeBuffer& out,
-                                              const ZeBuffer& scores, uint32_t first, uint32_t rows);
+                                              const ZeBuffer& scores, uint32_t first, uint32_t rows, bool wait = true);
 
 enum class DecoderMode { block, logits, tiled };
 
@@ -47,6 +47,7 @@ public:
   }
   [[nodiscard]] Result<ZeBuffer> audio_view() const;
   const ZeBuffer& hidden() const { return hidden_; }
+  std::span<const KV> layers() const { return kv_; }
   const ZeBuffer& keys() const { return kv_[0].keys; }
   const ZeBuffer& values() const { return kv_[0].values; }
   size_t kv_bytes() const { return kv_.empty() ? 0 : kv_.size() * (keys().size() + values().size()); }
@@ -75,6 +76,8 @@ public:
                                             bool full = false);
   static constexpr uint32_t step_dispatches = 10;
   static constexpr uint32_t next_dispatches = 1 + 28 * 9 + 3;
+  static constexpr uint32_t pair_dispatches = 2 * next_dispatches - 28 * 4 - 1;
+  [[nodiscard]] Status record_pair(ZeBatch&, const DecoderState&, uint32_t i, const DecoderState&, uint32_t j) const;
   // Step i consumes the GPU selection at i-1. Submit in order starting at one.
   [[nodiscard]] Status record_next(ZeBatch& batch, const DecoderState& s, uint32_t i) const;
   uint32_t prefill_dispatches(const DecoderState& s, uint32_t chunk = 128) const;
@@ -88,9 +91,11 @@ public:
 
 private:
   Decoder() = default;
+  [[nodiscard]] Status next(ZeBatch&, const DecoderState&, uint32_t, const DecoderState*, uint32_t) const;
   [[nodiscard]] Status block(ZeBatch& batch, const DecoderState& s, uint32_t first, uint32_t rows, bool step,
-                             uint32_t index) const;
-  [[nodiscard]] Status select(ZeBatch&, const DecoderState&, uint32_t index) const;
+                             uint32_t index, const DecoderState* peer = nullptr, uint32_t other = 0) const;
+  [[nodiscard]] Status select(ZeBatch&, const DecoderState&, uint32_t index, const DecoderState* peer = nullptr,
+                              uint32_t other = 0) const;
   std::map<std::string, Qwen4ZeKernel> kernels_;
   struct Layer {
     ZeBuffer qkv, out, gate_up, down, norm, post, qn, kn;

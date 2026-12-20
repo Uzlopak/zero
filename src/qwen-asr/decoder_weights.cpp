@@ -45,8 +45,9 @@ Result<Decoder> Decoder::load(ZeContext& ctx, const std::string& dir, const Safe
     ZERO_ASSIGN(tied, vocabulary_payloads_equal(file));
     if (!tied) return failure("ASR embedding and output weights differ", ErrorCode::validation);
   }
-  for (auto name : {"embed", "norm", "linear", "attention", "silu", "head", "argmax"}) {
-    if (!full && (std::string_view(name) == "head" || std::string_view(name) == "argmax")) continue;
+  for (auto name : {"embed", "norm", "linear", "attention", "silu", "head", "argmax", "linear_pair", "head_pair"}) {
+    if (!full && (std::string_view(name).ends_with("_pair") || std::string_view(name) == "head" ||
+                  std::string_view(name) == "argmax")) continue;
     ZERO_ASSIGN(kernel, Qwen4ZeKernel::load(ctx, dir, (std::string("asr_decoder_") + name).c_str()));
     const auto& info = kernel.kernel.info();
     if (info.spill_bytes || info.private_bytes || info.subgroup_size != 8)

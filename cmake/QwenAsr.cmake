@@ -30,7 +30,7 @@ target_link_libraries(qwen_asr_validation PUBLIC zero_core PRIVATE simdjson zero
 add_library(qwen_asr_ze STATIC src/qwen-asr/device_weights.cpp src/qwen-asr/pcm.cpp src/qwen-asr/features.cpp
   src/qwen-asr/stem.cpp src/qwen-asr/stem_conv1.cpp src/qwen-asr/encoder.cpp src/qwen-asr/encoder_weights.cpp
   src/qwen-asr/encoder_norm.cpp src/qwen-asr/encoder_linear.cpp src/qwen-asr/encoder_attention.cpp
-  src/qwen-asr/decoder.cpp src/qwen-asr/decoder_select.cpp src/qwen-asr/decoder_state.cpp
+  src/qwen-asr/decoder.cpp src/qwen-asr/decoder_select.cpp src/qwen-asr/decoder_queue.cpp src/qwen-asr/decoder_state.cpp
   src/qwen-asr/decoder_weights.cpp src/qwen-asr/audio_encoder.cpp src/qwen-asr/transcriber.cpp)
 target_link_libraries(qwen_asr_ze PUBLIC qwen_asr_validation zero_ze)
 target_sources(zero PRIVATE src/cli/asr_run.cpp)
@@ -39,7 +39,7 @@ foreach(kernel IN ITEMS asr_pcm16_to_f32 asr_stft_power asr_mel_validate asr_mel
     asr_mel_max_vec4 asr_mel_scale asr_stem_input asr_stem_conv_tile asr_stem_project8 asr_stem_project1
     asr_encoder_norm asr_encoder_attention asr_encoder_mlp asr_encoder_project
     asr_decoder_embed asr_decoder_norm asr_decoder_linear asr_decoder_attention asr_decoder_silu
-    asr_decoder_head asr_decoder_argmax)
+    asr_decoder_head asr_decoder_argmax asr_decoder_linear_pair asr_decoder_head_pair)
   zero_ze_kernel(${kernel})
   add_dependencies(qwen_asr_ze ze_kernel_${kernel})
 endforeach()
