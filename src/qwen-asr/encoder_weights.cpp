@@ -90,11 +90,14 @@ Status Encoder::append(ZeContext& ctx, const AttentionTensors& tensors, const Ml
 }
 
 Result<Encoder> Encoder::create(ZeContext& ctx, const std::string& dir, const AttentionTensors& tensors,
-                                const MlpTensors* mlp) {
+                                const MlpTensors* mlp, uint32_t windows_per_group) {
+  if (!windows_per_group || windows_per_group > max_windows_per_group)
+    return failure("invalid ASR windows per group", ErrorCode::validation);
   ZERO_ASSIGN(norm, load_kernel(ctx, dir, "asr_encoder_norm"));
   ZERO_ASSIGN(linear, load_kernel(ctx, dir, "asr_encoder_project"));
   ZERO_ASSIGN(attention, load_kernel(ctx, dir, "asr_encoder_attention"));
   Encoder result(std::move(norm), std::move(linear), std::move(attention));
+  result.windows_per_group_ = windows_per_group;
   ZERO_CHECK(result.append(ctx, tensors, mlp));
   if (mlp) {
     ZERO_ASSIGN(kernel, load_kernel(ctx, dir, "asr_encoder_mlp"));
@@ -103,15 +106,16 @@ Result<Encoder> Encoder::create(ZeContext& ctx, const std::string& dir, const At
     result.gelu_ = std::move(gelu);
     result.mlp_.emplace(std::move(kernel));
   }
-  ZERO_ASSIGN(hidden, ZeBuffer::create(ctx, window * stride, ZeMemory::device_unfilled));
-  ZERO_ASSIGN(workspace, ZeBuffer::create(ctx, (mlp ? 4 : 3) * window * stride, ZeMemory::device_unfilled));
+  ZERO_ASSIGN(hidden, ZeBuffer::create(ctx, window * windows_per_group * stride, ZeMemory::device_unfilled));
+  ZERO_ASSIGN(workspace,
+              ZeBuffer::create(ctx, (mlp ? 4 : 3) * window * windows_per_group * stride, ZeMemory::device_unfilled));
   result.hidden_ = std::move(hidden);
   result.workspace_ = std::move(workspace);
   return result;
 }
 
 Result<Encoder> Encoder::load(ZeContext& ctx, const std::string& dir, const SafeTensorsFile& file,
-                              EncoderStage stage) {
+                              EncoderStage stage, uint32_t windows_per_group) {
   ZERO_CHECK(validate_weights(file));
   constexpr const char* attention[] = {"self_attn_layer_norm", "self_attn.q_proj", "self_attn.k_proj",
                                        "self_attn.v_proj", "self_attn.out_proj"};
@@ -120,9 +124,9 @@ Result<Encoder> Encoder::load(ZeContext& ctx, const std::string& dir, const Safe
   const std::string root = "thinker.audio_tower.";
   const auto prefix = [&](uint32_t i) { return root + "layers." + std::to_string(i) + "."; };
   ZERO_ASSIGN(first, read_pairs(file, prefix(0), attention));
-  if (stage == EncoderStage::attention) return create(ctx, dir, first);
+  if (stage == EncoderStage::attention) return create(ctx, dir, first, nullptr, windows_per_group);
   ZERO_ASSIGN(ff, read_pairs(file, prefix(0), mlp));
-  ZERO_ASSIGN(result, create(ctx, dir, first, &ff));
+  ZERO_ASSIGN(result, create(ctx, dir, first, &ff, windows_per_group));
   if (stage == EncoderStage::block) return result;
   result.project_ = true;
   for (uint32_t i = 1; i < 18; ++i) {

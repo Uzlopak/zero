@@ -1,4 +1,5 @@
 #include "qwen-asr/encoder_ops.hpp"
+#include "qwen-asr/encoder.hpp"
 #include "qwen-asr/stem_conv1.hpp"
 #include <cstdint>
 namespace zero::asr {
@@ -23,7 +24,8 @@ Status record_encoder_linear(ZeBatch& batch, const ZeKernel& kernel, const ZeBuf
       (residual && residual->allocation_context() != context) || addr(input) % 4 || addr(weight) % 4 ||
       addr(bias) % 2 || addr(output) % 2 || (residual && addr(*residual) % 2) || overlaps(input, output) ||
       overlaps(weight, output) || overlaps(bias, output) ||
-      (residual && addr(*residual) != addr(output) && overlaps(*residual, output)) || !rows || rows > 104 ||
+      (residual && addr(*residual) != addr(output) && overlaps(*residual, output)) || !rows ||
+      rows > (residual ? Encoder::max_group_rows : 104u) ||
       (!residual && first) || input.size() < n || weight.size() < uint64_t(projections) * 896 * 896 * 2 ||
       bias.size() < projections * 896 * 2 || output.size() < (residual ? end : n * 3) ||
       (residual && residual->size() < end) || input.size() > UINT32_MAX || weight.size() > UINT32_MAX ||
@@ -37,8 +39,8 @@ Status record_encoder_projection(ZeBatch& batch, const ZeKernel& kernel, const Z
                                  const ZeBuffer& weight, const ZeBuffer& bias, const ZeBuffer* gelu,
                                  const ZeBuffer& output, uint32_t rows) {
   const uint32_t channels = gelu ? 896 : 1024;
-  if (!rows || rows > 104 || kernel.info().name != "asr_encoder_project" || addr(input) % 4 || addr(weight) % 4 ||
-      addr(output) % 2 || input.size() < rows * 896 * 2 || weight.size() < 896 * channels * 2 ||
+  if (!rows || rows > Encoder::max_group_rows || kernel.info().name != "asr_encoder_project" || addr(input) % 4 ||
+      addr(weight) % 4 || addr(output) % 2 || input.size() < rows * 896 * 2 || weight.size() < 896 * channels * 2 ||
       bias.size() < channels * 2 || output.size() < rows * channels * 2 ||
       (gelu && gelu->size() < stem_gelu().size_bytes()) || !output.allocation_context() ||
       output.size() > UINT32_MAX)

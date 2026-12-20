@@ -49,7 +49,7 @@ Result<AudioEncoder> AudioEncoder::load(ZeContext& ctx, const std::string& dir, 
   ZERO_ASSIGN(tensors, stem_tensors(file));
   ZERO_ASSIGN(stem, Stem::create(ctx, dir, tensors));
   state->stem.emplace(std::move(stem));
-  ZERO_ASSIGN(encoder, Encoder::load(ctx, dir, file, EncoderStage::tower));
+  ZERO_ASSIGN(encoder, Encoder::load(ctx, dir, file, EncoderStage::tower, Encoder::production_windows_per_group));
   state->encoder.emplace(std::move(encoder));
 #define LOAD_KERNEL(member, name)                                                                                 \
   do {                                                                                                            \

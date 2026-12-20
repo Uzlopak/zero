@@ -1,4 +1,5 @@
 #include "qwen-asr/encoder_ops.hpp"
+#include "qwen-asr/encoder.hpp"
 #include <functional>
 namespace zero::asr {
 namespace {
@@ -11,7 +12,7 @@ bool overlap(const ZeBuffer& a, const ZeBuffer& b) {
 } // namespace
 Status record_encoder_norm(ZeBatch& batch, const ZeKernel& kernel, const ZeBuffer& input, const ZeBuffer& weight,
                            const ZeBuffer& bias, const ZeBuffer& output, uint32_t first, uint32_t rows) {
-  if (!rows || rows > 104 || kernel.info().name != "asr_encoder_norm")
+  if (!rows || rows > Encoder::max_group_rows || kernel.info().name != "asr_encoder_norm")
     return failure("invalid encoder norm dispatch");
   if (uint64_t(first) + rows > uint64_t(UINT32_MAX) / 896) return failure("encoder norm row offset is too large");
   const uint64_t inbytes = (uint64_t(first) + rows) * 1792, outbytes = uint64_t(rows) * 1792;

@@ -42,6 +42,28 @@ int main(int argc, char** argv) {
   test_ok(ctx->copy(x.data(), a.mapped(), a.size()));
   test_ok(ctx->copy(y.data(), b.mapped(), b.size()));
   test_require(x == y, "PCM16 stereo and normalized mono produce identical output");
+  {
+    constexpr uint32_t long_frames = 256160;
+    const uint32_t long_rows = test_value(asr::audio_encoder_rows(long_frames));
+    test_require(long_rows > 208, "audio spans two complete encoder windows and a tail");
+    std::vector<uint8_t> long_bytes(size_t(long_frames) * 2);
+    std::vector<float> long_mono(long_frames);
+    for (uint32_t i = 0; i < long_frames; ++i) {
+      const int16_t v = int16_t(int(i * 97u % 20000u) - 10000);
+      long_mono[i] = float(v) / 32768.f;
+      long_bytes[size_t(i) * 2] = uint8_t(uint16_t(v));
+      long_bytes[size_t(i) * 2 + 1] = uint8_t(uint16_t(v) >> 8);
+    }
+    audio::Pcm16View long_pcm{long_bytes, 16000, 1, 2, long_frames};
+    auto pcm_out = test_value(ZeBuffer::create(*ctx, size_t(long_rows) * 2048, ZeMemory::device_unfilled));
+    auto float_out = test_value(ZeBuffer::create(*ctx, size_t(long_rows) * 2048, ZeMemory::device_unfilled));
+    test_ok(encoder.encode(long_pcm, pcm_out));
+    test_ok(encoder.encode(long_mono, float_out));
+    std::vector<uint16_t> pcm_bits(size_t(long_rows) * 1024), float_bits(size_t(long_rows) * 1024);
+    test_ok(ctx->copy(pcm_bits.data(), pcm_out.mapped(), pcm_out.size()));
+    test_ok(ctx->copy(float_bits.data(), float_out.mapped(), float_out.size()));
+    test_require(pcm_bits == float_bits, "multi-window PCM16 and normalized mono output is identical");
+  }
   pcm.sample_rate = 48000;
   test_require(!encoder.encode(pcm, a), "unsupported rate rejected");
   pcm.sample_rate = 16000;

@@ -52,7 +52,8 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
     ZERO_ASSIGN(out, ZeBuffer::create(*ctx, size_t(rows) * 896 * 2, ZeMemory::device_unfilled));
     encoded = std::move(out);
     if (stage) {
-      ZERO_ASSIGN(tower, asr::Encoder::load(*ctx, dir, file, *stage));
+      const uint32_t windows = *stage == EncoderStage::tower ? asr::Encoder::production_windows_per_group : 1;
+      ZERO_ASSIGN(tower, asr::Encoder::load(*ctx, dir, file, *stage, windows));
       encoder.emplace(std::move(tower));
       if (options.enabled) {
         ZERO_ASSIGN(prompt, asr::decoder_prompt(rows));

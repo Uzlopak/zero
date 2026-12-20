@@ -61,6 +61,33 @@ void check(ZeContext& ctx, const asr::Encoder& encoder, std::vector<uint16_t> in
   }
 }
 
+void compare_grouped(ZeContext& ctx, const asr::Encoder& serial, const asr::Encoder& grouped, uint32_t rows) {
+  const size_t count = size_t(rows) * 896;
+  const size_t output_count = size_t(rows) * serial.output_width();
+  std::vector<uint16_t> input(count), expected(output_count), actual(output_count);
+  for (size_t i = 0; i < count; ++i) input[i] = uint16_t(0x3e80 + ((i / 896 + i % 13) % 32));
+  auto src = test_value(ZeBuffer::create(ctx, count * 2, ZeMemory::device_unfilled));
+  auto a = test_value(ZeBuffer::create(ctx, output_count * 2, ZeMemory::device_unfilled));
+  auto b = test_value(ZeBuffer::create(ctx, output_count * 2, ZeMemory::device_unfilled));
+  auto first = test_value(ZeBatch::create(ctx, serial.dispatches(rows)));
+  auto second = test_value(ZeBatch::create(ctx, grouped.dispatches(rows)));
+  test_ok(serial.record(first, src, a, rows));
+  test_ok(grouped.record(second, src, b, rows));
+  test_require(first.size() == serial.dispatches(rows) && second.size() == grouped.dispatches(rows),
+               "grouped dispatch count");
+  test_ok(first.prepare());
+  test_ok(second.prepare());
+  for (int pass = 0; pass < 2; ++pass) {
+    if (pass) std::reverse(input.begin(), input.end());
+    test_ok(ctx.copy(src.mapped(), input.data(), src.size()));
+    test_ok(first.run());
+    test_ok(second.run());
+    test_ok(ctx.copy(expected.data(), a.mapped(), a.size()));
+    test_ok(ctx.copy(actual.data(), b.mapped(), b.size()));
+    test_require(actual == expected, "grouped windows match serial BF16 on replay");
+  }
+}
+
 void check_chain(ZeContext& ctx, const asr::Stem& stem, const asr::Encoder& encoder, const std::string& path,
                  uint32_t frames, const std::vector<uint16_t>& expected) {
   const auto rows = test_value(asr::encoder_rows(frames));
@@ -95,11 +122,32 @@ int main() {
   raw[7][61] = 0x4000;
   raw[8][893 * 896 + 61] = 0x3f80;
   auto synthetic = test_value(asr::Encoder::create(*ctx, dir, tensors));
+  test_require(!asr::Encoder::create(*ctx, dir, tensors, nullptr, 0), "reject zero windows per group");
+  test_require(!asr::Encoder::create(*ctx, dir, tensors, nullptr, 5), "reject excessive windows per group");
+  auto grouped = test_value(asr::Encoder::create(*ctx, dir, tensors, nullptr, 4));
+  test_require(grouped.scratch_bytes() == 4 * synthetic.scratch_bytes(), "grouped scratch size");
+  for (auto rows : {1u, 104u, 105u, 106u, 208u, 209u, 312u, 416u, 417u, 437u})
+    compare_grouped(*ctx, synthetic, grouped, rows);
+  test_require(grouped.dispatches(208) == 6, "two grouped attention windows");
+  test_require(grouped.dispatches(209) == 10, "single row tail stays separate");
   test_require(synthetic.scratch_bytes() == 104 * 896 * 8, "bounded window scratch");
   std::vector<uint16_t> input(105 * 896, 0x3f80), expected = input;
   for (size_t i = 893; i < input.size(); i += 896) expected[i] = 0x4040;
   check(*ctx, synthetic, input, expected);
+  auto varying_raw = raw;
+  asr::AttentionTensors varying_tensors;
+  for (size_t i = 0; i < varying_raw.size(); ++i)
+    varying_tensors[i] = {reinterpret_cast<const uint8_t*>(varying_raw[i].data()), varying_raw[i].size() * 2};
+  std::fill(varying_raw[0].begin(), varying_raw[0].end(), 0x3f80);
+  varying_raw[2][0] = varying_raw[4][0] = varying_raw[6][61 * 896] = 0x3f80;
+  auto varying_serial = test_value(asr::Encoder::create(*ctx, dir, varying_tensors));
+  auto varying_grouped = test_value(asr::Encoder::create(*ctx, dir, varying_tensors, nullptr, 3));
+  compare_grouped(*ctx, varying_serial, varying_grouped, 223);
+
   test_require(synthetic.dispatches(105) == 8, "four attention dispatches per window");
+  test_require(grouped.dispatches(0) == 0 && grouped.dispatches(65537) == 0 &&
+                   grouped.dispatches(UINT32_MAX) == 0,
+               "invalid row counts do not plan dispatches");
   std::array<std::vector<uint16_t>, 6> weights;
   asr::MlpTensors mlp;
   test_require(!asr::Encoder::create(*ctx, dir, tensors, &mlp), "reject missing MLP weights");
@@ -115,6 +163,9 @@ int main() {
   weights[4].back() = 0x3f80;
   weights[5][893] = 0xbf80;
   auto full = test_value(asr::Encoder::create(*ctx, dir, tensors, &mlp));
+  auto grouped_full = test_value(asr::Encoder::create(*ctx, dir, tensors, &mlp, 3));
+  for (auto rows : {105u, 106u, 208u, 313u, 326u}) compare_grouped(*ctx, full, grouped_full, rows);
+  test_require(grouped_full.dispatches(208) == 9, "two grouped block windows");
   test_require(full.scratch_bytes() == 104 * (896 + 3584) * 2, "QKV and MLP share one window");
   test_require(full.dispatches(105) == 14, "seven block dispatches per window");
   for (size_t base = 0; base < input.size(); base += 896) {
@@ -148,6 +199,10 @@ int main() {
       auto file = test_value(SafeTensorsFile::open(std::string(model) + "/model.safetensors"));
       return test_value(asr::Encoder::load(*ctx, dir, file, asr::EncoderStage::tower));
     }();
+    auto grouped_tower = [&] {
+      auto file = test_value(SafeTensorsFile::open(std::string(model) + "/model.safetensors"));
+      return test_value(asr::Encoder::load(*ctx, dir, file, asr::EncoderStage::tower, 4));
+    }();
     test_require(tower.scratch_bytes() == full.scratch_bytes(), "one shared workspace for all 18 layers");
     test_require(tower.dispatches(105) == 2 * (18 * 7 + 3), "two complete encoder windows");
     test_require(tower.output_width() == 1024, "decoder embedding width");
@@ -163,6 +218,10 @@ int main() {
       const auto projected = read(path + ".tower.bf16", count / 896 * 1024);
       check(*ctx, tower, read(path + ".rows.bf16", count), projected);
       check_chain(*ctx, stem, tower, path, frames, projected);
+      if (frames == 801 || frames == 1100) {
+        check(*ctx, grouped_tower, read(path + ".rows.bf16", count), projected);
+        check_chain(*ctx, stem, grouped_tower, path, frames, projected);
+      }
       std::fprintf(stderr, "frames=%u exact attention, first block and complete tower\n", frames);
     }
   }

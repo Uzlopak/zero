@@ -17,7 +17,7 @@ assembly as the source of truth.
 | Priority | Candidate | Potential benefit | Existing zero coverage |
 | --- | --- | --- | --- |
 | 1 | Batch ASR decoder steps across independent sequences | Reuse decoder weights across simultaneous tokens | ASR transcriber currently walks chunks and decoder steps individually |
-| 2 | Batch independent ASR encoder windows | Reuse each encoder layer's weights over more rows | Encoder already processes bounded independent windows |
+| 2 | Batch independent ASR encoder windows | Reuse each encoder layer's weights over more rows | [Implemented for the audio tower](../src/qwen-asr/README.md#grouped-encoder-windows) |
 | 3 | Batch compatible uncached images in the vision tower | Reuse vision projection and MLP weights across images | Projection cache, deduplication and image range planning already exist |
 | 4 | Incrementally compute the streaming ASR frontend | Avoid processing accumulated audio on every update | Stable encoder windows and decoder KV are already reused |
 | 5 | Budget encoder work in mixed traffic | Limit image/audio interference and memory pressure | Zero already has image cache and request scheduling machinery |
@@ -60,26 +60,18 @@ aggregate throughput improves.
 
 ## 2. Batch independent ASR encoder windows
 
-Zero's [encoder](../src/qwen-asr/encoder.cpp) runs the audio tower over
-independent bounded windows, iterating through all layers for one window before
-moving to the next. Inferzero also exploits bounded audio-attention windows;
-see its [ASR description](../../inferzero/docs/qwen3-asr.md). A candidate is
-to process a group of independent windows layer by layer, sharing projection
-and MLP weight reads across more rows while keeping attention segmented.
+Zero's [encoder](../src/qwen-asr/encoder.cpp) groups consecutive independent
+windows and processes each group layer by layer. Norms, output projection, MLP
+and final projections share work across packed rows. QKV projection and
+attention remain segment-local, and a one-row tail stays separate to preserve
+its arithmetic. Inferzero also exploits bounded audio-attention windows. See
+its [ASR description](../../inferzero/docs/qwen3-asr.md).
 
-This changes scheduling and scratch lifetimes, not the intended model
-calculation. The windows need separate attention boundaries, correct positional
-values and their own valid row counts. Partial final windows, padding and
-window order must retain their current semantics. Maintain every BF16
-conversion, accumulation and reduction order; larger matrix shapes may select
-a different arithmetic path and must be checked rather than assumed exact.
-
-Compare every layer's outputs with the existing window-by-window path for
-short clips, exact window boundaries, partial tails, silence and multiple
-clips. Measure weight traffic, launch count, register usage, extra live
-activations and total encoder time over several durations. A larger batch may
-lose to increased memory use or additional layout work. Keep encoder and
-end-to-end ASR results separate.
+The [implementation and C++ benchmark](../src/qwen-asr/README.md#grouped-encoder-windows)
+describe workspace scaling, exact BF16 checks and reproducible comparisons.
+Earlier encoder timings in that README are single-window baselines. Continue to
+measure encoder and end-to-end ASR separately across durations and include
+scratch memory and dispatch counts when comparing group sizes.
 
 ## 3. Batch compatible uncached images through the vision tower
 

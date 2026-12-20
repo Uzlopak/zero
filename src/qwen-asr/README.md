@@ -695,7 +695,7 @@ See the [full decoder](#full-decoder-and-greedy-selection) for later stages.
 windows of up to 104 rows. Each window runs LayerNorm, a combined Q/K/V
 projection, 14-head noncausal attention and the output projection with a
 residual add. The last projection rounds to BF16 before the add.
-The projections pack pairs of BF16 weights at upload. One 182 KiB buffer
+The projections pack pairs of BF16 weights at upload. With one window per group, a 182 KiB buffer
 holds normalized rows and then context, alongside 546 KiB of Q/K/V storage.
 Attention keeps one query's scores and probabilities in local memory.
 No recording-wide attention matrix or CPU handoff is needed.
@@ -744,7 +744,7 @@ up projection to BF16 before GELU and the biased down projection to BF16
 before adding the residual in place. Multi-row reductions sum at most
 1,024 channels per partial to match the pinned CPU implementation. Single-row
 tails use its matrix-vector order. The 728 KiB buffer for activated rows
-also holds Q/K/V earlier in the window. Total scratch is 910 KiB per
+also holds Q/K/V earlier in the window. One-window scratch is 910 KiB per
 recording, independent of clip length.
 
 The same `build/asr_reference stem --encoder` command checks the full block against
@@ -771,16 +771,97 @@ medians in milliseconds.
 | 8 s | 104 | 3.016 | 1.863 | 25.03 | 23.46 |
 | 11 s | 104 + 39 | 4.277 | 2.515 | 33.39 | 31.90 |
 
+## Grouped encoder windows
+
+The [encoder](encoder.cpp) can process consecutive independent 104-row
+windows as a group. It advances the group layer by layer and shares the first
+and final norms, attention output projection, MLP and post-tower projections
+across packed rows. QKV projection and attention still run separately for each
+window of at most 104 rows. Each QKV view has its own plane stride, and
+attention cannot cross a window boundary. A final one-row window runs separately to preserve the
+single-row matrix arithmetic and its BF16 results. Partial windows with two or
+more rows can share a group.
+
+The production tower selects `Encoder::production_windows_per_group`.
+The low-level encoder also supports one through four windows per group.
+Scratch scales with this configured limit and is reused by all layers. For a
+tower it is 910 KiB per configured window. Dispatches are counted per actual
+group and its segments. Each layer has two dispatches per segment for QKV and
+attention, plus five for the shared norms, output projection and MLP. The
+three post-tower dispatches are shared per group. The one-window path remains
+the comparison baseline.
+
+The [encoder tests](encoder_test.cpp) compare grouped and single-window BF16
+outputs on deterministic inputs, multiple windows, partial tails and replay.
+With the optional model and reference captures configured, they also compare
+the grouped tower with independent captures for 801 and 1100 mel frames.
+
+The C++ benchmark loads both towers with the same model and kernels, prepares
+identical deterministic GPU inputs and alternates their execution order. It
+checks every output bit and guard on each run. Its CSV reports dispatches,
+scratch bytes and unprofiled elapsed milliseconds. Model loading, command
+recording and the initial warmup are outside timed samples.
+
+```sh
+cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON
+cmake --build build --parallel 4 --target asr_encoder_windows_bench
+build/asr_encoder_windows_bench build/ze "$ASR_DIR/model.safetensors" 6 2 \
+  52 104 105 143 208 209 312 390 416 884 >build/asr-encoder-windows.csv
+```
+
+Repeat with group sizes 3 and 4 and compare the same row counts and run
+settings. The benchmark measures the encoder from resident stem rows. Use a
+separate end-to-end transcription benchmark to assess the effect on audio
+latency.
+
+On Arc 140T, six unprofiled warm pairs per shape with real model weights and
+deterministic BF16 inputs gave the following mean encoder times. The grouped
+arm used two windows per group. These are isolated encoder measurements and
+do not include model loading, stem processing or decoding.
+
+| Rows | Serial mean | Grouped mean | Serial dispatches | Grouped dispatches |
+|---|---:|---:|---:|---:|
+| 143 | 48.678 ms | 44.273 ms | 258 | 165 |
+| 208 | 68.256 ms | 64.211 ms | 258 | 165 |
+| 312 | 99.753 ms | 100.051 ms | 387 | 294 |
+| 390 | 130.779 ms | 120.877 ms | 516 | 330 |
+| 884 | 291.658 ms | 265.616 ms | 1,161 | 789 |
+
+The 312-row result was effectively flat in this sample despite fewer
+dispatches. The two-window setting uses 1,863,680 bytes of scratch, compared
+with 931,840 for one window, 2,795,520 for three and 3,727,360 for four.
+Larger groups can save more dispatches but need more scratch. Group size two
+is the selected production cap for now, with no universal winner established
+across shapes and conditions.
+
+An unprofiled end-to-end comparison used cold processes in ABBA order. Each
+process ran four transcriptions and excluded the first. The remaining three
+warm transcriptions per process gave six samples per arm. The command was
+`asr_transcribe_bench MODEL_DIR AUDIO.wav 4 1024` with matching inputs and
+settings. The before arm used one window and the after arm used the selected
+two-window cap.
+
+| Clip | Before mean wall time | After mean wall time |
+|---|---:|---:|
+| 4.2 s Chinese | 479.34 ms | 487.07 ms |
+| 11 s JFK | 1,073.36 ms | 1,070.69 ms |
+| 22 s | 2,008.44 ms | 2,035.11 ms |
+| 50 s verify50 | 7,562.91 ms | 7,470.05 ms |
+
+For the 50-second clip, mean first-token time went from 1,495.84 to
+1,449.89 ms. The short clips showed no consistent gain. Transcripts, token
+counts and chunk boundaries matched across arms.
+
 ## Complete audio encoder
 
 `--tower` starts with 16 kHz PCM16 on the GPU and ends with BF16 audio
 embeddings on the GPU. Each independent window runs 18 blocks, LayerNorm,
 a biased 896-wide projection with GELU and a biased 1,024-wide projection.
-That takes 129 encoder dispatches per window. All layers share 910 KiB of
-scratch and one set of kernels. During processing the 896-wide residuals
-occupy the beginning of each window's output allocation. After the last
-LayerNorm consumes them, the decoder projection overwrites that window.
-Output storage costs 2,048 bytes per live row.
+With one window per group, that takes 129 encoder dispatches per window and
+all layers share 910 KiB of scratch and one set of kernels. During processing
+the 896-wide residuals occupy the beginning of each group's output allocation.
+After the last LayerNorm consumes them, the decoder projection overwrites that
+allocation. Output storage costs 2,048 bytes per live row.
 
 The pinned `build/asr_reference stem --encoder` test also evaluates all 18 reference
 layers and both projections independently per window. On JFK and `asr_en`,
@@ -795,6 +876,10 @@ build/asr_trace --audio "$WAV" --model "$ASR_DIR/model.safetensors" --tower-only
 scripts/bench_asr_encoder.sh build-base build "$ASR_DIR/model.safetensors" "$WAV" tower
 scripts/bench_asr_encoder.sh build build "$ASR_DIR/model.safetensors" "$WAV" tower --record-base
 ```
+
+The measurements in this section and the preceding encoder sections use
+one window at a time. See [grouped encoder windows](#grouped-encoder-windows)
+for the current scheduling and its comparison harness.
 
 The baseline used the original attention projections. The selected SIMD8
 kernel processes 16 packed BF16 pairs per inner iteration and serves both

@@ -2,8 +2,8 @@
 #include "ze/batch.hpp"
 
 namespace zero::asr {
-// One noncausal window, 1..104 live rows. All tensors are BF16. Only the
-// recording-wide input, residual and output use a nonzero row offset.
+// QKV and attention see one noncausal window (1..104 rows). Row-independent
+// operations can span up to four adjacent windows. All tensors are BF16.
 [[nodiscard]] Status record_encoder_norm(ZeBatch& batch, const ZeKernel& kernel, const ZeBuffer& input,
                                          const ZeBuffer& weight, const ZeBuffer& bias, const ZeBuffer& output,
                                          uint32_t first, uint32_t rows);

@@ -3,6 +3,25 @@
 #include <algorithm>
 
 namespace zero::asr {
+namespace {
+uint32_t group_rows(uint32_t remaining, uint32_t windows, uint32_t window) {
+  const uint32_t n = std::min(remaining, window * windows);
+  return n > 1 && n % window == 1 ? n - 1 : n;
+}
+} // namespace
+
+uint32_t Encoder::dispatches(uint32_t rows) const {
+  if (rows > 65536) return 0;
+  uint32_t count = 0;
+  while (rows) {
+    const uint32_t n = group_rows(rows, windows_per_group_, window);
+    const uint32_t segments = (n + window - 1) / window;
+    count += uint32_t(layers_.size()) * (2 * segments + 2 + (mlp_ ? 3 : 0)) + (project_ ? 3 : 0);
+    rows -= n;
+  }
+  return count;
+}
+
 Status Encoder::record(ZeBatch& batch, const ZeBuffer& input, const ZeBuffer& output, uint32_t rows) const {
   if (!rows || rows > 65536) return failure("invalid ASR encoder length", ErrorCode::validation);
   const size_t in_stride = 896 * 2, out_stride = output_width() * 2;
@@ -15,8 +34,8 @@ Status Encoder::record(ZeBatch& batch, const ZeBuffer& input, const ZeBuffer& ou
         b->size() > UINT32_MAX)
       return failure("invalid ASR encoder buffer", ErrorCode::validation);
 
-  for (uint32_t first = 0; first < rows; first += window) {
-    const auto n = std::min(rows - first, window);
+  for (uint32_t first = 0; first < rows;) {
+    const auto n = group_rows(rows - first, windows_per_group_, window);
     const auto suffix = std::to_string(first / window);
     ZERO_ASSIGN(src, ZeBuffer::view(input, first * in_stride, n * in_stride));
     ZERO_ASSIGN(dst, ZeBuffer::view(output, first * out_stride, n * out_stride));
@@ -30,9 +49,14 @@ Status Encoder::record(ZeBatch& batch, const ZeBuffer& input, const ZeBuffer& ou
       batch.set_section(prefix + ".window." + suffix);
       ZERO_CHECK(
           record_encoder_norm(batch, norm_.kernel, residual, layer.norm.weight, layer.norm.bias, hidden_, 0, n));
-      ZERO_CHECK(record_encoder_linear(batch, linear_.kernel, hidden_, layer.qkv.weight, layer.qkv.bias, nullptr,
-                                       workspace_, 0, n));
-      ZERO_CHECK(record_encoder_attention(batch, attention_.kernel, workspace_, hidden_, n));
+      for (uint32_t offset = 0; offset < n; offset += window) {
+        const uint32_t segment = std::min(n - offset, window);
+        ZERO_ASSIGN(segment_hidden, ZeBuffer::view(hidden_, offset * in_stride, segment * in_stride));
+        ZERO_ASSIGN(segment_qkv, ZeBuffer::view(workspace_, 0, 3 * segment * in_stride));
+        ZERO_CHECK(record_encoder_linear(batch, linear_.kernel, segment_hidden, layer.qkv.weight, layer.qkv.bias,
+                                         nullptr, segment_qkv, 0, segment));
+        ZERO_CHECK(record_encoder_attention(batch, attention_.kernel, segment_qkv, segment_hidden, segment));
+      }
       ZERO_CHECK(record_encoder_linear(batch, linear_.kernel, hidden_, layer.out.weight, layer.out.bias, &residual,
                                        dst, 0, n));
       if (!mlp_) continue;
@@ -47,13 +71,15 @@ Status Encoder::record(ZeBatch& batch, const ZeBuffer& input, const ZeBuffer& ou
                            {workspace_, layer.down.weight, layer.down.bias, gelu_, dst, ZeArg::u32(0),
                             ZeArg::u32(n), ZeArg::u32(1)}));
     }
-    if (!project_) continue;
-    batch.set_section("asr.encoder.output." + suffix);
-    ZERO_CHECK(record_encoder_norm(batch, norm_.kernel, dst, post_.weight, post_.bias, hidden_, 0, n));
-    ZERO_CHECK(record_encoder_projection(batch, linear_.kernel, hidden_, proj1_.weight, proj1_.bias, &gelu_,
-                                         workspace_, n));
-    ZERO_CHECK(
-        record_encoder_projection(batch, linear_.kernel, workspace_, proj2_.weight, proj2_.bias, nullptr, dst, n));
+    if (project_) {
+      batch.set_section("asr.encoder.output." + suffix);
+      ZERO_CHECK(record_encoder_norm(batch, norm_.kernel, dst, post_.weight, post_.bias, hidden_, 0, n));
+      ZERO_CHECK(record_encoder_projection(batch, linear_.kernel, hidden_, proj1_.weight, proj1_.bias, &gelu_,
+                                           workspace_, n));
+      ZERO_CHECK(
+          record_encoder_projection(batch, linear_.kernel, workspace_, proj2_.weight, proj2_.bias, nullptr, dst, n));
+    }
+    first += n;
   }
   return {};
 }

@@ -53,6 +53,29 @@ if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
   grep -qF '["asr.encoder.output.0"]' "$graph"
   [[ $(grep -c '\["asr_encoder_down<br' "$graph") == 18 ]]
   [[ $(grep -c '\["asr_encoder_proj[12]<br' "$graph") == 2 ]]
+
+  # 809 mel frames yield 106 rows: two attention windows in one tower group.
+  le32() {
+    local value=$1 byte shift
+    for ((shift=0; shift<32; shift+=8)); do
+      printf -v byte '%03o' "$(( (value >> shift) & 255 ))"
+      printf '%b' "\\$byte"
+    done
+  }
+  samples=$((809 * 160))
+  bytes=$((samples * 2))
+  {
+    printf 'RIFF'; le32 "$((bytes + 36))"
+    printf 'WAVEfmt \x10\0\0\0\1\0\1\0\x80\x3e\0\0\0\x7d\0\0\2\0\x10\0data'
+    le32 "$bytes"
+    dd if=/dev/zero bs="$bytes" count=1 status=none
+  } >"$tmp/grouped.wav"
+  "$binary" --audio "$tmp/grouped.wav" --tower --model "$ZERO_ASR_TEST_MODEL/model.safetensors" --trace-graph "$tmp/grouped"
+  graph="$tmp/grouped/asr.mmd"
+  grep -qF 'encoder rows=106' "$graph"
+  [[ $(grep -c '\["asr_encoder_attention<br' "$graph") == 36 ]]
+  [[ $(grep -c '\["asr_encoder_down<br' "$graph") == 18 ]]
+  [[ $(grep -c '\["asr_encoder_proj[12]<br' "$graph") == 2 ]]
 fi
 if "$binary" --audio "$tmp/audio.wav" --decoder; then exit 1; fi
 if "$binary" --audio "$tmp/audio.wav" --copy-audio; then exit 1; fi

@@ -62,11 +62,22 @@ int main(int argc, char** argv) {
     expected[i] = b[i];
   }
   check(*ctx, kernel.kernel, 1, 2, x, w, b, expected);
+  std::fill(w.begin(), w.end(), 0x3f80);
+  for (uint32_t rows : {105u, 415u, 416u}) {
+    std::vector<uint16_t> input(rows * 896), result(rows * 896);
+    for (uint32_t r = 0; r < rows; ++r) {
+      std::fill_n(input.data() + r * 896, 896, r % 2 ? 0x4000 : 0x3f80);
+      std::copy(b.begin(), b.end(), result.data() + r * 896);
+    }
+    check(*ctx, kernel.kernel, rows, 3, input, w, b, result);
+  }
   auto small = test_value(ZeBuffer::create(*ctx, 1792, ZeMemory::device_unfilled));
+  auto large_in = test_value(ZeBuffer::create(*ctx, 417 * 1792, ZeMemory::device_unfilled));
+  auto large_out = test_value(ZeBuffer::create(*ctx, 417 * 1792, ZeMemory::device_unfilled));
   auto batch = test_value(ZeBatch::create(*ctx, 1));
   test_require(!asr::record_encoder_norm(batch, kernel.kernel, small, small, small, small, 0, 0),
                "empty rows rejected");
-  test_require(!asr::record_encoder_norm(batch, kernel.kernel, small, small, small, small, 0, 105),
+  test_require(!asr::record_encoder_norm(batch, kernel.kernel, large_in, small, small, large_out, 0, 417),
                "too many rows rejected");
   test_require(!asr::record_encoder_norm(batch, kernel.kernel, small, small, small, small, 0, 1),
                "overlap rejected");

@@ -12,22 +12,25 @@ enum class EncoderStage { attention, block, tower };
 
 // One workspace per encoder. Batches that use it must execute serially.
 class Encoder {
+  static constexpr uint32_t window = 104;
+
 public:
+  static constexpr uint32_t max_windows_per_group = 4;
+  static constexpr uint32_t production_windows_per_group = 2;
+  static constexpr uint32_t max_group_rows = max_windows_per_group * window;
   [[nodiscard]] static Result<Encoder> load(ZeContext& ctx, const std::string& dir, const SafeTensorsFile& file,
-                                            EncoderStage stage);
+                                            EncoderStage stage, uint32_t windows_per_group = 1);
   // One block with caller-supplied weights for isolated tests.
   [[nodiscard]] static Result<Encoder> create(ZeContext& ctx, const std::string& dir,
-                                              const AttentionTensors& tensors, const MlpTensors* mlp = nullptr);
+                                              const AttentionTensors& tensors, const MlpTensors* mlp = nullptr,
+                                              uint32_t windows_per_group = 1);
   [[nodiscard]] Status record(ZeBatch& batch, const ZeBuffer& input, const ZeBuffer& output, uint32_t rows) const;
-  uint32_t dispatches(uint32_t rows) const {
-    return (uint32_t(layers_.size()) * (mlp_ ? 7u : 4u) + (project_ ? 3u : 0u)) *
-           (rows / window + (rows % window != 0));
-  }
+  uint32_t dispatches(uint32_t rows) const;
   uint32_t output_width() const { return project_ ? 1024 : 896; }
   size_t scratch_bytes() const { return hidden_.size() + workspace_.size(); }
 
 private:
-  static constexpr uint32_t window = 104;
+  uint32_t windows_per_group_ = 1;
   struct Pair {
     ZeBuffer weight, bias;
   };
