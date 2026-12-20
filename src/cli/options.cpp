@@ -58,9 +58,10 @@ Status add_trace(TracePhases& trace, std::string_view list) {
     const size_t comma=std::min(list.find(',',at),list.size());
     const std::string_view phase=list.substr(at,comma-at);
     if (phase=="startup") trace.startup=true;
+    else if (phase=="vision") trace.vision=true;
     else if (phase=="prefill") trace.prefill=true;
     else if (phase=="decode") trace.decode=true;
-    else return failure("--trace: unknown phase '"+std::string(phase)+"' (startup, prefill, decode)");
+    else return failure("--trace: unknown phase '"+std::string(phase)+"' (startup, vision, prefill, decode)");
     if (comma==list.size()) return {};
     at=comma+1;
   }
@@ -146,7 +147,7 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
       continue;
     }
     if (flag=="--trace") {
-      if (i+1==argc) return failure("--trace needs a list: startup, prefill, decode");
+      if (i+1==argc) return failure("--trace needs a list: startup, vision, prefill, decode");
       ZERO_CHECK(add_trace(o.trace,argv[++i]));
       continue;
     }
@@ -218,12 +219,13 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   if (o.draft && !o.drafter.empty()) return failure("--draft (the MTP block) and --model-draft are exclusive");
   ZERO_ASSIGN(type,kv.both());
   o.kv=type;
-  if (!o.trace.graph_dir.empty() && !o.trace.startup && !o.trace.prefill && !o.trace.decode)
+  if (!o.trace.graph_dir.empty() && !o.trace.startup && !o.trace.vision && !o.trace.prefill && !o.trace.decode)
     return failure("--trace-graph needs --trace LIST");
   if (!o.expert_cache_unpacked_path.empty() && !o.max_expert_cache && (!o.fit || o.expert_slots_explicit))
     return failure("--expert-cache-unpacked-path requires a positive --expert-cache-max-slots");
   ZERO_CHECK(parse_chat(o,rest));
   if (!o.images.empty() && o.mmproj.empty()) return failure("--image requires --mmproj FILE");
+  if (o.trace.vision && o.images.empty()) return failure("--trace vision requires --mmproj FILE and --image FILE");
   if (!o.images.empty() && (!o.prompt_cache.empty() || !o.cache_disk.empty())) return failure("image prompts cannot use persistent prompt caches");
   if (!o.mmproj.empty() && (o.draft || !o.drafter.empty() || o.ngram || o.kv==KvCacheType::nvfp4))
     return failure("--mmproj requires FP32 KV and speculation disabled");

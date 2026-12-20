@@ -3,6 +3,7 @@
 #include "cli/run.hpp"
 #include "cli/qwen4_prompt.hpp"
 #include "cli/chat_session.hpp"
+#include "cli/media_trace.hpp"
 #include "cli/gbnf.hpp"
 #include "cli/schema.hpp"
 #include "core/dispatch_trace.hpp"
@@ -77,6 +78,7 @@ Status generate(const CliOptions& o) {
   StartupScope creating("Create model");
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
   if (!o.mmproj.empty()) {
+    StartupScope opening_projector("Load vision projector");
     ZERO_ASSIGN(loaded,Projector::open_device(o.mmproj,file,config,tokenizer,context,
                                               model->vision_context(),ze_kernel_directory()));
     projector=std::move(loaded);
@@ -98,15 +100,31 @@ Status generate(const CliOptions& o) {
     ZERO_ASSIGN(ids,qwen4_prompt(tok,user,first,first?images.size():0));
     if (!first || !projector) return ids;
     const std::vector<int32_t> input(ids.begin(),ids.end());
+    std::optional<MediaTrace> vision;
+    size_t before=0;
+    if (o.trace.vision) {
+      before=projector->counters().projections;
+      vision.emplace();
+    }
+    const auto attach=[&](const VisionPrompt& plan)->Result<std::vector<uint32_t>> {
+      ZERO_CHECK(model->set_vision(plan));
+      if (vision) {
+        const auto projections=projector->counters().projections-before;
+        size_t rows=0;
+        for (const auto& span:plan.identity.spans) rows+=size_t(span.width)*span.height;
+        ZERO_CHECK(vision->finish("vision",rows,"token",o.trace.graph_dir,
+            std::format("images={} | projected={} | cached or repeated={} | CPU decode and transfers included in wall time",
+                        plan.identity.spans.size(),projections,plan.identity.spans.size()-projections)));
+      }
+      return std::vector<uint32_t>(plan.tokens.begin(),plan.tokens.end());
+    };
     if (!o.chat) {
       ZERO_ASSIGN(lease,projector->prepare_lease(input,std::move(images)));
-      ZERO_CHECK(model->set_vision(*lease.prompt));
-      return std::vector<uint32_t>(lease.prompt->tokens.begin(),lease.prompt->tokens.end());
+      return attach(*lease.prompt);
     }
     // A reset starts another first turn with the original attachments.
     ZERO_ASSIGN(plan,projector->prepare(input,images,true));
-    ZERO_CHECK(model->set_vision(plan));
-    return std::vector<uint32_t>(plan.tokens.begin(),plan.tokens.end());
+    return attach(plan);
   };
   return converse({o.prompt,o.chat,o.draft||!o.drafter.empty()||o.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,
                    o.penalties,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all,!o.cache_disk.empty()},drafter,

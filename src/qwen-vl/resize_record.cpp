@@ -25,6 +25,7 @@ Status ResizeRecording::record(ZeContext& ctx, const ZeKernel& kernel, ResizeSha
   if (horizontal && vertical)
     ZERO_CHECK(reserve(ctx, temp_, size_t(s.target_width)*s.source_height*3, ZeMemory::device_unfilled));
   ZERO_ASSIGN(batch, ZeBatch::create(ctx, uint32_t(horizontal) + uint32_t(vertical)));
+  batch.set_section("vision.resize");
   auto axis = [&](bool y, ZeBuffer& plan, const ZeBuffer& src, const ZeBuffer& dst) -> Status {
     const auto source = y ? s.source_height : s.source_width;
     const auto target = y ? s.target_height : s.target_width;
@@ -54,7 +55,7 @@ Status ResizeRecording::record(ZeContext& ctx, const ZeKernel& kernel, ResizeSha
 
 Status ResizeRecording::run() {
   if (!batch_) return failure("no live resize recording");
-  auto status = batch_->run();
+  auto status = batch_->run(DispatchTrace::current()!=nullptr);
   if (!status) reset();
   return status;
 }

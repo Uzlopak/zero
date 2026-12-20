@@ -31,6 +31,39 @@ maximum number of frames. Silence is valid and an empty stream fails.
 number of audio pad tokens. Resampling, feature extraction and
 transcription are separate stages.
 
+## Mermaid traces
+
+The standalone ASR frontend accepts 16 kHz mono or stereo PCM16 WAV input.
+Build and trace it from the repository root with
+
+```sh
+cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON
+cmake --build build --parallel 4 --target asr_trace
+scripts/trace_graph_asr.sh --audio "$WAV" --trace-graph build/trace
+```
+
+Open `build/trace/asr.mmd` in [the Mermaid viewer](../../scripts/mermaid_viewer.html).
+The six GPU dispatches cover PCM conversion, STFT power, filter validation,
+log-mel, peak reduction and scaling. The summary counts output mel frames.
+Timing starts with device-resident input and ends with device-resident features.
+The standalone frontend has no integrated speech encoder or transcript decoder.
+The script uses the same optional hardware counters as the text tracing scripts.
+Set `ZERO_COUNTERS=0` for timestamps only, or run `build/asr_trace --audio "$WAV"`
+for a stderr report alone.
+
+For the [experimental resampler](resample-features.md), build its independent
+comparison harness first. Set `ZERO_ASR_TRACE_GRAPH` to an output directory
+to include the 44.1 or 48 kHz resampling stages in `asr.mmd`. For example,
+with a one-second mono raw PCM16 file at 48 kHz, run
+
+```sh
+ZERO_ASR_TRACE_GRAPH=build/trace/48k scripts/bench_asr_resample_features.sh \
+  48000 1 48000 "$PCM16" 1
+```
+
+This mode traces the original GPU input, runs the normal reference and replay
+checks, and skips benchmark timing loops.
+
 ## Feature and transcript comparison
 
 The optional GPU tests assemble six Xe kernels from `shaders/qwen-asr/`.

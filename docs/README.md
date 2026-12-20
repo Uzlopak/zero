@@ -78,12 +78,15 @@ profiling separately from timing.
 
 ## Tracing
 
-`zero --trace LIST` takes `startup`, `prefill` and `decode`, comma-separated, and prints to stderr: the load phases with
-their times, page faults and bytes, and each turn's GPU time per kernel. `zero serve` takes `startup` only.
+`zero --trace LIST` accepts `startup`, `vision`, `prefill` and `decode`, comma-separated.
+It prints loading times, page faults, bytes and per-kernel GPU times to stderr for the selected phases.
+`zero serve` takes `startup` only.
 `--trace-graph DIR` also writes `DIR/PHASE.mmd`, a Mermaid flowchart per traced phase (the last turn's); open it with
 `scripts/mermaid_viewer.html`. Its edges show execution order and barriers, not data flow.
 `scripts/trace_graph.sh ZERO_ARGS...` runs `zero` with these options and the counters below set up.
-`scripts/trace_graph_startup.sh`, `_prefill.sh` and `_decode.sh` trace that one phase.
+`scripts/trace_graph_startup.sh`, `_vision.sh`, `_prefill.sh` and `_decode.sh` each trace one phase.
+See [vision tracing](mmproj.md#vision-traces) for image prompts and
+[ASR tracing](../src/qwen-asr/README.md#mermaid-traces) for the standalone audio frontend.
 Each kernel's node gives its grid (workgroups)
 and block (workgroup size), shared local memory, registers per thread, logical subgroup size and theoretical occupancy:
 the share of the device's hardware threads its groups can hold at once, the lower of the thread and shared-memory

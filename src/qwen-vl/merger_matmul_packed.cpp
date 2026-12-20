@@ -13,7 +13,7 @@ Status record_merger_matmul_packed(ZeContext& ctx,ZeBatch& batch,const ZeKernel&
   const bool slm96=kernel.info().name=="vl_merger_matmul_slm96";
   if(!slm && !slm96 && kernel.info().name!="vl_merger_matmul_packed") return failure("unexpected packed matmul kernel",ErrorCode::validation);
   const uint32_t tile=slm96?96u:slm?64u:32u;
-  return batch.add("vl_merger_matmul_packed",kernel,{width/128,uint32_t((rows+tile-1)/tile),1},{128,1,1},
+  return batch.add(kernel.info().name,kernel,{width/128,uint32_t((rows+tile-1)/tile),1},{128,1,1},
                    {input,weights,output,ZeArg::u32(uint32_t(rows)),ZeArg::u32(width)});
 }
 }

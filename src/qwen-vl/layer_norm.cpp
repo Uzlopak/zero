@@ -18,6 +18,6 @@ Status record_layer_norm(ZeContext& ctx,ZeBatch& batch,const ZeKernel& kernel,Vi
   if (input.size()<bytes || output.size()<bytes || scale.size()<1152*4 || bias.size()<1152*4 ||
       overlap(input,output) || overlap(scale,output) || overlap(bias,output)) return failure("invalid layer norm buffers");
   if (kernel.info().name!="vl_layer_norm_simd8") return failure("unexpected layer norm kernel");
-  return batch.add("vl_layer_norm",kernel,{uint32_t(rows),1,1},{1024,1,1},{input,scale,bias,output});
+  return batch.add(kernel.info().name,kernel,{uint32_t(rows),1,1},{1024,1,1},{input,scale,bias,output});
 }
 }

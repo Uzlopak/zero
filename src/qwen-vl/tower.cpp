@@ -102,9 +102,9 @@ Result<const ZeBuffer*> Tower::run(VisionGrid grid,const ZeBuffer& input,bool re
       cached=recordings_.find(grid);
       if(!cached) return failure("tower recording missing after insert",ErrorCode::internal);
     }
-    ZERO_CHECK(cached->run());
+    ZERO_CHECK(cached->run(DispatchTrace::current()!=nullptr));
   } else {
-    ZERO_ASSIGN(batch,record(grid)); ZERO_CHECK(batch.run());
+    ZERO_ASSIGN(batch,record(grid)); ZERO_CHECK(batch.run(DispatchTrace::current()!=nullptr));
   }
   ZERO_ASSIGN(view,ZeBuffer::view(output_,0,size_t(plan.residual_bytes)));
   output_view_=std::move(view); return &output_view_;

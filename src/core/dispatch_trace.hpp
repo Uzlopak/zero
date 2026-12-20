@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -73,8 +74,14 @@ class DispatchTrace {
            std::span<const DispatchCounters> counters={});
   // A line for the summary node, e.g. why there are no counters.
   void note(std::string text) { note_=std::move(text); }
+  void annotate(std::string text) {
+    if (!note_.empty()) text+=" | "+note_;
+    note_=std::move(text);
+  }
+  struct Cost { double ms=0; uint64_t weight_bytes=0; };
+  std::map<std::string,Cost> costs() const;
   // Times and bytes are means per run; the edges are execution order and barriers, not data flow.
-  std::string mermaid(std::string_view phase, size_t tokens, double seconds) const;
+  std::string mermaid(std::string_view phase, size_t count, double seconds, std::string_view units="tokens") const;
   double kernel_ms() const;
 
  private:

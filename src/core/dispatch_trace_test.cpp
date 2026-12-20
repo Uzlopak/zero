@@ -25,6 +25,10 @@ void graph() {
   trace.add(&batch,dispatches,first,weights);
   trace.add(&batch,dispatches,second,weights);
   const auto text=trace.mermaid("decode",5,0.5);
+  const auto costs=trace.costs();
+  test_require(costs.size()==4 && costs.at("embed_q5k").ms==4 &&
+      costs.at("embed_q5k").weight_bytes==8'000'000,"dispatch totals across replays");
+  at(trace.mermaid("asr",42,0.5,"frames"),"asr: 42 frames, 0.500 s wall, 0.200 s GPU");
   test_require(text.starts_with("flowchart TD\n"),"a flowchart");
   at(text,"decode: 5 tokens, 0.500 s wall, 0.200 s GPU");
   at(text,"subgraph b0[\"batch 0: 2 submissions\"]");

@@ -27,8 +27,10 @@ Status record_features(ZeBatch& batch, const FeatureKernels& k, const FeatureBuf
     return failure("ASR feature buffers or dimensions are invalid");
   constexpr uint32_t group = 64;
   const auto groups = [](uint32_t count) { return 1 + (count - 1) / group; };
+  batch.set_section("asr.stft");
   ZERO_CHECK(batch.add("asr_stft_power", k.power, {1, frames, 1}, {256, 1, 1},
       {b.wave, b.hann, b.twiddles, b.power, ZeArg::u32(samples), ZeArg::u32(frames)}));
+  batch.set_section("asr.mel");
   ZERO_CHECK(batch.add("asr_mel_validate", k.validate, {groups(frames), 1, 1}, {group, 1, 1},
       {b.power, b.flags, ZeArg::u32(frames)}));
   ZERO_CHECK(batch.add("asr_mel_log_sparse", k.mel, {1 + (frames - 1) / 8, 128, 1}, {8, 1, 1},

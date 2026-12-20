@@ -61,6 +61,7 @@ Status record_resample_features(ZeBatch& batch,const ResampleFeatureKernels& k,c
   if(b.a.size()/4<elements || b.b.size()/4<elements || b.twiddle.size()/4<uint64_t(s.blocks)*512 ||
      b.finalization.size()/4<1536 || b.filter.size()/4<2048)
     return failure("resampler scratch buffers too small",ErrorCode::validation);
+  batch.set_section("asr.resample.forward");
   ZERO_CHECK(record_resample_frame_radf4(batch,k.frame_radf4,b.input,b.b,frames,channels,s.blocks,s.advance,s.preload));
   auto groups=[&](uint32_t n){return uint32_t((uint64_t(s.blocks)*n+63)/64);};
   if(k.forward_three && use_resample_radf4_three(rate,frames)) ZERO_CHECK(batch.add("radf4_three",*k.forward_three,{s.blocks,1,1},{256,1,1},{b.b,b.twiddle,b.a,ZeArg::u32(s.blocks)}));
@@ -72,6 +73,7 @@ Status record_resample_features(ZeBatch& batch,const ResampleFeatureKernels& k,c
   ZERO_CHECK(batch.add("radf2",k.forward_radf2,{groups(516),1,1},{64,1,1},{b.a,b.twiddle,b.b,ZeArg::u32(s.blocks)}));
   ZERO_CHECK(batch.add("finalize",k.finalize,{groups(256),1,1},{64,1,1},{b.b,b.finalization,b.a,ZeArg::u32(s.blocks)}));
   const ZeBuffer* cur=&b.a;const ZeBuffer* next=&b.b;
+  batch.set_section("asr.resample.filter and inverse");
   ZERO_CHECK(batch.add("spectrum",k.multiply,{groups(1024),1,1},{64,1,1},{*cur,b.filter,*next,ZeArg::u32(s.blocks)}));std::swap(cur,next);
   ZERO_CHECK(batch.add("preprocess",k.preprocess,{groups(256),1,1},{64,1,1},{*cur,b.finalization,*next,ZeArg::u32(s.blocks)}));std::swap(cur,next);
   ZERO_CHECK(batch.add("radb2",k.inverse_radf2,{groups(516),1,1},{64,1,1},{*cur,b.twiddle,*next,ZeArg::u32(s.blocks)}));std::swap(cur,next);
@@ -79,6 +81,7 @@ Status record_resample_features(ZeBatch& batch,const ResampleFeatureKernels& k,c
     const uint32_t per=pass==2?264:pass==3?288:pass==4?384:512;
     ZERO_CHECK(batch.add("radb4_"+std::to_string(pass),k.inverse_radf4,{groups(per),1,1},{64,1,1},{*cur,b.twiddle,*next,ZeArg::u32(s.blocks),ZeArg::u32(pass)}));std::swap(cur,next);
   }
+  batch.set_section("asr.resample.output");
   if(rate==48000) ZERO_CHECK(record_resample_gather_48000(batch,k.gather_or_poly,*cur,fb.wave,s.blocks,frames));
   else ZERO_CHECK(record_resample_poly_full(batch,k.gather_or_poly,*cur,b.poly,fb.wave,s.blocks,frames));
   ZERO_CHECK(record_resample_normalize(batch,k.maximum,k.normalize,fb.wave,b.peak,s.samples));

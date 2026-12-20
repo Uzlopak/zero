@@ -84,20 +84,31 @@ void DispatchTrace::add(const void* key, std::span<const DispatchInfo> dispatche
   }
 }
 
+std::map<std::string,DispatchTrace::Cost> DispatchTrace::costs() const {
+  std::map<std::string,Cost> result;
+  for (const auto& batch:batches_) for (const auto& node:batch.nodes) {
+    if (!node.runs) continue;
+    auto& cost=result[node.name];
+    cost.ms+=node.ms;
+    cost.weight_bytes+=node.weight_bytes;
+  }
+  return result;
+}
+
 double DispatchTrace::kernel_ms() const {
   double gpu=0;
   for (const Batch& batch:batches_)
     for (const Node& node:batch.nodes) gpu+=node.ms;
   return gpu;
 }
-std::string DispatchTrace::mermaid(std::string_view phase, size_t tokens, double seconds) const {
+std::string DispatchTrace::mermaid(std::string_view phase, size_t count, double seconds, std::string_view units) const {
   const double gpu=kernel_ms();
   std::string out="flowchart TD\n  classDef hot fill:#f8a18b\n  classDef warm fill:#ffdc97\n";
-  out+=std::format("  summary[\"{}: {} tokens, {:.3f} s wall, {:.3f} s GPU<br/>times and weight MB are means per run; "
+  out+=std::format("  summary[\"{}: {} {}, {:.3f} s wall, {:.3f} s GPU<br/>times and weight MB are means per run; "
       "edges are execution order<br/>sg: logical subgroup; occ: theoretical share of hardware threads, not measured; "
       "kernel sums may overlap<br/>weight_bw: weight bytes over time, of 69.5 GB/s (activations and KV not counted); "
       "gap: idle before the start, in the profiled run<br/>MEM-BOUND: weight_bw of 70% or more; "
-      "else LATENCY/LAUNCH-BOUND: gap no shorter than the run{}\"]\n",mermaid_text(phase),tokens,seconds,gpu/1000,
+      "else LATENCY/LAUNCH-BOUND: gap no shorter than the run{}\"]\n",mermaid_text(phase),count,mermaid_text(units),seconds,gpu/1000,
       note_.empty() ? std::string{} : "<br/>"+mermaid_text(note_));
   std::string edges;
   for (size_t b=0;b<batches_.size();++b) {

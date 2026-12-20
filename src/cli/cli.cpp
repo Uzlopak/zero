@@ -64,7 +64,7 @@ std::string_view cli_help() {
          "        --dry-multiplier N --dry-base N --dry-allowed-length N --dry-penalty-last-n N --dry-sequence-breaker STR\n"
          "        --top-p P         nucleus sampling (default 0.9)\n")+penalty_help+
          "  -s,   --seed N          sampling seed (default 0)\n"
-         "        --trace LIST      report on stderr: startup (loading phases), prefill and decode (GPU time per kernel);\n"
+         "        --trace LIST      report on stderr: startup (loading), vision, prefill and decode (GPU time per kernel);\n"
          "                          a comma-separated list. zero serve takes startup\n"
          "        --trace-graph DIR also write each traced phase as a Mermaid flowchart, DIR/PHASE.mmd (the last turn's);\n"
          "                          view them with scripts/mermaid_viewer.html\n"

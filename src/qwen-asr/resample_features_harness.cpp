@@ -1,4 +1,5 @@
 // Experimental fixed-rate comparison with checked setup and execution.
+#include "cli/media_trace.hpp"
 #include "qwen-asr/resample_filter_plan.hpp"
 #include "qwen-asr/resample_features_harness.hpp"
 #include "qwen-asr/resample_features.hpp"
@@ -56,7 +57,9 @@ Status zero::asr::run_resample_features_harness(int argc,char** argv,bool check_
   const uint32_t advance=*rate==48000?1468:1488;
   const uint32_t blocks=live?static_cast<uint32_t>((*rate==48000?uint64_t(live-1)*3:(uint64_t(live-1)*441/160+6))/advance+1):1;
   audio::Pcm16View input{pcm,*rate,*channels,*channels*2,*frames};
-  auto t=Clock::now(); ZERO_ASSIGN(ctx,ZeContext::create(false)); std::vector<ZeModule> modules; modules.reserve(12);
+  const char* trace_dir=std::getenv("ZERO_ASR_TRACE_GRAPH");
+  if(trace_dir && !*trace_dir) return failure("ZERO_ASR_TRACE_GRAPH needs a directory");
+  auto t=Clock::now(); ZERO_ASSIGN(ctx,ZeContext::create(trace_dir!=nullptr)); std::vector<ZeModule> modules; modules.reserve(12);
   for(int i=1;i<=12;++i) { ZERO_ASSIGN(module,ZeModule::load(*ctx,argv[i])); modules.push_back(std::move(module)); }
   const bool fused_frame=true;
   ZERO_ASSIGN(frame,modules[0].kernel(fused_frame?"asr_resample_frame_radf4":"asr_resample_frame_pcm16")); ZERO_ASSIGN(f,modules[1].kernel("asr_resample_radf4_first"));
@@ -138,7 +141,16 @@ Status zero::asr::run_resample_features_harness(int argc,char** argv,bool check_
     if(check_only) for(const ZeBuffer* scratch:{&a,&b,&power,&flags,&peak,&mmax})
       ZERO_CHECK(ctx->copy(scratch->mapped(),scratch_poison.data(),scratch->size()));
     ZERO_CHECK(ctx->copy(out.mapped(),wave_poison.data(),wave_poison.size()));ZERO_CHECK(ctx->copy(mel.mapped(),poison.data(),poison.size()));
-    ZERO_CHECK(batch.run());ZERO_CHECK(ctx->copy(actual.data(),mel.mapped(),mel.size()));ZERO_CHECK(ctx->copy(wave_actual.data(),out.mapped(),out.size()));
+    // Trace only the original GPU input, excluding setup, the CPU oracle and the changed-input replay.
+    std::optional<MediaTrace> trace;
+    if(trace_dir && !replay) trace.emplace();
+    ZERO_CHECK(batch.run(trace.has_value()));
+    if(trace) {
+      ZERO_CHECK(trace->finish("asr",mf,"frame",trace_dir,
+          std::format("{} Hz PCM16 | channels={} | {} input frames | GPU resampling and 128 mel bins",*rate,*channels,*frames)));
+      trace.reset();
+    }
+    ZERO_CHECK(ctx->copy(actual.data(),mel.mapped(),mel.size()));ZERO_CHECK(ctx->copy(wave_actual.data(),out.mapped(),out.size()));
     ZERO_CHECK(asr::resample_pcm16_into(input,cpu_span));
     if(std::memcmp(wave_actual.data(),cpu_span.data(),size_t(count)*4)!=0 ||
        !std::equal(wave_actual.begin()+static_cast<std::ptrdiff_t>(size_t(count)*4),wave_actual.end(),wave_poison.begin()+static_cast<std::ptrdiff_t>(size_t(count)*4)))
@@ -149,7 +161,7 @@ Status zero::asr::run_resample_features_harness(int argc,char** argv,bool check_
       return failure("integrated features differ bitwise or guard changed",ErrorCode::validation);
   }
   std::printf("{\"setup_ms\":%.6f,\"rate\":%u,\"channels\":%u,\"frames\":%u,\"blocks\":%u,\"samples\":%u,\"mel_frames\":%u,\"radf4_three\":%s,\"device_bytes\":%zu,\"host_pinned_bytes\":%zu,\"parity\":true,\"replay\":true}\n",setup_ms,*rate,*channels,*frames,blocks,count,mf,use_three?"true":"false",tw.size()+e.size()+coeff.size()+filter.size()+fs.size()+(pinned_input?0:in.size())+a.size()+b.size()+out.size()+peak.size()+dh.size()+df.size()+dt.size()+dr.size()+dtap.size()+flags.size()+power.size()+mel.size()+mmax.size(),cpu_out.size()+(pinned_input?in.size():0));
-  if(check_only) return {};
+  if(check_only || trace_dir) return {};
   for(uint32_t r=0;r<*repeats;++r) for(int pos=0;pos<4;++pos) {
     bool gpu=(pos==1||pos==2)!=(r%2!=0); t=Clock::now();
     if(gpu) {if(pinned_input) {if(!borrowed_input) std::memcpy(in.mapped(),pcm.data(),pcm.size());} else ZERO_CHECK(ctx->copy(in.mapped(),pcm.data(),pcm.size()));ZERO_CHECK(batch.run());}

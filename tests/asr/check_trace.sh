@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# A short stereo PCM16 fixture with a partial STFT hop.
+set -euo pipefail
+binary=$1
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+# 521 frames of stereo (2084 bytes), 16 kHz, RIFF size 2120.
+printf 'RIFF\x48\x08\0\0WAVEfmt \x10\0\0\0\1\0\2\0\x80\x3e\0\0\0\xfa\0\0\4\0\x10\0data\x24\x08\0\0' >"$tmp/audio.wav"
+dd if=/dev/zero bs=2084 count=1 status=none >>"$tmp/audio.wav"
+"$binary" --audio "$tmp/audio.wav" --trace asr --trace-graph "$tmp/graphs" 2>"$tmp/log" || { cat "$tmp/log" >&2; exit 1; }
+file=$tmp/graphs/asr.mmd
+grep -q '^flowchart TD$' "$file"
+grep -q 'asr: 3 frames,' "$file"
+grep -q 'trace asr: 3 frames,' "$tmp/log"
+grep -qF '["asr.pcm"]' "$file"
+grep -qF '["asr.stft"]' "$file"
+grep -qF '["asr.mel"]' "$file"
+expected='asr_pcm16_to_f32 asr_stft_power asr_mel_validate asr_mel_log_sparse asr_mel_max_vec4 asr_mel_scale'
+actual=$(sed -nE 's/^    b[0-9]+d[0-9]+\["([^<]+)<br.*/\1/p' "$file" | paste -sd ' ')
+[[ $actual == "$expected" ]]
+if "$binary" --audio "$tmp/audio.wav" --trace asr --trace-graph "$tmp/audio.wav"; then exit 1; fi
+if "$binary" --audio "$tmp/log" --trace asr --trace-graph "$tmp/bad"; then exit 1; fi
+[[ ! -e "$tmp/bad/asr.mmd" ]]

@@ -1,8 +1,34 @@
 #!/usr/bin/env bash
 # Qwen4-35B-A3B, 338-row visual prompt, 16 streamed slots, expert capture off.
 set -eu
-dir=${1:?pass the directory containing prefill.mmd and decode.mmd}
+dir=${1:?pass the directory containing vision.mmd, prefill.mmd and decode.mmd}
+awk '
+  /^  summary/ {summary=($0 ~ /vision: 300 tokens,/ && $0 ~ /images=1 .* projected=1 /)}
+  /^  subgraph b[0-9]+s[0-9]+\["vision.block\./ {
+    name=$0
+    sub(/^.*vision.block\./,"",name)
+    if (name+0 != blocks+0) exit 1
+    blocks++
+  }
+  /^    b[0-9]+d[0-9]+\["/ {
+    split($0,a,"\"")
+    split(a[2],b,"<")
+    count[b[1]]++
+    total++
+  }
+  END {
+    if (!summary || blocks!=27 || count["vl_patch_conv_post"]!=1 ||
+        count["vl_qkv_packed64_slm"]!=27 || count["vl_mlp_up_fused"]!=27 ||
+        count["vl_mlp_down"]!=27 || count["vl_merger_bias_finite"]!=1) {
+      print "FAIL vision trace" >"/dev/stderr"; exit 1
+    }
+    print "PASS vision",total,"recorded dispatches"
+  }' "$dir/vision.mmd"
 for phase in decode prefill;do
+  if grep -qE '^    b[0-9]+d[0-9]+\["vl_' "$dir/$phase.mmd"; then
+    echo "FAIL vision kernel in $phase trace" >&2
+    exit 1
+  fi
   awk -v phase="$phase" '
     function check(ok,what) {if (!ok) {print "FAIL",phase,what >"/dev/stderr"; failed=1}}
     /^  summary/ {summary=($0 ~ (phase ": " (phase=="decode"?2:338) " tokens,"))}

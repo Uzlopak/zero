@@ -13,5 +13,5 @@ trace=$(mktemp -d "$build/vision-trace.XXXXXX")
 trap 'rm -rf -- "$trace"' EXIT
 "$build/zero" -m "$ZERO_MODEL" --ple "$ZERO_PLE" --expert-cache-max-slots 16 \
     --mmproj "$ZERO_MMPROJ" --image "$paper" -p 'Describe the details of the image in 200 words.' \
-    -n 3 --seed 42 --temp 0 --trace prefill,decode --trace-graph "$trace" >/dev/null
+    -n 3 --seed 42 --temp 0 --trace vision,prefill,decode --trace-graph "$trace" >/dev/null
 bash "$fixtures/../../scripts/check_vision_graph.sh" "$trace"

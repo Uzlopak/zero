@@ -14,10 +14,10 @@
 #include <vector>
 
 namespace zero {
-// --trace LIST: what to report on stderr. startup: time and memory per loading phase; prefill and decode: GPU time
+// --trace LIST: what to report on stderr. startup: time and memory per loading phase; vision, prefill and decode: GPU time
 // per kernel for each turn's prompt and reply (the timestamps cost some speed).
 struct TracePhases {
-  bool startup=false, prefill=false, decode=false;
+  bool startup=false, prefill=false, decode=false, vision=false;
   std::string graph_dir;  // --trace-graph DIR: a Mermaid flowchart per traced phase, the last turn's
 };
 struct CliOptions {

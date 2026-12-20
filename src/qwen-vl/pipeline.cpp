@@ -108,18 +108,20 @@ Status Pipeline::encode(std::span<const uint8_t> bytes,uint32_t context,VisionGr
   p.observe();
   auto& k=p.kernels; const auto& w=p.tensors;
   ZERO_ASSIGN(patch_batch,ZeBatch::create(p.ctx,3));
+  patch_batch.set_section("vision.patch");
   if(!image.packed) ZERO_CHECK(record_patch_input(p.ctx,patch_batch,k[patch_input].kernel,expected,image.pixels,p.packed));
   const ZeBuffer& packed=image.packed?image.pixels:p.packed;
   ZERO_CHECK(record_patch_embedding(p.ctx,patch_batch,expected,k[position].kernel,k[patch_conv].kernel,
     {*w[0],*w[1],*w[2],*w[3]},packed,p.patch_rows));
-  ZERO_CHECK(patch_batch.prepare()); ZERO_CHECK(patch_batch.run());
+  ZERO_CHECK(patch_batch.prepare()); ZERO_CHECK(patch_batch.run(DispatchTrace::current()!=nullptr));
   ZERO_ASSIGN(rows_out,p.tower->run(expected,p.patch_rows));
   p.observe();
   ZERO_ASSIGN(merger_batch,ZeBatch::create(p.ctx,6));
+  merger_batch.set_section("vision.merger");
   ZERO_CHECK(record_merger_fused(p.ctx,merger_batch,expected,
     {k[merger_norm].kernel,k[merger_pack].kernel,k[merger_matmul].kernel,k[merger_init].kernel,k[merger_final].kernel},
     {*w[4],*w[5],*w[6],*w[7],*w[8],*w[9]},*rows_out,p.merger0,p.merger1,output,p.flag));
-  ZERO_CHECK(merger_batch.prepare()); ZERO_CHECK(merger_batch.run());
+  ZERO_CHECK(merger_batch.prepare()); ZERO_CHECK(merger_batch.run(DispatchTrace::current()!=nullptr));
   if(*p.flag.data<uint32_t>()!=1) return failure("nonfinite image projection",ErrorCode::validation);
   return {};
 }

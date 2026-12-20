@@ -18,7 +18,7 @@ Status record_qkv_from_packed(ZeContext& ctx,ZeBatch& batch,const ZeKernel& kern
      overlap(workspace,output) || overlap(weight,output) || overlap(bias,output)) return failure("invalid QKV buffers");
   const bool tile64=kernel.info().name=="vl_qkv_packed64_slm";
   if(!tile64 && kernel.info().name!="vl_qkv_packed") return failure("unexpected QKV kernel");
-  return batch.add("vl_qkv_packed",kernel,{27,uint32_t(tile64?(rows+63)/64:(rows+31)/32),1},{128,1,1},{workspace,weight,bias,output,ZeArg::u32(uint32_t(rows))});
+  return batch.add(kernel.info().name,kernel,{27,uint32_t(tile64?(rows+63)/64:(rows+31)/32),1},{128,1,1},{workspace,weight,bias,output,ZeArg::u32(uint32_t(rows))});
 }
 Status record_qkv_packed(ZeContext& ctx,ZeBatch& batch,const ZeKernel& pack,const ZeKernel& kernel,VisionGrid grid,
   const ZeBuffer& input,const ZeBuffer& weight,const ZeBuffer& bias,const ZeBuffer& workspace,const ZeBuffer& output) {

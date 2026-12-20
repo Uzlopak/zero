@@ -52,7 +52,7 @@ Status record_resize_pass(ZeContext& ctx, ZeBatch& batch, const ZeKernel& kernel
   if (overlap(input, output) || overlap(bounds, output) || overlap(weights, output))
     return failure("GPU resize output overlaps an input", ErrorCode::validation);
   auto u = ZeArg::u32;
-  return batch.add(p.vertical ? "vl_resize_vertical" : "vl_resize_horizontal", kernel,
+  return batch.add(kernel.info().name + (p.vertical ? "_vertical" : "_horizontal"), kernel,
                    {uint32_t((elements + 127) / 128), 1, 1}, {128, 1, 1},
                    {input, output, bounds, weights, u(p.input_width), u(p.input_height),
                     u(p.output_width), u(p.output_height), u(p.input_stride), u(p.input_channels),

@@ -5,6 +5,7 @@
 #include "qwen-vl/projection_batch.hpp"
 #include "qwen-vl/weights.hpp"
 #include "ze/kernels.hpp"
+#include <format>
 #include <mutex>
 #include <optional>
 
@@ -63,6 +64,9 @@ class NativeProjector final : public Projector {
       return vl::image_grid(header.width,header.height,context);
     };
     auto project=[&](size_t i,VisionGrid expected)->Result<vl::ProjectionLease> {
+      std::optional<DispatchTrace::Scope> image;
+      if (auto* trace=DispatchTrace::current())
+        image.emplace(*trace,std::format("image {} | grid {}x{}",i+1,expected.width,expected.height));
       if (borrowed) keys[i]=std::make_shared<const ImageBytes>(*keys[i]);
       ZERO_ASSIGN(write,cache_.make_device(keys[i],expected));
       ++counts_.decodes;

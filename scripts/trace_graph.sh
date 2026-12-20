@@ -19,6 +19,8 @@ Environment:
 Examples:
   scripts/trace_graph.sh -m MODEL --ple TABLE -p "Why is the sky blue?" -n 32
   scripts/trace_graph.sh -m MODEL --ple TABLE -p "Hello" --trace prefill,decode --trace-graph /tmp/graphs
+  scripts/trace_graph_vision.sh -m MODEL --ple TABLE --mmproj PROJECTOR --image IMAGE -p "Describe it" -n 1
+  scripts/trace_graph_asr.sh --audio FILE.wav
 EOF2
 }
 

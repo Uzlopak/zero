@@ -12,6 +12,32 @@ a separate projector. Other projectors, video, audio, speculative decoding
 and NVFP4 KV with `--mmproj` are unsupported. Use FP32 KV and leave drafting off.
 Without `--mmproj`, Zero skips projector weights, kernels and scratch allocations.
 
+## Vision traces
+
+Trace an image separately or alongside text processing. To export all three
+phases in one run, use
+
+```sh
+scripts/trace_graph.sh -m "$MODEL" --ple "$PLE" --mmproj "$MMPROJ" \
+  --image "$IMAGE" -p 'Describe the image.' -n 8 --expert-cache-max-slots 0 \
+  --trace vision,prefill,decode --trace-graph build/trace
+```
+
+For just `build/trace/vision.mmd`, use `scripts/trace_graph_vision.sh` with
+the same model, image and prompt arguments. Open the file in
+[`mermaid_viewer.html`](../scripts/mermaid_viewer.html). The graph groups
+each projected image by its one-based input number and merged grid. It shows
+GPU resize when selected, patch embedding, 27 blocks and the merger.
+The wall timer includes cache lookup, CPU image work and decoder handoff.
+GPU timings cover recorded kernels. The decoder embedding overlay remains
+in `prefill.mmd`.
+
+The summary counts visual tokens across all image occurrences. Only cache
+misses dispatch the tower. A follow-up without attachments leaves the last
+vision graph in place. A new first turn after `/reset` can replace it with a
+cache-only summary. Set `ZERO_COUNTERS=0` to collect timestamps without hardware
+counters. Keep tracing separate from performance runs.
+
 ## Build and run
 
 Use the [normal build prerequisites and model paths](../README.md#run-qwen4).

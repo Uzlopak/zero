@@ -198,6 +198,12 @@ int main() {
   // --trace takes a comma-separated list of phases.
   const auto traced=test_value(parse({"--model","m","--ple","e","--trace","startup,decode"})).trace;
   test_require(traced.startup && traced.decode && !traced.prefill,"the listed phases");
+  const auto media=test_value(parse({"--model","m","--ple","e","--mmproj","v","--image","a",
+      "--trace","vision,prefill,decode","--trace-graph","g"})).trace;
+  test_require(media.vision && media.prefill && media.decode && !media.startup,"separate vision phase");
+  test_require(test_value(parse({"--model","m","--ple","e","--mmproj","v","--image","a",
+      "--trace","vision","--trace-graph","g"})).trace.vision,"vision-only graph");
+  test_require(!parse({"--model","m","--ple","e","--trace","vision"}),"vision trace without input");
   test_require(test_value(parse({"--model","m","--ple","e","--trace","prefill"})).trace.prefill,"one phase");
   test_require(!test_value(parse({"--model","m","--ple","e"})).trace.startup,"tracing by default");
   for (const char* list:{"","load","decode,,startup","decode,"})
