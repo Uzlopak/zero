@@ -47,9 +47,9 @@ The six GPU dispatches cover PCM conversion, STFT power, filter validation,
 log-mel, peak reduction and scaling. The summary counts output mel frames.
 Timing starts with device-resident input and ends with device-resident features.
 With `--model "$ASR_DIR/model.safetensors"` the same batch continues through
-the three convolutions, input projection and positional addition. It stops
-at the input to the first encoder attention block. The trace groups these
-dispatches by chunk and reports the number of live encoder rows.
+the three convolutions, input projection and positional addition. Add
+`--encoder` to continue through the first attention residual. The trace
+groups convolution dispatches by chunk and attention dispatches by window.
 The script uses the same optional hardware counters as the text tracing scripts.
 Set `ZERO_COUNTERS=0` for timestamps only, or run `build/asr_trace --audio "$WAV"`
 for a stderr report alone.
@@ -102,6 +102,54 @@ On Arc 140T with the 11-second JFK clip, the first native version measured
 106.12 ms median (102.67–110.89 ms) and the tiled version measured 29.23 ms
 (27.85–33.72 ms), 16 samples each. These are local stage measurements.
 External performance parity and transcription throughput remain open.
+
+## First encoder attention
+
+[EncoderAttention](encoder.cpp) consumes device BF16 stem rows in independent
+windows of up to 104 rows. Each window runs LayerNorm, a combined Q/K/V
+projection, 14-head noncausal attention and the output projection with a
+residual add. The last projection rounds to BF16 before the add.
+The projections pack pairs of BF16 weights at upload. One 182 KiB buffer
+holds normalized rows and then context, alongside 546 KiB of Q/K/V storage.
+Attention keeps one query's scores and probabilities in local memory.
+No recording-wide attention matrix or CPU handoff is needed.
+
+The pinned CPU reference uses eager attention on each window separately.
+This makes the boundary explicit even when eager attention ignores cumulative
+lengths. The tests compare the three kernels on 1, 2, 13, 39, 103 and 104 rows.
+They also compare the stem and first residual together on the twelve lengths
+above, perturbing rows after the first window on a separate replay.
+JFK and `asr_en` matched bit for bit with Torch CPU AVX2. The LayerNorm
+reduction, softmax and single-row matmul depend on the reference arithmetic.
+
+```sh
+HF_HUB_OFFLINE=1 python tests/asr/compare_stem.py --encoder --model "$ASR_DIR" "$WAV"
+scripts/trace_graph_asr.sh --audio "$WAV" --model "$ASR_DIR/model.safetensors" --encoder
+build/asr_trace --audio "$WAV" --model "$ASR_DIR/model.safetensors" --encoder-only --bench-runs 20
+scripts/bench_asr_encoder.sh build-base build "$ASR_DIR/model.safetensors" "$WAV"
+```
+
+The comparison expects two builds with row 6 enabled. It alternates ABBA
+and BAAB after a warm replay per process. Isolated runs start with stem
+rows on the GPU. The complete graph starts with device PCM16. Both end
+at the first attention residual. Times below are unprofiled Arc 140T medians
+in milliseconds on 16 kHz prefixes of JFK. Each arm has 80 isolated and
+16 complete samples per length.
+
+| Audio | Rows | First exact attention | Optimized attention | First complete graph | Optimized complete graph |
+|---|---:|---:|---:|---:|---:|
+| 1 s | 13 | 0.468 | 0.252 | 3.44 | 3.32 |
+| 8 s | 104 | 2.154 | 1.168 | 23.52 | 22.42 |
+| 11 s | 104 + 39 | 2.596 | 1.596 | 31.76 | 30.82 |
+
+The first exact version used serial statistics and softmax and reloaded
+weights for each output row. The retained kernels parallelize the statistics
+and exponentials and reuse projection weights across eight rows. A separate
+head-major Q/K/V trial reduced isolated 104-row latency from 1.22 to 1.04 ms
+but took 23.54 versus 22.63 ms through the complete graph. At 143 rows the
+isolated times were both about 1.49 ms. Keep row-major views. These results
+cover the first attention residual only. The encoder MLP, remaining layers
+and native decoder are still pending.
 
 ## Feature and transcript comparison
 

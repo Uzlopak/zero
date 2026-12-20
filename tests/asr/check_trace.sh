@@ -28,3 +28,10 @@ if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
   actual=$(sed -nE 's/^    b[0-9]+d[0-9]+\["([^<]+)<br.*/\1/p' "$tmp/encoder/asr.mmd" | paste -sd ' ')
   [[ $actual == "$expected asr_stem_input asr_stem_conv2 asr_stem_conv3 asr_stem_project1" ]]
 fi
+if "$binary" --audio "$tmp/audio.wav" --encoder; then exit 1; fi
+if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
+  "$binary" --audio "$tmp/audio.wav" --encoder --model "$ZERO_ASR_TEST_MODEL/model.safetensors" --trace-graph "$tmp/block"
+  grep -qF '["asr.encoder.0.window.0"]' "$tmp/block/asr.mmd"
+  actual=$(sed -nE 's/^    b[0-9]+d[0-9]+\["([^<]+)<br.*/\1/p' "$tmp/block/asr.mmd" | paste -sd ' ')
+  [[ $actual == "$expected asr_stem_input asr_stem_conv2 asr_stem_conv3 asr_stem_project1 asr_encoder_norm asr_encoder_linear asr_encoder_attention asr_encoder_linear" ]]
+fi

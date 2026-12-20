@@ -9,8 +9,10 @@ user text. Transcription must work without Qwen4, PLE or a vision projector.
 
 **Match or beat the reference one feature at a time.** Use the same
 development cycle as the [Qwen-VL plan](../qwen-vl/PLAN.md). The optional
-GPU path now reaches the input to encoder block 0. See the [native stem
-measurements](README.md#convolution-and-input-projection) and [resampling
+GPU path now reaches the first attention residual of encoder block 0.
+[Row 6 measurements](README.md#first-encoder-attention) cover isolated
+windows and the complete PCM-to-residual graph. Row 7 adds the feed-forward
+network. See also the [native stem](README.md#convolution-and-input-projection) and [resampling
 experiments](resample-features.md). External performance parity remains open.
 
 **Design for minimal memory traffic while building each feature.** Choose
@@ -239,7 +241,7 @@ of scratch but added one dispatch per chunk. Direct/packed medians on the
 
 Once row 5 has a measured GPU baseline, the optional
 [Intel NPU experiment](../../docs/npu.md) can test this whole stage during
-Qwen4 generation. Include both device handoffs. Row 6 can proceed independently.
+Qwen4 generation. Include both device handoffs.
 
 For `F` valid mel frames, use integer arithmetic throughout.
 
@@ -262,7 +264,15 @@ reference on both sides of eight seconds. Perturb only encoder inputs beyond
 row 104 and check that earlier outputs stay unchanged. Pin that behavior
 for all tests and comparisons. Never let attention cross recordings.
 
-**Rows 6–8.** Use window offsets and valid lengths to bound attention
+**Row 6 implemented.** The [encoder](encoder.cpp) records four GPU
+dispatches per window. It consumes row-major Q/K/V planes directly and
+overwrites normalized rows with attention output. Its 728 KiB workspace
+is independent of recording length. The pinned CPU comparison checks each
+kernel separately and the stem-to-residual batch at twelve lengths.
+It also perturbs a second window on replay. Direct head-major writes had
+no consistent benefit through the full graph.
+
+**Rows 7–8.** Use window offsets and valid lengths to bound attention
 without a recording-wide square mask or score tensor. Test tiled attention
 against the reference reduction order. Reuse QKV space for the MLP after
 attention consumes it. Keep residuals live through their additions. Compare
