@@ -1,0 +1,5 @@
+{
+  "search": {"scope": "local-search", "capacity": 1, "refill_ms": 1000, "max_wait_ms": 5000},
+  "model": {"scope": "local-model", "capacity": 1, "refill_ms": 1000, "max_wait_ms": 5000},
+  "page": {"capacity": 1, "refill_ms": 1000, "max_wait_ms": 5000}
+}

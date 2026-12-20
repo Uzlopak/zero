@@ -1,0 +1,25 @@
+#!/bin/sh
+# Start Web Tools with the same per-user coordination settings for each client.
+set -eu
+umask 077
+case "${XDG_CONFIG_HOME:-}" in
+  /*) web_tools_config_home=$XDG_CONFIG_HOME ;;
+  *) web_tools_config_home=${HOME:?HOME or an absolute XDG_CONFIG_HOME is required}/.config ;;
+esac
+case "${XDG_STATE_HOME:-}" in
+  /*) web_tools_state_home=$XDG_STATE_HOME ;;
+  *) web_tools_state_home=${HOME:?HOME or an absolute XDG_STATE_HOME is required}/.local/state ;;
+esac
+web_tools_rates=${WEB_TOOLS_RATES_FILE:-$web_tools_config_home/zero/web-tools-rates.json}
+if [ ! -r "$web_tools_rates" ]; then
+  printf 'Cannot read Web Tools rate configuration: %s\n' "$web_tools_rates" >&2
+  exit 1
+fi
+web_tools_bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+web_tools_binary=${WEB_TOOLS_SERVER_BINARY:-$web_tools_bin_dir/../target/release/zero-web-tools}
+WEB_TOOLS_COORD_DB=${WEB_TOOLS_COORD_DB:-$web_tools_state_home/zero/web-tools/rates.sqlite}
+WEB_TOOLS_COORD_GROUP=${WEB_TOOLS_COORD_GROUP:-local-agents}
+WEB_TOOLS_RATE_LIMITS=$(cat -- "$web_tools_rates")
+export WEB_TOOLS_COORD_DB WEB_TOOLS_COORD_GROUP WEB_TOOLS_RATE_LIMITS
+mkdir -p -- "$(dirname -- "$WEB_TOOLS_COORD_DB")"
+exec "$web_tools_binary" "$@"

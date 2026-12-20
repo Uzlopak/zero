@@ -13,7 +13,9 @@ calls can return the same value.
 
 ## Run
 
-Build with Rust 1.88 or later:
+Build with Rust 1.88 or later. When run from this directory, Cargo uses the
+shared [native CPU configuration](../README.md); the binary targets the build
+machine.
 
 ```sh
 cd mcps/urandom

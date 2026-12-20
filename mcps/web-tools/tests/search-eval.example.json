@@ -1,0 +1,8 @@
+{
+  "description": "PUBLIC, NON-SENSITIVE EXAMPLE ONLY. Review and replace for the deployment; this is not an approved quality benchmark.",
+  "queries": [
+    { "query": "Rust programming language official website", "expected_domains": ["rust-lang.org"] },
+    { "query": "World Health Organization official website", "expected_domains": ["who.int"] },
+    { "query": "MDN JavaScript documentation", "expected_domains": ["developer.mozilla.org"] }
+  ]
+}

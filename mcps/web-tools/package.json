@@ -1,35 +1,8 @@
 {
-  "name": "@zero/web-tools",
+  "name": "@zero/web-tools-test-client",
   "private": true,
-  "version": "0.1.0",
   "type": "module",
-  "engines": {
-    "node": "26.x"
-  },
-  "scripts": {
-    "start": "node main.ts",
-    "eval": "node eval/main.ts",
-    "test": "node --test",
-    "check": "tsc --noEmit"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.5.0",
-    "@mozilla/readability": "0.6.0",
-    "entities": "9.0.0",
-    "html-encoding-sniffer": "7.0.0",
-    "ipaddr.js": "2.5.0",
-    "jsdom": "31.3.0",
-    "marked": "16.4.2",
-    "turndown": "7.2.5",
-    "turndown-plugin-gfm": "1.0.2",
-    "undici": "8.14.1"
-  },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
-    "@types/jsdom": "30.0.0",
-    "@types/node": "26.6.12",
-    "@types/turndown": "5.0.6",
-    "typescript": "7.0.2"
+    "@modelcontextprotocol/client": "2.5.0"
   }
 }

@@ -2,7 +2,8 @@
 
 This is the Rust implementation of the Logic MCP server. It provides
 `check_logic`, `solve_schedule`, and `solve_smtlib` with the input and output
-schemas in `schemas/`. The TypeScript implementation remains in `../logic`.
+schemas in `schemas/`. The earlier TypeScript implementation is available in
+Git history.
 
 ## Requirements and build
 
@@ -19,7 +20,7 @@ Z3 5.5.0 release archive, verifies its SHA-256 digest and extracts `libz3.a`.
 It requires `curl`, `sha256sum` and `unzip`.
 
 ```sh
-cd mcps/logic-rust
+cd mcps/logic
 ./scripts/fetch-z3.sh
 CARGO_BUILD_JOBS=1 cargo build --release --locked
 ./target/release/zero-logic
@@ -57,8 +58,9 @@ CARGO_BUILD_JOBS=1 cargo build --release --locked --no-default-features
 This build reports an error for `--http`. Rebuild with default features or
 `--features http` to restore it.
 
-To optimize the Rust code for the CPU on the build machine, optionally set
-`RUSTFLAGS` when building:
+When Cargo is run from this directory it uses the shared
+[native CPU configuration](../README.md), so the Rust code targets the build
+machine. The following explicit override is equivalent:
 
 ```sh
 RUSTFLAGS='-C target-cpu=native' CARGO_BUILD_JOBS=1 cargo build --release --locked --no-default-features

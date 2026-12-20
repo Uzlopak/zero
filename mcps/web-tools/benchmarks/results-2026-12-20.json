@@ -1,0 +1,3301 @@
+{
+  "date_utc": "2026-12-20T11:05:55.734Z",
+  "node": "v26.14.0",
+  "kernel": "7.3.4-070304-generic",
+  "cpu": "Intel(R) Core(TM) Ultra 7 265H",
+  "fixture": "local SearXNG and deterministic model; external DNS denied; extraction uses saved HTML and synthetic inputs",
+  "settings": {
+    "rounds": 3,
+    "search_calls": 10,
+    "retained_research_calls": 3,
+    "sqlite": "temporary on-disk files",
+    "cpu": "caller affinity",
+    "dns": "LD_PRELOAD blocks all non-loopback DNS",
+    "coordinated": "Rust only: search/model/page buckets, capacity 10000, refill 1000 ms, no wait; unthrottled"
+  },
+  "mcp": {
+    "typescript": [
+      {
+        "startup_ms": 1253.6797219999999,
+        "idle": {
+          "rss_kib": 161944,
+          "pss_kib": 139560,
+          "anonymous_kib": 104492,
+          "peak_rss_kib": 161944
+        },
+        "active_search": {
+          "interval_ms": 25,
+          "count": 2,
+          "max_rss_kib": 169652,
+          "max_pss_kib": 146912
+        },
+        "after_search": {
+          "rss_kib": 162532,
+          "pss_kib": 139792,
+          "anonymous_kib": 103988,
+          "peak_rss_kib": 170240
+        },
+        "active_research": {
+          "interval_ms": 25,
+          "count": 1,
+          "max_rss_kib": 163876,
+          "max_pss_kib": 141096
+        },
+        "after_research": {
+          "rss_kib": 164316,
+          "pss_kib": 141526,
+          "anonymous_kib": 105096,
+          "peak_rss_kib": 170240
+        },
+        "files": [
+          {
+            "name": "jobs/jobs.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "jobs/jobs.sqlite-journal",
+            "bytes": 8720,
+            "allocated_bytes": 12288
+          }
+        ],
+        "search_ms": [
+          20.346575999999914,
+          3.748440999999957,
+          8.089726000000155,
+          5.151337000000012,
+          1.6594789999999193,
+          3.261153999999806,
+          1.5059159999998428,
+          4.347308999999996,
+          9.474746000000096,
+          4.872377999999799
+        ],
+        "research_ms": [
+          25.30702799999972,
+          8.766979999999876,
+          5.174616999999671
+        ],
+        "search_first": "Title: Fixture 1\nURL: https://page-1.invalid/article\nPublished: 2025-01-02\nAuthor: Author 1\nHighlights:\nEvidence excerpt 1 explains the fixture.\n\n---\n\nTitle: Fixture 2\nURL: https://page-2.invalid/article\nPublished: 2025-01-02\nAuthor: Author 2\nHighlights:\nEvidence excerpt 2 explains the fixture.\n\n---\n\nTitle: Fixture 3\nURL: https://page-3.invalid/article\nPublished: 2025-01-02\nAuthor: Author 3\nHighlights:\nEvidence excerpt 3 explains the fixture.",
+        "search_consistent": true,
+        "research_states": [
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          }
+        ]
+      },
+      {
+        "startup_ms": 696.3283840000004,
+        "idle": {
+          "rss_kib": 165248,
+          "pss_kib": 139812,
+          "anonymous_kib": 105808,
+          "peak_rss_kib": 165248
+        },
+        "active_search": {
+          "interval_ms": 25,
+          "count": 2,
+          "max_rss_kib": 173032,
+          "max_pss_kib": 147194
+        },
+        "after_search": {
+          "rss_kib": 169496,
+          "pss_kib": 143654,
+          "anonymous_kib": 108856,
+          "peak_rss_kib": 175308
+        },
+        "active_research": {
+          "interval_ms": 25,
+          "count": 2,
+          "max_rss_kib": 171020,
+          "max_pss_kib": 145174
+        },
+        "after_research": {
+          "rss_kib": 171092,
+          "pss_kib": 145246,
+          "anonymous_kib": 110064,
+          "peak_rss_kib": 175308
+        },
+        "files": [
+          {
+            "name": "jobs/jobs.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "jobs/jobs.sqlite-journal",
+            "bytes": 8720,
+            "allocated_bytes": 12288
+          }
+        ],
+        "search_ms": [
+          25.831119999999828,
+          16.530907999999727,
+          4.925172999999631,
+          1.8904220000003988,
+          1.6108200000007855,
+          6.728542999999263,
+          1.1923200000001088,
+          3.941106999999647,
+          1.0737269999999626,
+          2.3988349999999627
+        ],
+        "research_ms": [
+          31.14816400000018,
+          14.417711000000054,
+          10.835157000000436
+        ],
+        "search_first": "Title: Fixture 1\nURL: https://page-1.invalid/article\nPublished: 2025-01-02\nAuthor: Author 1\nHighlights:\nEvidence excerpt 1 explains the fixture.\n\n---\n\nTitle: Fixture 2\nURL: https://page-2.invalid/article\nPublished: 2025-01-02\nAuthor: Author 2\nHighlights:\nEvidence excerpt 2 explains the fixture.\n\n---\n\nTitle: Fixture 3\nURL: https://page-3.invalid/article\nPublished: 2025-01-02\nAuthor: Author 3\nHighlights:\nEvidence excerpt 3 explains the fixture.",
+        "search_consistent": true,
+        "research_states": [
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          }
+        ]
+      },
+      {
+        "startup_ms": 648.26008,
+        "idle": {
+          "rss_kib": 163432,
+          "pss_kib": 139168,
+          "anonymous_kib": 105556,
+          "peak_rss_kib": 163432
+        },
+        "active_search": {
+          "interval_ms": 25,
+          "count": 1,
+          "max_rss_kib": 169240,
+          "max_pss_kib": 144720
+        },
+        "after_search": {
+          "rss_kib": 164576,
+          "pss_kib": 140040,
+          "anonymous_kib": 105504,
+          "peak_rss_kib": 172288
+        },
+        "active_research": {
+          "interval_ms": 25,
+          "count": 1,
+          "max_rss_kib": 165660,
+          "max_pss_kib": 141108
+        },
+        "after_research": {
+          "rss_kib": 166088,
+          "pss_kib": 141581,
+          "anonymous_kib": 106568,
+          "peak_rss_kib": 172288
+        },
+        "files": [
+          {
+            "name": "jobs/jobs.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "jobs/jobs.sqlite-journal",
+            "bytes": 8720,
+            "allocated_bytes": 12288
+          }
+        ],
+        "search_ms": [
+          19.260519999999815,
+          3.4374079999997775,
+          6.268615000000864,
+          1.0243529999988823,
+          5.222999999999956,
+          1.1420230000003357,
+          3.137112000000343,
+          1.0819520000004559,
+          5.017482999999629,
+          1.2519649999994726
+        ],
+        "research_ms": [
+          22.953045000000202,
+          8.788516000000527,
+          4.6079159999990225
+        ],
+        "search_first": "Title: Fixture 1\nURL: https://page-1.invalid/article\nPublished: 2025-01-02\nAuthor: Author 1\nHighlights:\nEvidence excerpt 1 explains the fixture.\n\n---\n\nTitle: Fixture 2\nURL: https://page-2.invalid/article\nPublished: 2025-01-02\nAuthor: Author 2\nHighlights:\nEvidence excerpt 2 explains the fixture.\n\n---\n\nTitle: Fixture 3\nURL: https://page-3.invalid/article\nPublished: 2025-01-02\nAuthor: Author 3\nHighlights:\nEvidence excerpt 3 explains the fixture.",
+        "search_consistent": true,
+        "research_states": [
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          }
+        ]
+      }
+    ],
+    "rust": [
+      {
+        "startup_ms": 17.088734999999815,
+        "idle": {
+          "rss_kib": 9880,
+          "pss_kib": 7689,
+          "anonymous_kib": 1436,
+          "peak_rss_kib": 9880
+        },
+        "active_search": {
+          "interval_ms": 25,
+          "count": 0,
+          "max_rss_kib": null,
+          "max_pss_kib": null
+        },
+        "after_search": {
+          "rss_kib": 12196,
+          "pss_kib": 10005,
+          "anonymous_kib": 1980,
+          "peak_rss_kib": 12196
+        },
+        "active_research": {
+          "interval_ms": 25,
+          "count": 0,
+          "max_rss_kib": null,
+          "max_pss_kib": null
+        },
+        "after_research": {
+          "rss_kib": 12652,
+          "pss_kib": 10461,
+          "anonymous_kib": 2308,
+          "peak_rss_kib": 12652
+        },
+        "files": [
+          {
+            "name": "jobs/jobs.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "jobs/jobs.sqlite-journal",
+            "bytes": 8720,
+            "allocated_bytes": 12288
+          }
+        ],
+        "search_ms": [
+          7.660652000000027,
+          0.5524040000000241,
+          0.6657070000001113,
+          0.8329669999998259,
+          0.42666800000006333,
+          0.539806000000226,
+          0.5297839999998359,
+          0.44611399999985224,
+          0.5383090000000266,
+          0.40988999999990483
+        ],
+        "research_ms": [
+          7.556423999999879,
+          1.2999449999997523,
+          1.2755969999998342
+        ],
+        "search_first": "Title: Fixture 1\nURL: https://page-1.invalid/article\nPublished: 2025-01-02\nAuthor: Author 1\nHighlights:\n\nEvidence excerpt 1 explains the fixture.\n\n---\n\nTitle: Fixture 2\nURL: https://page-2.invalid/article\nPublished: 2025-01-02\nAuthor: Author 2\nHighlights:\n\nEvidence excerpt 2 explains the fixture.\n\n---\n\nTitle: Fixture 3\nURL: https://page-3.invalid/article\nPublished: 2025-01-02\nAuthor: Author 3\nHighlights:\n\nEvidence excerpt 3 explains the fixture.",
+        "search_consistent": true,
+        "research_states": [
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          }
+        ]
+      },
+      {
+        "startup_ms": 28.88303899999937,
+        "idle": {
+          "rss_kib": 10076,
+          "pss_kib": 8008,
+          "anonymous_kib": 1440,
+          "peak_rss_kib": 10076
+        },
+        "active_search": {
+          "interval_ms": 25,
+          "count": 0,
+          "max_rss_kib": null,
+          "max_pss_kib": null
+        },
+        "after_search": {
+          "rss_kib": 12388,
+          "pss_kib": 10320,
+          "anonymous_kib": 1992,
+          "peak_rss_kib": 12388
+        },
+        "active_research": {
+          "interval_ms": 25,
+          "count": 0,
+          "max_rss_kib": null,
+          "max_pss_kib": null
+        },
+        "after_research": {
+          "rss_kib": 12712,
+          "pss_kib": 10644,
+          "anonymous_kib": 2316,
+          "peak_rss_kib": 12712
+        },
+        "files": [
+          {
+            "name": "jobs/jobs.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "jobs/jobs.sqlite-journal",
+            "bytes": 8720,
+            "allocated_bytes": 12288
+          }
+        ],
+        "search_ms": [
+          4.24630100000013,
+          0.5826729999998861,
+          0.5947690000002694,
+          0.47983099999964907,
+          0.9756390000002284,
+          0.9536479999997027,
+          0.7351709999993545,
+          0.43456400000013673,
+          0.4514499999995678,
+          0.4462069999999585
+        ],
+        "research_ms": [
+          2.0934309999993275,
+          0.9560320000000502,
+          0.9255659999998898
+        ],
+        "search_first": "Title: Fixture 1\nURL: https://page-1.invalid/article\nPublished: 2025-01-02\nAuthor: Author 1\nHighlights:\n\nEvidence excerpt 1 explains the fixture.\n\n---\n\nTitle: Fixture 2\nURL: https://page-2.invalid/article\nPublished: 2025-01-02\nAuthor: Author 2\nHighlights:\n\nEvidence excerpt 2 explains the fixture.\n\n---\n\nTitle: Fixture 3\nURL: https://page-3.invalid/article\nPublished: 2025-01-02\nAuthor: Author 3\nHighlights:\n\nEvidence excerpt 3 explains the fixture.",
+        "search_consistent": true,
+        "research_states": [
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          }
+        ]
+      },
+      {
+        "startup_ms": 5.0178259999993315,
+        "idle": {
+          "rss_kib": 9880,
+          "pss_kib": 7719,
+          "anonymous_kib": 1436,
+          "peak_rss_kib": 9880
+        },
+        "active_search": {
+          "interval_ms": 25,
+          "count": 0,
+          "max_rss_kib": null,
+          "max_pss_kib": null
+        },
+        "after_search": {
+          "rss_kib": 12132,
+          "pss_kib": 9971,
+          "anonymous_kib": 1980,
+          "peak_rss_kib": 12132
+        },
+        "active_research": {
+          "interval_ms": 25,
+          "count": 0,
+          "max_rss_kib": null,
+          "max_pss_kib": null
+        },
+        "after_research": {
+          "rss_kib": 12464,
+          "pss_kib": 10272,
+          "anonymous_kib": 2312,
+          "peak_rss_kib": 12464
+        },
+        "files": [
+          {
+            "name": "jobs/jobs.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "jobs/jobs.sqlite-journal",
+            "bytes": 8720,
+            "allocated_bytes": 12288
+          }
+        ],
+        "search_ms": [
+          1.9899070000010397,
+          0.3357429999996384,
+          0.30713400000058755,
+          0.3115640000014537,
+          0.2887480000008509,
+          0.2946240000001126,
+          0.3001299999996263,
+          0.3018900000006397,
+          0.27464599999984785,
+          0.6261219999996683
+        ],
+        "research_ms": [
+          2.1948630000006233,
+          0.9979940000011993,
+          1.1806589999996504
+        ],
+        "search_first": "Title: Fixture 1\nURL: https://page-1.invalid/article\nPublished: 2025-01-02\nAuthor: Author 1\nHighlights:\n\nEvidence excerpt 1 explains the fixture.\n\n---\n\nTitle: Fixture 2\nURL: https://page-2.invalid/article\nPublished: 2025-01-02\nAuthor: Author 2\nHighlights:\n\nEvidence excerpt 2 explains the fixture.\n\n---\n\nTitle: Fixture 3\nURL: https://page-3.invalid/article\nPublished: 2025-01-02\nAuthor: Author 3\nHighlights:\n\nEvidence excerpt 3 explains the fixture.",
+        "search_consistent": true,
+        "research_states": [
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          }
+        ]
+      }
+    ],
+    "rust_coordinated": [
+      {
+        "startup_ms": 17.118289999999888,
+        "idle": {
+          "rss_kib": 10180,
+          "pss_kib": 7954,
+          "anonymous_kib": 1564,
+          "peak_rss_kib": 10180
+        },
+        "active_search": {
+          "interval_ms": 25,
+          "count": 3,
+          "max_rss_kib": 12720,
+          "max_pss_kib": 10502
+        },
+        "after_search": {
+          "rss_kib": 12720,
+          "pss_kib": 10502,
+          "anonymous_kib": 2336,
+          "peak_rss_kib": 12720
+        },
+        "active_research": {
+          "interval_ms": 25,
+          "count": 3,
+          "max_rss_kib": 13040,
+          "max_pss_kib": 10822
+        },
+        "after_research": {
+          "rss_kib": 13056,
+          "pss_kib": 10900,
+          "anonymous_kib": 2672,
+          "peak_rss_kib": 13056
+        },
+        "files": [
+          {
+            "name": "jobs/jobs.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "jobs/jobs.sqlite-journal",
+            "bytes": 8720,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "coordinator/coordinator.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          }
+        ],
+        "search_ms": [
+          26.742713000000094,
+          4.893635999999788,
+          6.207297000000381,
+          5.1638960000000225,
+          7.167503000000124,
+          5.907057999999779,
+          5.74579199999971,
+          6.31392199999982,
+          4.031894000000193,
+          4.017116999999871
+        ],
+        "research_ms": [
+          51.296146000000135,
+          20.779037000000244,
+          26.84801400000015
+        ],
+        "search_first": "Title: Fixture 1\nURL: https://page-1.invalid/article\nPublished: 2025-01-02\nAuthor: Author 1\nHighlights:\n\nEvidence excerpt 1 explains the fixture.\n\n---\n\nTitle: Fixture 2\nURL: https://page-2.invalid/article\nPublished: 2025-01-02\nAuthor: Author 2\nHighlights:\n\nEvidence excerpt 2 explains the fixture.\n\n---\n\nTitle: Fixture 3\nURL: https://page-3.invalid/article\nPublished: 2025-01-02\nAuthor: Author 3\nHighlights:\n\nEvidence excerpt 3 explains the fixture.",
+        "search_consistent": true,
+        "research_states": [
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          }
+        ]
+      },
+      {
+        "startup_ms": 25.980467999999746,
+        "idle": {
+          "rss_kib": 10112,
+          "pss_kib": 7951,
+          "anonymous_kib": 1564,
+          "peak_rss_kib": 10112
+        },
+        "active_search": {
+          "interval_ms": 25,
+          "count": 5,
+          "max_rss_kib": 12392,
+          "max_pss_kib": 10267
+        },
+        "after_search": {
+          "rss_kib": 12392,
+          "pss_kib": 10267,
+          "anonymous_kib": 2344,
+          "peak_rss_kib": 12392
+        },
+        "active_research": {
+          "interval_ms": 25,
+          "count": 8,
+          "max_rss_kib": 12952,
+          "max_pss_kib": 10827
+        },
+        "after_research": {
+          "rss_kib": 12472,
+          "pss_kib": 10311,
+          "anonymous_kib": 2776,
+          "peak_rss_kib": 12900
+        },
+        "files": [
+          {
+            "name": "jobs/jobs.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "jobs/jobs.sqlite-journal",
+            "bytes": 8720,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "coordinator/coordinator.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          }
+        ],
+        "search_ms": [
+          24.11108200000126,
+          19.069462999999814,
+          7.254634000000806,
+          9.198054000000411,
+          9.465925000000425,
+          4.6108190000013565,
+          4.793396999999459,
+          8.665976000000228,
+          28.16805799999929,
+          16.174387999999453
+        ],
+        "research_ms": [
+          75.47522500000014,
+          72.59110799999871,
+          76.10739699999976
+        ],
+        "search_first": "Title: Fixture 1\nURL: https://page-1.invalid/article\nPublished: 2025-01-02\nAuthor: Author 1\nHighlights:\n\nEvidence excerpt 1 explains the fixture.\n\n---\n\nTitle: Fixture 2\nURL: https://page-2.invalid/article\nPublished: 2025-01-02\nAuthor: Author 2\nHighlights:\n\nEvidence excerpt 2 explains the fixture.\n\n---\n\nTitle: Fixture 3\nURL: https://page-3.invalid/article\nPublished: 2025-01-02\nAuthor: Author 3\nHighlights:\n\nEvidence excerpt 3 explains the fixture.",
+        "search_consistent": true,
+        "research_states": [
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          }
+        ]
+      },
+      {
+        "startup_ms": 8.398005000000921,
+        "idle": {
+          "rss_kib": 10000,
+          "pss_kib": 7794,
+          "anonymous_kib": 1564,
+          "peak_rss_kib": 10000
+        },
+        "active_search": {
+          "interval_ms": 25,
+          "count": 2,
+          "max_rss_kib": 12456,
+          "max_pss_kib": 10250
+        },
+        "after_search": {
+          "rss_kib": 12456,
+          "pss_kib": 10250,
+          "anonymous_kib": 2332,
+          "peak_rss_kib": 12456
+        },
+        "active_research": {
+          "interval_ms": 25,
+          "count": 3,
+          "max_rss_kib": 12896,
+          "max_pss_kib": 10690
+        },
+        "after_research": {
+          "rss_kib": 12900,
+          "pss_kib": 10732,
+          "anonymous_kib": 2776,
+          "peak_rss_kib": 12900
+        },
+        "files": [
+          {
+            "name": "jobs/jobs.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "jobs/jobs.sqlite-journal",
+            "bytes": 8720,
+            "allocated_bytes": 12288
+          },
+          {
+            "name": "coordinator/coordinator.sqlite",
+            "bytes": 12288,
+            "allocated_bytes": 12288
+          }
+        ],
+        "search_ms": [
+          23.878520000000208,
+          4.744335999999748,
+          4.272882999999638,
+          4.5499629999994795,
+          5.033472000000984,
+          4.534383000000162,
+          4.492523999999321,
+          4.632612999999765,
+          4.627778000000035,
+          4.970929000000979
+        ],
+        "research_ms": [
+          46.561853999999585,
+          24.18174799999906,
+          21.71295800000007
+        ],
+        "search_first": "Title: Fixture 1\nURL: https://page-1.invalid/article\nPublished: 2025-01-02\nAuthor: Author 1\nHighlights:\n\nEvidence excerpt 1 explains the fixture.\n\n---\n\nTitle: Fixture 2\nURL: https://page-2.invalid/article\nPublished: 2025-01-02\nAuthor: Author 2\nHighlights:\n\nEvidence excerpt 2 explains the fixture.\n\n---\n\nTitle: Fixture 3\nURL: https://page-3.invalid/article\nPublished: 2025-01-02\nAuthor: Author 3\nHighlights:\n\nEvidence excerpt 3 explains the fixture.",
+        "search_consistent": true,
+        "research_states": [
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          },
+          {
+            "text": "The fixture is supported [1].",
+            "citations": [
+              "https://page-1.invalid/article"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "extraction": {
+    "typescript": [
+      {
+        "results": [
+          {
+            "name": "anchors.html",
+            "elapsed_ms": 79.22873099999998,
+            "wall_ms": 79.7071649999998
+          },
+          {
+            "name": "base.html",
+            "elapsed_ms": 14.80405600000006,
+            "wall_ms": 15.227060000000165
+          },
+          {
+            "name": "blocked_base.html",
+            "elapsed_ms": 18.180905000000052,
+            "wall_ms": 18.575824000000466
+          },
+          {
+            "name": "edge_code.html",
+            "elapsed_ms": 20.962429999999927,
+            "wall_ms": 21.255739000000176
+          },
+          {
+            "name": "edge_styles.html",
+            "elapsed_ms": 23.537541999999917,
+            "wall_ms": 23.86538500000006
+          },
+          {
+            "name": "edge_sup.html",
+            "elapsed_ms": 11.874752999999941,
+            "wall_ms": 12.205116999999518
+          },
+          {
+            "name": "entities.html",
+            "elapsed_ms": 19.34309099999996,
+            "wall_ms": 19.617823999999928
+          },
+          {
+            "name": "fence.html",
+            "elapsed_ms": 8.211915999999974,
+            "wall_ms": 8.834767999999713
+          },
+          {
+            "name": "hidden.html",
+            "elapsed_ms": 15.752026,
+            "wall_ms": 16.030126999999993
+          },
+          {
+            "name": "hidden_root.html",
+            "elapsed_ms": 4.942240999999967,
+            "wall_ms": 5.151899999999841
+          },
+          {
+            "name": "links_example.html",
+            "elapsed_ms": 13.326733999999988,
+            "wall_ms": 26.048909000000094
+          },
+          {
+            "name": "list_neighbors.html",
+            "elapsed_ms": 12.487427000000025,
+            "wall_ms": 13.178866999999627
+          },
+          {
+            "name": "list_starts.html",
+            "elapsed_ms": 8.763406000000032,
+            "wall_ms": 9.010519000000386
+          },
+          {
+            "name": "mathml_style.html",
+            "elapsed_ms": 16.51509599999997,
+            "wall_ms": 16.818406999999752
+          },
+          {
+            "name": "metadata.html",
+            "elapsed_ms": 13.202742000000057,
+            "wall_ms": 15.231246999999712
+          },
+          {
+            "name": "ordered.html",
+            "elapsed_ms": 13.520468999999935,
+            "wall_ms": 13.830205999999635
+          },
+          {
+            "name": "preformatted.html",
+            "elapsed_ms": 11.202483999999913,
+            "wall_ms": 11.45872000000054
+          },
+          {
+            "name": "supsub.html",
+            "elapsed_ms": 10.83235400000001,
+            "wall_ms": 25.755545999999413
+          },
+          {
+            "name": "table.html",
+            "elapsed_ms": 50.70912599999997,
+            "wall_ms": 54.19254599999931
+          },
+          {
+            "name": "table_caption.html",
+            "elapsed_ms": 14.940731000000028,
+            "wall_ms": 15.233681000000615
+          },
+          {
+            "name": "table_checkbox.html",
+            "elapsed_ms": 10.542944999999918,
+            "wall_ms": 10.78036400000019
+          },
+          {
+            "name": "table_multihead.html",
+            "elapsed_ms": 11.220124000000055,
+            "wall_ms": 11.567952999999761
+          },
+          {
+            "name": "tasks.html",
+            "elapsed_ms": 10.649211000000037,
+            "wall_ms": 11.283806999999797
+          },
+          {
+            "name": "url_matrix.html",
+            "elapsed_ms": 19.489779999999996,
+            "wall_ms": 19.80550100000073
+          },
+          {
+            "name": "synthetic-article-1000",
+            "elapsed_ms": 164.43936100000008,
+            "wall_ms": 166.6486249999998
+          },
+          {
+            "name": "synthetic-table-4000",
+            "elapsed_ms": 751.3786719999998,
+            "wall_ms": 753.6211720000001
+          },
+          {
+            "name": "captured-rust-book.html",
+            "elapsed_ms": 136.83274500000016,
+            "wall_ms": 137.32549300000028
+          },
+          {
+            "name": "captured-sqlite-when.html",
+            "elapsed_ms": 41.81481499999995,
+            "wall_ms": 42.32119899999998
+          },
+          {
+            "name": "captured-mdn-promise.html",
+            "elapsed_ms": 144.96161800000027,
+            "wall_ms": 162.51710599999933
+          }
+        ],
+        "idle": {
+          "rss_kib": 138564,
+          "pss_kib": 116302,
+          "anonymous_kib": 81012,
+          "peak_rss_kib": 138564
+        },
+        "active": {
+          "interval_ms": 25,
+          "count": 67,
+          "max_rss_kib": 298056,
+          "max_pss_kib": 275564
+        },
+        "memory": {
+          "rss_kib": 299672,
+          "pss_kib": 277156,
+          "anonymous_kib": 241508,
+          "peak_rss_kib": 299672
+        }
+      },
+      {
+        "results": [
+          {
+            "name": "anchors.html",
+            "elapsed_ms": 122.58681000000001,
+            "wall_ms": 123.12433000000055
+          },
+          {
+            "name": "base.html",
+            "elapsed_ms": 15.878041000000053,
+            "wall_ms": 17.40208100000018
+          },
+          {
+            "name": "blocked_base.html",
+            "elapsed_ms": 52.265063000000055,
+            "wall_ms": 52.93903800000044
+          },
+          {
+            "name": "edge_code.html",
+            "elapsed_ms": 20.954346999999984,
+            "wall_ms": 21.53574900000058
+          },
+          {
+            "name": "edge_styles.html",
+            "elapsed_ms": 22.681128000000058,
+            "wall_ms": 23.01155699999981
+          },
+          {
+            "name": "edge_sup.html",
+            "elapsed_ms": 11.636149000000046,
+            "wall_ms": 12.125092000000222
+          },
+          {
+            "name": "entities.html",
+            "elapsed_ms": 19.98339999999996,
+            "wall_ms": 20.4597389999999
+          },
+          {
+            "name": "fence.html",
+            "elapsed_ms": 11.138271000000032,
+            "wall_ms": 11.681087000000844
+          },
+          {
+            "name": "hidden.html",
+            "elapsed_ms": 19.096904999999992,
+            "wall_ms": 19.390339999999924
+          },
+          {
+            "name": "hidden_root.html",
+            "elapsed_ms": 14.706885000000057,
+            "wall_ms": 15.033462000001236
+          },
+          {
+            "name": "links_example.html",
+            "elapsed_ms": 18.39047599999992,
+            "wall_ms": 34.982450999999855
+          },
+          {
+            "name": "list_neighbors.html",
+            "elapsed_ms": 16.392040000000065,
+            "wall_ms": 16.695307999998477
+          },
+          {
+            "name": "list_starts.html",
+            "elapsed_ms": 23.77545299999997,
+            "wall_ms": 24.09000500000002
+          },
+          {
+            "name": "mathml_style.html",
+            "elapsed_ms": 18.76690099999996,
+            "wall_ms": 20.976434000000154
+          },
+          {
+            "name": "metadata.html",
+            "elapsed_ms": 25.79668000000015,
+            "wall_ms": 26.30154399999992
+          },
+          {
+            "name": "ordered.html",
+            "elapsed_ms": 13.484229000000141,
+            "wall_ms": 15.233712000001105
+          },
+          {
+            "name": "preformatted.html",
+            "elapsed_ms": 22.783646999999974,
+            "wall_ms": 23.903849000000264
+          },
+          {
+            "name": "supsub.html",
+            "elapsed_ms": 22.7233819999999,
+            "wall_ms": 41.63756300000023
+          },
+          {
+            "name": "table.html",
+            "elapsed_ms": 69.20583299999998,
+            "wall_ms": 72.95021900000029
+          },
+          {
+            "name": "table_caption.html",
+            "elapsed_ms": 16.161687999999913,
+            "wall_ms": 17.288918999998714
+          },
+          {
+            "name": "table_checkbox.html",
+            "elapsed_ms": 16.377947000000177,
+            "wall_ms": 20.22434500000054
+          },
+          {
+            "name": "table_multihead.html",
+            "elapsed_ms": 15.891627999999855,
+            "wall_ms": 16.1550759999991
+          },
+          {
+            "name": "tasks.html",
+            "elapsed_ms": 19.513803000000053,
+            "wall_ms": 19.792672999999922
+          },
+          {
+            "name": "url_matrix.html",
+            "elapsed_ms": 21.45348600000011,
+            "wall_ms": 23.395363999999972
+          },
+          {
+            "name": "synthetic-article-1000",
+            "elapsed_ms": 161.91455799999994,
+            "wall_ms": 165.13420100000076
+          },
+          {
+            "name": "synthetic-table-4000",
+            "elapsed_ms": 821.6635880000001,
+            "wall_ms": 824.3032500000008
+          },
+          {
+            "name": "captured-rust-book.html",
+            "elapsed_ms": 139.2547880000002,
+            "wall_ms": 139.93970900000022
+          },
+          {
+            "name": "captured-sqlite-when.html",
+            "elapsed_ms": 46.55527699999993,
+            "wall_ms": 47.04511899999852
+          },
+          {
+            "name": "captured-mdn-promise.html",
+            "elapsed_ms": 106.93946599999981,
+            "wall_ms": 124.03687300000092
+          }
+        ],
+        "idle": {
+          "rss_kib": 136508,
+          "pss_kib": 112564,
+          "anonymous_kib": 80536,
+          "peak_rss_kib": 136508
+        },
+        "active": {
+          "interval_ms": 25,
+          "count": 75,
+          "max_rss_kib": 293056,
+          "max_pss_kib": 269074
+        },
+        "memory": {
+          "rss_kib": 294616,
+          "pss_kib": 270576,
+          "anonymous_kib": 240260,
+          "peak_rss_kib": 294736
+        }
+      },
+      {
+        "results": [
+          {
+            "name": "anchors.html",
+            "elapsed_ms": 78.742931,
+            "wall_ms": 79.20362199999909
+          },
+          {
+            "name": "base.html",
+            "elapsed_ms": 14.369127000000049,
+            "wall_ms": 14.821797999999035
+          },
+          {
+            "name": "blocked_base.html",
+            "elapsed_ms": 22.083336999999915,
+            "wall_ms": 23.539285999999265
+          },
+          {
+            "name": "edge_code.html",
+            "elapsed_ms": 16.65777700000001,
+            "wall_ms": 17.16964299999927
+          },
+          {
+            "name": "edge_styles.html",
+            "elapsed_ms": 21.43458899999996,
+            "wall_ms": 21.823937000001024
+          },
+          {
+            "name": "edge_sup.html",
+            "elapsed_ms": 13.522280000000023,
+            "wall_ms": 15.218870999999126
+          },
+          {
+            "name": "entities.html",
+            "elapsed_ms": 20.60480999999993,
+            "wall_ms": 21.246358000000328
+          },
+          {
+            "name": "fence.html",
+            "elapsed_ms": 8.272789999999986,
+            "wall_ms": 8.56867500000044
+          },
+          {
+            "name": "hidden.html",
+            "elapsed_ms": 14.246336000000042,
+            "wall_ms": 17.770003000001452
+          },
+          {
+            "name": "hidden_root.html",
+            "elapsed_ms": 4.753661000000079,
+            "wall_ms": 4.9494680000007065
+          },
+          {
+            "name": "links_example.html",
+            "elapsed_ms": 12.57514500000002,
+            "wall_ms": 26.711968000001434
+          },
+          {
+            "name": "list_neighbors.html",
+            "elapsed_ms": 13.22345800000005,
+            "wall_ms": 13.446497000000818
+          },
+          {
+            "name": "list_starts.html",
+            "elapsed_ms": 9.545149000000038,
+            "wall_ms": 9.8402559999995
+          },
+          {
+            "name": "mathml_style.html",
+            "elapsed_ms": 18.505360999999994,
+            "wall_ms": 18.833873999999923
+          },
+          {
+            "name": "metadata.html",
+            "elapsed_ms": 17.973625999999967,
+            "wall_ms": 18.26214599999912
+          },
+          {
+            "name": "ordered.html",
+            "elapsed_ms": 11.265416999999957,
+            "wall_ms": 11.500739000000976
+          },
+          {
+            "name": "preformatted.html",
+            "elapsed_ms": 13.69333000000006,
+            "wall_ms": 13.91047400000025
+          },
+          {
+            "name": "supsub.html",
+            "elapsed_ms": 13.892663999999968,
+            "wall_ms": 26.370484000000943
+          },
+          {
+            "name": "table.html",
+            "elapsed_ms": 50.686709000000064,
+            "wall_ms": 54.04730399999971
+          },
+          {
+            "name": "table_caption.html",
+            "elapsed_ms": 11.273367000000007,
+            "wall_ms": 11.514137000000119
+          },
+          {
+            "name": "table_checkbox.html",
+            "elapsed_ms": 14.055087000000071,
+            "wall_ms": 14.266536999999516
+          },
+          {
+            "name": "table_multihead.html",
+            "elapsed_ms": 8.107241000000045,
+            "wall_ms": 8.313866000000417
+          },
+          {
+            "name": "tasks.html",
+            "elapsed_ms": 11.797484999999938,
+            "wall_ms": 12.714836999999534
+          },
+          {
+            "name": "url_matrix.html",
+            "elapsed_ms": 14.052066999999965,
+            "wall_ms": 17.08627400000114
+          },
+          {
+            "name": "synthetic-article-1000",
+            "elapsed_ms": 161.39086799999995,
+            "wall_ms": 162.79100100000142
+          },
+          {
+            "name": "synthetic-table-4000",
+            "elapsed_ms": 748.937304,
+            "wall_ms": 750.9260119999981
+          },
+          {
+            "name": "captured-rust-book.html",
+            "elapsed_ms": 113.98682800000006,
+            "wall_ms": 114.95100500000262
+          },
+          {
+            "name": "captured-sqlite-when.html",
+            "elapsed_ms": 38.80996499999992,
+            "wall_ms": 42.082501999997476
+          },
+          {
+            "name": "captured-mdn-promise.html",
+            "elapsed_ms": 97.20034900000019,
+            "wall_ms": 113.13047600000209
+          }
+        ],
+        "idle": {
+          "rss_kib": 136204,
+          "pss_kib": 112771,
+          "anonymous_kib": 80608,
+          "peak_rss_kib": 136204
+        },
+        "active": {
+          "interval_ms": 25,
+          "count": 65,
+          "max_rss_kib": 296288,
+          "max_pss_kib": 272639
+        },
+        "memory": {
+          "rss_kib": 297832,
+          "pss_kib": 274247,
+          "anonymous_kib": 241852,
+          "peak_rss_kib": 297832
+        }
+      }
+    ],
+    "rust": [
+      {
+        "results": [
+          {
+            "name": "anchors.html",
+            "elapsed_ms": 84.050436,
+            "wall_ms": 84.63400200000069
+          },
+          {
+            "name": "base.html",
+            "elapsed_ms": 0.25005999999999995,
+            "wall_ms": 0.38701399999990826
+          },
+          {
+            "name": "blocked_base.html",
+            "elapsed_ms": 0.11575500000000001,
+            "wall_ms": 0.1700040000005174
+          },
+          {
+            "name": "edge_code.html",
+            "elapsed_ms": 0.14676199999999998,
+            "wall_ms": 0.18776600000001054
+          },
+          {
+            "name": "edge_styles.html",
+            "elapsed_ms": 0.11266,
+            "wall_ms": 0.15459300000020448
+          },
+          {
+            "name": "edge_sup.html",
+            "elapsed_ms": 0.11836999999999999,
+            "wall_ms": 0.1571960000001127
+          },
+          {
+            "name": "entities.html",
+            "elapsed_ms": 0.183196,
+            "wall_ms": 0.22073699999964447
+          },
+          {
+            "name": "fence.html",
+            "elapsed_ms": 0.106253,
+            "wall_ms": 0.13989500000025146
+          },
+          {
+            "name": "hidden.html",
+            "elapsed_ms": 0.116915,
+            "wall_ms": 0.1515079999999216
+          },
+          {
+            "name": "hidden_root.html",
+            "elapsed_ms": 0.010905,
+            "wall_ms": 0.04851599999983591
+          },
+          {
+            "name": "links_example.html",
+            "elapsed_ms": 0.133275,
+            "wall_ms": 0.16356699999960256
+          },
+          {
+            "name": "list_neighbors.html",
+            "elapsed_ms": 0.119661,
+            "wall_ms": 0.15060999999968772
+          },
+          {
+            "name": "list_starts.html",
+            "elapsed_ms": 0.120408,
+            "wall_ms": 0.1496739999993224
+          },
+          {
+            "name": "mathml_style.html",
+            "elapsed_ms": 0.107867,
+            "wall_ms": 0.14367700000002515
+          },
+          {
+            "name": "metadata.html",
+            "elapsed_ms": 0.152731,
+            "wall_ms": 0.22898199999963254
+          },
+          {
+            "name": "ordered.html",
+            "elapsed_ms": 0.167965,
+            "wall_ms": 0.20815499999935128
+          },
+          {
+            "name": "preformatted.html",
+            "elapsed_ms": 0.144507,
+            "wall_ms": 0.19692500000019209
+          },
+          {
+            "name": "supsub.html",
+            "elapsed_ms": 0.139143,
+            "wall_ms": 0.2198899999993955
+          },
+          {
+            "name": "table.html",
+            "elapsed_ms": 0.139612,
+            "wall_ms": 0.18587000000025
+          },
+          {
+            "name": "table_caption.html",
+            "elapsed_ms": 0.166818,
+            "wall_ms": 0.21309699999983422
+          },
+          {
+            "name": "table_checkbox.html",
+            "elapsed_ms": 0.18211,
+            "wall_ms": 0.2283770000003642
+          },
+          {
+            "name": "table_multihead.html",
+            "elapsed_ms": 0.15017,
+            "wall_ms": 0.19037599999956
+          },
+          {
+            "name": "tasks.html",
+            "elapsed_ms": 0.15883,
+            "wall_ms": 0.20539199999984703
+          },
+          {
+            "name": "url_matrix.html",
+            "elapsed_ms": 0.208168,
+            "wall_ms": 0.2520119999999224
+          },
+          {
+            "name": "synthetic-article-1000",
+            "elapsed_ms": 5.6064560000000006,
+            "wall_ms": 7.725875000000087
+          },
+          {
+            "name": "synthetic-table-4000",
+            "elapsed_ms": 38.952481,
+            "wall_ms": 39.96955499999967
+          },
+          {
+            "name": "captured-rust-book.html",
+            "elapsed_ms": 1.584438,
+            "wall_ms": 2.0340550000000803
+          },
+          {
+            "name": "captured-sqlite-when.html",
+            "elapsed_ms": 1.8261,
+            "wall_ms": 2.2590870000003633
+          },
+          {
+            "name": "captured-mdn-promise.html",
+            "elapsed_ms": 3.9547000000000003,
+            "wall_ms": 5.197329999999965
+          }
+        ],
+        "idle": {
+          "rss_kib": 4428,
+          "pss_kib": 2467,
+          "anonymous_kib": 760,
+          "peak_rss_kib": 4428
+        },
+        "active": {
+          "interval_ms": 25,
+          "count": 5,
+          "max_rss_kib": 9216,
+          "max_pss_kib": 7124
+        },
+        "memory": {
+          "rss_kib": 9444,
+          "pss_kib": 7292,
+          "anonymous_kib": 3896,
+          "peak_rss_kib": 11260
+        }
+      },
+      {
+        "results": [
+          {
+            "name": "anchors.html",
+            "elapsed_ms": 0.815315,
+            "wall_ms": 1.0100659999989148
+          },
+          {
+            "name": "base.html",
+            "elapsed_ms": 0.144945,
+            "wall_ms": 0.22051199999987148
+          },
+          {
+            "name": "blocked_base.html",
+            "elapsed_ms": 0.119292,
+            "wall_ms": 0.16347200000018347
+          },
+          {
+            "name": "edge_code.html",
+            "elapsed_ms": 0.150383,
+            "wall_ms": 0.18758700000034878
+          },
+          {
+            "name": "edge_styles.html",
+            "elapsed_ms": 0.123736,
+            "wall_ms": 0.15837199999987206
+          },
+          {
+            "name": "edge_sup.html",
+            "elapsed_ms": 0.12323600000000001,
+            "wall_ms": 0.16157399999974587
+          },
+          {
+            "name": "entities.html",
+            "elapsed_ms": 0.178606,
+            "wall_ms": 0.2199430000000575
+          },
+          {
+            "name": "fence.html",
+            "elapsed_ms": 0.121323,
+            "wall_ms": 0.19892100000106439
+          },
+          {
+            "name": "hidden.html",
+            "elapsed_ms": 0.13559,
+            "wall_ms": 0.20808600000054867
+          },
+          {
+            "name": "hidden_root.html",
+            "elapsed_ms": 0.038793,
+            "wall_ms": 4.426413999999568
+          },
+          {
+            "name": "links_example.html",
+            "elapsed_ms": 0.204611,
+            "wall_ms": 0.27965599999879487
+          },
+          {
+            "name": "list_neighbors.html",
+            "elapsed_ms": 0.149382,
+            "wall_ms": 0.19002199999886216
+          },
+          {
+            "name": "list_starts.html",
+            "elapsed_ms": 0.13464,
+            "wall_ms": 0.16753499999867927
+          },
+          {
+            "name": "mathml_style.html",
+            "elapsed_ms": 0.114453,
+            "wall_ms": 0.15469200000006822
+          },
+          {
+            "name": "metadata.html",
+            "elapsed_ms": 0.252503,
+            "wall_ms": 1.6625760000006267
+          },
+          {
+            "name": "ordered.html",
+            "elapsed_ms": 0.201282,
+            "wall_ms": 0.8397889999996551
+          },
+          {
+            "name": "preformatted.html",
+            "elapsed_ms": 0.167737,
+            "wall_ms": 0.22615899999982503
+          },
+          {
+            "name": "supsub.html",
+            "elapsed_ms": 0.137115,
+            "wall_ms": 0.2503100000012637
+          },
+          {
+            "name": "table.html",
+            "elapsed_ms": 0.120576,
+            "wall_ms": 0.15162299999974493
+          },
+          {
+            "name": "table_caption.html",
+            "elapsed_ms": 0.13768799999999998,
+            "wall_ms": 0.1681399999997666
+          },
+          {
+            "name": "table_checkbox.html",
+            "elapsed_ms": 0.136826,
+            "wall_ms": 0.16695699999945646
+          },
+          {
+            "name": "table_multihead.html",
+            "elapsed_ms": 0.139576,
+            "wall_ms": 0.16974299999856157
+          },
+          {
+            "name": "tasks.html",
+            "elapsed_ms": 0.144426,
+            "wall_ms": 0.17481600000064645
+          },
+          {
+            "name": "url_matrix.html",
+            "elapsed_ms": 0.201071,
+            "wall_ms": 0.23586099999920407
+          },
+          {
+            "name": "synthetic-article-1000",
+            "elapsed_ms": 5.79112,
+            "wall_ms": 6.845516999999745
+          },
+          {
+            "name": "synthetic-table-4000",
+            "elapsed_ms": 33.974036999999996,
+            "wall_ms": 34.73504099999991
+          },
+          {
+            "name": "captured-rust-book.html",
+            "elapsed_ms": 1.2147270000000001,
+            "wall_ms": 1.4276730000001407
+          },
+          {
+            "name": "captured-sqlite-when.html",
+            "elapsed_ms": 1.239396,
+            "wall_ms": 1.3894230000005336
+          },
+          {
+            "name": "captured-mdn-promise.html",
+            "elapsed_ms": 3.324932,
+            "wall_ms": 4.343844999999419
+          }
+        ],
+        "idle": {
+          "rss_kib": 4456,
+          "pss_kib": 2547,
+          "anonymous_kib": 760,
+          "peak_rss_kib": 4456
+        },
+        "active": {
+          "interval_ms": 25,
+          "count": 2,
+          "max_rss_kib": 9260,
+          "max_pss_kib": 7221
+        },
+        "memory": {
+          "rss_kib": 9428,
+          "pss_kib": 7344,
+          "anonymous_kib": 3944,
+          "peak_rss_kib": 11164
+        }
+      },
+      {
+        "results": [
+          {
+            "name": "anchors.html",
+            "elapsed_ms": 5.098814999999999,
+            "wall_ms": 5.235820999998396
+          },
+          {
+            "name": "base.html",
+            "elapsed_ms": 0.11876400000000001,
+            "wall_ms": 0.16848399999798858
+          },
+          {
+            "name": "blocked_base.html",
+            "elapsed_ms": 0.085286,
+            "wall_ms": 0.11660100000153761
+          },
+          {
+            "name": "edge_code.html",
+            "elapsed_ms": 0.1181,
+            "wall_ms": 0.15223799999876064
+          },
+          {
+            "name": "edge_styles.html",
+            "elapsed_ms": 0.100862,
+            "wall_ms": 0.3520489999973506
+          },
+          {
+            "name": "edge_sup.html",
+            "elapsed_ms": 0.124945,
+            "wall_ms": 0.17490499999985332
+          },
+          {
+            "name": "entities.html",
+            "elapsed_ms": 0.14711100000000002,
+            "wall_ms": 0.18021800000133226
+          },
+          {
+            "name": "fence.html",
+            "elapsed_ms": 0.091241,
+            "wall_ms": 0.12517099999968195
+          },
+          {
+            "name": "hidden.html",
+            "elapsed_ms": 0.100444,
+            "wall_ms": 0.13608599999861326
+          },
+          {
+            "name": "hidden_root.html",
+            "elapsed_ms": 0.009843000000000001,
+            "wall_ms": 0.03364299999884679
+          },
+          {
+            "name": "links_example.html",
+            "elapsed_ms": 0.116843,
+            "wall_ms": 0.13960100000258535
+          },
+          {
+            "name": "list_neighbors.html",
+            "elapsed_ms": 0.103673,
+            "wall_ms": 0.12955700000020443
+          },
+          {
+            "name": "list_starts.html",
+            "elapsed_ms": 0.102128,
+            "wall_ms": 0.12635000000227592
+          },
+          {
+            "name": "mathml_style.html",
+            "elapsed_ms": 0.095027,
+            "wall_ms": 0.11842299999989336
+          },
+          {
+            "name": "metadata.html",
+            "elapsed_ms": 0.126787,
+            "wall_ms": 0.16126299999814364
+          },
+          {
+            "name": "ordered.html",
+            "elapsed_ms": 0.148279,
+            "wall_ms": 0.17736400000285357
+          },
+          {
+            "name": "preformatted.html",
+            "elapsed_ms": 0.11819099999999999,
+            "wall_ms": 0.3164309999992838
+          },
+          {
+            "name": "supsub.html",
+            "elapsed_ms": 0.127491,
+            "wall_ms": 0.18183000000135507
+          },
+          {
+            "name": "table.html",
+            "elapsed_ms": 0.113861,
+            "wall_ms": 0.1449540000030538
+          },
+          {
+            "name": "table_caption.html",
+            "elapsed_ms": 0.15577200000000002,
+            "wall_ms": 0.41074599999774364
+          },
+          {
+            "name": "table_checkbox.html",
+            "elapsed_ms": 0.13588,
+            "wall_ms": 0.16907799999898998
+          },
+          {
+            "name": "table_multihead.html",
+            "elapsed_ms": 0.12021899999999999,
+            "wall_ms": 0.35310199999730685
+          },
+          {
+            "name": "tasks.html",
+            "elapsed_ms": 0.160624,
+            "wall_ms": 0.2075059999988298
+          },
+          {
+            "name": "url_matrix.html",
+            "elapsed_ms": 0.184631,
+            "wall_ms": 0.2200600000032864
+          },
+          {
+            "name": "synthetic-article-1000",
+            "elapsed_ms": 4.285306,
+            "wall_ms": 5.427762999999686
+          },
+          {
+            "name": "synthetic-table-4000",
+            "elapsed_ms": 29.750938,
+            "wall_ms": 30.488063999997394
+          },
+          {
+            "name": "captured-rust-book.html",
+            "elapsed_ms": 1.147516,
+            "wall_ms": 1.3414090000005672
+          },
+          {
+            "name": "captured-sqlite-when.html",
+            "elapsed_ms": 1.189368,
+            "wall_ms": 1.3261170000005222
+          },
+          {
+            "name": "captured-mdn-promise.html",
+            "elapsed_ms": 3.245128,
+            "wall_ms": 4.034043999999994
+          }
+        ],
+        "idle": {
+          "rss_kib": 4516,
+          "pss_kib": 2637,
+          "anonymous_kib": 756,
+          "peak_rss_kib": 4516
+        },
+        "active": {
+          "interval_ms": 25,
+          "count": 2,
+          "max_rss_kib": 9412,
+          "max_pss_kib": 7337
+        },
+        "memory": {
+          "rss_kib": 9412,
+          "pss_kib": 7337,
+          "anonymous_kib": 3864,
+          "peak_rss_kib": 11280
+        }
+      }
+    ]
+  },
+  "quality": [
+    [
+      {
+        "name": "anchors.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 96,
+        "rust_text_chars": 96,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "base.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 59,
+        "rust_text_chars": 59,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "blocked_base.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 3,
+        "rust_text_chars": 3,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "edge_code.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 66,
+        "rust_text_chars": 66,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "edge_styles.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 77,
+        "rust_text_chars": 77,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "edge_sup.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 59,
+        "rust_text_chars": 59,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "entities.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 133,
+        "rust_text_chars": 133,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "fence.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 45,
+        "rust_text_chars": 45,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "hidden.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 36,
+        "rust_text_chars": 36,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "hidden_root.html",
+        "both_error": true,
+        "same_error": true,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": false,
+        "typescript_text_chars": null,
+        "rust_text_chars": null,
+        "typescript_links": null,
+        "rust_links": null
+      },
+      {
+        "name": "links_example.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 105,
+        "rust_text_chars": 105,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "list_neighbors.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 40,
+        "rust_text_chars": 40,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "list_starts.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 48,
+        "rust_text_chars": 48,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "mathml_style.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 23,
+        "rust_text_chars": 23,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "metadata.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 1662,
+        "rust_text_chars": 1662,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "ordered.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 107,
+        "rust_text_chars": 107,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "preformatted.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 92,
+        "rust_text_chars": 92,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "supsub.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 36,
+        "rust_text_chars": 36,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 50,
+        "rust_text_chars": 50,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table_caption.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 87,
+        "rust_text_chars": 87,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table_checkbox.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 65,
+        "rust_text_chars": 65,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table_multihead.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 81,
+        "rust_text_chars": 81,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "tasks.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 46,
+        "rust_text_chars": 46,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "url_matrix.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 211,
+        "rust_text_chars": 211,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "synthetic-article-1000",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 181901,
+        "rust_text_chars": 182900,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "synthetic-table-4000",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 105811,
+        "rust_text_chars": 105811,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "captured-rust-book.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": true,
+        "typescript_text_chars": 6942,
+        "rust_text_chars": 6694,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 0.9659090909090909,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "captured-sqlite-when.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": true,
+        "typescript_text_chars": 13950,
+        "rust_text_chars": 13764,
+        "typescript_links": 15,
+        "rust_links": 15,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "captured-mdn-promise.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": true,
+        "typescript_text_chars": 9311,
+        "rust_text_chars": 9274,
+        "typescript_links": 11,
+        "rust_links": 11,
+        "token_recall_against_ts": 0.9927594529364441,
+        "token_precision_against_ts": 1
+      }
+    ],
+    [
+      {
+        "name": "anchors.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 96,
+        "rust_text_chars": 96,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "base.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 59,
+        "rust_text_chars": 59,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "blocked_base.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 3,
+        "rust_text_chars": 3,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "edge_code.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 66,
+        "rust_text_chars": 66,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "edge_styles.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 77,
+        "rust_text_chars": 77,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "edge_sup.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 59,
+        "rust_text_chars": 59,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "entities.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 133,
+        "rust_text_chars": 133,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "fence.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 45,
+        "rust_text_chars": 45,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "hidden.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 36,
+        "rust_text_chars": 36,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "hidden_root.html",
+        "both_error": true,
+        "same_error": true,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": false,
+        "typescript_text_chars": null,
+        "rust_text_chars": null,
+        "typescript_links": null,
+        "rust_links": null
+      },
+      {
+        "name": "links_example.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 105,
+        "rust_text_chars": 105,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "list_neighbors.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 40,
+        "rust_text_chars": 40,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "list_starts.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 48,
+        "rust_text_chars": 48,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "mathml_style.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 23,
+        "rust_text_chars": 23,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "metadata.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 1662,
+        "rust_text_chars": 1662,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "ordered.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 107,
+        "rust_text_chars": 107,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "preformatted.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 92,
+        "rust_text_chars": 92,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "supsub.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 36,
+        "rust_text_chars": 36,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 50,
+        "rust_text_chars": 50,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table_caption.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 87,
+        "rust_text_chars": 87,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table_checkbox.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 65,
+        "rust_text_chars": 65,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table_multihead.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 81,
+        "rust_text_chars": 81,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "tasks.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 46,
+        "rust_text_chars": 46,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "url_matrix.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 211,
+        "rust_text_chars": 211,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "synthetic-article-1000",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 181901,
+        "rust_text_chars": 182900,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "synthetic-table-4000",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 105811,
+        "rust_text_chars": 105811,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "captured-rust-book.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": true,
+        "typescript_text_chars": 6942,
+        "rust_text_chars": 6694,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 0.9659090909090909,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "captured-sqlite-when.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": true,
+        "typescript_text_chars": 13950,
+        "rust_text_chars": 13764,
+        "typescript_links": 15,
+        "rust_links": 15,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "captured-mdn-promise.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": true,
+        "typescript_text_chars": 9311,
+        "rust_text_chars": 9274,
+        "typescript_links": 11,
+        "rust_links": 11,
+        "token_recall_against_ts": 0.9927594529364441,
+        "token_precision_against_ts": 1
+      }
+    ],
+    [
+      {
+        "name": "anchors.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 96,
+        "rust_text_chars": 96,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "base.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 59,
+        "rust_text_chars": 59,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "blocked_base.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 3,
+        "rust_text_chars": 3,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "edge_code.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 66,
+        "rust_text_chars": 66,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "edge_styles.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 77,
+        "rust_text_chars": 77,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "edge_sup.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 59,
+        "rust_text_chars": 59,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "entities.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 133,
+        "rust_text_chars": 133,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "fence.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 45,
+        "rust_text_chars": 45,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "hidden.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 36,
+        "rust_text_chars": 36,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "hidden_root.html",
+        "both_error": true,
+        "same_error": true,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": false,
+        "typescript_text_chars": null,
+        "rust_text_chars": null,
+        "typescript_links": null,
+        "rust_links": null
+      },
+      {
+        "name": "links_example.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 105,
+        "rust_text_chars": 105,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "list_neighbors.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 40,
+        "rust_text_chars": 40,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "list_starts.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 48,
+        "rust_text_chars": 48,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "mathml_style.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 23,
+        "rust_text_chars": 23,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "metadata.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 1662,
+        "rust_text_chars": 1662,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "ordered.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 107,
+        "rust_text_chars": 107,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "preformatted.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 92,
+        "rust_text_chars": 92,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "supsub.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 36,
+        "rust_text_chars": 36,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 50,
+        "rust_text_chars": 50,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table_caption.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 87,
+        "rust_text_chars": 87,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table_checkbox.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 65,
+        "rust_text_chars": 65,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "table_multihead.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 81,
+        "rust_text_chars": 81,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "tasks.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 46,
+        "rust_text_chars": 46,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "url_matrix.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 211,
+        "rust_text_chars": 211,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "synthetic-article-1000",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 181901,
+        "rust_text_chars": 182900,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "synthetic-table-4000",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": true,
+        "whitespace_normalized": true,
+        "metadata_exact": true,
+        "typescript_text_chars": 105811,
+        "rust_text_chars": 105811,
+        "typescript_links": 0,
+        "rust_links": 0,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "captured-rust-book.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": true,
+        "typescript_text_chars": 6942,
+        "rust_text_chars": 6694,
+        "typescript_links": 1,
+        "rust_links": 1,
+        "token_recall_against_ts": 0.9659090909090909,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "captured-sqlite-when.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": true,
+        "typescript_text_chars": 13950,
+        "rust_text_chars": 13764,
+        "typescript_links": 15,
+        "rust_links": 15,
+        "token_recall_against_ts": 1,
+        "token_precision_against_ts": 1
+      },
+      {
+        "name": "captured-mdn-promise.html",
+        "both_error": false,
+        "same_error": false,
+        "same_success": true,
+        "markdown_exact": false,
+        "whitespace_normalized": false,
+        "metadata_exact": true,
+        "typescript_text_chars": 9311,
+        "rust_text_chars": 9274,
+        "typescript_links": 11,
+        "rust_links": 11,
+        "token_recall_against_ts": 0.9927594529364441,
+        "token_precision_against_ts": 1
+      }
+    ]
+  ],
+  "extraction_inputs": [
+    {
+      "name": "anchors.html",
+      "url": "https://docs.test/guide",
+      "bytes": 79
+    },
+    {
+      "name": "base.html",
+      "url": "https://docs.test/guide",
+      "bytes": 102
+    },
+    {
+      "name": "blocked_base.html",
+      "url": "https://docs.test/guide",
+      "bytes": 59
+    },
+    {
+      "name": "edge_code.html",
+      "url": "https://docs.test/guide",
+      "bytes": 149
+    },
+    {
+      "name": "edge_styles.html",
+      "url": "https://docs.test/guide",
+      "bytes": 247
+    },
+    {
+      "name": "edge_sup.html",
+      "url": "https://docs.test/guide",
+      "bytes": 85
+    },
+    {
+      "name": "entities.html",
+      "url": "https://docs.test/guide",
+      "bytes": 144
+    },
+    {
+      "name": "fence.html",
+      "url": "https://docs.test/guide",
+      "bytes": 77
+    },
+    {
+      "name": "hidden.html",
+      "url": "https://docs.test/guide",
+      "bytes": 314
+    },
+    {
+      "name": "hidden_root.html",
+      "url": "https://docs.test/guide",
+      "bytes": 26
+    },
+    {
+      "name": "links_example.html",
+      "url": "https://docs.test/guide",
+      "bytes": 145
+    },
+    {
+      "name": "list_neighbors.html",
+      "url": "https://docs.test/guide",
+      "bytes": 64
+    },
+    {
+      "name": "list_starts.html",
+      "url": "https://docs.test/guide",
+      "bytes": 113
+    },
+    {
+      "name": "mathml_style.html",
+      "url": "https://docs.test/guide",
+      "bytes": 119
+    },
+    {
+      "name": "metadata.html",
+      "url": "https://docs.test/guide",
+      "bytes": 2014
+    },
+    {
+      "name": "ordered.html",
+      "url": "https://docs.test/guide",
+      "bytes": 165
+    },
+    {
+      "name": "preformatted.html",
+      "url": "https://docs.test/guide",
+      "bytes": 177
+    },
+    {
+      "name": "supsub.html",
+      "url": "https://docs.test/guide",
+      "bytes": 94
+    },
+    {
+      "name": "table.html",
+      "url": "https://docs.test/guide",
+      "bytes": 92
+    },
+    {
+      "name": "table_caption.html",
+      "url": "https://docs.test/guide",
+      "bytes": 169
+    },
+    {
+      "name": "table_checkbox.html",
+      "url": "https://docs.test/guide",
+      "bytes": 190
+    },
+    {
+      "name": "table_multihead.html",
+      "url": "https://docs.test/guide",
+      "bytes": 189
+    },
+    {
+      "name": "tasks.html",
+      "url": "https://docs.test/guide",
+      "bytes": 279
+    },
+    {
+      "name": "url_matrix.html",
+      "url": "https://docs.test/guide",
+      "bytes": 567
+    },
+    {
+      "name": "synthetic-article-1000",
+      "url": "https://docs.test/guide",
+      "bytes": 187958
+    },
+    {
+      "name": "synthetic-table-4000",
+      "url": "https://docs.test/guide",
+      "bytes": 181895
+    },
+    {
+      "name": "captured-rust-book.html",
+      "url": "https://doc.rust-lang.org/book/ch01-01-installation.html",
+      "bytes": 30726
+    },
+    {
+      "name": "captured-sqlite-when.html",
+      "url": "https://www.sqlite.org/whentouse.html",
+      "bytes": 21223
+    },
+    {
+      "name": "captured-mdn-promise.html",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/resolve",
+      "bytes": 170717
+    }
+  ],
+  "provider_calls": {
+    "search": 117,
+    "model": 54
+  },
+  "mcp_quality": [
+    {
+      "typescript_search_matches_fixture": true,
+      "rust_search_matches_fixture": true,
+      "search_text_exact": false,
+      "typescript_research_matches_fixture": true,
+      "rust_research_matches_fixture": true,
+      "research_evidence_equal": true
+    },
+    {
+      "typescript_search_matches_fixture": true,
+      "rust_search_matches_fixture": true,
+      "search_text_exact": false,
+      "typescript_research_matches_fixture": true,
+      "rust_research_matches_fixture": true,
+      "research_evidence_equal": true
+    },
+    {
+      "typescript_search_matches_fixture": true,
+      "rust_search_matches_fixture": true,
+      "search_text_exact": false,
+      "typescript_research_matches_fixture": true,
+      "rust_research_matches_fixture": true,
+      "research_evidence_equal": true
+    }
+  ],
+  "coordinator_quality": [
+    {
+      "search_text_matches_uncoordinated": true,
+      "research_evidence_matches_uncoordinated": true
+    },
+    {
+      "search_text_matches_uncoordinated": true,
+      "research_evidence_matches_uncoordinated": true
+    },
+    {
+      "search_text_matches_uncoordinated": true,
+      "research_evidence_matches_uncoordinated": true
+    }
+  ]
+}

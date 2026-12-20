@@ -2,6 +2,8 @@
 
 | Document | Contents |
 | --- | --- |
+| [web-tools-coordination-plan.md](web-tools-coordination-plan.md) | Same-host coordination and shared rate limits for stdio Web Tools processes |
+| [web-tools-production-readiness.md](web-tools-production-readiness.md) | Work and verification for a production Web Tools rollout |
 | [server.md](server.md) | `zero serve`: the OpenAI-compatible endpoint, its options and `/metrics` |
 | [mmproj.md](mmproj.md) | Qwen4 image input, web chat, tests and vision performance across engines |
 | [Qwen-VL implementation plan](../src/qwen-vl/PLAN.md) | Replace mtmd with a native Level Zero image encoder and projector |

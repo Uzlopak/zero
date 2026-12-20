@@ -1,0 +1,8 @@
+# This configuration applies when Cargo starts in mcps/ or a subdirectory.
+# From the repository root, pass --config mcps/.cargo/config.toml explicitly.
+[build]
+rustflags = ["-C", "target-cpu=native"]
+
+[env]
+CFLAGS = { value = "-march=native", force = false }
+CXXFLAGS = { value = "-march=native", force = false }
