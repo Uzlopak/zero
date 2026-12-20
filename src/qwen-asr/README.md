@@ -1,4 +1,42 @@
-# Standalone Qwen3-ASR frontend, encoder and first decoder block
+# Qwen3-ASR on Intel Level Zero
+
+## Offline transcription
+
+The default build includes `zero asr`. Point `ASR_DIR` at a local
+Qwen3-ASR-0.6B directory with the model, configuration files,
+`vocab.json`, `merges.txt` and `tokenizer_config.json`. Use a 16 kHz mono
+or stereo PCM16 WAV file with at least 201 samples per channel.
+
+```bash
+build/zero asr --model "$ASR_DIR" --audio "$WAV"
+build/zero asr --model "$ASR_DIR" --audio "$WAV" --language English \
+  --context "Local names and terminology" --max-tokens 1024 --output json
+```
+
+Omit `--language` for automatic detection. Text output contains the
+transcript. JSON includes `language`, `text` and `exhausted`. The output
+budget defaults to 1,024 tokens per chunk. Text mode warns on stderr if
+generation reaches this limit. The [transcriber](transcriber.hpp) also
+accepts normalized 16 kHz mono floats and a stop token. Calls on one
+transcriber must be serialized. A stop request takes effect between
+submissions, after any in-flight GPU work finishes.
+
+The [WAV mapping](../audio/wav_file.cpp) borrows the original PCM bytes.
+Keep the file unchanged throughout transcription. The [chunk planner](chunks.cpp)
+searches five seconds on either side of the 1,200-second boundary for the
+lowest-energy 100 ms window. It splits at the quietest sample in that
+window. The PCM path converts only this search region on the host. Split
+fragments shorter than half a second get zero padding. Each chunk has
+independent KV and reuses the loaded weights. Text is concatenated in
+source order and adjacent duplicate language labels are collapsed.
+The tests exercise the real 1,200-second split threshold on mono and
+stereo PCM. An integration run with an 11-second split interval joined
+the JFK and Chinese clips with both transcripts intact and language
+`English,Chinese`. A separate 51.2-second input with a long silent gap
+exercised multi-batch prefill. Full GPU transcription at the 1,200-second
+threshold remains unverified.
+
+## Build and tests
 
 These opt-in tests cover the input, model, frontend, encoder and decoder contracts
 in the [ASR plan](PLAN.md). The input and model checks run on the CPU.
@@ -13,7 +51,7 @@ ctest --test-dir build -R '^(qwen_asr_|ze_asm_asr_)' --output-on-failure
 ZERO_ASR_TEST_MODEL="$ASR_DIR" ctest --test-dir build -R '^qwen_asr_' --output-on-failure
 ```
 
-The optional directory contains `config.json`, `generation_config.json`,
+The model directory also contains `config.json`, `generation_config.json`,
 `preprocessor_config.json` and `model.safetensors`. The [configuration
 checks](config.cpp) cover model, generation and feature settings.
 [Weight validation](weights.cpp) checks the schema of all 612 BF16
@@ -51,7 +89,7 @@ With `--model "$ASR_DIR/model.safetensors"` the same batch continues through
 the three convolutions, input projection and positional addition. Add
 `--encoder` to continue through the first attention residual or `--block`
 for the complete first block. Use `--tower` for all 18 blocks and the final
-projection. Use `--decoder` to include prompt embedding and first-block
+projection. Use `--first-token` for all 28 decoder layers and GPU selection, or `--decoder` to include prompt embedding and first-block
 prefill. The trace groups convolution dispatches by chunk, encoder dispatches
 by layer and window, and decoder dispatches by prefill chunk.
 The script uses the same optional hardware counters as the text tracing scripts.
@@ -105,7 +143,7 @@ script expects two builds with ASR tests enabled and alternates their order.
 On Arc 140T with the 11-second JFK clip, the first native version measured
 106.12 ms median (102.67–110.89 ms) and the tiled version measured 29.23 ms
 (27.85–33.72 ms), 16 samples each. These are local stage measurements.
-External performance parity and transcription throughput remain open.
+See the [full decoder](#full-decoder-and-greedy-selection) for later stages.
 
 ## First encoder attention
 
@@ -234,8 +272,7 @@ each run took 32.04 ms for the encoder and 52.16 ms from PCM. Replaying a
 single prepared list took 31.02 and 51.84 ms respectively. The difference
 from PCM was under 1%. Replay retains one recording for fixed buffers and
 shape. Changing either requires recording again. No cross-request cache
-is involved. These are native stage timings. External performance parity
-and native transcription throughput remain open.
+is involved. These are native stage timings. See the [full decoder](#full-decoder-and-greedy-selection) for later stages.
 
 ## First causal decoder block
 
@@ -244,7 +281,7 @@ writes 1,024-wide BF16 rows into the prompt on the same device. The
 embedding kernel fills only text and control positions. The benchmark uses
 an empty context, automatic language selection and 15 fixed tokens around
 the audio span. A cached step feeds token 9707 at the first new position.
-There is no vocabulary projection or transcript yet.
+This stage stops before the remaining layers and output head.
 
 The [reference](../../tests/asr/decoder_reference.py) uses the pinned
 PyTorch layer, rotary embedding and dynamic cache. On JFK and `asr_en`,
@@ -304,6 +341,86 @@ At 119 positions, prefill took 32% less time and decoder scratch fell
 from 3,107,328 to 2,193,408 bytes. The complete timed path from PCM took
 2.3% less time. Direct placement avoids the extra allocation and copy.
 Neither placement won consistently on latency.
+
+## Full decoder and greedy selection
+
+The [decoder](decoder.cpp) owns 28 layers and one copy of the tied
+embedding and output matrix. Loading checks both payloads before sharing.
+Each layer writes rotated keys and values into its own device cache.
+The combined BF16 KV allocation is 112 KiB per reserved position.
+Long prefills submit at most four query tiles at a time. The score
+workspace is bounded at 8 MiB. A cached step needs one query regardless
+of the remaining output budget.
+
+Only the final live row is normalized and projected. The [head](../../shaders/qwen-asr/asr_decoder_head.cl)
+can retain all 151,936 BF16 logits for diagnostics or emit one maximum
+and index per 16 vocabulary entries. The [GPU reduction](../../shaders/qwen-asr/asr_decoder_argmax.cl)
+breaks ties in favor of the lowest ID. The next embedding lookup consumes
+that ID on device. The host reads only selected IDs during transcription.
+
+The following commands use an 11-second or longer reference fixture and
+the reference environment described below. Keep tracing separate from timing.
+
+```bash
+cmake --build build --parallel 4 --target asr_generation_bench asr_transcribe_bench
+export HF_HUB_OFFLINE=1
+python -B tests/asr/compare_stem.py --encoder --model "$ASR_DIR" --save-projected build/asr-projected "$WAV"
+python -B tests/asr/generation_reference.py --model "$ASR_DIR" build/asr-projected
+ZERO_ASR_TEST_MODEL="$ASR_DIR" ZERO_ASR_GENERATION_REFERENCE=build/asr-projected build/qwen_asr_generation_test
+build/asr_generation_bench "$ASR_DIR/model.safetensors" build/asr-projected/800.tower.bf16 16
+build/asr_transcribe_bench "$ASR_DIR" "$WAV" 6
+scripts/trace_graph_asr.sh --audio "$WAV" --model "$ASR_DIR/model.safetensors" --first-token
+```
+
+On JFK and `asr_en`, the complete final hidden states and diagnostic
+logits matched the independent eager reference bit for bit for prefill
+and four cached steps at 1, 13, 104 and 143 audio rows. The comparison
+caught a BF16 SiLU rounding error at 5.9375. After correcting that
+midpoint, all finite BF16 gate inputs matched with a unit multiplier.
+
+Arc 140T medians in milliseconds over 16 alternating, unprofiled runs per
+mode on JFK prefixes. These start with projected rows and include GPU
+submission, synchronization and ID readback. The step consumes the first
+selected token. Both modes reuse prepared command lists.
+
+| Prompt positions | Dense prefill | Tiled prefill | Dense step | Tiled step |
+|---:|---:|---:|---:|---:|
+| 28 | 32.26 | 32.15 | 21.89 | 21.58 |
+| 119 | 97.39 | 97.31 | 24.82 | 24.47 |
+| 158 | 134.38 | 134.68 | 26.20 | 26.19 |
+
+The tiled path uses 75,968 bytes instead of 303,872 bytes with comparable
+latency. It is the default. Grouping up to eight 32-channel tiles into
+one upload reduced startup from 4.71 to 3.01 seconds in a four-process
+alternating comparison. Staging is capped at 1 MiB per matrix.
+
+The end-to-end benchmark above includes the audio frontend, encoder,
+decoder, command recording and text assembly. On Arc 140T the 11-second
+JFK recording returned 30 tokens including EOS. Initialization took 3.00 s.
+The first transcription took 0.96 s. Over five further calls the median
+was 1.06 s (range 1.02–1.19 s), or 10.4 times real time. Median time to
+first token was 334 ms and subsequent decoding ran at 40.2 tokens/s.
+These figures exclude model load and WAV mapping from transcription time.
+
+## Native transcript comparison
+
+```bash
+export HF_HUB_OFFLINE=1
+python -B tests/asr/window_reference.py --model "$ASR_DIR" /path/to/corpus/*.wav >build/asr-window.jsonl
+python -B tests/asr/check_native.py --model "$ASR_DIR" --reference build/asr-window.jsonl /path/to/corpus/*.wav
+```
+
+The reference converts the checkpoint's audio window boundaries into an
+explicit mask and sets the nested audio and text attention implementations
+to eager. The top-level eager setting alone left both nested modules on
+SDPA in the pinned environment. The native run receives the same normalized
+waveform, verified by hash. All 18 clips in nine languages matched the
+windowed eager reference in token IDs, language and text. With the window
+mask and SDPA, one German clip had a different two-token spelling of the
+same text. With the original unmasked reference, one English clip and one
+Japanese clip also differed in wording or punctuation. These checks measure
+agreement with specific inference settings. Human-reference accuracy and
+external performance parity remain open.
 
 ## Feature and transcript comparison
 

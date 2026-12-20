@@ -8,13 +8,13 @@ live transcription. Qwen4 can use the completed transcript as ordinary
 user text. Transcription must work without Qwen4, PLE or a vision projector.
 
 **Match or beat the reference one feature at a time.** Use the same
-development cycle as the [Qwen-VL plan](../qwen-vl/PLAN.md). The optional
-GPU path now runs through the first causal decoder block and one cached step.
+development cycle as the [Qwen-VL plan](../qwen-vl/PLAN.md). The default build now runs
+[offline transcription](README.md#offline-transcription) on 16 kHz PCM16 WAV input.
 [Row 6 measurements](README.md#first-encoder-attention) cover attention and
 [row 7 measurements](README.md#first-complete-encoder-block) include the
 feed-forward network. [Row 8 measurements](README.md#complete-audio-encoder)
 cover all 18 layers and the output projection. [Row 9 measurements](README.md#first-causal-decoder-block)
-cover direct audio insertion, prefill and the first cached step. Row 10
+cover direct audio insertion, prefill and the first cached step. [Row 10](README.md#full-decoder-and-greedy-selection)
 extends this to 28 layers and greedy selection. See also the
 [native stem](README.md#convolution-and-input-projection) and [resampling
 experiments](resample-features.md). External performance parity remains open.
@@ -317,7 +317,9 @@ longer prefill tiles to 8 MiB of score scratch. The cached-step benchmark
 releases the encoder and stem after prefill and processes one fixed token.
 See the [correctness and performance checks](README.md#first-causal-decoder-block).
 
-**Row 10.** Write rotated keys and values directly into their final KV
+**Row 10 implemented.** The tiled head saves 75% of the output scratch
+with comparable latency. The [benchmark and reference tests](README.md#full-decoder-and-greedy-selection)
+cover both projection modes. Write rotated keys and values directly into their final KV
 slots. For greedy selection, project only the final live prompt row and
 each new decode row. Compare a reusable logits vector with per-tile
 maxima and a final GPU reduction. Preserve tie-breaking and verify every
@@ -349,8 +351,8 @@ and tests. Host file decoding and PCM preparation are separate from inference.
 
 ## 5. Expose one engine to callers
 
-Add `transcriber.hpp` with a checked factory, immutable shared weights
-and per-request state. Accept a borrowed PCM span with its sample format,
+The [transcriber](transcriber.hpp) owns a serial GPU context and model weights.
+Each transcription allocates independent decoder state. Accept a borrowed PCM span with its sample format,
 channels and rate, including normalized mono input. Keep each block alive
 and immutable until its copy or final direct GPU read completes, including
 on cancellation. Accept language, optional context, output budget and
@@ -358,8 +360,7 @@ cancellation. Return language, text and completion status.
 Keep generated IDs and timing available to
 the benchmark. Use this same implementation for all entry points.
 
-1. **Offline CLI.** Register `zero asr` in [main.cpp](../main.cpp).
-   Proposed commands are shown below. Leave automatic language detection
+1. **Offline CLI implemented.** `zero asr` is registered in [main.cpp](../main.cpp). Leave automatic language detection
    on when the language is omitted.
 
    ```sh
@@ -367,7 +368,9 @@ the benchmark. Use this same implementation for all entry points.
    ./build/zero asr --model "$ASR_DIR" --audio speech.wav --language German --output json
    ```
 
-2. **Long recordings.** Follow the reference's low-energy splitting around
+2. **Long recordings in validation.** The [planner](chunks.cpp) and WAV mapping are integrated.
+   Full-duration GPU throughput and speech joins at the real boundary still need verification.
+   Follow the reference's low-energy splitting around
    1,200 seconds, preserve original sample offsets and pad short tails as
    specified. Reuse input spans and retain only the boundary search region
    and active chunk when reading incrementally. Preserve recording-wide

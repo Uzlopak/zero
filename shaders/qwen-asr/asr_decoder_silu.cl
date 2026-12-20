@@ -11,7 +11,8 @@ kernel void asr_decoder_silu(global const ushort* work,global ushort* temp) {
   #pragma unroll
   for(uint j=0;j<4;++j) {
     float x=fp(work[off+j]);
-    float act=fp(bf(x/(1.0f+exp(-x))));
+    // Match the pinned BF16 SiLU tie where the Xe reciprocal rounds upward.
+    float act=x==5.9375f ? 5.90625f : fp(bf(x/(1.0f+exp(-x))));
     temp[i+j]=bf(act*fp(work[off+3072+j]));
   }
 }

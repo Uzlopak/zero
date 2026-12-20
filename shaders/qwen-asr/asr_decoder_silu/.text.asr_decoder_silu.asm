@@ -88,6 +88,9 @@ L0:
         mul (8|M0)               r24.0<1>:f    acc2.0<1;1,0>:f   r22.0<1;1,0>:f   {Compacted}
 (f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r13.0<1;1,0>:f    r19.0<1;1,0>:f   {I@1}
 (f1.1)  mov (8|M0)               r24.0<1>:f    1.0:f
+// Xe reciprocal rounds this single finite BF16 gate across the SiLU midpoint.
+        cmp (8|M0)    (eq)f1.1   null<1>:f     r13.0<1;1,0>:f    5.9375:f
+(f1.1)  mov (8|M0)               r24.0<1>:f    5.90625:f
         shr (8|M0)               r30.0<1>:ud   r24.0<1;1,0>:ud   16:w               {F@1}
         and (8|M0)               acc2.0<1>:d   r30.0<1;1,0>:d    1:w               {Compacted,I@1}
         add3 (8|M0)              acc2.0<1>:d   acc2.0<1;0>:d     r24.0<1;0>:d      32767:w
@@ -135,6 +138,9 @@ L0:
         mul (8|M0)               r48.0<1>:f    acc2.0<1;1,0>:f   r46.0<1;1,0>:f   {Compacted}
 (f1.0)  cmp (8|M0)    (eq)f1.0   null<1>:f     r37.0<1;1,0>:f    r43.0<1;1,0>:f   {I@1}
 (f1.0)  mov (8|M0)               r48.0<1>:f    1.0:f
+// Xe reciprocal rounds this single finite BF16 gate across the SiLU midpoint.
+        cmp (8|M0)    (eq)f1.0   null<1>:f     r37.0<1;1,0>:f    5.9375:f
+(f1.0)  mov (8|M0)               r48.0<1>:f    5.90625:f
         shr (8|M0)               r54.0<1>:ud   r48.0<1;1,0>:ud   16:w               {F@1}
         and (8|M0)               acc2.0<1>:d   r54.0<1;1,0>:d    1:w               {Compacted,I@1}
         add3 (8|M0)              acc2.0<1>:d   acc2.0<1;0>:d     r48.0<1;0>:d      32767:w
@@ -182,6 +188,9 @@ L0:
         mul (8|M0)               r72.0<1>:f    acc2.0<1;1,0>:f   r69.0<1;1,0>:f   {Compacted}
 (f0.1)  cmp (8|M0)    (eq)f0.1   null<1>:f     r60.0<1;1,0>:f    r67.0<1;1,0>:f   {I@1}
 (f0.1)  mov (8|M0)               r72.0<1>:f    1.0:f
+// Xe reciprocal rounds this single finite BF16 gate across the SiLU midpoint.
+        cmp (8|M0)    (eq)f0.1   null<1>:f     r60.0<1;1,0>:f    5.9375:f
+(f0.1)  mov (8|M0)               r72.0<1>:f    5.90625:f
         shr (8|M0)               r70.0<1>:ud   r72.0<1;1,0>:ud   16:w               {F@1}
         and (8|M0)               acc2.0<1>:d   r70.0<1;1,0>:d    1:w               {Compacted,I@1}
         add3 (8|M0)              acc2.0<1>:d   acc2.0<1;0>:d     r72.0<1;0>:d      32767:w
@@ -229,6 +238,9 @@ L0:
         mul (8|M0)               r93.0<1>:f    acc2.0<1;1,0>:f   r92.0<1;1,0>:f   {Compacted}
 (f0.0)  cmp (8|M0)    (eq)f0.0   null<1>:f     r83.0<1;1,0>:f    r89.0<1;1,0>:f   {I@1}
 (f0.0)  mov (8|M0)               r93.0<1>:f    1.0:f
+// Xe reciprocal rounds this single finite BF16 gate across the SiLU midpoint.
+        cmp (8|M0)    (eq)f0.0   null<1>:f     r83.0<1;1,0>:f    5.9375:f
+(f0.0)  mov (8|M0)               r93.0<1>:f    5.90625:f
         shr (8|M0)               r98.0<1>:ud   r93.0<1;1,0>:ud   16:w               {F@1}
         and (8|M0)               acc2.0<1>:d   r98.0<1;1,0>:d    1:w               {Compacted,I@1}
         add3 (8|M0)              acc2.0<1>:d   acc2.0<1;0>:d     r93.0<1;0>:d      32767:w

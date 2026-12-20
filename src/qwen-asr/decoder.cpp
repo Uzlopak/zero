@@ -33,10 +33,19 @@ Status record_decoder_attention(ZeBatch& batch, const ZeKernel& kernel, const Ze
 uint32_t Decoder::prefill_dispatches(const DecoderState& s, uint32_t chunk) const {
   if (!chunk) return 0;
   chunk = std::min(chunk, s.tile_);
-  return 1 + (step_dispatches - 1) * ((s.rows_ + chunk - 1) / chunk);
+  return 1 + (layers_.size() > 1 ? 3 : 0) +
+         uint32_t(layers_.size()) * (step_dispatches - 1) * ((s.rows_ + chunk - 1) / chunk);
 }
 Status Decoder::record_prefill(ZeBatch& batch, const DecoderState& s, const ZeBuffer* copy, uint32_t chunk) const {
-  if (!chunk || s.hidden_.allocation_context() != embedding_.allocation_context())
+  return record_range(batch, s, 0, s.rows_, copy, chunk);
+}
+Status Decoder::record_range(ZeBatch& batch, const DecoderState& s, uint32_t begin, uint32_t count,
+                             const ZeBuffer* copy, uint32_t chunk) const {
+  if (!count || begin >= s.rows_ || count > s.rows_ - begin || (copy && begin))
+    return failure("invalid ASR prefill range");
+  const auto end = begin + count;
+  if (!chunk || s.kv_.size() != layers_.size() ||
+      s.hidden_.allocation_context() != embedding_.allocation_context())
     return failure("invalid decoder chunk or context");
   if (copy) {
     auto x = uintptr_t(copy->mapped()), y = uintptr_t(s.hidden_.mapped());
@@ -44,48 +53,56 @@ Status Decoder::record_prefill(ZeBatch& batch, const DecoderState& s, const ZeBu
         (x <= y ? y - x < copy->size() : x - y < s.hidden_.size()))
       return failure("invalid decoder audio buffer");
   }
-  batch.set_section("asr.decoder.input");
-  ZERO_CHECK(batch.add("asr_decoder_embed", kernels_.at("embed").kernel,
-                       {copy ? s.rows_ : s.rows_ - s.audio_, 1, 1}, {128, 1, 1},
-                       {s.ids_, ZeArg(embedding_).traffic((s.rows_ - s.audio_) * 2048), copy ? *copy : s.hidden_,
-                        s.hidden_, u(s.offset_), u(s.audio_), u(copy ? 1 : 0), u(0)}));
+  if (!begin) {
+    batch.set_section("asr.decoder.input");
+    ZERO_CHECK(batch.add("asr_decoder_embed", kernels_.at("embed").kernel,
+                         {copy ? s.rows_ : s.rows_ - s.audio_, 1, 1}, {128, 1, 1},
+                         {s.ids_, ZeArg(embedding_).traffic((s.rows_ - s.audio_) * 2048), copy ? *copy : s.hidden_,
+                          s.hidden_, u(s.offset_), u(s.audio_), u(copy ? 1 : 0), u(0)}));
+  }
   chunk = std::min(chunk, s.tile_);
-  for (uint32_t first = 0; first < s.rows_; first += chunk)
-    ZERO_CHECK(block(batch, s, first, std::min(chunk, s.rows_ - first), false));
+  for (uint32_t first = begin; first < end; first += chunk)
+    for (uint32_t i = 0; i < layers_.size(); ++i)
+      ZERO_CHECK(block(batch, s, first, std::min(chunk, end - first), false, i));
+  if (end == s.rows_ && layers_.size() > 1) return select(batch, s, 0);
   return {};
 }
 Status Decoder::record_step(ZeBatch& batch, const DecoderState& s, uint32_t token) const {
-  if (token >= 151705 || s.hidden_.allocation_context() != embedding_.allocation_context())
+  if (layers_.size() != 1 || s.kv_.size() != 1 || token >= 151705 ||
+      s.hidden_.allocation_context() != embedding_.allocation_context())
     return failure("invalid decoder token or context");
   batch.set_section("asr.decoder.step");
   ZERO_CHECK(batch.add(
       "asr_decoder_embed", kernels_.at("embed").kernel, {1, 1, 1}, {128, 1, 1},
       {s.ids_, ZeArg(embedding_).traffic(2048), s.hidden_, s.hidden_, u(s.rows_), u(0), u(2), u(token)}));
-  return block(batch, s, s.rows_, 1, true);
+  return block(batch, s, s.rows_, 1, true, 0);
 }
 
-Status Decoder::block(ZeBatch& batch, const DecoderState& s, uint32_t first, uint32_t rows, bool step) const {
-  if (!step) batch.set_section("asr.decoder.0.prefill." + std::to_string(first));
+Status Decoder::block(ZeBatch& batch, const DecoderState& s, uint32_t first, uint32_t rows, bool step,
+                      uint32_t index) const {
+  const auto& l = layers_[index];
+  const auto& kv = s.kv_[index];
+  if (!step) batch.set_section("asr.decoder." + std::to_string(index) + ".prefill." + std::to_string(first));
   const auto norm = [&](const ZeBuffer& weight, uint32_t heads) -> Status {
     return batch.add(heads == 1 ? "asr_decoder_norm" : "asr_decoder_qk_rope", kernels_.at("norm").kernel,
                      {rows, heads, 1}, {64, 1, 1},
-                     {s.hidden_, weight, kn_, s.temp_, s.work_, s.keys_, u(first), u(heads)});
+                     {s.hidden_, weight, l.kn, s.temp_, s.work_, kv.keys, u(first), u(heads)});
   };
   const auto linear = [&](const char* name, const ZeBuffer& weight, uint32_t mode, uint32_t width) -> Status {
     return batch.add(name, kernels_.at("linear").kernel, {width / (step ? 8u : 64u), 1, (rows + 15) / 16},
                      {8, 8, 1},
-                     {s.temp_, weight, s.work_, s.hidden_, s.values_, u(first), u(rows), u(mode), u(step)});
+                     {s.temp_, weight, s.work_, s.hidden_, kv.values, u(first), u(rows), u(mode), u(step)});
   };
-  ZERO_CHECK(norm(norm_, 1));
-  ZERO_CHECK(linear("asr_decoder_qkv", qkv_, 0, 4096));
-  ZERO_CHECK(norm(qn_, 24));
-  ZERO_CHECK(record_decoder_attention(batch, kernels_.at("attention").kernel, s.work_, s.keys_, s.values_, s.temp_,
+  ZERO_CHECK(norm(l.norm, 1));
+  ZERO_CHECK(linear("asr_decoder_qkv", l.qkv, 0, 4096));
+  ZERO_CHECK(norm(l.qn, 24));
+  ZERO_CHECK(record_decoder_attention(batch, kernels_.at("attention").kernel, s.work_, kv.keys, kv.values, s.temp_,
                                       s.scores_.size() ? s.scores_ : s.temp_, first, rows));
-  ZERO_CHECK(linear("asr_decoder_out", out_, 1, 1024));
-  ZERO_CHECK(norm(post_, 1));
-  ZERO_CHECK(linear("asr_decoder_gate_up", gate_up_, 2, 6144));
+  ZERO_CHECK(linear("asr_decoder_out", l.out, 1, 1024));
+  ZERO_CHECK(norm(l.post, 1));
+  ZERO_CHECK(linear("asr_decoder_gate_up", l.gate_up, 2, 6144));
   ZERO_CHECK(batch.add("asr_decoder_silu", kernels_.at("silu").kernel, {rows * 6, 1, 1}, {128, 1, 1},
                        {s.work_, s.temp_}));
-  return linear("asr_decoder_down", down_, 3, 1024);
+  return linear("asr_decoder_down", l.down, 3, 1024);
 }
 } // namespace zero::asr

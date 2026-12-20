@@ -11,7 +11,7 @@ demand to leave more memory for context and other applications.
 
 ## Build
 
-From the repository root, use a C++23 toolchain, CMake 3.20 or newer, Rust
+From the repository root, use C and C++23 compilers, CMake 3.20 or newer, Rust
 with Cargo, and Intel's Level Zero headers, loader, GPU driver, and `ocloc`.
 The first build downloads pinned dependencies. The default kernel target is
 `arl-h` (Arc 140T).
@@ -34,6 +34,20 @@ Image input remains available. Only optional reference capture tools need
 The Release build produces `build/zero` and assembles the kernels into
 `build/ze/`. If you move the executable, keep `ze/` beside it or set
 `ZERO_KERNELS` to the kernel directory.
+
+## Transcribe audio
+
+The default build runs Qwen3-ASR-0.6B independently of Qwen4. Supply a
+local checkpoint directory and a 16 kHz mono or stereo PCM16 WAV file.
+
+```sh
+./build/zero asr --model "$ASR_DIR" --audio speech.wav --output json
+```
+
+See [offline transcription](src/qwen-asr/README.md) for language selection,
+context and benchmarks. CMake verifies the pinned utf8proc 2.10.0 sources
+for tokenizer normalization. Set `ZERO_UTF8PROC_DIR` to a matching source
+directory for an offline build.
 
 ## Run Qwen4
 

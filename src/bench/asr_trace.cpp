@@ -19,7 +19,7 @@ namespace {
 using namespace zero;
 using asr::EncoderStage;
 struct DecoderOptions {
-  bool enabled = false, copy = false, step = false;
+  bool enabled = false, copy = false, step = false, full = false;
 };
 
 template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T& data) {
@@ -56,9 +56,11 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
       encoder.emplace(std::move(tower));
       if (options.enabled) {
         ZERO_ASSIGN(prompt, asr::decoder_prompt(rows));
-        ZERO_ASSIGN(sequence, asr::DecoderState::create(*ctx, prompt, rows, 1, 65536));
+        ZERO_ASSIGN(sequence,
+                    asr::DecoderState::create(*ctx, prompt, rows, 1, 65536,
+                                              options.full ? asr::DecoderMode::tiled : asr::DecoderMode::block));
         state.emplace(std::move(sequence));
-        ZERO_ASSIGN(layer, asr::Decoder::load(*ctx, dir, file));
+        ZERO_ASSIGN(layer, asr::Decoder::load(*ctx, dir, file, options.full));
         decoder.emplace(std::move(layer));
       }
       ZERO_ASSIGN(result, state && !options.copy
@@ -165,7 +167,8 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
   }
   MediaTrace trace;
   ZERO_CHECK(recorded->run(true));
-  const char* endpoint = decoder                            ? " through first causal decoder block"
+  const char* endpoint = options.full                       ? " through GPU greedy selection"
+                         : decoder                          ? " through first causal decoder block"
                          : stage == EncoderStage::tower     ? " through all 18 layers and output projection"
                          : stage == EncoderStage::block     ? " through encoder block 0"
                          : stage == EncoderStage::attention ? " through first attention residual"
@@ -188,11 +191,12 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
       options.copy = true;
       continue;
     }
-    if (flag == "--decoder" || flag == "--decoder-only" || flag == "--cached-step") {
+    if (flag == "--first-token" || flag == "--decoder" || flag == "--decoder-only" || flag == "--cached-step") {
       if (stage) return failure("select one ASR stage");
       options.enabled = true;
       options.step = flag == "--cached-step";
-      isolate = flag != "--decoder";
+      options.full = flag == "--first-token";
+      isolate = flag != "--decoder" && !options.full;
       stage = EncoderStage::tower;
       continue;
     }
@@ -234,7 +238,8 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
   if (path.empty())
     return failure(
         "usage: asr_trace --audio FILE.wav [--model MODEL.safetensors [--encoder | --encoder-only | --block | "
-        "--block-only | --tower | --tower-only | --decoder | --decoder-only | --cached-step]] [--copy-audio] "
+        "--block-only | --tower | --tower-only | --decoder | --first-token | --decoder-only | --cached-step]] "
+        "[--copy-audio] "
         "[--trace-graph DIR | --bench-runs N [--record-each]]");
   std::ifstream file(path, std::ios::binary | std::ios::ate);
   if (!file) return failure("cannot open WAV: " + path, ErrorCode::io);

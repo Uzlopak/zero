@@ -1,5 +1,6 @@
 // The `zero` binary: one front end with llama.cpp-style subcommands. Models run on Level Zero.
 #include "cli/cli.hpp"
+#include "cli/asr.hpp"
 #include "cli/download.hpp"
 #include "cli/preset.hpp"
 #include "cli/split_experts.hpp"
@@ -33,6 +34,13 @@ zero::Result<int> run_model_command(int argc, char** argv) {
 static int dispatch(int argc, char** argv) {
   // `bench` keeps llama-bench's meanings of -p and -n, so it parses the arguments untranslated.
   const std::string_view command = argc > 1 ? argv[1] : "";
+  if (command == "asr") {
+    const std::vector<std::string_view> args(argv + 2, argv + argc);
+    auto result = zero::cli::run_asr(args);
+    if (result) return *result;
+    std::cerr << "zero asr: " << result.error().message << '\n';
+    return 1;
+  }
   if (command == "bench") return zero::run_inference_bench_cli(argc - 1, argv + 1);
   if (command == "help" || command == "--help" || command == "-h") {
     std::cout << zero::cli_help();

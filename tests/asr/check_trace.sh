@@ -64,3 +64,10 @@ if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
   grep -qF '["asr_decoder_embed<br' "$graph"
   grep -qF '["asr_decoder_down<br' "$graph"
 fi
+if "$binary" --audio "$tmp/audio.wav" --first-token; then exit 1; fi
+if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
+  "$binary" --audio "$tmp/audio.wav" --first-token --model "$ZERO_ASR_TEST_MODEL/model.safetensors" --trace-graph "$tmp/greedy"
+  graph="$tmp/greedy/asr.mmd"
+  grep -qF '["asr.decoder.27.prefill.0"]' "$graph"
+  grep -qF '["asr_decoder_argmax<br' "$graph"
+fi

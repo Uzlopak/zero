@@ -32,6 +32,7 @@ std::vector<std::string> cli_llama_aliases(std::span<const char* const> argument
 std::string_view cli_help() {
   static const std::string help=std::string(
          "usage: zero -m FILE [-p TEXT | -cnv] [options]   answer one prompt, or chat (the default without -p)\n"
+         "       zero asr --model DIR --audio FILE       transcribe 16 kHz PCM16 WAV audio\n"
          "       zero serve -m FILE [options]              OpenAI-compatible server\n"
          "       zero bench -m FILE [options]              prompt and generation speed, as llama-bench\n"
          "       zero bench --generate --help              compare speculative generation modes\n"
