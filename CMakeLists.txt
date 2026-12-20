@@ -1188,13 +1188,17 @@ add_executable(vision_queue_test src/serve/vision_queue_test.cpp)
 target_link_libraries(vision_queue_test PRIVATE zero_serve)
 add_test(NAME vision_queue COMMAND vision_queue_test)
 set_tests_properties(vision_queue PROPERTIES TIMEOUT 20)
-foreach(kernel IN ITEMS vision_embed vision_attn_prep vision_qsa_keys vision_expert_rank)
+foreach(kernel IN ITEMS vision_embed vision_attn_prep vision_qsa_keys vision_expert_rank
+                        vision_attn_prep_nvfp4 vision_qsa_keys_nvfp4 vision_attn_g8_nvfp4 vision_attn_qsa_nvfp4)
   zero_ze_kernel(${kernel})
   add_dependencies(qwen4_ze ze_kernel_${kernel})
 endforeach()
+add_dependencies(qwen4_ze_kv_attn_test ze_kernel_attn_g8 ze_kernel_attn_qsa
+                 ze_kernel_vision_attn_g8_nvfp4 ze_kernel_vision_attn_qsa_nvfp4)
 add_executable(vision_gpu_test src/runner/vision_test.cpp)
-target_link_libraries(vision_gpu_test PRIVATE zero_ze)
-add_dependencies(vision_gpu_test ze_kernel_vision_embed ze_kernel_vision_attn_prep ze_kernel_vision_qsa_keys)
+target_link_libraries(vision_gpu_test PRIVATE zero_ze qwen4_reference)
+add_dependencies(vision_gpu_test ze_kernel_vision_embed ze_kernel_vision_attn_prep ze_kernel_vision_qsa_keys
+                 ze_kernel_vision_attn_prep_nvfp4 ze_kernel_vision_qsa_keys_nvfp4)
 add_test(NAME vision_gpu COMMAND vision_gpu_test ${CMAKE_BINARY_DIR}/ze)
 set_tests_properties(vision_gpu PROPERTIES RUN_SERIAL TRUE)
 

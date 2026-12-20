@@ -82,9 +82,9 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
     }
     return;
   }
-  // The key loop's lane L decodes values 32L..32L+31, the query's float4s 8L..8L+7. They are stored transposed,
-  // float4 8L + j of a head at j * 8 + L, so the eight lanes of a subgroup (one SIMD8 instruction) read eight
-  // consecutive float4s: 128 contiguous bytes of SLM, no bank conflicts.
+  // Both schedules read eight consecutive float4s per SIMD8 instruction from SLM.
+  // Text transposes the query so lane L consumes values 32L..32L+31. Vision
+  // keeps FP32 attention's lane order, with float4 columns 8*j+L on lane L.
   local float4 query[HEADS * 64];
   local float coeff[CHUNK * HEADS];
   local float peak[HEADS], total[HEADS], keep[HEADS];
@@ -94,7 +94,11 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
   local uint prefix_count;
 #endif
 #endif
+#ifdef VISION_ORDER
+  for (uint i = tid; i < HEADS * 64; i += 128) query[i] = q4[query_at + kv * HEADS * 64 + i];
+#else
   for (uint i = tid; i < HEADS * 64; i += 128) query[i / 64 * 64 + i % 8 * 8 + i % 64 / 8] = q4[query_at + kv * HEADS * 64 + i];
+#endif
   if (tid < HEADS) { peak[tid] = -INFINITY; total[tid] = 0.0f; keep[tid] = 1.0f; }
   float2 acc[HEADS];
   #pragma unroll
@@ -130,8 +134,7 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
 #else
 #define POSITION(i) (from + (i))
 #endif
-    // A subgroup scores one key against all heads. Lane L reads its 16 code bytes (groups 2L and 2L + 1: the
-    // subgroup's eight loads are the row's 128 contiguous bytes) and its two scale bytes (16 contiguous bytes).
+    // A subgroup scores one key against all heads.
     #pragma nounroll
     for (uint i = subgroup; i < here; i += 16) {
 #ifdef SPLIT
@@ -139,6 +142,19 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
 #else
       global const uchar* row = keys + (kv * 144 + POSITION(i) * stride);
 #endif
+#ifdef VISION_ORDER
+      // Match the FP32 vision dot products after rounding K/V. Adjacent lanes
+      // share a code word, low four nibbles first, and four lanes share a scale.
+      float score[HEADS] = {0.0f};
+      #pragma nounroll
+      for (uint j = 0; j < 8; ++j) {
+        const uint col = j * 8 + lane;
+        const uint word = ((global const uint*)row)[col / 2];
+        const float4 key = decode4(word, (col % 2) * 4, e4m3(row[128 + col / 4]));
+        #pragma unroll
+        for (uint h = 0; h < HEADS; ++h) score[h] += dot(key, query[h * 64 + col]);
+      }
+#else
       const uint4 codes = vload4(lane, (global const uint*)row);
       const uint scales = ((global const ushort*)(row + 128))[lane];
       const float low = e4m3(scales & 255u), high = e4m3(scales >> 8);
@@ -157,6 +173,7 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
         #pragma unroll
         for (uint h = 0; h < HEADS; ++h) score[h] += dot(key[j], query[h * 64 + j * 8 + lane]);
       }
+#endif
       #pragma unroll
       for (uint h = 0; h < HEADS; ++h) {
         const float sum = sub_group_reduce_add(score[h]) * 0.0625f;  // 1 / sqrt(256)

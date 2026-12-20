@@ -38,7 +38,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   p->taps_=taps;
   p->vision_=vision;
   if (vision) {
-    if (nvfp4 || config.rope_dims!=64) return failure("unsupported vision attention configuration");
+    if (config.rope_dims!=64) return failure("unsupported vision attention configuration");
     ZERO_ASSIGN(overlay,Qwen4ZeKernel::load(context,directory,"vision_embed"));
     p->kernels_.emplace("vision_embed",std::move(overlay));
     if (width>1 && weights.experts() && std::has_single_bit(config.experts_used)) {
@@ -74,9 +74,11 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
        "f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
-    const auto binary=vision && (std::string_view(name)=="attn_prep" || std::string_view(name)=="qsa_keys") ? "vision_"+std::string(name)
-        : p->qsa_pair_ && std::string_view(name)=="qsa_score" ? "qsa_score_nvfp4_pair"
-        : qwen4_kv_kernel(name,nvfp4);
+    const std::string_view op=name;
+    auto binary=qwen4_kv_kernel(op,nvfp4);
+    if (vision && (op=="attn_prep" || op=="qsa_keys" || (nvfp4 && (op=="attn_g8" || op=="attn_qsa"))))
+      binary="vision_"+binary;
+    if (p->qsa_pair_ && op=="qsa_score") binary="qsa_score_nvfp4_pair";
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,binary.c_str()));
     p->kernels_.emplace(name,std::move(kernel));
   }

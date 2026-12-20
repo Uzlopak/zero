@@ -68,6 +68,8 @@ kernel void attn_prep_nvfp4(global const float* qg, global const float* q_w, glo
                             uint rope
 #ifdef SPLIT
                             , uint boundary, uint capacity
+#elif defined(VISION)
+                            , global const uint4* positions
 #endif
                             ) {
   const uint token=get_group_id(1);

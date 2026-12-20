@@ -30,7 +30,11 @@ float e4m3_value(uint byte) {
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void qsa_keys_nvfp4(global float* q, global const float* k, global float* keys, global uchar* pooled,
                      global const float* q_norm, global const float* k_norm, global const uint* step, uint rope,
-                     uint blocks) {
+                     uint blocks
+#ifdef VISION
+                     , global const uint4* positions
+#endif
+                     ) {
   const uint i = get_local_id(0), t = get_group_id(0);
   const uint first = step[0];
   if (t >= step[1]) return;
@@ -60,7 +64,14 @@ kernel void qsa_keys_nvfp4(global float* q, global const float* k, global float*
   for (uint a = 0; a < 2; ++a) {
     if ((a == 0 ? from < HEADS : rows > HEADS) && i < rope) {
       float c;
-      const float s = sincos((float)(a == 0 ? position : start) * frequency, &c);
+      // The pooled key rotates at the block's first slot, even across chunks.
+      const uint at = a == 0 ? position : start;
+#ifdef VISION
+      const uint coordinate = positions[at][(i < half_dims ? i : i - half_dims) % 3];
+#else
+      const uint coordinate = at;
+#endif
+      const float s = sincos((float)coordinate * frequency, &c);
       if (a == 0) { head_cos = c; head_sin = s; } else { pooled_cos = c; pooled_sin = s; }
     }
   }

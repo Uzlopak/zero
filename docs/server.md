@@ -10,6 +10,8 @@ Options include `--host`, `--port`, `-c`, `--parallel` (`-np`), `--alias`, `--ap
 `-n`, `--think`, `--constrain-tools`, [repetition penalties](#repetition-penalties) and the Qwen4 flags of `zero --help`.
 
 For [still-image input](mmproj.md), start the server with `--mmproj FILE`.
+The default attention cache is FP32. Add `-ctk nvfp4 -ctv nvfp4` to use
+NVFP4 for keys and values. Keep speculation disabled with either format.
 The native projector shares the decoder’s Level Zero context. User messages on `/v1/chat/completions` can
 include inline `image_url` parts. The embedded UI enables image attachments
 when `/props` advertises vision. The 8 MiB request limit includes base64 and

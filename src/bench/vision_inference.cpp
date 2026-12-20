@@ -26,19 +26,23 @@ using namespace zero;
 }
 
 [[nodiscard]] Status run(int argc,char** argv) {
-  if (argc!=6) return failure("usage: vision_inference_bench MODEL PLE MMPROJ KERNELS JPEG_OR_WEBP");
+  if (argc!=6 && !(argc==7 && std::string_view(argv[6])=="--nvfp4"))
+    return failure("usage: vision_inference_bench MODEL PLE MMPROJ KERNELS JPEG_OR_WEBP [--nvfp4]");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   Qwen4ZeOptions options;
   options.positions=1024;
+  options.nvfp4_kv=argc==7;
   options.max_expert_cache=0;
   options.model_path=argv[1];
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[4],options));
   ZERO_ASSIGN(projector,Projector::open_device(argv[3],file,config,tokenizer,options.positions,gpu->vision_context(),argv[4]));
   if (!gpu->expert_cache_file().empty() || gpu->expert_load_metrics()->loaded!=uint64_t(config.layers)*config.experts)
     return failure("the benchmark requires all experts in memory");
+  std::cerr<<"{\"runtime\":{\"max_expert_cache_slots_per_layer\":"<<options.max_expert_cache
+           <<",\"expert_cache_file\":null,\"kv\":\""<<(options.nvfp4_kv?"nvfp4":"f32")<<"\"}}\n";
   ZERO_ASSIGN(ids,qwen4_prompt(tokenizer,"Describe the details of the image in 200 words.",true,1));
   const std::vector<int32_t> input(ids.begin(),ids.end());
   ZERO_ASSIGN(paper,vision_fixture(argv[5]));

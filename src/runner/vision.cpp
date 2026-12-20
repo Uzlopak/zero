@@ -14,9 +14,9 @@ Status Qwen4Ze::set_vision_rows(const VisionPrompt& input,const ZeBuffer& rows,c
 
 Status Qwen4Ze::set_vision_impl(const VisionPrompt& input,const ZeBuffer* device_rows,const ZeContext* owner) {
   static_assert(sizeof(VisionPosition)==16);
-  if (!tokens_.empty() || vision_ || options_.draft || dflash_ || options_.ngram || options_.nvfp4_kv ||
+  if (!tokens_.empty() || vision_ || options_.draft || dflash_ || options_.ngram ||
       chunks_.empty() || options_.trace || layers_!=c_.layers)
-    return failure("image input needs a fresh Qwen4 sequence with FP32 KV and no speculation");
+    return failure("image input needs a fresh Qwen4 sequence with no speculation");
   if (input.positions.size()!=positions_ || input.tokens.size()>=positions_)
     return failure("invalid Qwen4 image positions");
   size_t rows=0;
@@ -122,7 +122,7 @@ Status Qwen4Ze::vision_prefill(std::span<const uint32_t> tokens,bool select_last
     const uint32_t width=Qwen4ZePrefill::vision_width(uint32_t(tokens_.size()),n,qsa_blocks());
     ZERO_ASSIGN(graph,vision_graphs_.get(width,[&] {
       return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
-          width,chunks_.front().get(),false,nullptr,false,&vision_inputs_);
+          width,chunks_.front().get(),options_.nvfp4_kv,nullptr,options_.qsa_pair,&vision_inputs_);
     }));
     ZERO_CHECK(chunk(*graph,tokens.first(width)));
     tokens=tokens.subspan(width);

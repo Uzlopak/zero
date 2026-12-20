@@ -12,6 +12,9 @@ Result<CliOptions> parse(std::vector<const char*> arguments) {
 int main() {
   const auto vision=test_value(parse({"--model","m","--ple","e","--mmproj","v","--image","a","--image","b","--prompt","hi"}));
   test_require(vision.mmproj=="v" && vision.images==std::vector<std::string>{"a","b"},"image order");
+  const auto packed=test_value(parse({"--model","m","--ple","e","--mmproj","v","-ctk","nvfp4","-ctv","nvfp4"}));
+  test_require(packed.kv==KvCacheType::nvfp4 && packed.mmproj=="v","packed vision KV for serve");
+  test_require(!parse({"--model","m","--ple","e","--mmproj","v","-ctk","nvfp4"}),"mixed vision KV");
   test_require(!parse({"--model","m","--ple","e","--image","a","--prompt","hi"}),"missing projector");
   test_require(!parse({"--model","m","--ple","e","--mmproj","a","--mmproj","b"}),"duplicate projector");
   test_require(!parse({"--model","m","--ple","e","--mmproj","v","--image","i","--draft"}),"vision with draft");

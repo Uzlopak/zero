@@ -227,8 +227,8 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   if (!o.images.empty() && o.mmproj.empty()) return failure("--image requires --mmproj FILE");
   if (o.trace.vision && o.images.empty()) return failure("--trace vision requires --mmproj FILE and --image FILE");
   if (!o.images.empty() && (!o.prompt_cache.empty() || !o.cache_disk.empty())) return failure("image prompts cannot use persistent prompt caches");
-  if (!o.mmproj.empty() && (o.draft || !o.drafter.empty() || o.ngram || o.kv==KvCacheType::nvfp4))
-    return failure("--mmproj requires FP32 KV and speculation disabled");
+  if (!o.mmproj.empty() && (o.draft || !o.drafter.empty() || o.ngram))
+    return failure("--mmproj requires speculation disabled");
   ZERO_CHECK(o.filters.advanced.validate());
   o.filters.advanced.seed=o.seed;
   if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (Q8_0 or BF16)");

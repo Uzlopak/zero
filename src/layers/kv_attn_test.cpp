@@ -111,6 +111,33 @@ int main(int argc, char** argv) {
 
   test_require(std::memcmp(plain.mapped(),over_all.mapped(),tokens*partial*4)==0,
       "attn_qsa_nvfp4 over every cell equals attn_g8_nvfp4");
+  // The vision decoder preserves the FP32 dot-product order after KV rounding.
+  // Compare all partials, including the empty runs and the last short chunk.
+  const auto full_k=upload(*context,keys), full_v=upload(*context,values);
+  for (bool sparse_mode:{false,true}) {
+    auto fp=test_value(Qwen4ZeKernel::load(*context,argv[1],sparse_mode?"attn_qsa":"attn_g8"));
+    auto vision=test_value(Qwen4ZeKernel::load(*context,argv[1],
+        sparse_mode?"vision_attn_qsa_nvfp4":"vision_attn_g8_nvfp4"));
+    const auto& info=vision.kernel.info();
+    test_require(info.registers==128 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,
+                 "packed vision attention needs SIMD8 and no scratch");
+    auto expected=zeros(*context,tokens*partial*4), actual=zeros(*context,tokens*partial*4);
+    auto compare=test_value(ZeBatch::create(*context,2));
+    for (bool packed:{false,true}) {
+      auto& kernel=packed?vision.kernel:fp.kernel;
+      auto& result=packed?actual:expected;
+      const auto& key=packed?k:full_k;
+      const auto& value=packed?v:full_v;
+      if (sparse_mode)
+        test_ok(compare.add("sparse",kernel,{kv,tokens,runs},{128,1,1},{q,result,key,value,some_cells,u(row),u(kv)}));
+      else
+        test_ok(compare.add("dense",kernel,{kv,tokens,runs},{128,1,1},{q,result,key,value,step,u(kv)}));
+    }
+    test_ok(compare.prepare());
+    test_ok(compare.run());
+    test_require(!std::memcmp(expected.mapped(),actual.mapped(),actual.size()),
+                 sparse_mode?"vision sparse order changed":"vision dense order changed");
+  }
   const size_t width=size_t(kv)*d;
   for (uint32_t t=0;t<tokens;++t) {
     const uint32_t p=positions-tokens+t;

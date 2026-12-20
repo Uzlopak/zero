@@ -8,9 +8,36 @@ Projected rows remain on the device through prompt processing.
 
 **Scope.** This implementation targets Qwen4-35B-A3B and its Qwen3-VL merger
 without DeepStack. It requires the usual first model shard and PLE table, plus
-a separate projector. Other projectors, video, audio, speculative decoding
-and NVFP4 KV with `--mmproj` are unsupported. Use FP32 KV and leave drafting off.
+a separate projector. Other projectors, video and speculative decoding
+are unsupported. The projector handles still images. Audio uses the separate
+[ASR model](../src/qwen-asr/README.md).
 Without `--mmproj`, Zero skips projector weights, kernels and scratch allocations.
+
+**KV cache.** FP32 is the default. Pass `-ctk nvfp4 -ctv nvfp4` together
+with `--mmproj` in the CLI or server to reduce decoder memory. Each 256-value
+key or value row then occupies 144 bytes instead of 1,024. The sparse
+attention index stores pooled keys in E4M3. The projected image embeddings,
+raw index history and recurrent state stay FP32. Both cache formats use
+the same image coordinates for rotary attention. Generated answers can
+differ between formats.
+
+Dense and sparse vision attention use the FP32 vision summation order
+after decoding each packed key. Each SIMD8 lane takes every eighth group of
+four channels. The text-only NVFP4 schedule takes 32 consecutive channels
+per lane. Using the text schedule for images changed the blue–red–blue
+answer to “blue blue red” even though every inspected KV byte matched
+the CPU encoder.
+
+On Arc 140T with UD-IQ4_XS, BF16 PLE and 64 cached experts per layer,
+both image orders and the middle-color follow-ups passed with NVFP4,
+including the [two-slot HTTP check](../tests/vision/check_native_http.sh).
+A separate one-slot diagnostic rounded keys and values with the CPU
+NVFP4 reference after each FP32 vision cache write, then ran ordinary
+FP32 attention. All ten logit vectors across the two orders and one
+follow-up matched the packed vision path bit for bit. These short prompts
+exercise dense attention. The [kernel test](../src/layers/kv_attn_test.cpp)
+compares both dense and sparse partials with FP32 attention over the
+same decoded values.
 
 ## Vision traces
 
@@ -55,7 +82,7 @@ MMPROJ="$MODEL_DIR/mmproj-F16.gguf"
   -p 'Describe the image in one sentence.' -n 64
 
 ./build/zero serve -m "$MODEL" --ple "$PLE" --mmproj "$MMPROJ" \
-  --expert-cache-max-slots 0 -c 4096 --port 8080
+  -ctk nvfp4 -ctv nvfp4 --expert-cache-max-slots 0 -c 4096 --port 8080
 ```
 
 Pass `-DZERO_BUILD_WEB_UI=OFF` for CLI and HTTP only. The optional
@@ -883,6 +910,10 @@ cmake --build build --parallel 4 --target vision_inference_bench zero
 
 The [image benchmark](../src/bench/vision_inference.cpp) checks residency
 before timing and rejects any expert reads or change in the 40 output IDs.
+Append `--nvfp4` after the image path to measure packed vision KV. For the
+matching text control, add `-ctk nvfp4 -ctv nvfp4` to `zero bench`. The
+image tool writes runtime metadata to the first line of stderr and sample
+timings as CSV to stdout.
 It resets the sequence and changes a JPEG comment for every request. This
 forces a fresh decode and projection while keeping the pixels, 300 visual
 rows and 338-token prompt identical. Preparation includes the vision encoder.
@@ -1227,6 +1258,8 @@ multiple grids, overflow, the vision kernels, malformed requests, count
 and template parity, cache isolation, cancellation and recovery. The GPU
 checks compare against independent rotary calculations, verify untouched
 text rows, and check logical subgroups, registers and spills.
+The NVFP4 test checks key and value bytes against the CPU encoder after
+BF16 rounding, plus the E4M3 queries and pooled keys across a chunk boundary.
 The [batch test](../src/model/projection_batch_test.cpp) uses a two-entry
 cache and an encoder that overwrites its output on every call. It checks
 failure recovery, duplicate and reordered images, cached context limits

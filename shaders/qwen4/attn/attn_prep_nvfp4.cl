@@ -65,6 +65,8 @@ kernel void attn_prep_nvfp4(global const float* qg, global const float* q_w, glo
                             uint rope
 #ifdef SPLIT
                             , uint boundary, uint capacity
+#elif defined(VISION)
+                            , global const uint4* positions
 #endif
                             ) {
   const uint head = get_group_id(0), token = get_group_id(1);
@@ -104,7 +106,13 @@ kernel void attn_prep_nvfp4(global const float* qg, global const float* q_w, glo
     float result = (i < 128 ? own0 : own1) * scale * pick_block(query, q_w, k_w, i - sublane);
     if (i < rope) {
       const uint pair = i < half_dims ? i : i - half_dims, other = i < half_dims ? i + half_dims : i - half_dims;
-      const float angle = (float)at * native_exp2((-2.0f * (float)pair * inverse_dims) * native_log2(rope_base));
+#ifdef VISION
+      // Interleaved M-RoPE [11,11,10] changes only the angle, never the physical KV row.
+      const uint coordinate = positions[at][pair % 3];
+#else
+      const uint coordinate = at;
+#endif
+      const float angle = (float)coordinate * native_exp2((-2.0f * (float)pair * inverse_dims) * native_log2(rope_base));
       float raw_other, weight_other;
       if (aligned) {
         raw_other = pick_block(query, qg, k, source + other - sublane);

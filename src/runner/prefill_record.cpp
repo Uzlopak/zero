@@ -286,9 +286,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     // selection and attention still index each token's step entry following the chunk's.
     const uint32_t cells=qwen4_qsa_row(blocks);
     batch.set_gate(&*sparse);
+    // Vision projection padding has no corresponding position or query.
     if(qsa_pair_)
-      ZERO_CHECK(add("qsa_score",{8,1,(m+1)/2},128,{buffer("index_q"),*pooled,buffer("scores"),
-          ZeArg(step,16),u(blocks),u(stride_),u(m)}));
+      ZERO_CHECK(add("qsa_score",{8,1,(live+1)/2},128,{buffer("index_q"),*pooled,buffer("scores"),
+          ZeArg(step,16),u(blocks),u(stride_),u(live)}));
     else
       ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,live},128,{buffer("index_q"),*pooled,buffer("scores"),
           ZeArg(step,16),u(blocks),u(stride_)}));

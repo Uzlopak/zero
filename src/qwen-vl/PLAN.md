@@ -137,7 +137,8 @@ independent of that checkout in the finished build.
 | [Prompt](../model/vision.cpp) and [runner](../runner/vision.cpp) | Preserve PLE pad IDs, grid spans, decoder positions, KV addressing and session reuse. Let `VisionPrompt` carry owned host rows or a lifetime-safe device handle during the comparison. |
 
 Keep the current exclusions for DeepStack, other projector families, audio,
-video, drafting and NVFP4 KV with vision. Text-only requests bypass projection.
+video and drafting. Image prompts use the decoder's selected FP32 or NVFP4
+KV format throughout prefill and decode. Text-only requests bypass projection.
 Loading without `--mmproj` must allocate no encoder resources.
 
 The [Qwen4 model](https://huggingface.co/Qwen/Qwen4-35B-A3B) accepts video
