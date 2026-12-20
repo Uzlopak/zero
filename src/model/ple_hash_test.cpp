@@ -76,6 +76,33 @@ void hash() {
   test_require(appended==expected,"split hash lost context, EOS boundaries, or prior rows");
 }
 
+// Qwen4-35B-A3B UD-IQ4_XS, first head of each gram. Products cannot set
+// bit 63, so XOR and the subsequent remainder agree with signed XPU IDs.
+void model_rows() {
+  constexpr uint64_t max_id=248319, largest=23703573157769;
+  static_assert(largest<=uint64_t(INT64_MAX)/max_id);
+  Qwen4Ple p=ple();
+  p.heads_per_gram=1; p.eos=248044;
+  p.multipliers={largest,20109073645365,8052911324071};
+  p.sizes={10000019,10000223}; p.offsets={0,80000960};
+  // Include image, PLE EOS and tokenizer EOS on either side of the split.
+  const std::array<uint32_t,6> tokens{max_id,248056,248044,248046,0,max_id};
+  std::vector<uint32_t> out;
+  test_ok(qwen4_ple_rows(p,std::span(tokens).first(3),0,out));
+  test_ok(qwen4_ple_rows(p,tokens,3,out));
+  test_require(out==std::vector<uint32_t>{1464083,85500802,6850869,82440009,5653967,89941815,
+                                          6238014,83773273,3178620,81725919,4881280,86881512},
+               "Qwen4-35B-A3B PLE row mismatch");
+  // Synthetic inputs can distinguish the unsigned GGUF contract. With size
+  // 17, signed-normalized residues for INT64_MIN and -17 would be 8 and 0.
+  p.ngram=2; p.offsets={0}; p.sizes={17};
+  for (uint64_t bits:{uint64_t(1)<<63,UINT64_MAX-16}) {
+    p.multipliers={bits,0}; out.clear();
+    test_ok(qwen4_ple_rows(p,std::array<uint32_t,1>{1},0,out));
+    test_require(out==std::vector<uint32_t>{bits==(uint64_t(1)<<63)?9u:1u},"changed GGUF remainder");
+  }
+}
+
 void hash_boundaries() {
   Qwen4Ple p=ple();
   p.ngram=2; p.heads_per_gram=1; p.multipliers={1,0};
@@ -128,4 +155,4 @@ void hash_boundaries() {
 }
 
 }
-int main() { hash(); hash_boundaries(); }
+int main() { hash(); hash_boundaries(); model_rows(); }

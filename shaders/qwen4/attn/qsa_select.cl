@@ -39,23 +39,70 @@ kernel void qsa_select(global const float* scores, global uint* cells, global co
     if (lane == 0) cells[0] = position + 1;
     return;
   }
-  local uint histogram[2][256], found[2], sums[2][16];
+  // Only the isolated selector benchmark defines the trial switches. The
+  // installed assembly retains one histogram per pass and a serial search.
+#ifdef QSA_REPLICATE
+#define COPIES 4
+#else
+#define COPIES 1
+#endif
+#ifdef QSA_PARALLEL_RANK
+  local uint ranks[16];
+#endif
+  local uint histogram[2][COPIES * 256], found[2], sums[2][16];
   uint prefix = 0, mask = 0, remaining = blocks;
+#ifdef QSA_REPLICATE
+  for (uint r = 0; r < COPIES; ++r) {
+    histogram[0][r * 256 + lane] = 0;
+    histogram[0][r * 256 + lane + 128] = 0;
+  }
+#else
   histogram[0][lane] = 0;
   histogram[0][lane + 128] = 0;
+#endif
   barrier(CLK_LOCAL_MEM_FENCE);
   #pragma nounroll
   for (uint pass = 0; pass < 4; ++pass) {
     const uint buffer = pass & 1, shift = 24 - 8 * pass;
-    // The next pass's histogram, cleared now: lane 0 last read it two passes back, before the previous pass's
+    // The next pass's histogram, cleared now: its last use was two passes back, before the previous pass's
     // barriers, and this pass's barriers order the clearing before the next pass counts.
+#ifdef QSA_REPLICATE
+    for (uint r = 0; r < COPIES; ++r) {
+      histogram[buffer ^ 1][r * 256 + lane] = 0;
+      histogram[buffer ^ 1][r * 256 + lane + 128] = 0;
+    }
+#else
     histogram[buffer ^ 1][lane] = 0;
     histogram[buffer ^ 1][lane + 128] = 0;
+#endif
     for (uint b = lane; b < visible; b += 128) {
       const uint k = key(scores[b]);
+#ifdef QSA_REPLICATE
+      if ((k & mask) == prefix) atomic_inc(&histogram[buffer][(lane & (COPIES - 1)) * 256 + ((k >> shift) & 255u)]);
+#else
       if ((k & mask) == prefix) atomic_inc(&histogram[buffer][(k >> shift) & 255u]);
+#endif
     }
     barrier(CLK_LOCAL_MEM_FENCE);
+#ifdef QSA_REPLICATE
+    for (uint r = 1; r < COPIES; ++r) {
+      histogram[buffer][lane] += histogram[buffer][r * 256 + lane];
+      histogram[buffer][lane + 128] += histogram[buffer][r * 256 + lane + 128];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+#endif
+#ifdef QSA_PARALLEL_RANK
+    // Scan descending pairs of adjacent bins. Only the pair crossing the target rank publishes.
+    const uint digit = 255 - 2 * lane;
+    const uint high = histogram[buffer][digit], both = high + histogram[buffer][digit - 1];
+    uint total;
+    const uint above = scan(both, ranks, &total);
+    if (above < remaining && remaining <= above + both) {
+      const bool lower = remaining > above + high;
+      found[0] = digit - (uint)lower;
+      found[1] = remaining - above - (lower ? high : 0u);
+    }
+#else
     // From the top digit down, the digit at which the count reaches `remaining`; the keys above it are kept.
     if (lane == 0) {
       uint digit = 255, above = 0;
@@ -63,8 +110,9 @@ kernel void qsa_select(global const float* scores, global uint* cells, global co
       found[0] = digit;
       found[1] = remaining - above;
     }
+#endif
     barrier(CLK_LOCAL_MEM_FENCE);
-    // Lane 0 rewrites found only after the next pass's first barrier, which every work-item reaches after these
+    // The winning lane rewrites found only after the next pass's first barrier, which every work-item reaches after these
     // reads, so the pass needs no closing barrier.
     prefix |= found[0] << shift;
     mask |= 255u << shift;

@@ -770,6 +770,9 @@ foreach(name qsa_keys qsa_score qsa_select attn_qsa attn_prep_nvfp4 attn_g8_nvfp
     qsa_score_nvfp4 qsa_score_nvfp4_pair)
   zero_ze_kernel(${name})
 endforeach()
+add_executable(qsa_selection_bench EXCLUDE_FROM_ALL src/bench/qsa_selection.cpp)
+target_link_libraries(qsa_selection_bench PRIVATE qwen4_reference zero_ze)
+add_dependencies(qsa_selection_bench ze_kernel_qsa_select)
 add_executable(qwen4_ze_qsa_test src/layers/qsa_test.cpp)
 target_link_libraries(qwen4_ze_qsa_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_qsa_test ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa
