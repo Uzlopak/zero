@@ -54,3 +54,13 @@ if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
   [[ $(grep -c '\["asr_encoder_down<br' "$graph") == 18 ]]
   [[ $(grep -c '\["asr_encoder_proj[12]<br' "$graph") == 2 ]]
 fi
+if "$binary" --audio "$tmp/audio.wav" --decoder; then exit 1; fi
+if "$binary" --audio "$tmp/audio.wav" --copy-audio; then exit 1; fi
+if "$binary" --audio "$tmp/audio.wav" --cached-step --model missing; then exit 1; fi
+if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
+  "$binary" --audio "$tmp/audio.wav" --decoder --model "$ZERO_ASR_TEST_MODEL/model.safetensors" --trace-graph "$tmp/decoder"
+  graph="$tmp/decoder/asr.mmd"
+  grep -qF '["asr.decoder.0.prefill.0"]' "$graph"
+  grep -qF '["asr_decoder_embed<br' "$graph"
+  grep -qF '["asr_decoder_down<br' "$graph"
+fi

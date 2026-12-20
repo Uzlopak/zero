@@ -1,8 +1,8 @@
-# Standalone Qwen3-ASR frontend and encoder
+# Standalone Qwen3-ASR frontend, encoder and first decoder block
 
-These opt-in tests cover the input, model, frontend and encoder contracts
+These opt-in tests cover the input, model, frontend, encoder and decoder contracts
 in the [ASR plan](PLAN.md). The input and model checks run on the CPU.
-The frontend and encoder tests also need the Level Zero device and the
+The GPU tests also need the Level Zero device and the
 assembled ASR kernels.
 
 ```bash
@@ -51,8 +51,9 @@ With `--model "$ASR_DIR/model.safetensors"` the same batch continues through
 the three convolutions, input projection and positional addition. Add
 `--encoder` to continue through the first attention residual or `--block`
 for the complete first block. Use `--tower` for all 18 blocks and the final
-projection. The trace groups convolution dispatches by chunk and encoder
-dispatches by layer and window.
+projection. Use `--decoder` to include prompt embedding and first-block
+prefill. The trace groups convolution dispatches by chunk, encoder dispatches
+by layer and window, and decoder dispatches by prefill chunk.
 The script uses the same optional hardware counters as the text tracing scripts.
 Set `ZERO_COUNTERS=0` for timestamps only, or run `build/asr_trace --audio "$WAV"`
 for a stderr report alone.
@@ -235,6 +236,74 @@ from PCM was under 1%. Replay retains one recording for fixed buffers and
 shape. Changing either requires recording again. No cross-request cache
 is involved. These are native stage timings. External performance parity
 and native transcription throughput remain open.
+
+## First causal decoder block
+
+[Decoder](decoder.cpp) runs the first of 28 causal layers. The encoder
+writes 1,024-wide BF16 rows into the prompt on the same device. The
+embedding kernel fills only text and control positions. The benchmark uses
+an empty context, automatic language selection and 15 fixed tokens around
+the audio span. A cached step feeds token 9707 at the first new position.
+There is no vocabulary projection or transcript yet.
+
+The [reference](../../tests/asr/decoder_reference.py) uses the pinned
+PyTorch layer, rotary embedding and dynamic cache. On JFK and `asr_en`,
+prefill outputs, one cached output and the entire layer's K and V matched
+bit for bit at 1, 13, 104 and 143 audio rows. Repeating real features up to
+500 rows exercises the 515-position prompt across the local score limit.
+The tests also cover split prefill, a discarded recording, changing audio
+without changing shape, and replay after restoring the original input.
+
+Run from the repository root with the optional ASR tests enabled and the
+reference environment active. Use at least 11 seconds of 16 kHz speech for
+the reference capture.
+
+```bash
+cmake --build build --parallel 4
+cmake --build build --parallel 4 --target asr_decoder_bench
+HF_HUB_OFFLINE=1 python -B tests/asr/compare_stem.py --decoder --model "$ASR_DIR" \
+  --save-projected build/asr-projected "$WAV"
+model="$ASR_DIR/model.safetensors"
+build/asr_decoder_bench "$model" build/asr-projected/800.tower.bf16 20
+build/asr_trace --audio "$WAV" --model "$model" --decoder --bench-runs 20
+build/asr_trace --audio "$WAV" --model "$model" --cached-step --bench-runs 20
+scripts/trace_graph_asr.sh --audio "$WAV" --model "$model" --decoder
+# Supply two decoder-enabled builds to alternate baseline, direct and copy runs.
+scripts/bench_asr_decoder.sh build-base build "$model" "$WAV"
+```
+
+`asr_decoder_bench` restores projected rows before each timed prefill and
+times the cached step separately. `--decoder` measures device PCM through
+decoder prefill. `--decoder-only` starts with prepared stem rows and still
+includes the entire encoder. `--copy-audio` makes the encoder write a
+separate buffer that the embedding kernel copies. `--cached-step` runs
+prefill once, releases the stem and encoder, then replays the same position.
+The timers include command submission and synchronization. Loading weights,
+preparing command lists and the first warmup are outside the timed interval.
+
+The first version used eight-row projections, 128 registers and device
+score scratch. The selected version groups weights by 64 output channels
+at upload, reuses them over 16 rows with 256 registers and keeps scores
+in local memory for up to 512 keys. Increasing the register budget alone
+did not help. All five Xe kernels run at SIMD8 without spills. The first
+layer reserves 4 KiB of KV per prompt or budgeted position.
+
+Arc 140T medians in milliseconds on JFK prefixes. Each isolated prefill
+and cached step has 40 unprofiled samples per version with direct placement.
+Each PCM measurement has 32 samples per version and placement, over four
+processes in alternating order. The baseline is the first native version
+of this block. These timings do not establish external performance parity.
+
+| Audio | Prompt positions | Prefill baseline → tuned | Cached step baseline → tuned | PCM baseline | PCM direct | PCM copy | Extra copy buffer |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 s | 28 | 1.32 → 1.12 | 0.592 → 0.545 | 11.87 | 11.72 | 11.94 | 26 KiB |
+| 8 s | 119 | 4.96 → 3.38 | 0.726 → 0.570 | 56.64 | 55.34 | 55.13 | 208 KiB |
+| 11 s | 158 | 6.93 → 4.89 | 0.643 → 0.612 | 79.44 | 77.52 | 77.69 | 286 KiB |
+
+At 119 positions, prefill took 32% less time and decoder scratch fell
+from 3,107,328 to 2,193,408 bytes. The complete timed path from PCM took
+2.3% less time. Direct placement avoids the extra allocation and copy.
+Neither placement won consistently on latency.
 
 ## Feature and transcript comparison
 

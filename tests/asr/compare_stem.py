@@ -1,8 +1,9 @@
-"""Compare native BF16 rows to the pinned Qwen3-ASR stem, first block and projected encoder rows."""
+"""Compare native BF16 rows to the pinned Qwen3-ASR stem, encoder and first decoder block."""
 import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -25,8 +26,13 @@ def main():
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--encoder", action="store_true", help="also check layer 0 and the complete audio tower")
+    parser.add_argument("--decoder", action="store_true", help="also check first-block prefill, KV and a cached step")
+    parser.add_argument("--save-projected", type=Path, help="export validated BF16 rows for asr_decoder_bench")
     parser.add_argument("wav", type=Path)
     args = parser.parse_args()
+    args.encoder = args.encoder or args.decoder
+    if args.save_projected and not args.encoder:
+        parser.error("--save-projected requires --encoder or --decoder")
     torch.set_num_threads(4)
     config = json.loads((args.model / "config.json").read_text())["thinker_config"]["audio_config"]
     tower = Qwen3ASRAudioEncoder(Qwen3ASRAudioEncoderConfig(**config)).eval().bfloat16()
@@ -103,6 +109,15 @@ def main():
                 subprocess.run([args.build / f"qwen_asr_encoder_{name}_test", args.build / "ze"],
                                env=env, check=True)
             subprocess.run([args.build / "qwen_asr_encoder_test"], env=env, check=True)
+        if args.decoder:
+            from decoder_reference import capture_decoder
+            capture_decoder(args.model, tmp)
+            subprocess.run([args.build / "qwen_asr_decoder_test"], env=env, check=True)
+        if args.save_projected:
+            args.save_projected.mkdir(parents=True, exist_ok=True)
+            for frames in (1, 100, 800, 1100):
+                name = f"{frames}.tower.bf16"
+                shutil.copyfile(Path(tmp) / name, args.save_projected / name)
 
 
 if __name__ == "__main__":

@@ -4,8 +4,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 case "${1-}" in
   ""|-h|--help)
-    echo 'usage: scripts/trace_graph_asr.sh --audio FILE.wav [--model MODEL.safetensors [--encoder | --block | --tower]] [--trace-graph DIR]'
-    echo 'Trace 16 kHz PCM16 through log-mel and optionally the stem, first attention residual, first full encoder block or complete tower into DIR/asr.mmd (default build/trace).'
+    echo 'usage: scripts/trace_graph_asr.sh --audio FILE.wav [--model MODEL.safetensors [--encoder | --block | --tower | --decoder]] [--trace-graph DIR]'
+    echo 'Trace 16 kHz PCM16 through log-mel and optionally the stem, first attention residual, first full encoder block, complete tower or first decoder block into DIR/asr.mmd (default build/trace).'
     exit 0 ;;
 esac
 export ZERO=${ZERO_ASR_TRACE:-"$root/build/asr_trace"}

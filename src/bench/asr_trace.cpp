@@ -3,6 +3,7 @@
 #include "cli/media_trace.hpp"
 #include "format/safetensors.hpp"
 #include "qwen-asr/config.hpp"
+#include "qwen-asr/decoder.hpp"
 #include "qwen-asr/stem.hpp"
 #include "qwen-asr/encoder.hpp"
 #include "qwen-asr/feature_constants.hpp"
@@ -17,6 +18,9 @@
 namespace {
 using namespace zero;
 using asr::EncoderStage;
+struct DecoderOptions {
+  bool enabled = false, copy = false, step = false;
+};
 
 template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T& data) {
   const size_t bytes = data.size() * sizeof(*data.data());
@@ -27,7 +31,7 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
 
 [[nodiscard]] Status trace_audio(const audio::Pcm16View& pcm, const std::string& directory,
                                  const std::string& model, uint32_t runs, std::optional<EncoderStage> stage,
-                                 bool isolate, bool record_each) {
+                                 bool isolate, bool record_each, DecoderOptions options) {
   if (pcm.sample_rate != 16000 || pcm.frames < 201)
     return failure("ASR feature tracing needs at least 201 frames of 16 kHz mono or stereo PCM16");
   const auto dir = ze_kernel_directory();
@@ -37,6 +41,8 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
   ZERO_ASSIGN(ctx, ZeContext::create(!runs));
   std::optional<asr::Stem> stem;
   std::optional<asr::Encoder> encoder;
+  std::optional<asr::Decoder> decoder;
+  std::optional<asr::DecoderState> state;
   ZeBuffer encoded, residual;
   if (!model.empty()) {
     ZERO_ASSIGN(file, SafeTensorsFile::open(model));
@@ -48,8 +54,17 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
     if (stage) {
       ZERO_ASSIGN(tower, asr::Encoder::load(*ctx, dir, file, *stage));
       encoder.emplace(std::move(tower));
-      ZERO_ASSIGN(result,
-                  ZeBuffer::create(*ctx, size_t(rows) * encoder->output_width() * 2, ZeMemory::device_unfilled));
+      if (options.enabled) {
+        ZERO_ASSIGN(prompt, asr::decoder_prompt(rows));
+        ZERO_ASSIGN(sequence, asr::DecoderState::create(*ctx, prompt, rows, 1, 65536));
+        state.emplace(std::move(sequence));
+        ZERO_ASSIGN(layer, asr::Decoder::load(*ctx, dir, file));
+        decoder.emplace(std::move(layer));
+      }
+      ZERO_ASSIGN(result, state && !options.copy
+                              ? state->audio_view()
+                              : ZeBuffer::create(*ctx, size_t(rows) * encoder->output_width() * 2,
+                                                 ZeMemory::device_unfilled));
       residual = std::move(result);
     }
   }
@@ -76,7 +91,8 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
   ZERO_ASSIGN(mel, floats(frames * 128));
   ZERO_ASSIGN(maximum, floats(1));
   ZERO_ASSIGN(flags, floats(frames));
-  const uint32_t extra = encoder ? encoder->dispatches(rows) : 0;
+  const uint32_t extra =
+      encoder ? encoder->dispatches(rows) + (decoder ? decoder->prefill_dispatches(*state) : 0) : 0;
   const auto prepare = [&](bool frontend, bool encode) -> Result<ZeBatch> {
     const uint32_t features = frontend ? 6 + (stem ? 4 * ((frames + 99) / 100) : 0) : 0;
     ZERO_ASSIGN(batch, ZeBatch::create(*ctx, features + (encode ? extra : 0)));
@@ -89,48 +105,68 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
       if (stem) ZERO_CHECK(stem->record(batch, mel, encoded, frames));
     }
     if (encode) ZERO_CHECK(encoder->record(batch, encoded, residual, rows));
+    if (encode && decoder) ZERO_CHECK(decoder->record_prefill(batch, *state, options.copy ? &residual : nullptr));
     ZERO_CHECK(batch.prepare());
     return batch;
   };
   if (isolate) {
-    ZERO_ASSIGN(inputs, prepare(true, false));
+    ZERO_ASSIGN(inputs, prepare(true, options.step));
     ZERO_CHECK(inputs.run());
   }
+  if (options.step) {
+    residual = {};
+    encoded = {};
+    encoder.reset();
+    stem.reset();
+  }
+  const auto measured = [&]() -> Result<ZeBatch> {
+    if (!options.step) return prepare(!isolate, stage.has_value());
+    ZERO_ASSIGN(batch, ZeBatch::create(*ctx, asr::Decoder::step_dispatches));
+    // Fixed continuation token for repeatable first-step timing.
+    ZERO_CHECK(decoder->record_step(batch, *state, 9707));
+    ZERO_CHECK(batch.prepare());
+    return batch;
+  };
   std::optional<ZeBatch> recorded;
   if (!record_each) {
-    ZERO_ASSIGN(batch, prepare(!isolate, stage.has_value()));
+    ZERO_ASSIGN(batch, measured());
     recorded.emplace(std::move(batch));
   }
   if (runs) {
     const auto run_once = [&]() -> Status {
       if (recorded) return recorded->run();
-      ZERO_ASSIGN(fresh, prepare(!isolate, stage.has_value()));
+      ZERO_ASSIGN(fresh, measured());
       return fresh.run();
     };
     using Clock = std::chrono::steady_clock;
     ZERO_CHECK(run_once());
+    const size_t output = state     ? (options.step ? 2048 : state->prompt_rows() * 2048)
+                          : encoder ? residual.size()
+                          : stem    ? encoded.size()
+                                    : mel.size();
     for (uint32_t i = 0; i < runs; ++i) {
       const auto begin = Clock::now();
       ZERO_CHECK(run_once());
       const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
       rusage usage{};
       if (getrusage(RUSAGE_SELF, &usage)) return failure("cannot read peak process memory");
-      std::cout << std::format(
-                       R"({{"frames":{},"encoder_rows":{},"run":{},"ms":{:.6f},"audio_seconds_per_s":{:.4f},)"
-                       R"("record_each":{},"encoder_scratch_bytes":{},"output_bytes":{},"peak_rss_kib":{}}})",
-                       frames, stem ? rows : 0, i, ms, pcm.frames / (16.0 * ms), record_each,
-                       encoder ? encoder->scratch_bytes() : 0,
-                       encoder ? residual.size()
-                       : stem  ? encoded.size()
-                               : mel.size(),
-                       usage.ru_maxrss)
-                << '\n';
+      std::cout
+          << std::format(
+                 R"({{"frames":{},"encoder_rows":{},"run":{},"ms":{:.6f},"audio_seconds_per_s":{:.4f},)"
+                 R"("record_each":{},"encoder_scratch_bytes":{},"output_bytes":{},"peak_rss_kib":{},)"
+                 R"("decoder_scratch_bytes":{},"kv_bytes":{},"prompt_rows":{},"audio_copy_bytes":{},"cached_step":{}}})",
+                 frames, !model.empty() ? rows : 0, i, ms, options.step ? 0.0 : pcm.frames / (16.0 * ms),
+                 record_each, encoder ? encoder->scratch_bytes() : 0, output, usage.ru_maxrss,
+                 state ? state->scratch_bytes() : 0, state ? state->kv_bytes() : 0,
+                 state ? state->prompt_rows() : 0, options.copy ? residual.size() : 0, options.step)
+          << '\n';
     }
     return {};
   }
   MediaTrace trace;
   ZERO_CHECK(recorded->run(true));
-  const char* endpoint = stage == EncoderStage::tower       ? " through all 18 layers and output projection"
+  const char* endpoint = decoder                            ? " through first causal decoder block"
+                         : stage == EncoderStage::tower     ? " through all 18 layers and output projection"
                          : stage == EncoderStage::block     ? " through encoder block 0"
                          : stage == EncoderStage::attention ? " through first attention residual"
                                                             : "";
@@ -145,8 +181,21 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
   uint32_t runs = 0;
   bool trace = false, isolate = false, record_each = false;
   std::optional<EncoderStage> stage;
+  DecoderOptions options;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
+    if (flag == "--copy-audio") {
+      options.copy = true;
+      continue;
+    }
+    if (flag == "--decoder" || flag == "--decoder-only" || flag == "--cached-step") {
+      if (stage) return failure("select one ASR stage");
+      options.enabled = true;
+      options.step = flag == "--cached-step";
+      isolate = flag != "--decoder";
+      stage = EncoderStage::tower;
+      continue;
+    }
     if (flag == "--record-each") {
       record_each = true;
       continue;
@@ -177,6 +226,7 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
     else
       return failure("invalid ASR trace option: " + std::string(flag));
   }
+  if (options.copy && (!options.enabled || options.step)) return failure("--copy-audio needs decoder prefill");
   if (record_each && !runs) return failure("--record-each requires --bench-runs");
   if (stage && model.empty()) return failure("encoder stage requires --model");
   if (isolate && !runs) return failure("isolated timing requires --bench-runs");
@@ -184,7 +234,8 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
   if (path.empty())
     return failure(
         "usage: asr_trace --audio FILE.wav [--model MODEL.safetensors [--encoder | --encoder-only | --block | "
-        "--block-only | --tower | --tower-only]] [--trace-graph DIR | --bench-runs N [--record-each]]");
+        "--block-only | --tower | --tower-only | --decoder | --decoder-only | --cached-step]] [--copy-audio] "
+        "[--trace-graph DIR | --bench-runs N [--record-each]]");
   std::ifstream file(path, std::ios::binary | std::ios::ate);
   if (!file) return failure("cannot open WAV: " + path, ErrorCode::io);
   const auto size = file.tellg();
@@ -193,7 +244,7 @@ template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T
   if (!file.seekg(0).read(reinterpret_cast<char*>(bytes.data()), size))
     return failure("cannot read WAV: " + path, ErrorCode::io);
   ZERO_ASSIGN(pcm, audio::parse_wav(bytes, UINT32_MAX));
-  return trace_audio(pcm, directory, model, runs, stage, isolate, record_each);
+  return trace_audio(pcm, directory, model, runs, stage, isolate, record_each, options);
 }
 } // namespace
 

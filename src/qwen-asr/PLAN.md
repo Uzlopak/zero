@@ -9,12 +9,14 @@ user text. Transcription must work without Qwen4, PLE or a vision projector.
 
 **Match or beat the reference one feature at a time.** Use the same
 development cycle as the [Qwen-VL plan](../qwen-vl/PLAN.md). The optional
-GPU path now produces the full encoder's 1,024-wide audio embeddings.
+GPU path now runs through the first causal decoder block and one cached step.
 [Row 6 measurements](README.md#first-encoder-attention) cover attention and
 [row 7 measurements](README.md#first-complete-encoder-block) include the
 feed-forward network. [Row 8 measurements](README.md#complete-audio-encoder)
-cover all 18 layers and the output projection. Row 9 connects these rows
-to the causal decoder. See also the [native stem](README.md#convolution-and-input-projection) and [resampling
+cover all 18 layers and the output projection. [Row 9 measurements](README.md#first-causal-decoder-block)
+cover direct audio insertion, prefill and the first cached step. Row 10
+extends this to 28 layers and greedy selection. See also the
+[native stem](README.md#convolution-and-input-projection) and [resampling
 experiments](resample-features.md). External performance parity remains open.
 
 **Design for minimal memory traffic while building each feature.** Choose
@@ -305,13 +307,15 @@ Read selected IDs for stopping and text assembly. Reserve full logits
 readback for checks. Compare full prefill with chunked prefill plus cached
 steps at several split points. Test reset, cancellation and repeated use.
 
-**Row 9.** Keep encoder and ASR decoder in one Level Zero context. Compare
-a device copy with writing the encoder projection directly into prefill
-storage or letting the first block read projected rows by range. Embed only
-text and control IDs on the direct path. Avoid a second prompt-sized tensor
-and host readback. Time the final encoder projection through the first
-decoder block, including synchronization. Reclaim audio workspace when the
-last dependent prefill chunk finishes.
+**Row 9 implemented.** The [decoder](decoder.cpp) and encoder share a Level
+Zero context. The encoder projects directly into the audio span of the
+prompt. Only text and control IDs need an embedding lookup. The comparison
+path copies separate device rows during embedding. The decoder reserves
+4 KiB of BF16 KV per position in the prompt plus the generation budget for
+this layer. It keeps scores in local memory through 512 keys and bounds
+longer prefill tiles to 8 MiB of score scratch. The cached-step benchmark
+releases the encoder and stem after prefill and processes one fixed token.
+See the [correctness and performance checks](README.md#first-causal-decoder-block).
 
 **Row 10.** Write rotated keys and values directly into their final KV
 slots. For greedy selection, project only the final live prompt row and
