@@ -90,14 +90,12 @@ compatible multimodal inputs and restores their order. Its approach allows
 projection and MLP work to share weight reads without allowing attention across
 images. The exact backend and hardware are different from zero's.
 
-Zero already deduplicates identical image bytes and retains projected rows.
-In [projection_batch.cpp](../src/qwen-vl/projection_batch.cpp), unique cache
-misses are currently passed to the projection callback one at a time. A
-candidate is to collect compatible misses, pack their patch rows, run
-row-independent tower operations together, and segment attention by image.
-This may help multi-image prompts and concurrent requests with fresh images.
-Zero's [tower](../src/qwen-vl/tower.cpp) already caches recordings by grid, so
-account for the effect of introducing new batched shapes and scratch buffers.
+Zero now [groups small misses within a prompt](../src/qwen-vl/pipeline.md#fresh-image-batching)
+after deduplicating image bytes and resolving cache hits. The tower shares
+row-independent work, segments attention by image and caches recordings by
+the ordered grids. Independent HTTP requests still use separate tower runs.
+Combining already queued requests would require separate failure handling
+and measurements of queue delay.
 
 Preserve each image's preprocessing, grid, positional interpolation, rotary
 coordinates, merger order and projected-row placement. Different grid sizes,

@@ -42,10 +42,15 @@ class Tower {
   Tower(const Tower&) = delete;
   Tower& operator=(const Tower&) = delete;
   [[nodiscard]] Result<const ZeBuffer*> run(VisionGrid grid,const ZeBuffer& input,bool reuse=true);
+  // Fill each final input slice directly. The writer must complete before returning.
+  using Writer=std::function<Status(size_t,const ZeBuffer&)>;
+  [[nodiscard]] Result<const ZeBuffer*> run_group(std::span<const VisionGrid>,const Writer&,bool reuse=true);
   size_t retained_bytes() const;
   size_t recording_count() const { return recordings_.size(); }
   uint32_t capacity_rows() const { return capacity_rows_; }
  private:
+  // Pipeline reuses idle tower buffers before and after the synchronous run.
+  friend class Pipeline;
   struct Layer {
     const ZeBuffer *ln1_weight{},*ln1_bias{},*qkv_weight{},*qkv_bias{},*attn_weight{},*attn_bias{};
     const ZeBuffer *ln2_weight{},*ln2_bias{},*up_weight{},*up_bias{},*down_weight{},*down_bias{};
@@ -53,7 +58,7 @@ class Tower {
   Tower(ZeContext& ctx,TowerKernels kernels,size_t capacity)
     : ctx_(ctx),kernels_(kernels),recordings_(capacity) {}
   [[nodiscard]] Status ensure(uint32_t rows);
-  [[nodiscard]] Result<ZeBatch> record(VisionGrid grid);
+  [[nodiscard]] Result<ZeBatch> record(std::span<const VisionGrid> grids,VisionGrid grid);
   ZeContext& ctx_;
   TowerKernels kernels_;
   std::array<Layer,ProjectorConfig::layers> layers_{};

@@ -33,4 +33,11 @@ int main() {
   test_require(live==2,"both recordings retained");
   test_ok(tracked.insert({16,16},Tracked(live))); test_require(live==2,"eviction destroys recording");
   tracked.clear(); test_require(live==0,"growth invalidation destroys every recording");
+  std::vector<VisionGrid> ab{{3,4},{4,3}},ba{{4,3},{3,4}},other{{3,3},{5,3}};
+  test_ok(cache.insert_group(ab,std::make_unique<int>(11)));
+  test_ok(cache.insert_group(ba,std::make_unique<int>(12)));
+  test_require(**cache.find_group(ab)==11 && **cache.find_group(ba)==12 && !cache.find_group(other) &&
+               !cache.find({6,4}),"cache distinguishes ordered partitions with equal patch counts");
+  ab[1]={32,32};
+  test_require(!cache.insert_group(ab,std::make_unique<int>(13)) && cache.size()==2,"reject aggregate overflow");
 }

@@ -3,9 +3,33 @@
 #include <algorithm>
 #include <array>
 namespace zero::vl {
+size_t projection_group_size(std::span<const ProjectionMiss> misses) {
+  // Above this size weight reuse saved little time relative to the extra scratch.
+  uint32_t remaining=192;
+  size_t count=0;
+  for(const auto& miss:misses) {
+    const uint64_t cells=uint64_t(miss.grid.width)*miss.grid.height;
+    if(cells<8 || cells>remaining) break;
+    remaining-=uint32_t(cells);
+    ++count;
+  }
+  return count || misses.empty()?count:1;
+}
 Result<ProjectionBatch> project_image_ranges(ProjectionCache& cache,std::span<const int32_t> input,VisionTokens markers,
     std::span<const ProjectionKey> images,uint32_t context,bool encode,const ProjectionDecode& decode,const ProjectionEncode& project,
     bool build_overlay) {
+  if(encode && !project) return failure("missing image encoder");
+  return project_image_groups(cache,input,markers,images,context,encode,decode,[&](std::span<ProjectionMiss> misses)->Status {
+    for(auto& miss:misses) {
+      ZERO_ASSIGN(lease,project(miss.index,miss.grid));
+      miss.lease=std::move(lease);
+    }
+    return {};
+  },build_overlay);
+}
+Result<ProjectionBatch> project_image_groups(ProjectionCache& cache,std::span<const int32_t> input,VisionTokens markers,
+    std::span<const ProjectionKey> images,uint32_t context,bool encode,const ProjectionDecode& decode,
+    const ProjectionGroup& project,bool build_overlay) {
   if(images.empty() || images.size()>max_images || !decode || (encode && !project)) return failure("invalid image batch");
   struct Item { size_t first=0; VisionGrid grid{}; ProjectionLease lease; };
   std::array<Item,max_images> items{}; std::array<VisionGrid,max_images> grids{};
@@ -27,10 +51,17 @@ Result<ProjectionBatch> project_image_ranges(ProjectionCache& cache,std::span<co
   }
   ZERO_ASSIGN(prompt,vision_prompt(input,markers,std::span(grids).first(images.size()),context));
   if(encode && prompt.tokens.size()>=context) return failure("image prompt leaves no room for generation");
-  if(encode) for(size_t i=0;i<images.size();++i) {
-    auto& item=items[i]; if(item.first!=i) continue;
-    if(!item.lease) {
-      ZERO_ASSIGN(lease,project(i,item.grid));
+  if(encode) {
+    std::array<ProjectionMiss,max_images> misses{};
+    size_t n=0;
+    for(size_t i=0;i<images.size();++i)
+      if(items[i].first==i && !items[i].lease) misses[n++]={i,items[i].grid,{}};
+    if(n) ZERO_CHECK(project(std::span(misses).first(n)));
+    size_t next=0;
+    for(size_t i=0;i<images.size();++i) {
+      auto& item=items[i];
+      if(item.first!=i || item.lease) continue;
+      auto& lease=misses[next++].lease;
       auto key=lease.key(); const auto grid=lease.grid();
       if(!lease || !key || *key!=*images[i] || grid.width!=item.grid.width || grid.height!=item.grid.height ||
          (lease.host_rows().empty() && !lease.device_rows())) return failure("invalid projected image",ErrorCode::validation);

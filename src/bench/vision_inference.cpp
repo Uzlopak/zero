@@ -27,8 +27,9 @@ using namespace zero;
 
 [[nodiscard]] Status run(int argc,char** argv) {
   const bool sparse=argc==8 && std::string_view(argv[7])=="--sparse";
-  if (argc!=6 && !((argc==7 || sparse) && std::string_view(argv[6])=="--nvfp4"))
-    return failure("usage: vision_inference_bench MODEL PLE MMPROJ KERNELS JPEG_OR_WEBP [--nvfp4 [--sparse]]");
+  const bool pair=argc==9 && std::string_view(argv[7])=="--pair";
+  if (argc!=6 && !((argc==7 || sparse || pair) && std::string_view(argv[6])=="--nvfp4"))
+    return failure("usage: vision_inference_bench MODEL PLE MMPROJ KERNELS JPEG_OR_WEBP [--nvfp4 [--sparse | --pair JPEG_OR_WEBP]]");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
@@ -46,24 +47,35 @@ using namespace zero;
            <<",\"expert_cache_file\":null,\"kv\":\""<<(options.nvfp4_kv?"nvfp4":"f32")<<"\"}}\n";
   std::string prompt;
   if (sparse) for (unsigned i=0;i<272;++i) prompt+="This page is part of a newspaper archive.\n";
-  prompt+="Describe the details of the image in 200 words.";
-  ZERO_ASSIGN(ids,qwen4_prompt(tokenizer,prompt,true,1));
+  prompt+=pair?"Compare the two images in 200 words.":"Describe the details of the image in 200 words.";
+  ZERO_ASSIGN(ids,qwen4_prompt(tokenizer,prompt,true,pair?2:1));
   const std::vector<int32_t> input(ids.begin(),ids.end());
   ZERO_ASSIGN(paper,vision_fixture(argv[5]));
+  ImageBytes second;
+  if (pair) {
+    ZERO_ASSIGN(other,vision_fixture(argv[8]));
+    second=std::move(other);
+  }
   using Clock=std::chrono::steady_clock;
   const auto ms=[](auto duration){return std::chrono::duration<double,std::milli>(duration).count();};
   std::array<int32_t,40> expected{};
   std::cout<<"sample,prompt_tokens,prepare_ms,upload_ms,prefill_ms,decode_tokens_per_second,total_ms\n";
   for (uint8_t sample=0;sample<(sparse?4:7);++sample) {
+    std::array<ImageBytes,2> images;
     ZERO_ASSIGN(image,fresh_image(paper,sample));
+    images[0]=std::move(image);
+    if (pair) {
+      ZERO_ASSIGN(other,fresh_image(second,uint8_t(sample+128)));
+      images[1]=std::move(other);
+    }
     gpu->reset();
     const auto start=Clock::now();
-    ZERO_ASSIGN(plan,projector->prepare(input,{&image,1},true));
+    ZERO_ASSIGN(plan,projector->prepare(input,std::span(images).first(pair?2:1),true));
     const auto prepared=Clock::now();
     const std::vector<uint32_t> tokens(plan.tokens.begin(),plan.tokens.end());
-    if (sparse && (tokens.empty() || tokens.size()+expected.size()>options.positions ||
-                   !qwen4_qsa_selects_at(uint32_t(tokens.size()-1),config.indexer_top_k/config.pool)))
-      return failure("benchmark prompt must reach sparse attention and fit the context");
+    if (tokens.empty() || tokens.size()+expected.size()>options.positions) return failure("benchmark exceeds context");
+    if (sparse && !qwen4_qsa_selects_at(uint32_t(tokens.size()-1),config.indexer_top_k/config.pool))
+      return failure("benchmark prompt must reach sparse attention");
     ZERO_CHECK(gpu->set_vision(plan));
     const auto uploaded=Clock::now();
     ZERO_CHECK(gpu->prefill(tokens));
@@ -83,6 +95,7 @@ using namespace zero;
              <<','<<ms(prompted-uploaded)<<','<<rate<<','<<ms(end-start)<<std::endl;
   }
   ZERO_ASSIGN(answer,tokenizer.decode(expected));
+  if (pair) std::cerr<<"tower_runs="<<projector->counters().tower_runs<<'\n';
   std::cerr<<answer<<'\n';
   return {};
 }

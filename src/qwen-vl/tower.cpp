@@ -57,9 +57,9 @@ Status Tower::ensure(uint32_t rows) {
   scratch_f32_=std::move(f32); scratch_f16_=std::move(f16); qkv_=std::move(qkv); packed_=std::move(packed); capacity_rows_=rows;
   return {};
 }
-Result<ZeBatch> Tower::record(VisionGrid grid) {
+Result<ZeBatch> Tower::record(std::span<const VisionGrid> grids,VisionGrid grid) {
   // Reserve for both attention dispatches and the four-dispatch MLP variant.
-  ZERO_ASSIGN(batch,ZeBatch::create(ctx_,ProjectorConfig::layers*11));
+  ZERO_ASSIGN(batch,ZeBatch::create(ctx_,ProjectorConfig::layers*(11+2*uint32_t(grids.size()-1))));
   const bool small=uint64_t(grid.width)*grid.height*4<32;
   const bool direct=!small && kernels_.attention.info().name=="vl_attention_packed_out";
   const auto& rope=!small && kernels_.attention_interleave && kernels_.attention_interleave->info().name=="vl_rope_interleave"
@@ -75,7 +75,18 @@ Result<ZeBatch> Tower::record(VisionGrid grid) {
       const auto& unused=kernels_.attention_interleave?*kernels_.attention_interleave:kernels_.attention;
       ZERO_CHECK(record_attention_interleaved(ctx_,batch,unused,*kernels_.attention_small,grid,qkv_,scratch_f16_,attention_));
     } else if(kernels_.attention_interleave) {
-      ZERO_CHECK(record_attention_interleaved(ctx_,batch,*kernels_.attention_interleave,kernels_.attention,grid,qkv_,scratch_f16_,attention_));
+      // Each segment resets RoPE and bounds all K/V reads. Commands reuse one
+      // scratch range only after the previous attention has finished.
+      size_t offset=0;
+      for(auto segment:grids) {
+        const size_t rows=size_t(segment.width)*segment.height*4;
+        const size_t stride=1152*(direct?2:4);
+        ZERO_ASSIGN(q,ZeBuffer::view(qkv_,offset*3456*4,rows*3456*4));
+        ZERO_ASSIGN(out,ZeBuffer::view(attention_,offset*stride,rows*stride));
+        ZERO_CHECK(record_attention_interleaved(ctx_,batch,*kernels_.attention_interleave,kernels_.attention,
+                                                segment,q,scratch_f16_,out));
+        offset+=rows;
+      }
     } else {
       ZERO_CHECK(record_attention(ctx_,batch,kernels_.attention,grid,qkv_,attention_));
     }
@@ -98,20 +109,37 @@ Result<const ZeBuffer*> Tower::run(VisionGrid grid,const ZeBuffer& input,bool re
     const auto* p=internal->data<uint8_t>();
     if(before(source,p+internal->size()) && before(p,source+input.size())) return failure("tower input overlaps internal workspace");
   }
-  ZERO_CHECK(ensure(plan.rows));
-  ZERO_CHECK(ctx_.copy(input_.mapped(),input.mapped(),size_t(plan.input_bytes)));
+  return run_group({&grid,1},[&](size_t,const ZeBuffer& dst) { return ctx_.copy(dst.mapped(),input.mapped(),dst.size()); },reuse);
+}
+Result<const ZeBuffer*> Tower::run_group(std::span<const VisionGrid> grids,const Writer& write,bool reuse) {
+  ZERO_ASSIGN(cells,tower_cells(grids));
+  if(!write) return failure("missing tower input writer");
+  if(grids.size()>1 && (!kernels_.attention_interleave ||
+     kernels_.attention_interleave->info().name!="vl_rope_interleave" ||
+     kernels_.attention.info().name!="vl_attention_packed_out"))
+    return failure("segmented tower requires packed attention");
+  // Only row-wise operations see the combined extent.
+  const auto grid=grids.size()==1?grids.front():VisionGrid{cells,1};
+  ZERO_CHECK(ensure(cells*4));
+  size_t offset=0;
+  for(size_t i=0;i<grids.size();++i) {
+    const size_t bytes=size_t(grids[i].width)*grids[i].height*4*1152*4;
+    ZERO_ASSIGN(dst,ZeBuffer::view(input_,offset,bytes));
+    ZERO_CHECK(write(i,dst));
+    offset+=bytes;
+  }
   if(reuse) {
-    auto* cached=recordings_.find(grid);
+    auto* cached=recordings_.find_group(grids);
     if(!cached) {
-      ZERO_ASSIGN(batch,record(grid)); ZERO_CHECK(recordings_.insert(grid,std::move(batch)));
-      cached=recordings_.find(grid);
+      ZERO_ASSIGN(batch,record(grids,grid)); ZERO_CHECK(recordings_.insert_group(grids,std::move(batch)));
+      cached=recordings_.find_group(grids);
       if(!cached) return failure("tower recording missing after insert",ErrorCode::internal);
     }
     ZERO_CHECK(cached->run(DispatchTrace::current()!=nullptr));
   } else {
-    ZERO_ASSIGN(batch,record(grid)); ZERO_CHECK(batch.run(DispatchTrace::current()!=nullptr));
+    ZERO_ASSIGN(batch,record(grids,grid)); ZERO_CHECK(batch.run(DispatchTrace::current()!=nullptr));
   }
-  ZERO_ASSIGN(view,ZeBuffer::view(output_,0,size_t(plan.residual_bytes)));
+  ZERO_ASSIGN(view,ZeBuffer::view(output_,0,offset));
   output_view_=std::move(view); return &output_view_;
 }
 }

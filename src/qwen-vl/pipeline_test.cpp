@@ -45,6 +45,21 @@ int main(int argc,char** argv) {
   check(jpeg,{20,15},argv[6]);
   check(jpeg,{20,15},argv[6]);
   check(png,{16,16},argv[7]);
+  auto second=test_value(ZeBuffer::create(*ctx,256*2048*4,ZeMemory::device_unfilled));
+  std::array<PipelineImage,2> pair{{{jpeg,{20,15},&output},{png,{16,16},&second}}};
+  test_ok(pipeline.encode_group(pair,1024));
+  for(size_t i=0;i<2;++i) {
+    auto expected=read(argv[6+i],pair[i].output->size()/4);
+    std::vector<uint32_t> bits(expected.size());
+    test_ok(ctx->copy(bits.data(),pair[i].output->mapped(),bits.size()*4));
+    for(size_t j=0;j<bits.size();++j)
+      test_require(bits[j]==std::bit_cast<uint32_t>(expected[j]),"packed pipeline changed projected row");
+  }
+  pair[1].output=&output;
+  test_require(!pipeline.encode_group(pair,1024),"reject overlapping output ranges");
+  pair[1].output=&second;
+  pair[1].bytes={};
+  test_require(!pipeline.encode_group(pair,1024),"second image decode failure");
   check(jpeg,{20,15},argv[6]);
   test_require(pipeline.peak_retained_bytes()>=pipeline.retained_bytes(),"tracked memory high-water mark");
   test_require(!pipeline.encode(jpeg,0,{20,15},output),"reject zero context");

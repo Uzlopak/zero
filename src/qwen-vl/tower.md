@@ -13,9 +13,17 @@ at disjoint times. For fused MLP the FP32 allocation is the larger of QKV and
 fused intermediate, and FP16 is the larger of norm packing and the attention
 workspace: `622592 * ceil(P/128)` bytes for attention when P>=32. Smaller
 grids use `vl_attention_small_slm` with no attention workspace. Growth
-invalidates recordings before freeing buffers; the bounded LRU key is both grid
-dimensions. Context, kernels and weights must outlive the tower; serialize calls.
+invalidates recordings before freeing buffers. The bounded LRU keys on the
+ordered list of grid dimensions, including segment boundaries. Context,
+kernels and weights must outlive the tower. Serialize calls.
 The returned output is borrowed until the next run.
+
+The [production pipeline](pipeline.md#fresh-image-batching) writes each
+image's patches into its own slice of the replay input. For grouped runs
+only row-independent operations use the combined row count. The fused
+RoPE and attention kernels get slices of QKV and packed output, the local
+patch count and the original grid width. They reuse the same padded K/V
+scratch in sequence. No cross-image mask or padded batch tensor is needed.
 
 The promoted interleaved-attention and fused-MLP tower matched the pinned mtmd
 27-block output bit-for-bit on changed 3x3 inputs, 3x4 and 4x3, PNG 16x16 and

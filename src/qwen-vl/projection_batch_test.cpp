@@ -10,6 +10,12 @@ ProjectionKey key(uint8_t v) { return std::make_shared<const ImageBytes>(ImageBy
 std::vector<float> rows(float v) { return std::vector<float>(2048,v); }
 }
 int main() {
+  std::array<ProjectionMiss,4> candidates{{{0,{8,12},{}},{1,{12,8},{}},{2,{2,4},{}},{3,{1,7},{}}}};
+  test_require(projection_group_size(candidates)==2,"cap grouped scratch at 768 patches");
+  test_require(projection_group_size(std::span(candidates).subspan(2))==1,"small attention stays separate");
+  candidates[0].grid={20,15};
+  test_require(projection_group_size(candidates)==1,"large image stays separate");
+  test_require(projection_group_size({})==0,"empty group");
   auto cache=test_value(ProjectionCache::create(nullptr,4*(1+2048*4),8*(1+2048*4),4));
   auto a=key(1),b=key(2),c=key(3); auto hit=test_value(cache.make_host(a,{1,1},rows(1))); test_ok(cache.publish({hit}));
   constexpr VisionTokens markers{90,91,92}; unsigned decodes=0,projects=0; bool bad=true;
@@ -39,4 +45,27 @@ int main() {
   test_require(!decodes && !projects && warm.ranges[0].lease.host_rows()[0]==3,"warm hits preserve prompt order");
   auto before=cache.stats(); test_require(!run(std::vector<ProjectionKey>{}),"empty batch rejected");
   test_require(cache.stats().resident_entries==before.resident_entries && cache.stats().resident_bytes==before.resident_bytes,"invalid request leaves cache unchanged");
+  auto grouped=test_value(ProjectionCache::create(nullptr));
+  test_ok(grouped.publish({test_value(grouped.make_host(a,{1,1},rows(1)))}));
+  std::array<ProjectionKey,4> keys{b,a,c,b};
+  std::array<int32_t,12> ids{90,91,92,90,91,92,90,91,92,90,91,92};
+  unsigned calls=0;
+  auto group=[&](std::span<ProjectionMiss> misses)->Status {
+    ++calls;
+    test_require(misses.size()==2 && misses[0].index==0 && misses[1].index==2,"only ordered unique misses");
+    for(auto& miss:misses)
+      miss.lease=test_value(grouped.make_host(keys[miss.index],miss.grid,rows(float(miss.index))));
+    if(calls==1) return failure("second image failed after first projection");
+    if(calls==2) std::swap(misses[0].lease,misses[1].lease);
+    return {};
+  };
+  auto prepare=[&](bool encode) {
+    return project_image_groups(grouped,ids,markers,keys,32,encode,
+        [](size_t)->Result<VisionGrid>{return VisionGrid{1,1};},group);
+  };
+  test_require(prepare(false) && !calls,"count never starts tower");
+  test_require(!prepare(true) && !prepare(true) && grouped.stats().resident_entries==1,"group publication atomic");
+  auto mixed=test_value(prepare(true));
+  test_require(mixed.ranges[3].lease.host_rows().data()==mixed.ranges[0].lease.host_rows().data() &&
+               mixed.ranges[2].lease.host_rows()[0]==2 && prepare(true) && calls==3,"reuse duplicate and cached rows");
 }

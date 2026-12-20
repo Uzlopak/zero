@@ -68,4 +68,21 @@ int main(int argc,char** argv) {
   input[0]=first;
   test_ok(ctx->copy(x.mapped(),input.data(),x.size())); test_ok(batch.run());
   test_ok(ctx->copy(&bad,flag.mapped(),4)); test_require(bad==1,"finite flag resets on replay");
+  if(rows<2) return 0;
+  auto group=test_value(ZeBatch::create(*ctx,8));
+  const MergerFusedKernels kernels{norm.kernel,pack.kernel,packed_mm.kernel,prepack.kernel,final_bias.kernel};
+  MergerDestination segments[]={{{1,1},&output},{{uint32_t(rows-1),1},&output}};
+  test_require(!record_merger_group(*ctx,group,segments,kernels,weights,x,scratch0,scratch1,flag) &&
+               !group.size(),"overlapping final rows must fail before recording");
+  auto rest=test_value(ZeBuffer::view(output,2048*4,(rows-1)*2048*4));
+  segments[1].output=&rest;
+  test_ok(record_merger_group(*ctx,group,segments,kernels,weights,x,scratch0,scratch1,flag));
+  test_ok(group.prepare());
+  test_ok(ctx->copy(x.mapped(),poison.data(),4)); test_ok(group.run());
+  test_ok(ctx->copy(&bad,flag.mapped(),4)); test_require(!bad,"later images cannot clear an earlier failure");
+  test_ok(ctx->copy(x.mapped(),input.data(),4)); test_ok(group.run());
+  test_ok(ctx->copy(&bad,flag.mapped(),4)); test_require(bad==1,"group finite flag resets on replay");
+  std::vector<uint32_t> bits(expected.size());
+  test_ok(ctx->copy(bits.data(),output.mapped(),output.size()));
+  for(size_t i=0;i<bits.size();++i) test_require(bits[i]==std::bit_cast<uint32_t>(expected[i]),"split merger output");
 }

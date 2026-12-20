@@ -5,6 +5,7 @@
 #include "qwen-vl/projection_batch.hpp"
 #include "qwen-vl/weights.hpp"
 #include "ze/kernels.hpp"
+#include <array>
 #include <format>
 #include <mutex>
 #include <optional>
@@ -53,7 +54,7 @@ class NativeProjector final : public Projector {
     const std::lock_guard lock(mutex_);
     const auto context=scope_->context;
     vl::DecodeWorkspace workspace;
-    auto grid=[&](size_t i)->Result<VisionGrid> {
+    auto inspect=[&](size_t i)->Result<VisionGrid> {
       if (!encode) {
         ++counts_.decodes;
         return vl::count_image(*keys[i],context,workspace);
@@ -63,19 +64,37 @@ class NativeProjector final : public Projector {
       ZERO_ASSIGN(header,vl::inspect_image(*keys[i]));
       return vl::image_grid(header.width,header.height,context);
     };
-    auto project=[&](size_t i,VisionGrid expected)->Result<vl::ProjectionLease> {
-      std::optional<DispatchTrace::Scope> image;
-      if (auto* trace=DispatchTrace::current())
-        image.emplace(*trace,std::format("image {} | grid {}x{}",i+1,expected.width,expected.height));
-      if (borrowed) keys[i]=std::make_shared<const ImageBytes>(*keys[i]);
-      ZERO_ASSIGN(write,cache_.make_device(keys[i],expected));
-      ++counts_.decodes;
-      ++counts_.projections;
-      ZERO_CHECK(pipeline_->encode(*keys[i],context,expected,*write.buffer()));
-      // encode waits for the final GPU finiteness check before returning success.
-      return std::move(write).seal(1);
+    auto project=[&](std::span<vl::ProjectionMiss> misses)->Status {
+      while(!misses.empty()) {
+        const auto group=misses.first(vl::projection_group_size(misses));
+        std::array<vl::ProjectionDeviceWrite,max_images> writes;
+        std::array<vl::PipelineImage,max_images> images{};
+        std::optional<DispatchTrace::Scope> scope;
+        auto* trace=DispatchTrace::current();
+        std::string label;
+        for(size_t j=0;j<group.size();++j) {
+          const auto i=group[j].index;
+          const auto grid=group[j].grid;
+          if(trace) label+=std::format("{}image {} | grid {}x{}",j?", ":"",i+1,grid.width,grid.height);
+          if(borrowed) keys[i]=std::make_shared<const ImageBytes>(*keys[i]);
+          ZERO_ASSIGN(write,cache_.make_device(keys[i],grid));
+          writes[j]=std::move(write);
+          images[j]={*keys[i],grid,writes[j].buffer()};
+        }
+        if(trace) scope.emplace(*trace,label);
+        counts_.decodes+=group.size();
+        counts_.projections+=group.size();
+        ++counts_.tower_runs;
+        ZERO_CHECK(pipeline_->encode_group(std::span(images).first(group.size()),context));
+        for(size_t j=0;j<group.size();++j) {
+          ZERO_ASSIGN(lease,std::move(writes[j]).seal(1));
+          group[j].lease=std::move(lease);
+        }
+        misses=misses.subspan(group.size());
+      }
+      return {};
     };
-    ZERO_ASSIGN(batch,vl::project_image_ranges(cache_,tokens,scope_->markers,keys,context,encode,grid,project,false));
+    ZERO_ASSIGN(batch,vl::project_image_groups(cache_,tokens,scope_->markers,keys,context,encode,inspect,project,false));
     if (encode) {
       auto rows=std::make_shared<VisionDeviceRows>();
       rows->context=gpu_;

@@ -15,7 +15,7 @@ class Projector {
   [[nodiscard]] static Result<std::shared_ptr<Projector>> open_device(const std::string& path,
       const GgufFile&,const Qwen4Config&,const Tokenizer&,uint32_t context,
       std::shared_ptr<ZeContext>,const std::string& kernel_directory);
-  struct Counters { size_t decodes=0,projections=0; };
+  struct Counters { size_t decodes=0,projections=0,tower_runs=0; };
   virtual Counters counters() const { return {}; }
   [[nodiscard]] virtual Result<VisionPrompt> prepare(std::span<const int32_t> tokens,
       std::span<const ImageBytes> images,bool encode)=0;

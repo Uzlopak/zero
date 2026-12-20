@@ -115,4 +115,29 @@ int main(int argc,char** argv) {
     synthetic[0]-=1.0f;
     test_ok(ctx->copy(min_input.mapped(),synthetic.data(),synthetic.size()*sizeof(float)));
   }
+  if(direct) {
+    const std::string dir=argv[4];
+    auto check_group=[&](std::vector<VisionGrid> grids,std::vector<std::string> names) {
+      auto write=[&](size_t i,const ZeBuffer& dst)->Status {
+        auto data=read(dir+"/"+names[i]+".input.f32",dst.size()/4);
+        return ctx->copy(dst.mapped(),data.data(),dst.size());
+      };
+      auto* out=test_value(tower.run_group(grids,write));
+      size_t offset=0;
+      for(size_t i=0;i<grids.size();++i) {
+        const size_t count=size_t(grids[i].width)*grids[i].height*4*1152;
+        auto ref=read(dir+"/"+names[i]+".layer26.f32",count);
+        std::vector<uint32_t> bits(count);
+        test_ok(ctx->copy(bits.data(),out->data<uint32_t>()+offset,count*4));
+        for(size_t j=0;j<count;++j) test_require(bits[j]==std::bit_cast<uint32_t>(ref[j]),"segmented tower output");
+        offset+=count;
+      }
+      test_require(offset*4==out->size(),"no padding between segments");
+    };
+    check_group({{3,4},{4,3}},{"tall","wide"});
+    check_group({{4,3},{3,4}},{"wide","tall"});
+    check_group({{3,3},{3,3},{3,4}},{"small","small2","tall"});
+    check_group({{3,3},{3,3},{3,4}},{"small2","small","tall"});
+    check("small",{3,3},2,120);
+  }
 }

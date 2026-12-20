@@ -10,6 +10,12 @@ class ZeContext;
 class ZeBuffer;
 namespace vl {
 class ProjectorWeights;
+struct PipelineImage {
+  std::span<const uint8_t> bytes;
+  VisionGrid grid;
+  const ZeBuffer* output;
+  ImageLabels labels{};
+};
 // Context and weights outlive the pipeline. Calls are serialized and complete
 // before returning; output is caller-owned device FP32 [grid.height*grid.width,2048].
 class Pipeline {
@@ -22,6 +28,7 @@ class Pipeline {
   Pipeline& operator=(const Pipeline&)=delete;
   [[nodiscard]] Status encode(std::span<const uint8_t> bytes,uint32_t context,VisionGrid expected,
                                const ZeBuffer& output,ImageLabels labels={});
+  [[nodiscard]] Status encode_group(std::span<const PipelineImage>,uint32_t context);
   size_t retained_bytes() const;
   // High-water mark of retained buffers sampled at stage boundaries; excludes
   // transient allocations, command lists, weights and caller-owned output.

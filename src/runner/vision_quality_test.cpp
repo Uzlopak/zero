@@ -49,7 +49,8 @@ Reply observe(Qwen4Ze& gpu,const Tokenizer& tokenizer,const VisionPrompt& plan,s
 }
 }
 int main(int argc,char** argv) {
-  test_require(argc==8,"MODEL PLE MMPROJ KERNELS RED BLUE NEWSPAPER");
+  const bool resident=argc==9 && std::string_view(argv[8])=="--resident-nvfp4";
+  test_require(argc==8 || resident,"MODEL PLE MMPROJ KERNELS RED BLUE NEWSPAPER [--resident-nvfp4]");
   auto file=test_value(GgufFile::open(argv[1]));
   auto cfg=test_value(Qwen4Config::create(file));
   auto tok=test_value(Tokenizer::create(file));
@@ -74,8 +75,10 @@ int main(int argc,char** argv) {
   check_vision_calls("count only",2,0);
   auto a=prepare({red,blue,red},colors);
   check_vision_calls("cold ABA",2,2);
+  test_require(last.tower_runs==1,"two distinct images share one tower execution");
   auto b=prepare({blue,red,blue},colors);
   check_vision_calls("warm BAB",0,0);
+  test_require(last.tower_runs==1,"warm images bypass the tower");
   auto permutation=prepare({blue,red,red},colors);
   test_require(permutation.tokens==a.tokens && permutation.positions==a.positions,"permuted inputs changed layout");
   check_vision_calls("warm BAA",0,0);
@@ -105,7 +108,9 @@ int main(int argc,char** argv) {
   auto ocr=prepare({paper},"Read the main newspaper headline. Reply with the headline only.");
   Reply baseline,reverse;
   for (uint32_t slots:{0u,16u,8u,32u}) {
+    if(resident && slots) break;
     Qwen4ZeOptions opt;
+    opt.nvfp4_kv=resident;
     opt.positions=1024;opt.max_expert_cache=slots;opt.model_path=argv[1];opt.expert_activity=slots==8;
     auto gpu=test_value(Qwen4Ze::create(file,ple,argv[4],opt));
     std::cout<<"slots="<<slots<<" capture="<<opt.expert_activity<<std::endl;

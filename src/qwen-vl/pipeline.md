@@ -10,9 +10,11 @@ misaligned, invalid or projector-weight-overlapping output. The caller must not
 read or publish the output after an error. The [production projector](projector.cpp)
 supplies cache-owned storage and publishes a complete batch only on success.
 
-The pipeline retains one preprocessor and one bounded tower replay cache; it
-re-records the small patch and merger graphs for each encode. The tower makes a
-synchronous device-to-device copy of patch rows into its stable replay input.
+The pipeline retains one preprocessor and one bounded tower replay cache. It
+records a patch graph per image and a merger graph per group. Patch embedding
+writes directly into the tower's stable replay input. The patch packer borrows
+the idle FP16 scratch. After the tower finishes, the merger reuses its input
+and post-attention buffers as two FP32 workspaces.
 When resize does not directly produce packed patches, the patch-input kernel is
 an additional stage. The only pipeline host readback is the shared four-byte
 finite flag; no FP32 image rows are read back by `encode`. Weights are borrowed
@@ -30,6 +32,78 @@ The JPEG's fresh reference is `build/qwen-vl/pipeline/newspaper.output.f32`;
 the older `row9/newspaper` capture uses different decoded input and is not an
 oracle for the actual JPEG. Small-grid attention itself is checked against
 independent ggml probes; no independent full 27-block P<32 capture is available.
+
+## Fresh-image batching
+
+The native projector groups consecutive unique misses within a prompt. It
+never waits for another request. A group can contain up to eight images,
+each with at least 32 patches, and at most 768 patches in total. Images
+outside those bounds run individually. Hits and duplicate occurrences reuse
+their leases. Count-only calls skip GPU encoding.
+
+The [tower](tower.md) shares projection and MLP dispatches across images in
+all 27 blocks. Attention remains local to each image. The merger shares
+normalization, packing and the first projection. Its final projection writes
+each image directly into its own cache allocation. One GPU flag accumulates
+failures across the group. Publication waits for every group in the prompt
+to succeed.
+
+On Arc 140T, `vision_batch_bench` alternated serial and grouped runs with
+resident projector weights, separate recording caches and no row cache.
+The table gives mean milliseconds from compressed bytes through the GPU
+finite check, excluding the first run. Every projected float matched
+bit for bit. The last two pairs deliberately exceed the production limit.
+
+| Total patches | Images | Runs per arm | Serial | Grouped | Time saved |
+|---:|---:|---:|---:|---:|---:|
+| 64 | 2 | 10 | 46.36 | 26.74 | 42% |
+| 128 | 2 | 10 | 51.07 | 33.32 | 35% |
+| 192 | 4 | 8 | 95.77 | 42.31 | 56% |
+| 336 | 8 | 6 | 196.64 | 76.25 | 61% |
+| 648 | 2 | 6 | 133.40 | 123.77 | 7% |
+| 768 | 6 | 6 | 214.31 | 143.07 | 33% |
+| 1,264 | 2 | 5 | 308.15 | 297.45 | 3% |
+| 2,224 | 2 | 5 | 523.01 | 510.27 | 2% |
+
+The 768-patch boundary test supplied repeated image data directly to the
+pipeline to exercise six segments. The production projector would deduplicate
+those bytes. The eight-image case used distinct fixtures.
+
+At 128 patches the grouped pipeline retained 4.39 MiB versus 2.56 MiB
+serially. At 2,224 patches this increased to 78.4 versus 44.4 MiB for
+little time saved. The production limit trades some weight reuse for a
+smaller workspace. It does not reduce the maximum single-image resolution.
+
+The production red-blue-red preparation check averaged 55.2 → 38.3 ms
+across two processes per version. A fresh newspaper JPEG took 292.6 →
+291.3 ms. Warm red-blue-red hits stayed below 2 µs on average.
+
+With resident Qwen4-35B-A3B and NVFP4 KV, the JPEG/WebP pair below ran
+in ABBA order with 12 warm requests per arm. The control forced one miss
+per tower run. Fresh preparation averaged 49.9 → 32.3 ms. The full 40-token
+request averaged 2,103 → 2,144 ms, with opposite results in the two pairs
+of processes. There was no consistent end-to-end gain. Both arms generated
+the same reply. The resident quality test also checked complete logits
+after eviction and reuse, color order and OCR.
+
+The first text-only comparison against the saved pre-change executable
+showed lower PP512 and TG32 rates (588.5 → 543.7 and 21.14 → 20.20
+tokens/s). The binaries had different build revisions. A second comparison
+used the same build with only the projector forced to serial execution in
+the control. Across eight repetitions per arm, PP512 averaged 583.9 →
+570.6 and TG32 averaged 20.67 → 20.99 tokens/s. The two process pairs
+disagreed on the direction of the PP512 change. Text-only prompts skip the
+projector. All runs used resident experts with profiling disabled.
+
+```sh
+cmake --build build --parallel 4 --target vision_batch_bench vision_inference_bench vision_quality_test
+build/vision_batch_bench build/ze "$MMPROJ" "$MODEL" 10 tests/vision/red.png tests/vision/blue.png
+build/vision_batch_bench build/ze "$MMPROJ" "$MODEL" 6 tests/vision/{red.png,blue.png,baseline-gray.jpeg,still-lossy.webp,alpha-pattern.png,rgb-pattern.png,still-lossless.webp,still-alpha.webp}
+build/vision_inference_bench "$MODEL" "$PLE" "$MMPROJ" build/ze tests/vision/baseline-gray.jpeg \
+  --nvfp4 --pair tests/vision/still-lossy.webp
+build/vision_quality_test "$MODEL" "$PLE" "$MMPROJ" build/ze tests/vision/red.png tests/vision/blue.png \
+  "$JPEG" --resident-nvfp4
+```
 
 ## Fused attention and LayerNorm on Arc 140T
 

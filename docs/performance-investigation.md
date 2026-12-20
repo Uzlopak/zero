@@ -229,4 +229,8 @@ submission and completion but exclude assembling inputs and queue wait.
 The [ASR follow-up](../src/qwen-asr/README.md#independent-decoder-batching)
 measured full transcription with two independent requests. Aggregate audio
 throughput rose 42.1% for two JFK clips and 14.9% for JFK plus a shorter
-Chinese clip. The fresh-image results above still cover isolated projections.
+Chinese clip. The [vision follow-up](../src/qwen-vl/pipeline.md#fresh-image-batching)
+now groups small, unique misses within a prompt. Preparing two fresh 128×128
+images took 33.3 ms together versus 51.1 ms separately. The NVFP4 comparison
+confirmed faster image preparation but showed no consistent gain over a full
+40-token reply.
