@@ -1,6 +1,7 @@
 #pragma once
 #include "audio/wav.hpp"
 #include <memory>
+#include <functional>
 #include <stop_token>
 #include <vector>
 
@@ -18,7 +19,8 @@ public:
   [[nodiscard]] static Result<Transcriber> load(const std::string& model_dir);
   [[nodiscard]] Result<Transcription> transcribe(const audio::Pcm16View& pcm, std::string_view language,
                                                  std::string_view context, uint32_t max_tokens,
-                                                 std::stop_token stop = {});
+                                                 std::stop_token stop = {},
+                                                 const std::function<bool()>& disconnected = {});
   [[nodiscard]] Result<Transcription> transcribe(std::span<const float> mono, std::string_view language,
                                                  std::string_view context, uint32_t max_tokens,
                                                  std::stop_token stop = {});

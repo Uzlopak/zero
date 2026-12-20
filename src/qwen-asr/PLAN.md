@@ -369,7 +369,11 @@ the benchmark. Use this same implementation for all entry points.
    ```
 
 2. **Long recordings in validation.** The [planner](chunks.cpp) and WAV mapping are integrated.
-   Full-duration GPU throughput and speech joins at the real boundary still need verification.
+   The [production-boundary check](README.md#long-recordings) recovers both
+   languages after skipping whole silent edge windows. Measure sustained
+   speech separately. Compare smaller recognition segments with full-chunk
+   prefill, tracking changed context, duplicated words and dropped words.
+   Streaming PCM transfers alone leaves the decoder attention cost unchanged.
    Follow the reference's low-energy splitting around
    1,200 seconds, preserve original sample offsets and pad short tails as
    specified. Reuse input spans and retain only the boundary search region
@@ -378,8 +382,11 @@ the benchmark. Use this same implementation for all entry points.
    capacity before submission. Test chunk joins for missing or duplicated
    speech and language changes. Word timestamps
    require a separate aligner. Keep chunk offsets distinct from word timing.
-3. **Serving.** Propose `--asr-model DIR` and an opt-in
-   `POST /v1/audio/transcriptions` accepting bounded multipart WAV uploads.
+3. **Serving in validation.** [HTTP transcription](README.md#http-transcription)
+   implements `--asr-model DIR`, opt-in `POST /v1/audio/transcriptions` and
+   ordered user `input_audio` parts. The separate context has no waiting
+   queue. Benchmark simultaneous Qwen4 and ASR with all experts resident
+   when memory permits.
    Return JSON or text. Keep paths and remote URLs out of uploads. Cover
    body limits, malformed multipart, cancellation, overload and idle unload.
    Keep [chat capabilities](../serve/routes.cpp) accurate. Advertise chat

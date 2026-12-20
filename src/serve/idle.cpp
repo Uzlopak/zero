@@ -8,6 +8,7 @@ namespace zero::serve {
 ServeApi::ServeApi(const ServeApi& api,size_t idle_slots):idle_slots_(idle_slots),options_(api.options_) {
   engine_.context=api.engine_.context;
   engine_.vision=api.engine_.vision;
+  transcriptions_=api.transcriptions_;
   engine_.fim_tokens=api.engine_.fim_tokens;
   engine_.named_effort=api.engine_.named_effort;
   engine_.model_id=api.engine_.model_id;
@@ -125,10 +126,11 @@ void IdleServer::handle(const HttpCall& call,Responder& out) {
   auto* control=live_ ? live_.get() : &metadata_;
   changed_.notify_all();
   lock.unlock();
-  if (control->handle_control(call,out) || !out.alive()) return;
+  AudioUpload upload;
+  if (control->handle_control(call,out,upload) || !out.alive()) return;
   use.activity=true;
   auto* api=wake();
   if (!api) return ServeApi::reject(out,503,"model unavailable","model_unavailable");
-  if (out.alive()) api->handle_model(call,out);
+  if (out.alive()) api->handle_model(call,out,upload);
 }
 }

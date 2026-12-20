@@ -119,4 +119,44 @@ Result<std::vector<AudioChunk>> audio_chunks(std::span<const float> mono, uint32
       mono, rate,
       {size_t(rate) * 1200, size_t(rate) * 5, std::max(size_t(4), size_t(rate) / 10), size_t(rate) / 2});
 }
+
+namespace {
+// Long runs of digital silence can hide speech at the end of a 20-minute prompt.
+// Preserve the original split and every nonzero sample. Only skip complete
+// eight-second encoder windows at the edges, leaving at least the minimum tail.
+Status select_windows(std::span<AudioChunk> chunks, std::stop_token stop, const auto& silent) {
+  constexpr size_t window = 8 * 16000, minimum = 16000 / 2;
+  if (chunks.size() < 2) return {};
+  for (auto& chunk : chunks) {
+    for (bool leading : {true, false}) {
+      while (chunk.frames >= window + minimum) {
+        if (stop.stop_requested()) return failure("ASR chunk planning cancelled");
+        const auto first = chunk.offset + (leading ? 0 : chunk.frames - window);
+        if (!silent(first, window)) break;
+        if (leading) chunk.offset += window;
+        chunk.frames -= window;
+      }
+    }
+  }
+  return {};
+}
+} // namespace
+
+Result<std::vector<AudioChunk>> inference_chunks(const audio::Pcm16View& pcm, std::stop_token stop) {
+  ZERO_ASSIGN(chunks, audio_chunks(pcm, stop));
+  ZERO_CHECK(select_windows(chunks, stop, [&](size_t first, size_t count) {
+    const auto bytes = pcm.bytes.subspan(first * pcm.stride, count * pcm.stride);
+    return std::ranges::all_of(bytes, [](uint8_t b) { return b == 0; });
+  }));
+  return chunks;
+}
+
+Result<std::vector<AudioChunk>> inference_chunks(std::span<const float> mono, std::stop_token stop) {
+  if (stop.stop_requested()) return failure("ASR chunk planning cancelled");
+  ZERO_ASSIGN(chunks, audio_chunks(mono, 16000));
+  ZERO_CHECK(select_windows(chunks, stop, [&](size_t first, size_t count) {
+    return std::ranges::all_of(mono.subspan(first, count), [](float x) { return x == 0; });
+  }));
+  return chunks;
+}
 } // namespace zero::asr

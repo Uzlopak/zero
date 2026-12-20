@@ -33,8 +33,108 @@ The tests exercise the real 1,200-second split threshold on mono and
 stereo PCM. An integration run with an 11-second split interval joined
 the JFK and Chinese clips with both transcripts intact and language
 `English,Chinese`. A separate 51.2-second input with a long silent gap
-exercised multi-batch prefill. Full GPU transcription at the 1,200-second
-threshold remains unverified.
+exercised multi-batch prefill.
+
+### Long recordings
+
+The split planner preserves every sample and original offset. On recordings
+that need multiple chunks, the transcriber then skips whole eight-second
+windows of digital silence at either edge of each chunk. Every channel
+must be exactly zero. Internal gaps stay in place. At least half a second
+remains for inference, including padding on short tails. Single-chunk
+input follows the original reference path. Skipping leading silence
+changes the decoder positions and can change the transcript.
+
+Reproduce the production boundary case with the two corpus WAVs.
+
+```bash
+cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON
+cmake --build build --target asr_transcribe_bench asr_pcm
+build/asr_pcm build/ze/asr_pcm16_to_f32.bin --long
+python3 tests/asr/long_recording.py build/asr_transcribe_bench "$ASR_DIR" build/qwen-asr/corpus
+```
+
+The 1,201.2-second test places the JFK clip immediately before the first
+quiet split and Chinese speech two seconds later. On Arc 140T a diagnostic
+run including all 1,184 seconds of leading zeros took 517.6 s and returned
+only the Chinese text. After skipping those windows the same file took
+1.80 s excluding model load. Both transcripts matched their isolated
+runs exactly, in order, with language labels `English,Chinese`. The process
+peaked at 1.85 GiB RSS including startup. RSS excludes device allocations.
+This fixture measures recovery of sparse speech. Continuous speech still
+creates a long decoder prompt and needs a separate throughput test.
+
+### Upload versus decoder context
+
+The original long run took 515.9 s to its first token. The decoder had
+already reached prefill when sampled, advancing 32 positions per batch
+through a prompt of about 15,550 positions. Each query still attends to
+all earlier keys. The bounded scratch buffer limits memory use while
+total attention work grows quadratically with prompt length.
+
+The separate `asr_pcm --long` benchmark stages, copies and converts
+19,120,000 frames using a fresh command list and preallocated buffers.
+The `device_copy` median over 15 samples was 5.32 ms for mono and 9.47 ms
+for stereo. This excludes file I/O, allocation and model inference.
+For a first-token check, concatenate the 11 s JFK waveform one, four
+or eight times and run `build/asr_transcribe_bench "$ASR_DIR" "$WAV" 4 1`.
+Median time to the first token over three warm runs was 354 ms, 1,467 ms
+and 3,426 ms respectively. These runs stop at one token and do not
+measure transcription accuracy.
+
+Streaming PCM can overlap capture and encoding. To bound attention work,
+compare shorter independently decoded speech segments with the current
+long prompt. Check words spanning cuts, changes of language, and partial
+versus final text before choosing a segmentation policy.
+
+## HTTP transcription
+
+Add `--asr-model DIR` to the server command. The transcriber loads into
+a separate Level Zero context. Omit the option to disable audio and avoid
+loading any ASR weights. The following example uses a CPU echo server for
+chat with real GPU speech recognition. Replace `--fake` with the usual
+Qwen4 model and PLE arguments to generate answers.
+
+```bash
+build/zero serve --fake --asr-model "$ASR_DIR" --port 8080
+curl -fsS http://127.0.0.1:8080/v1/audio/transcriptions \
+  -F "file=@$WAV;type=audio/wav" -F model=qwen3-asr -F response_format=json
+```
+
+Send one file as multipart form data. The entire body must fit in 8 MiB.
+WAV requirements match the CLI. The server reads only uploaded bytes,
+ignores the supplied filename and never fetches a URL. Optional fields
+are `model` (`qwen3-asr`), `language` (a full language name), `prompt`
+(up to 4,096 UTF-8 bytes) and `response_format` (`json` or `text`).
+JSON includes `text`, `language` and `exhausted`. The limit is 1,024
+generated tokens. Plain text and chat return HTTP 422 for a truncated
+transcript.
+
+For chat, include up to eight parts of the following form in user messages.
+The data field contains standard base64 of the complete WAV file.
+
+```json
+{"type":"input_audio","input_audio":{"format":"wav","data":"<base64 WAV>"}}
+```
+
+The server validates all audio parts before inference, transcribes them in
+order and substitutes JSON-escaped text before template rendering, token
+counting and cache lookup. Count and template endpoints therefore run ASR
+too. The ASR context serves one request at a time with fresh decoder state
+per clip. Overlap returns HTTP 429 immediately. Disconnects and shutdown
+cancel between submissions. Idle unload drops the ASR model together with
+the chat engine.
+
+```bash
+tests/asr/bench_http.sh build/zero "$ASR_DIR" "$WAV" 6
+```
+
+The loopback check measures multipart latency, verifies repeatability and
+compares plain text with the transcript handed to the echo chat backend.
+On the 11-second JFK clip, the first request took 1.262 s. Five warm
+requests had median 1.155 s and maximum 1.168 s. These exclude startup.
+Combined Qwen4 and ASR throughput, shared-context performance and image
+controls remain unmeasured.
 
 ## Build and tests
 

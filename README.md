@@ -44,6 +44,8 @@ local checkpoint directory and a 16 kHz mono or stereo PCM16 WAV file.
 ./build/zero asr --model "$ASR_DIR" --audio speech.wav --output json
 ```
 
+Add `--asr-model "$ASR_DIR"` to `zero serve` to enable
+[WAV uploads and audio in chat](src/qwen-asr/README.md#http-transcription).
 See [offline transcription](src/qwen-asr/README.md) for language selection,
 context and benchmarks. CMake verifies the pinned utf8proc 2.10.0 sources
 for tokenizer normalization. Set `ZERO_UTF8PROC_DIR` to a matching source

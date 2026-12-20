@@ -2,6 +2,7 @@
 #include "core/checkpoint_metrics.hpp"
 #include "text/jinja.hpp"
 #include "serve/generate.hpp"
+#include "serve/audio.hpp"
 #include "serve/constraints.hpp"
 #include "serve/metrics.hpp"
 #include "serve/reply.hpp"
@@ -36,6 +37,7 @@ struct ServeEngine {
   std::map<std::string, std::string> info;  // labels of zero_build_info
   std::unique_ptr<ServeModel> model;
   std::shared_ptr<Projector> projector;
+  Transcribe transcribe{};
   bool vision=false;  // Also advertised by the unloaded idle server.
   std::vector<std::unique_ptr<ServeModel>> sequences;  // additional independent sequences sharing the loaded weights
   std::function<Result<ChatRequest>(const std::string& json)> encode_chat;
@@ -91,8 +93,12 @@ class ServeApi {
  private:
   friend class IdleServer;
   friend class zero::agent::Replay;
-  bool handle_control(const HttpCall&, Responder&);
-  void handle_model(const HttpCall&, Responder&);
+  bool handle_control(const HttpCall&, Responder&, AudioUpload&);
+  void handle_model(const HttpCall&, Responder&, const AudioUpload&);
+  bool transcriptions_ = false;
+  std::mutex asr_mutex_;
+  void transcribe(const AudioUpload&, Responder&);
+  bool insert_audio(ApiRequest&, Responder&);
   explicit ServeApi(const ServeApi&,size_t idle_slots);
   size_t idle_slots_=0;
   static void reject(Responder&, int status, std::string_view message, std::string_view code = {});

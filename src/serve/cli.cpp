@@ -51,6 +51,7 @@ constexpr std::string_view usage =
     "       [--cache-disk DIR [--cache-disk-max-size MIB]]  private cache, default limit 8192 MiB\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
     "  --ple FILE                      Qwen4 engram table in Q8_0 or BF16 format\n"
+    "  --asr-model DIR                 enable Qwen3-ASR WAV transcription and chat input_audio\n"
     "  --mmproj FILE                   enable image_url data URLs with a Qwen4 vision projector\n"
     "  --expert-cache-max-slots N       share up to N cached experts per layer across slots (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
     "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
@@ -74,7 +75,7 @@ struct Options {
   uint32_t idle_seconds=0;
   bool fake = false, fit = false;
   bool trace_startup = false;
-  std::string trace_graph,slot_path;
+  std::string trace_graph,slot_path,asr_model;
 };
 
 Result<Options> parse(int argc, char** argv) {
@@ -101,6 +102,10 @@ Result<Options> parse(int argc, char** argv) {
     if (i + 1 == argc) return failure(std::string(flag) + " needs a value\n" + std::string(usage) + penalty_help);
     const std::string_view value = argv[++i];
     if (flag == "--model") options.backend.gguf = value;
+    else if (flag=="--asr-model") {
+      if (value.empty() || !options.asr_model.empty()) return failure("expected one --asr-model DIR");
+      options.asr_model=value;
+    }
     else if (flag=="--reasoning-budget") {
       ZERO_ASSIGN(n,parse_number<int64_t>(value,flag));
       if (n < -1 || n > UINT32_MAX) return failure("invalid reasoning budget");
@@ -224,6 +229,13 @@ Result<Options> parse(int argc, char** argv) {
     }
     const auto name = options.backend.gguf.substr(options.backend.gguf.find_last_of("/\\") + 1);
     engine.model_id = name.substr(0, name.rfind(".gguf"));
+  }
+  if (!options.asr_model.empty()) {
+    ZERO_ASSIGN(asr_model, asr::Transcriber::load(options.asr_model));
+    engine.transcribe = [model=std::make_shared<asr::Transcriber>(std::move(asr_model))](
+        const AudioUpload& input, const std::function<bool()>& cancelled) {
+      return model->transcribe(input.pcm, input.language, input.prompt, 1024, {}, cancelled);
+    };
   }
   if (!options.alias.empty()) engine.model_id = options.alias;
   engine.info["commit"] = ZERO_SOURCE_REVISION;

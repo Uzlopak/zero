@@ -39,11 +39,17 @@ struct RequestDefaults {
   bool constrain_tools = false;  // opt in when a client sends only ordinary automatic tool calls
   ToolConstraintCache* tool_cache = nullptr;
   bool vision = false;
+  bool audio = false;
+};
+struct AudioPart {
+  std::vector<uint8_t> wav;
+  size_t offset;  // Empty JSON string to replace before template rendering.
 };
 struct ApiRequest {
   enum class ConstraintReply { native, json, tool };
   std::string template_json;  // chat: the request the chat template renders
   std::vector<ImageBytes> images;
+  std::vector<AudioPart> audio;
   std::string prompt;         // completions: raw text
   std::string assistant_prefix;  // literal text of an explicitly continued assistant turn
   std::string input_prefix, input_suffix;  // /infill: text surrounding the insertion
@@ -64,6 +70,7 @@ struct ApiRequest {
   std::optional<uint64_t> seed;
   bool stream = false, return_progress = false, include_usage = false, thinking = false;
 };
+[[nodiscard]] Result<std::vector<uint8_t>> decode_media(std::string_view, size_t limit);
 [[nodiscard]] Result<ImageBytes> image_data_url(std::string_view);
 [[nodiscard]] Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaults&);
 [[nodiscard]] Result<ApiRequest> parse_completion_request(std::string_view body, const RequestDefaults&);

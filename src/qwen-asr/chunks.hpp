@@ -21,4 +21,10 @@ struct ChunkLimits {
 [[nodiscard]] Result<std::vector<AudioChunk>> audio_chunks(const audio::Pcm16View& pcm, std::stop_token stop = {});
 [[nodiscard]] Result<std::vector<AudioChunk>> audio_chunks(const audio::Pcm16View& pcm, ChunkLimits limits,
                                                            std::stop_token stop = {});
+
+// Apply long-recording edge silence handling after the reference split.
+[[nodiscard]] Result<std::vector<AudioChunk>> inference_chunks(const audio::Pcm16View& pcm,
+                                                               std::stop_token stop = {});
+[[nodiscard]] Result<std::vector<AudioChunk>> inference_chunks(std::span<const float> mono,
+                                                               std::stop_token stop = {});
 } // namespace zero::asr

@@ -76,7 +76,30 @@ static void pcm_tests() {
     eq(test_value(audio_chunks(pcm)), {{0, 1195u * 16000u, 0}, {1195u * 16000u, 5u * 16000u + 1, 0}});
   }
 }
+static void inference_windows() {
+  constexpr size_t w = 8 * 16000, frames = 1200 * 16000 + 1;
+  constexpr size_t split = 1195 * 16000;
+  std::vector<uint8_t> bytes(frames * 4);
+  audio::Pcm16View pcm{bytes, 16000, 2, 4, uint32_t(frames)};
+  // A single low bit in the right channel and a later sample enclose an internal silent window.
+  bytes[w * 4 + 2] = 1;
+  bytes[(split - w - 1) * 4] = 1;
+  eq(test_value(inference_chunks(pcm)), {{w, split - 2 * w, 0}, {split, frames - split, 0}});
+  eq(test_value(audio_chunks(pcm)), {{0, split, 0}, {split, frames - split, 0}});
+  std::vector<float> mono(frames);
+  mono[w] = 1.f / 32768.f;
+  mono[split - w - 1] = -1.f / 32768.f;
+  eq(test_value(inference_chunks(mono)), {{w, split - 2 * w, 0}, {split, frames - split, 0}});
+  eq(test_value(inference_chunks(std::span(mono).first(3 * w))), {{0, 3 * w, 0}});
+  std::fill(mono.begin(), mono.end(), 0.f);
+  eq(test_value(inference_chunks(mono)), {{149 * w, 3 * 16000, 0}, {split, frames - split, 0}});
+  std::stop_source stop;
+  stop.request_stop();
+  test_require(!inference_chunks(pcm, stop.get_token()), "cancelled inference windows");
+}
+
 int main() {
+  inference_windows();
   pcm_tests();
   ChunkLimits limits{20, 5, 4, 8};
   std::vector<float> v(50, 1.0f);

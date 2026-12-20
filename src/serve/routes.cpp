@@ -52,13 +52,14 @@ bool json_content(std::string_view type) {
 }
 }
 
-bool ServeApi::handle_control(const HttpCall& call, Responder& out) {
+bool ServeApi::handle_control(const HttpCall& call, Responder& out, AudioUpload& upload) {
   const auto refuse = [&](int code, std::string_view message, std::string_view detail = {}) {
     reject(out, code, message, detail);
     return true;
   };
   // Apply Host validation before public assets as well as protected API routes.
   if (options_.local_only && !loopback_host(call.host)) return refuse(403, "unexpected Host header");
+  const bool audio = transcriptions_ && call.path == transcription_path;
   const bool chat = protocol_path(call.path) || call.path == "/v1/chat/completions" ||
                     call.path == "/v1/chat/completions/count_tokens" || call.path == "/apply-template";
   const bool text = call.path == "/v1/completions" || call.path=="/infill";
@@ -68,11 +69,11 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& out) {
   const bool slots = call.path == "/slots", queue = call.path == "/queue";
   const bool requests = call.path == "/requests", activity = call.path == "/experts";
   const bool tools = call.path == "/tools", lookup = call.path == "/v1/streams/lookup";
-  if (!control && !chat && !text && !health && !models && !props && !metrics && !tokens && !activity && !requests && !slots && !queue && !tools && !lookup) {
+  if (!audio && !control && !chat && !text && !health && !models && !props && !metrics && !tokens && !activity && !requests && !slots && !queue && !tools && !lookup) {
     if (call.method == "GET" && out.asset(call.path)) return true;
     return refuse(404, "unknown route");
   }
-  if (call.method != (control || chat || text || tokens || lookup ? "POST" : "GET")) return refuse(405, "method not allowed");
+  if (call.method != (audio || control || chat || text || tokens || lookup ? "POST" : "GET")) return refuse(405, "method not allowed");
   if (health) {
     out.send(200, "application/json", idle_slots_ ? R"({"status":"ok","sleeping":true})" : R"({"status":"ok"})");
     return true;
@@ -83,6 +84,13 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& out) {
     if (!valid) return refuse(401, "missing or wrong API key", "invalid_api_key");
   }
   if (control && options_.api_key.empty() && options_.api_keys.empty()) return refuse(403,"slot control requires authentication");
+  if (audio) {
+    if (call.body.size() > http_body_limit) return refuse(413, "audio upload exceeds 8 MiB");
+    auto parsed = parse_upload(call.content_type, call.body);
+    if (!parsed) return refuse(parsed.error().code == ErrorCode::unsupported ? 415 : 400, parsed.error().message);
+    upload = std::move(*parsed);
+    return false;
+  }
   if (activity) {
     experts(out);
     return true;
@@ -131,10 +139,12 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& out) {
 }
 
 void ServeApi::handle(const HttpCall& call, Responder& out) {
-  if (!handle_control(call, out)) handle_model(call, out);
+  AudioUpload upload;
+  if (!handle_control(call, out, upload)) handle_model(call, out, upload);
 }
 
-void ServeApi::handle_model(const HttpCall& call, Responder& out) {
+void ServeApi::handle_model(const HttpCall& call, Responder& out, const AudioUpload& upload) {
+  if (call.path == transcription_path) return transcribe(upload, out);
   if (options_.slot_directory && call.path.starts_with("/slots/")) return slot_control(slots_,*options_.slot_directory,call,out);
   if (call.path == "/tokenize" || call.path == "/detokenize") return tokenize(call, out);
   if (protocol_path(call.path)) return serve_protocol(call, out, [this](const HttpCall& request, Responder& response) {
@@ -183,7 +193,7 @@ void ServeApi::metadata(bool props, Responder& out) const {
     out.send(200, "application/json", "{\"object\":\"list\",\"data\":[{\"id\":" + id +
         ",\"object\":\"model\",\"owned_by\":\"zero\",\"context_length\":" + context +
         ",\"architecture\":{\"input_modalities\":[\"text\"" + (engine_.vision?",\"image\"":"") +
-        "],\"output_modalities\":[\"text\"]},\"max_model_len\":" + context + "}]}");
+        (transcriptions_?",\"audio\"":"") + "],\"output_modalities\":[\"text\"]},\"max_model_len\":" + context + "}]}");
     return;
   }
   const auto& s = options_.sampling;
@@ -199,6 +209,6 @@ void ServeApi::metadata(bool props, Responder& out) const {
           p.repeat_penalty, p.repeat_last_n, p.presence_penalty, p.frequency_penalty) +
       ",\"n_predict\":" + limit + ",\"max_tokens\":" + limit + ",\"reasoning\":" + (options_.thinking ? "true" : "false") +
       "}},\"modalities\":{\"vision\":" + (engine_.vision?"true":"false") +
-      ",\"audio\":false,\"video\":false},\"build_info\":\"zero\"}");
+      ",\"audio\":" + (transcriptions_?"true":"false") + ",\"video\":false},\"build_info\":\"zero\"}");
 }
 }

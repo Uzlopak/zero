@@ -36,12 +36,12 @@ struct Transcriber::Impl {
   Decoder decoder;
 
   [[nodiscard]] Result<Transcription> run(const std::vector<AudioChunk>& chunks, std::string_view language,
-                                          std::string_view context, uint32_t budget, std::stop_token stop,
+                                          std::string_view context, uint32_t budget, const auto& cancelled,
                                           const auto& encode, Clock::time_point start) {
     Transcription out{};
     std::string previous;
     for (const auto chunk : chunks) {
-      if (stop.stop_requested()) return failure("ASR transcription cancelled");
+      if (cancelled()) return failure("ASR transcription cancelled");
       ZERO_ASSIGN(rows, audio_encoder_rows(chunk.frames + chunk.padding));
       ZERO_ASSIGN(prompt, prepare_prompt(tokenizer, context, language, rows, budget));
       ZERO_ASSIGN(state, DecoderState::create(*ctx, prompt, rows, budget, 65536, DecoderMode::tiled));
@@ -50,7 +50,7 @@ struct Transcriber::Impl {
       // Bound the command lists (including timestamp events) on long prompts.
       const auto limit = 4 * state.tile_rows();
       for (uint32_t first = 0; first < state.prompt_rows(); first += limit) {
-        if (stop.stop_requested()) return failure("ASR transcription cancelled");
+        if (cancelled()) return failure("ASR transcription cancelled");
         ZERO_ASSIGN(batch, ZeBatch::create(*ctx, 4 * Decoder::next_dispatches));
         ZERO_CHECK(decoder.record_range(batch, state, first, std::min(limit, state.prompt_rows() - first)));
         ZERO_CHECK(batch.prepare());
@@ -58,14 +58,14 @@ struct Transcriber::Impl {
       }
       std::vector<int32_t> text;
       for (uint32_t i = 0; i < budget; ++i) {
-        if (stop.stop_requested()) return failure("ASR transcription cancelled");
+        if (cancelled()) return failure("ASR transcription cancelled");
         if (i) {
           ZERO_ASSIGN(batch, ZeBatch::create(*ctx, Decoder::next_dispatches));
           ZERO_CHECK(decoder.record_next(batch, state, i));
           ZERO_CHECK(batch.prepare());
           ZERO_CHECK(batch.run());
         }
-        if (stop.stop_requested()) return failure("ASR transcription cancelled");
+        if (cancelled()) return failure("ASR transcription cancelled");
         ZERO_ASSIGN(token, state.token(*ctx, i));
         if (out.ids.empty())
           out.first_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -105,12 +105,13 @@ Result<Transcriber> Transcriber::load(const std::string& root) {
 }
 
 Result<Transcription> Transcriber::transcribe(const audio::Pcm16View& pcm, std::string_view language,
-                                              std::string_view context, uint32_t budget, std::stop_token stop) {
+                                              std::string_view context, uint32_t budget, std::stop_token stop,
+                                              const std::function<bool()>& disconnected) {
   if (!impl_ || stop.stop_requested()) return failure("ASR unavailable or cancelled");
   auto start = Clock::now();
-  ZERO_ASSIGN(chunks, audio_chunks(pcm, stop));
+  ZERO_ASSIGN(chunks, inference_chunks(pcm, stop));
   return impl_->run(
-      chunks, language, context, budget, stop,
+      chunks, language, context, budget, [&] { return stop.stop_requested() || (disconnected && disconnected()); },
       [&](AudioChunk c, const ZeBuffer& dst) {
         audio::Pcm16View part = pcm;
         part.frames = uint32_t(c.frames + c.padding);
@@ -130,9 +131,9 @@ Result<Transcription> Transcriber::transcribe(std::span<const float> mono, std::
                                               std::string_view context, uint32_t budget, std::stop_token stop) {
   if (!impl_ || stop.stop_requested()) return failure("ASR unavailable or cancelled");
   auto start = Clock::now();
-  ZERO_ASSIGN(chunks, audio_chunks(mono, 16000));
+  ZERO_ASSIGN(chunks, inference_chunks(mono, stop));
   return impl_->run(
-      chunks, language, context, budget, stop,
+      chunks, language, context, budget, [&] { return stop.stop_requested(); },
       [&](AudioChunk c, const ZeBuffer& dst) {
         auto part = mono.subspan(c.offset, c.frames);
         if (!c.padding) return impl_->encoder.encode(part, dst);

@@ -80,6 +80,28 @@ void idle_routes() {
   server.cancel();
   test_require(call(server,inference,"POST").status==503,"cancel prevents admission");
 }
+void idle_audio() {
+  std::weak_ptr<int> weights;
+  int loads=0;
+  auto load=[&]() -> Result<Api> {
+    auto engine=fake_engine();
+    auto owner=std::make_shared<int>(++loads);
+    weights=owner;
+    engine.transcribe=[owner](const AudioUpload&, const auto&) -> Result<asr::Transcription> {
+      asr::Transcription result{};
+      result.text=std::to_string(*owner);
+      return result;
+    };
+    return std::make_unique<ServeApi>(std::move(engine),ApiOptions{});
+  };
+  IdleServer server(test_value(load()),load,1h);
+  IdleServerTest::expire(server);
+  test_require(weights.expired() && call(server,"/props").body.contains(R"("audio":true)"),
+               "sleep retains capability without ASR weights");
+  test_require(call(server,"/v1/audio/transcriptions","POST","","localhost","multipart/form-data; boundary=x").status==400
+      && loads==1,"malformed WAV requests cannot wake the model");
+  test_require(call(server,"/tokenize","POST").status==200 && loads==2 && !weights.expired(),"ASR reloads with the model");
+}
 void coalesced(bool fail,bool cancel=false) {
   std::binary_semaphore entered(0),resume(0);
   std::atomic<int> loads=0;
@@ -190,6 +212,7 @@ void save_before_release() {
 }
 int main() {
   zero::serve::idle_routes();
+  zero::serve::idle_audio();
   zero::serve::coalesced(false);
   zero::serve::coalesced(true);
   zero::serve::coalesced(false,true);

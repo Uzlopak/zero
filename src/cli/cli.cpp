@@ -16,7 +16,7 @@ constexpr Alias aliases[]{{"-m","--model"},{"-p","--prompt"},{"-n","--predict"},
     {"-cram","--cache-ram"},{"-ctxcp","--ctx-checkpoints"},{"-np","--parallel"}};
 // Options followed by a value. A new one must be listed here.
 constexpr std::string_view valued[]{
-    "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--mmproj","--image","--host",
+    "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--mmproj","--asr-model","--image","--host",
     "--port","--api-key","--api-key-file","--slot-save-path","--fit-target","--reasoning-budget","--top-k","--min-p","--mcp-origin","--alias","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
     "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-disk","--cache-disk-max-size","--json-schema-file","--grammar-file","--grammar-depth","--cache-ram","--ctx-checkpoints","--parallel","--draft-budget"};
 }

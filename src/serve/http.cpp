@@ -6,7 +6,6 @@
 
 namespace zero::serve {
 namespace {
-constexpr size_t max_body = size_t(8) << 20;
 
 class Connection : public Responder {
  public:
@@ -74,7 +73,7 @@ int handle(mg_connection* connection, const HttpServer::Handler& api, const Asse
   char block[16384];
   int n = 0;
   while ((n = mg_read(connection, block, sizeof block)) > 0) {
-    if (call.body.size() + size_t(n) > max_body) {
+    if (call.body.size() + size_t(n) > http_body_limit) {
       out.send(413, "application/json", R"({"error":{"message":"request too large","type":"invalid_request_error"}})");
       return out.status();
     }

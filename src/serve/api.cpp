@@ -64,6 +64,7 @@ ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
     : engine_(std::move(engine)), options_(std::move(options)),
       slots_(*engine_.model,engine_.sequences,engine_.context,engine_.is_stop,engine_.cache,engine_.message_starts,options_.draft_budget,options_.routing,options_.resume_timing),
       call_prefix_(call_prefix()) {
+  transcriptions_ = bool(engine_.transcribe);
   metrics_.set_info(engine_.info);
 }
 
@@ -73,7 +74,7 @@ Status ServeApi::save_cache() {
 
 void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   const RequestDefaults defaults{options_.sampling, options_.thinking, engine_.fill_empty_assistant, engine_.named_effort,
-      options_.ignore_unsupported, options_.constrain_tools, &tool_cache_, bool(engine_.projector)};
+      options_.ignore_unsupported, options_.constrain_tools, &tool_cache_, bool(engine_.projector), transcriptions_};
   const bool infill=call.path=="/infill";
   auto request = chat ? parse_chat_request(call.body, defaults) :
       infill ? parse_infill_request(call.body,defaults) : parse_completion_request(call.body, defaults);
@@ -96,6 +97,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     return !gone;
   };
   if (!present()) return;
+  if (!request->audio.empty() && !insert_audio(*request,out)) return;
   ChatRequest encoded;
   std::shared_ptr<const VisionPrompt> vision;
   {

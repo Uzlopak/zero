@@ -1,5 +1,6 @@
 #include "serve/request.hpp"
 #include "serve/session_id.hpp"
+#include "serve/audio.hpp"
 #include "serve/advanced_request.hpp"
 #include "serve/constrained_history.hpp"
 #include "serve/json.hpp"
@@ -175,8 +176,11 @@ std::optional<Element> field(Element object, std::string_view key) {
   return out + "]";
 }
 
-[[nodiscard]] Status message_content(Element value, std::string_view role, bool vision,
-                                     std::vector<ImageBytes>& images, std::string& normalized) {
+[[nodiscard]] Status message_content(Element value, std::string_view role, const RequestDefaults& defaults,
+                                     ApiRequest& request, std::string& normalized) {
+  auto& images = request.images;
+  auto& audio = request.audio;
+  size_t next_audio = audio.size();
   const auto content = field(value, "content");
   if (!content) return role == "assistant" ? Status{} : failure("message content is missing");
   if (content->is_string()) return {};
@@ -188,22 +192,38 @@ std::optional<Element> field(Element object, std::string_view key) {
     std::string_view type, text;
     const auto error = part["type"].get(type);
     if (!error && type=="image_url") {
-      if (!vision) return failure("image_url requires a server started with --mmproj");
+      if (!defaults.vision) return failure("image_url requires a server started with --mmproj");
       if (role!="user" || part["image_url"]["url"].get(text) || images.size()>=max_images)
         return failure("expected up to eight user image_url parts with a url");
       ZERO_ASSIGN(data,image_data_url(text));
       images.push_back(std::move(data));
       continue;
     }
+    if (!error && type=="input_audio") {
+      std::string_view format;
+      if (!defaults.audio || role!="user" || audio.size()>=8 ||
+          part["input_audio"]["format"].get(format) || format!="wav" || part["input_audio"]["data"].get(text))
+        return failure("expected up to eight user input_audio WAV parts with --asr-model");
+      ZERO_ASSIGN(data,decode_media(text,http_body_limit));
+      ZERO_CHECK(audio_input(data));
+      audio.push_back({std::move(data),0});
+      continue;
+    }
     if ((error != simdjson::NO_SUCH_FIELD && (error || (type != "text" && type != "input_text"))) ||
         part["text"].get(text)) return failure("chat requests support text content parts");
   }
-  if (before!=images.size()) {
+  if (before!=images.size() || next_audio!=audio.size()) {
     normalized="[";
     for (auto part:parts) {
       if (normalized.size()>1) normalized+=',';
       std::string_view type,text;
       if (!part["type"].get(type) && type=="image_url") normalized+=R"({"type":"image"})";
+      else if (type=="input_audio") {
+        normalized+=R"({"type":"text","text":)";
+        if (next_audio>=audio.size()) return failure("invalid audio part count");
+        audio[next_audio++].offset=normalized.size();
+        normalized+=R"(""})";
+      }
       else if (!part["text"].get(text)) normalized+="{\"type\":\"text\",\"text\":"+json_quote(text)+"}";
       else normalized+=simdjson::minify(part);
     }
@@ -213,17 +233,23 @@ std::optional<Element> field(Element object, std::string_view key) {
 }
 
 [[nodiscard]] Result<std::string> message(Element value, std::string_view role, const RequestDefaults& defaults,
-                                          std::string_view suffix, std::vector<ImageBytes>& images) {
+                                          std::string_view suffix, ApiRequest& request, size_t base) {
   Object fields;
   if (value.get(fields)) return failure("each message must be an object");
   std::string normalized;
-  ZERO_CHECK(message_content(value, role, defaults.vision, images, normalized));
+  const size_t first_audio=request.audio.size();
+  ZERO_CHECK(message_content(value, role, defaults, request, normalized));
   std::string out = "{\"role\":" + json_quote(role == "developer" ? "system" : role);
   bool content=false;
   for (auto [key, item] : fields) {
     if (key == "role" || item.is_null()) continue;
     out += "," + json_quote(key) + ":";
-    if (key=="content" && !normalized.empty()) out+=normalized;
+    if (key=="content" && !normalized.empty()) {
+      if (content) return failure("duplicate message content");
+      content=true;
+      for (size_t i=first_audio;i<request.audio.size();++i) request.audio[i].offset+=base+out.size();
+      out+=normalized;
+    }
     else if (key == "content" && !suffix.empty()) {
       content=true;
       std::string_view text;
@@ -351,8 +377,8 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
         json+=",{\"role\":\"system\",\"content\":"+json_quote(request.followup_instruction)+"}";
       seen_user=true;
     }
-    ZERO_ASSIGN(rendered, message(value, role, defaults, suffix, request.images));
     if (!first) json += ',';
+    ZERO_ASSIGN(rendered, message(value, role, defaults, suffix, request, json.size()));
     first = false;
     json += rendered;
   }
@@ -364,7 +390,7 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
   json += ",\"add_generation_prompt\":true,\"enable_thinking\":";
   json += enabled ? "true" : "false";
   request.template_json = json + ",\"reasoning_effort\":" + (defaults.named_effort ? json_quote(effort) : effort) + "}";
-  if(request.constraint_reply==ApiRequest::ConstraintReply::tool) {
+  if(request.audio.empty() && request.constraint_reply==ApiRequest::ConstraintReply::tool) {
     ZERO_ASSIGN(history,constrained_tool_history(request.template_json,!request.constraint_content_json));
     request.template_json=std::move(history);
   }

@@ -14,8 +14,14 @@ Result<ImageBytes> image_data_url(std::string_view url) {
     for (const auto label:format.mime_types) known |= label==mime;
   if (!known) return failure("unsupported image MIME type");
   url.remove_prefix(marker+base64.size());
-  if (url.empty() || url.size()%4 || url.size()/4*3>max_image_bytes+2)
-    return failure("invalid base64 image size");
+  ZERO_ASSIGN(data,decode_media(url,max_image_bytes));
+  ZERO_CHECK(vl::identify_image(data,{{},mime}));
+  return data;
+}
+
+Result<std::vector<uint8_t>> decode_media(std::string_view url, size_t limit) {
+  if (url.empty() || url.size()%4 || url.size()/4*3>limit+2)
+    return failure("invalid base64 media size");
   static constexpr auto table=[] {
     std::array<uint8_t,256> entries;
     entries.fill(255);
@@ -25,12 +31,12 @@ Result<ImageBytes> image_data_url(std::string_view url) {
   }();
   const size_t padding=url.ends_with("==")?2:url.ends_with('=')?1:0;
   url.remove_suffix(padding);
-  ImageBytes data;
+  std::vector<uint8_t> data;
   data.reserve(url.size()*3/4);
   uint32_t bits=0,live=0;
   for (const char c:url) {
     const auto value=table[uint8_t(c)];
-    if (value==255) return failure("invalid base64 image data");
+    if (value==255) return failure("invalid base64 media data");
     bits=(bits<<6)|value;
     live+=6;
     if (live>=8) {
@@ -38,8 +44,7 @@ Result<ImageBytes> image_data_url(std::string_view url) {
       data.push_back(uint8_t(bits>>live));
     }
   }
-  if ((bits & ((1u<<live)-1)) || data.size()>max_image_bytes) return failure("invalid base64 image padding or size");
-  ZERO_CHECK(vl::identify_image(data,{{},mime}));
+  if ((bits & ((1u<<live)-1)) || data.size()>limit) return failure("invalid base64 media padding or size");
   return data;
 }
 }

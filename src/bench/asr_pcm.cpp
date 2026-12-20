@@ -74,12 +74,15 @@ using Clock = std::chrono::steady_clock;
 }
 }
 int main(int argc, char** argv) {
-  if (argc < 2 || argc > 3 || (argc == 3 && std::string_view(argv[2]) != "--reverse")) {
-    std::fprintf(stderr, "usage: asr_pcm KERNEL_BIN [--reverse]\n"); return 2;
+  const std::string_view option = argc == 3 ? argv[2] : "";
+  if (argc < 2 || argc > 3 || (argc == 3 && option != "--reverse" && option != "--long")) {
+    std::fprintf(stderr, "usage: asr_pcm KERNEL_BIN [--reverse | --long]\n"); return 2;
   }
-  for (uint32_t frames : {16000u, 39381u, 960000u})
+  for (uint32_t frames : {16000u, 39381u, 960000u, 1195u * 16000u}) {
+    if ((frames == 1195u * 16000u) != (option == "--long")) continue;
     for (uint32_t channels : {1u, 2u}) {
-      auto status = run(argv[1], frames, channels, argc == 3);
+      auto status = run(argv[1], frames, channels, option == "--reverse");
       if (!status) { std::fprintf(stderr, "%s\n", status.error().message.c_str()); return 1; }
     }
+  }
 }
