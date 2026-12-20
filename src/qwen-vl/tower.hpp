@@ -12,10 +12,10 @@ namespace zero::vl {
 struct TowerPlan {
   VisionGrid grid;
   uint32_t rows;
-  uint64_t input_bytes, residual_bytes, qkv_bytes, mlp_f32_bytes, mlp_f16_bytes, attention_bytes, shared_f32_bytes, shared_f16_bytes, total_bytes;
+  uint64_t input_bytes, residual_bytes, qkv_bytes, mlp_f32_bytes, mlp_f16_bytes, attention_bytes, shared_f32_bytes, shared_f16_bytes, attention_output_bytes, total_bytes;
 };
 // One stable input, attention output, two residuals and two shared scratch buffers.
-[[nodiscard]] Result<TowerPlan> plan_tower(VisionGrid grid,bool fused_mlp=false);
+[[nodiscard]] Result<TowerPlan> plan_tower(VisionGrid grid,bool fused_mlp=false,bool packed_attention=false);
 
 struct TowerKernels {
   const ZeKernel& norm_pack;

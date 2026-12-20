@@ -24,8 +24,9 @@ add_library(qwen_vl_pipeline STATIC
 target_link_libraries(qwen_vl_pipeline PUBLIC qwen_vl_preprocess qwen_vl_weights qwen_vl_layer_norm)
 target_link_libraries(qwen4_ze PRIVATE qwen_vl_pipeline)
 foreach(kernel IN ITEMS vl_resize vl_resize_patch vl_patch_input vl_patch_position_ir vl_patch_conv_post
-    vl_layer_norm_pack vl_qkv_packed64_slm vl_vision_rope_joint vl_attention_interleaved_qslm
-    vl_attention_interleave_nr vl_attention_small_slm vl_attn_projection_pack vl_attn_projection_packed
+    vl_norm_pack256 vl_rope_interleave vl_attention_packed_out
+    vl_qkv_packed64_slm vl_vision_rope_joint
+    vl_attention_small_slm vl_attn_projection_pack vl_attn_projection_packed
     vl_mlp_up_fused vl_mlp_down vl_layer_norm_simd8 vl_merger_pack
     vl_merger_matmul_slm vl_merger_input_pack_init vl_merger_bias_finite)
   zero_ze_kernel(${kernel})

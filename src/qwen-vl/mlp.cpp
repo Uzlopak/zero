@@ -20,7 +20,7 @@ Status record_mlp(ZeContext& ctx,ZeBatch& batch,VisionGrid grid,MlpKernels k,Mlp
     auto* x=buffers[i]->data<uint8_t>(); auto* y=buffers[j]->data<uint8_t>();
     if(before(x,y+sizes[j]) && before(y,x+sizes[i])) return failure("overlapping MLP buffers",ErrorCode::validation);
   }
-  if(k.norm_pack.info().name!="vl_layer_norm_pack" || (!fused && k.up.info().name!="vl_mlp_up") ||
+  if((!fused && k.up.info().name!="vl_mlp_up") ||
      (!fused && (!k.gelu_pack || k.gelu_pack->get().info().name!="vl_mlp_gelu_pack")) || k.down.info().name!="vl_mlp_down")
     return failure("unexpected MLP kernel",ErrorCode::validation);
   ZERO_CHECK(record_layer_norm_pack(ctx,batch,k.norm_pack,grid,residual,w.norm_scale,w.norm_bias,b));

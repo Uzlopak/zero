@@ -18,6 +18,10 @@ int main() {
   auto fused=test_value(plan_tower({20,15},true));
   test_require(fused.shared_f32_bytes==fused.qkv_bytes && fused.shared_f16_bytes==fused.attention_bytes,"fused scratch reuse");
   test_require(fused.total_bytes==4*fused.input_bytes+fused.shared_f32_bytes+fused.shared_f16_bytes,"fused retained bytes");
+  auto direct=test_value(plan_tower({20,15},true,true));
+  test_require(direct.total_bytes+1200*1152*2==fused.total_bytes,"direct packed attention halves output storage");
+  auto mixed=test_value(plan_tower({8,1},true,true));
+  test_require(mixed.total_bytes==boundary.total_bytes-4*1152*4,"retain room for the 28-row FP32 fallback");
   test_require(fused.total_bytes<a.total_bytes,"fused scratch is smaller");
   test_require(a.grid.width!=b.grid.width && a.grid.height!=b.grid.height,"recording key retains both axes");
   auto maximum=test_value(plan_tower({32,32}));

@@ -24,10 +24,11 @@ Status record_block_input(ZeContext& ctx,ZeBatch& batch,const ZeKernel& norm_pac
   for(const ZeBuffer* buffer:{&residual,&norm_scale,&norm_bias,&weight,&bias})
     if(overlap(*buffer,scratch) || overlap(*buffer,qkv)) return failure("block output overlaps live input");
   if(overlap(scratch,qkv)) return failure("block outputs overlap");
-  if(norm_pack.info().name!="vl_layer_norm_pack" || rope.info().name!="vl_vision_rope_joint" ||
+  if((rope.info().name!="vl_vision_rope_joint" && rope.info().name!="vl_rope_interleave") ||
      qkv_kernel.info().name!="vl_qkv_packed64_slm") return failure("unexpected block kernel");
   ZERO_CHECK(record_layer_norm_pack(ctx,batch,norm_pack,grid,residual,norm_scale,norm_bias,scratch));
   ZERO_CHECK(record_qkv_from_packed(ctx,batch,qkv_kernel,grid,scratch,weight,bias,qkv));
+  if(rope.info().name=="vl_rope_interleave") return {};
   return record_vision_rope(ctx,batch,rope,grid,qkv);
 }
 }

@@ -16,7 +16,8 @@ Status record_layer_norm_pack(ZeContext& ctx,ZeBatch& batch,const ZeKernel& kern
   if(input.size()<rows*1152*4 || output.size()<rows*1152*2 || scale.size()<1152*4 || bias.size()<1152*4 ||
      uintptr_t(input.mapped())%4 || uintptr_t(scale.mapped())%4 || uintptr_t(bias.mapped())%4 || uintptr_t(output.mapped())%2 ||
      overlap(input,output) || overlap(scale,output) || overlap(bias,output)) return failure("invalid layer norm buffers");
-  if(kernel.info().name!="vl_layer_norm_pack") return failure("unexpected layer norm kernel");
-  return batch.add("vl_layer_norm_pack",kernel,{uint32_t(rows),1,1},{1024,1,1},{input,scale,bias,output});
+  const bool compact=kernel.info().name=="vl_norm_pack256";
+  if(!compact && kernel.info().name!="vl_layer_norm_pack") return failure("unexpected layer norm kernel");
+  return batch.add(kernel.info().name,kernel,{uint32_t(rows),1,1},{compact?256u:1024u,1,1},{input,scale,bias,output});
 }
 }

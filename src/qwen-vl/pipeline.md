@@ -31,7 +31,52 @@ the older `row9/newspaper` capture uses different decoded input and is not an
 oracle for the actual JPEG. Small-grid attention itself is checked against
 independent ggml probes; no independent full 27-block P<32 capture is available.
 
-## Arc 140T projection timings
+## Fused attention and LayerNorm on Arc 140T
+
+For at least 32 patches, `vl_rope_interleave` rotates Q in place, writes
+rotated K directly in the layout consumed by DPAS and packs V in the same
+launch. `vl_attention_packed_out` packs probability pairs after summing
+their original FP32 values. It writes the already rounded FP16 result
+straight to the projection. These changes save two launches per block,
+54 per image. Smaller grids keep the original small attention and pack
+path. Growth reserves enough space for a 28-row FP32 replay.
+
+`vl_norm_pack256` maps both halves of each logical 16-lane reduction to
+one SIMD8 subgroup. It uses 256 work-items and 512 bytes of local memory
+per row, down from 1,024 and 8,704 bytes. The Xe assembly rounds both
+squares separately before adding them and keeps the scaled value in a
+register until bias addition. The [GPU test](packed_attention_test.cpp)
+checks bitwise agreement, changed inputs on replay, guards, poisoned scratch
+and zero spills and private memory on all three new kernels.
+
+The previous native build at `aa601b6` and the new build ran in ABBA
+and BAAB order. Each arm contributed 16 warm, unprofiled samples per
+fixture. The matching host binary and kernels ran together in each arm.
+All final projected values matched the same mtmd captures bit for bit.
+
+| Compressed input to finite device rows | Previous median | New median | Retained memory saved |
+|---|---:|---:|---:|
+| JPEG, 1,200 patches | 293.64 ms | 270.30 ms | 2,764,800 bytes |
+| PNG, 1,024 patches | 248.96 ms | 226.50 ms | 2,359,296 bytes |
+
+A separate Xe-Forge run of the same JPEG harness measured 290.21 and
+270.92 ms. A trial packing static QKV and MLP weights by eight output
+channels improved one warm comparison by about 2%, with overlapping ranges
+and additional CPU work at load time. The production loader retains GGUF
+order so it can upload directly from bounded staging.
+
+The resident Qwen4-35B-A3B check used all experts in memory, FP32 KV,
+a fresh JPEG comment per request and a 40-token reply. Each version had
+18 warm requests across three processes. Median latency went from 2,661.1
+to 2,657.9 ms. One candidate process overlapped a CPU build. The last
+pair ran without a concurrent build and measured 2,661.1 and 2,649.2 ms
+over six warm requests each. Text-only PP512 medians were 653.98 and
+653.41 tokens/s, and TG32 medians were both 23.99 tokens/s. The decoded
+reply matched across all six image benchmark processes. The clear
+improvement is in image encoding. These samples do not establish an
+end-to-end throughput gain.
+
+## Earlier Arc 140T projection timings
 
 The original compressed-input comparison put native about 20% behind mtmd.
 Unitrace attributed 50.5% of the native device time to the QKV, fused MLP up
@@ -77,7 +122,7 @@ and returns device rows. The difference in output location favors native.
 The ranges overlap for mtmd, so these measurements support parity on these
 fixtures. They do not establish an end-to-end win over mtmd.
 
-## Resident inference
+## Earlier resident inference
 
 On Qwen4-35B-A3B IQ4_XS with BF16 PLE, FP32 KV and F16 projector, two runs per
 native version used the same executable with different kernel directories.
@@ -111,27 +156,34 @@ projector alone and exclude HTTP queueing, decoder upload and generation.
 ## Reproduction
 
 Set `MODEL`, `PLE`, `MMPROJ` and `JPEG` to the resident model, engram, projector
-and newspaper fixture. Before building a kernel change, preserve the previous
-`build/ze` directory as `OLD_KERNELS`. Use a separate comparison build or enable
+and newspaper fixture. Preserve the previous build as `OLD_BUILD` with
+its executables and `ze` directory together. Host dispatches changed alongside
+the kernels. Use a separate comparison build or enable
 `ZERO_LLAMA_CPP_DIR` only when building the optional mtmd executable.
 
 ```sh
 cmake -S . -B build -DZERO_BUILD_QWEN_VL_TESTS=ON
-cmake --build build --parallel 4 --target zero qwen_vl_packed_projection_test \
+cmake --build build --parallel 4 --target zero qwen_vl_packed_projection_test qwen_vl_packed_attention_test \
   qwen_vl_pipeline_test qwen_vl_mlp_fused_test qwen_vl_tower_gpu_test \
   vision_pipeline_bench vision_inference_bench vision_prepare_bench
 ref=build/qwen-vl/pipeline/newspaper.output.f32
 png=tests/vision/patch-pattern-500.png
 pngref=build/qwen-vl/row9/png.output.f32
 flock build/qwen-vl/gpu.lock build/qwen_vl_packed_projection_test build/ze
+flock build/qwen-vl/gpu.lock build/qwen_vl_packed_attention_test build/ze
 flock build/qwen-vl/gpu.lock build/qwen_vl_pipeline_test build/ze "$MMPROJ" "$MODEL" "$JPEG" "$png" "$ref" "$pngref"
-PIPELINE_SAMPLES=4 scripts/bench_qwen_vl_pipeline.sh --native-pair \
-  build/vision_pipeline_bench "$OLD_KERNELS" build/ze "$MMPROJ" "$MODEL" "$JPEG" "$ref" 20 15
-for dir in "$OLD_KERNELS" build/ze build/ze "$OLD_KERNELS"; do
-  ZERO_KERNELS="$dir" flock build/qwen-vl/gpu.lock build/vision_prepare_bench \
+export PIPELINE_BASELINE_BIN="$OLD_BUILD/vision_pipeline_bench" PIPELINE_SAMPLES=4
+export PIPELINE_ORDER='baseline native native baseline native baseline baseline native'
+scripts/bench_qwen_vl_pipeline.sh --native-pair build/vision_pipeline_bench \
+  "$OLD_BUILD/ze" build/ze "$MMPROJ" "$MODEL" "$JPEG" "$ref" 20 15
+scripts/bench_qwen_vl_pipeline.sh --native-pair build/vision_pipeline_bench \
+  "$OLD_BUILD/ze" build/ze "$MMPROJ" "$MODEL" "$png" "$pngref" 16 16
+unset PIPELINE_BASELINE_BIN PIPELINE_SAMPLES PIPELINE_ORDER
+for dir in "$OLD_BUILD" build build "$OLD_BUILD"; do
+  ZERO_KERNELS="$dir/ze" flock build/qwen-vl/gpu.lock "$dir/vision_prepare_bench" \
     "$MODEL" "$MMPROJ" tests/vision/red.png tests/vision/blue.png "$JPEG"
-  flock build/qwen-vl/gpu.lock build/vision_inference_bench "$MODEL" "$PLE" "$MMPROJ" "$dir" "$JPEG"
-  ZERO_KERNELS="$dir" flock build/qwen-vl/gpu.lock build/zero bench -m "$MODEL" --ple "$PLE" \
+  flock build/qwen-vl/gpu.lock "$dir/vision_inference_bench" "$MODEL" "$PLE" "$MMPROJ" "$dir/ze" "$JPEG"
+  ZERO_KERNELS="$dir/ze" flock build/qwen-vl/gpu.lock "$dir/zero" bench -m "$MODEL" --ple "$PLE" \
     --expert-cache-max-slots 0 -p 512 -n 32 -r 3 --seed 42 -o json
 done
 ```

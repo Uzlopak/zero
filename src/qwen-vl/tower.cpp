@@ -44,10 +44,11 @@ Status Tower::ensure(uint32_t rows) {
   scratch_f32_=ZeBuffer{}; scratch_f16_=ZeBuffer{}; capacity_rows_=0;
   const size_t row_bytes=size_t(rows)*1152*4;
   ZERO_ASSIGN(input,ZeBuffer::create(ctx_,row_bytes,ZeMemory::device_unfilled));
-  ZERO_ASSIGN(attention,ZeBuffer::create(ctx_,row_bytes,ZeMemory::device_unfilled));
+  ZERO_ASSIGN(plan,plan_tower({rows/4,1},kernels_.mlp_up.info().name=="vl_mlp_up_fused",
+                              kernels_.attention.info().name=="vl_attention_packed_out"));
+  ZERO_ASSIGN(attention,ZeBuffer::create(ctx_,size_t(plan.attention_output_bytes),ZeMemory::device_unfilled));
   ZERO_ASSIGN(post,ZeBuffer::create(ctx_,row_bytes,ZeMemory::device_unfilled));
   ZERO_ASSIGN(output,ZeBuffer::create(ctx_,row_bytes,ZeMemory::device_unfilled));
-  ZERO_ASSIGN(plan,plan_tower({rows/4,1},kernels_.mlp_up.info().name=="vl_mlp_up_fused"));
   ZERO_ASSIGN(f32,ZeBuffer::create(ctx_,size_t(plan.shared_f32_bytes),ZeMemory::device_unfilled));
   ZERO_ASSIGN(f16,ZeBuffer::create(ctx_,size_t(plan.shared_f16_bytes),ZeMemory::device_unfilled));
   ZERO_ASSIGN(qkv,ZeBuffer::view(f32,0,size_t(rows)*3456*4));
@@ -59,13 +60,17 @@ Status Tower::ensure(uint32_t rows) {
 Result<ZeBatch> Tower::record(VisionGrid grid) {
   // Reserve for both attention dispatches and the four-dispatch MLP variant.
   ZERO_ASSIGN(batch,ZeBatch::create(ctx_,ProjectorConfig::layers*11));
+  const bool small=uint64_t(grid.width)*grid.height*4<32;
+  const bool direct=!small && kernels_.attention.info().name=="vl_attention_packed_out";
+  const auto& rope=!small && kernels_.attention_interleave && kernels_.attention_interleave->info().name=="vl_rope_interleave"
+      ? *kernels_.attention_interleave : kernels_.rope;
   const ZeBuffer* residual=&input_;
   for(uint32_t i=0;i<ProjectorConfig::layers;++i) {
     const auto& l=layers_[i];
     batch.set_section("vision.block."+std::to_string(i));
-    ZERO_CHECK(record_block_input(ctx_,batch,kernels_.norm_pack,kernels_.qkv,kernels_.rope,grid,*residual,
+    ZERO_CHECK(record_block_input(ctx_,batch,kernels_.norm_pack,kernels_.qkv,rope,grid,*residual,
       *l.ln1_weight,*l.ln1_bias,*l.qkv_weight,*l.qkv_bias,packed_,qkv_));
-    if(uint64_t(grid.width)*grid.height*4<32) {
+    if(small) {
       if(!kernels_.attention_small) return failure("small grid needs the small attention kernel",ErrorCode::validation);
       const auto& unused=kernels_.attention_interleave?*kernels_.attention_interleave:kernels_.attention;
       ZERO_CHECK(record_attention_interleaved(ctx_,batch,unused,*kernels_.attention_small,grid,qkv_,scratch_f16_,attention_));
@@ -75,7 +80,7 @@ Result<ZeBatch> Tower::record(VisionGrid grid) {
       ZERO_CHECK(record_attention(ctx_,batch,kernels_.attention,grid,qkv_,attention_));
     }
     ZERO_CHECK(record_attn_projection_packed(ctx_,batch,kernels_.attention_pack,kernels_.attention_projection,grid,
-      attention_,*l.attn_weight,*l.attn_bias,*residual,packed_,post_attention_,2));
+      attention_,*l.attn_weight,*l.attn_bias,*residual,packed_,post_attention_,2,direct));
     ZERO_CHECK(record_mlp(ctx_,batch,grid,{kernels_.norm_pack,kernels_.mlp_up,kernels_.mlp_gelu_pack,kernels_.mlp_down},
       {*l.ln2_weight,*l.ln2_bias,*l.up_weight,*l.up_bias,*l.down_weight,*l.down_bias},
       post_attention_,scratch_f32_,scratch_f16_,output_));

@@ -28,15 +28,16 @@ int main(int argc,char** argv) {
   auto tokenizer=test_value(Tokenizer::create(decoder));
   auto ctx=test_value(ZeContext::create());
   auto weights=test_value(ProjectorWeights::load(*ctx,file,decoder,model,tokenizer,3*1024*1024));
-  auto norm=test_value(Qwen4ZeKernel::load(*ctx,argv[1],"vl_layer_norm_pack"));
+  auto norm=test_value(Qwen4ZeKernel::load(*ctx,argv[1],"vl_norm_pack256"));
   auto qkv=test_value(Qwen4ZeKernel::load(*ctx,argv[1],"vl_qkv_packed64_slm"));
   auto rope=test_value(Qwen4ZeKernel::load(*ctx,argv[1],"vl_vision_rope_joint"));
   const char* attention_name=std::getenv("TOWER_ATTENTION_KERNEL");
-  if (!attention_name) attention_name="vl_attention_interleaved_qslm";
-  test_require(std::string_view(attention_name)=="vl_attention_interleaved_nr128" ||
+  if (!attention_name) attention_name="vl_attention_packed_out";
+  const bool direct=std::string_view(attention_name)=="vl_attention_packed_out";
+  test_require(direct || std::string_view(attention_name)=="vl_attention_interleaved_nr128" ||
                std::string_view(attention_name)=="vl_attention_interleaved_qslm","invalid attention kernel");
   auto attention=test_value(Qwen4ZeKernel::load(*ctx,argv[1],attention_name));
-  auto interleave=test_value(Qwen4ZeKernel::load(*ctx,argv[1],"vl_attention_interleave_nr"));
+  auto interleave=test_value(Qwen4ZeKernel::load(*ctx,argv[1],direct?"vl_rope_interleave":"vl_attention_interleave_nr"));
   auto small_attention=test_value(Qwen4ZeKernel::load(*ctx,argv[1],"vl_attention_small_slm"));
   auto pack=test_value(Qwen4ZeKernel::load(*ctx,argv[1],"vl_attn_projection_pack"));
   auto project=test_value(Qwen4ZeKernel::load(*ctx,argv[1],"vl_attn_projection_packed"));
@@ -59,7 +60,7 @@ int main(int argc,char** argv) {
       test_require(std::bit_cast<uint32_t>(actual[i])==std::bit_cast<uint32_t>(expected[i]),"tower output mismatch");
     test_require(tower.recording_count()==entries,"recording count");
     test_require(tower.capacity_rows()==capacity,"workspace capacity");
-    test_require(tower.retained_bytes()==test_value(plan_tower({capacity/4,1},true)).total_bytes,"retained workspace bytes");
+    test_require(tower.retained_bytes()==test_value(plan_tower({capacity/4,1},true,direct)).total_bytes,"retained workspace bytes");
   };
   check("small",{3,3},1,36);
   check("small2",{3,3},1,36);

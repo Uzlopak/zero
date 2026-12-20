@@ -14,7 +14,7 @@ namespace {
 enum Kernel : size_t { resize,resize_patch,patch_input,position,patch_conv,norm_pack,qkv,rope,attention,interleave,small,
   attn_pack,attn_out,mlp_up,mlp_down,merger_norm,merger_pack,merger_matmul,merger_init,merger_final,kernel_count };
 constexpr std::array<const char*,kernel_count> names={"vl_resize","vl_resize_patch","vl_patch_input","vl_patch_position_ir","vl_patch_conv_post",
- "vl_layer_norm_pack","vl_qkv_packed64_slm","vl_vision_rope_joint","vl_attention_interleaved_qslm","vl_attention_interleave_nr","vl_attention_small_slm",
+ "vl_norm_pack256","vl_qkv_packed64_slm","vl_vision_rope_joint","vl_attention_packed_out","vl_rope_interleave","vl_attention_small_slm",
  "vl_attn_projection_pack","vl_attn_projection_packed","vl_mlp_up_fused","vl_mlp_down",
  "vl_layer_norm_simd8","vl_merger_pack","vl_merger_matmul_slm","vl_merger_input_pack_init","vl_merger_bias_finite"};
 constexpr std::array<const char*,10> weight_names={"v.patch_embd.weight","v.patch_embd.weight.1","v.patch_embd.bias","v.position_embd.weight",

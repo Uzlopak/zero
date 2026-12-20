@@ -4,7 +4,9 @@ The timings below predate the handwritten QKV and MLP loop changes. See
 [current projector and inference measurements](pipeline.md) for the combined result.
 
 The tower records 27 blocks into a synchronous replayable batch. It retains one
-stable input, three FP32 residual/attention buffers, and shared FP32/FP16 scratch.
+stable input, two FP32 residual buffers, an attention result and shared FP32/FP16
+scratch. The production attention result uses FP16 from 32 patches upward.
+Its allocation also fits up to 28 FP32 rows for the small-grid path on reuse.
 FP32 scratch holds QKV until attention finishes, then MLP intermediates; FP16
 scratch holds padded interleaved K/V, norm/projection packs, and MLP intermediates
 at disjoint times. For fused MLP the FP32 allocation is the larger of QKV and
