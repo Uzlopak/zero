@@ -35,3 +35,22 @@ if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
   actual=$(sed -nE 's/^    b[0-9]+d[0-9]+\["([^<]+)<br.*/\1/p' "$tmp/block/asr.mmd" | paste -sd ' ')
   [[ $actual == "$expected asr_stem_input asr_stem_conv2 asr_stem_conv3 asr_stem_project1 asr_encoder_norm asr_encoder_linear asr_encoder_attention asr_encoder_linear" ]]
 fi
+if "$binary" --audio "$tmp/audio.wav" --block; then exit 1; fi
+if "$binary" --audio "$tmp/audio.wav" --model missing --block --encoder; then exit 1; fi
+if "$binary" --audio "$tmp/audio.wav" --model missing --block-only; then exit 1; fi
+if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
+  "$binary" --audio "$tmp/audio.wav" --block --model "$ZERO_ASR_TEST_MODEL/model.safetensors" --trace-graph "$tmp/ffn"
+  grep -qF '["asr.encoder.0.mlp.0"]' "$tmp/ffn/asr.mmd"
+  block=$(sed -nE 's/^    b[0-9]+d[0-9]+\["([^<]+)<br.*/\1/p' "$tmp/ffn/asr.mmd" | paste -sd ' ')
+  [[ $block == "$actual asr_encoder_norm asr_encoder_up asr_encoder_down" ]]
+fi
+if "$binary" --audio "$tmp/audio.wav" --tower; then exit 1; fi
+if "$binary" --audio "$tmp/audio.wav" --record-each; then exit 1; fi
+if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
+  "$binary" --audio "$tmp/audio.wav" --tower --model "$ZERO_ASR_TEST_MODEL/model.safetensors" --trace-graph "$tmp/tower"
+  graph="$tmp/tower/asr.mmd"
+  grep -qF '["asr.encoder.17.mlp.0"]' "$graph"
+  grep -qF '["asr.encoder.output.0"]' "$graph"
+  [[ $(grep -c '\["asr_encoder_down<br' "$graph") == 18 ]]
+  [[ $(grep -c '\["asr_encoder_proj[12]<br' "$graph") == 2 ]]
+fi

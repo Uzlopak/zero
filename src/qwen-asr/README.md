@@ -1,8 +1,9 @@
-# Standalone Qwen3-ASR input checks
+# Standalone Qwen3-ASR frontend and encoder
 
-These opt-in tests cover the input, model and frontend contracts in the
-[ASR plan](PLAN.md). The input and model checks run on the CPU. The frontend
-tests also need the Level Zero device and the assembled ASR kernels.
+These opt-in tests cover the input, model, frontend and encoder contracts
+in the [ASR plan](PLAN.md). The input and model checks run on the CPU.
+The frontend and encoder tests also need the Level Zero device and the
+assembled ASR kernels.
 
 ```bash
 cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON
@@ -48,8 +49,10 @@ log-mel, peak reduction and scaling. The summary counts output mel frames.
 Timing starts with device-resident input and ends with device-resident features.
 With `--model "$ASR_DIR/model.safetensors"` the same batch continues through
 the three convolutions, input projection and positional addition. Add
-`--encoder` to continue through the first attention residual. The trace
-groups convolution dispatches by chunk and attention dispatches by window.
+`--encoder` to continue through the first attention residual or `--block`
+for the complete first block. Use `--tower` for all 18 blocks and the final
+projection. The trace groups convolution dispatches by chunk and encoder
+dispatches by layer and window.
 The script uses the same optional hardware counters as the text tracing scripts.
 Set `ZERO_COUNTERS=0` for timestamps only, or run `build/asr_trace --audio "$WAV"`
 for a stderr report alone.
@@ -105,7 +108,7 @@ External performance parity and transcription throughput remain open.
 
 ## First encoder attention
 
-[EncoderAttention](encoder.cpp) consumes device BF16 stem rows in independent
+[Encoder](encoder.cpp) consumes device BF16 stem rows in independent
 windows of up to 104 rows. Each window runs LayerNorm, a combined Q/K/V
 projection, 14-head noncausal attention and the output projection with a
 residual add. The last projection rounds to BF16 before the add.
@@ -148,8 +151,90 @@ and exponentials and reuse projection weights across eight rows. A separate
 head-major Q/K/V trial reduced isolated 104-row latency from 1.22 to 1.04 ms
 but took 23.54 versus 22.63 ms through the complete graph. At 143 rows the
 isolated times were both about 1.49 ms. Keep row-major views. These results
-cover the first attention residual only. The encoder MLP, remaining layers
-and native decoder are still pending.
+cover the first attention residual only.
+
+## First complete encoder block
+
+The second LayerNorm feeds an 896 → 3,584 → 896 feed-forward network.
+The [Xe kernel](../../shaders/qwen-asr/asr_encoder_mlp/) rounds the biased
+up projection to BF16 before GELU and the biased down projection to BF16
+before adding the residual in place. Multi-row reductions sum at most
+1,024 channels per partial to match the pinned CPU implementation. Single-row
+tails use its matrix-vector order. The 728 KiB buffer for activated rows
+also holds Q/K/V earlier in the window. Total scratch is 910 KiB per
+recording, independent of clip length.
+
+The same `compare_stem.py --encoder` command checks the full block against
+the pinned layer's forward pass. JFK and `asr_en` matched bit for bit at
+all twelve lengths, including replay and the combined mel-to-block batch.
+
+```sh
+scripts/trace_graph_asr.sh --audio "$WAV" --model "$ASR_DIR/model.safetensors" --block
+build/asr_trace --audio "$WAV" --model "$ASR_DIR/model.safetensors" --block-only --bench-runs 20
+scripts/bench_asr_encoder.sh build-base build "$ASR_DIR/model.safetensors" "$WAV" block
+```
+
+Both builds need the block timing flags. The baseline ran separate GELU
+and residual passes with scalar pair loads. The retained version combines
+those writes with the projections, loads 16 input pairs at once and reuses
+weights across eight rows. It uses SIMD8 and 128 GRFs without spills.
+The comparison measures these changes together. It uses the same clips,
+sample counts and alternating order as row 6. Times are unprofiled Arc 140T
+medians in milliseconds.
+
+| Audio | Rows | Baseline block | Optimized block | Baseline PCM through block | Optimized PCM through block |
+|---|---:|---:|---:|---:|---:|
+| 1 s | 13 | 1.187 | 0.531 | 4.46 | 3.64 |
+| 8 s | 104 | 3.016 | 1.863 | 25.03 | 23.46 |
+| 11 s | 104 + 39 | 4.277 | 2.515 | 33.39 | 31.90 |
+
+## Complete audio encoder
+
+`--tower` starts with 16 kHz PCM16 on the GPU and ends with BF16 audio
+embeddings on the GPU. Each independent window runs 18 blocks, LayerNorm,
+a biased 896-wide projection with GELU and a biased 1,024-wide projection.
+That takes 129 encoder dispatches per window. All layers share 910 KiB of
+scratch and one set of kernels. During processing the 896-wide residuals
+occupy the beginning of each window's output allocation. After the last
+LayerNorm consumes them, the decoder projection overwrites that window.
+Output storage costs 2,048 bytes per live row.
+
+The pinned `compare_stem.py --encoder` test also evaluates all 18 reference
+layers and both projections independently per window. On JFK and `asr_en`,
+all twelve lengths matched bit for bit from identical mel inputs. The
+attention kernel refines the reciprocal of the softmax denominator before
+rounding probabilities to BF16. A model-free regression checks a case
+where the hardware estimate alone changes one probability by one BF16 step.
+
+```sh
+scripts/trace_graph_asr.sh --audio "$WAV" --model "$ASR_DIR/model.safetensors" --tower
+build/asr_trace --audio "$WAV" --model "$ASR_DIR/model.safetensors" --tower-only --bench-runs 20
+scripts/bench_asr_encoder.sh build-base build "$ASR_DIR/model.safetensors" "$WAV" tower
+scripts/bench_asr_encoder.sh build build "$ASR_DIR/model.safetensors" "$WAV" tower --record-base
+```
+
+The baseline used the original attention projections. The selected SIMD8
+kernel processes 16 packed BF16 pairs per inner iteration and serves both
+attention and final projection. It uses 128 GRFs without spills. The script
+alternates two builds with tower support. After warm-up, each arm measures
+80 isolated encoder runs from prepared stem rows and 16 runs from PCM.
+The table gives unprofiled Arc 140T medians in milliseconds. Throughput
+and peak process RSS refer to the optimized PCM path. RSS includes loading
+the checkpoint and does not measure total GPU memory.
+
+| Audio | Baseline encoder | Optimized encoder | Baseline from PCM | Optimized from PCM | Audio seconds/s | Peak RSS (MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 s | 9.76 | 7.99 | 13.86 | 11.92 | 84.0 | 432.4 |
+| 8 s | 36.96 | 30.87 | 60.50 | 57.20 | 139.9 | 432.6 |
+| 11 s | 53.25 | 43.83 | 91.61 | 74.37 | 147.9 | 432.7 |
+
+In a separate eight-second comparison, recording a new command list for
+each run took 32.04 ms for the encoder and 52.16 ms from PCM. Replaying a
+single prepared list took 31.02 and 51.84 ms respectively. The difference
+from PCM was under 1%. Replay retains one recording for fixed buffers and
+shape. Changing either requires recording again. No cross-request cache
+is involved. These are native stage timings. External performance parity
+and native transcription throughput remain open.
 
 ## Feature and transcript comparison
 

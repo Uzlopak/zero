@@ -1,4 +1,5 @@
 #include "qwen-asr/encoder_ops.hpp"
+#include "qwen-asr/stem_conv1.hpp"
 #include "runner/kernel.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
@@ -115,14 +116,46 @@ void run(ZeContext& ctx, const ZeKernel& kernel, uint32_t rows, const char* dir)
   test_require(!errors, "exact output");
   test_require(out[0] == 0xa5a5 && out[896 + n] == 0xa5a5, "output guards");
 }
+// A single path from input channel 895 through GELU(1) to decoder channel
+// 1023 checks both packing strides, the activation and the last output lane.
+void project(ZeContext& ctx, const ZeKernel& kernel, uint32_t rows) {
+  const auto upload = [&](std::span<const uint16_t> data) {
+    auto buf = test_value(ZeBuffer::create(ctx, data.size_bytes(), ZeMemory::device_unfilled));
+    test_ok(ctx.copy(buf.mapped(), data.data(), buf.size()));
+    return buf;
+  };
+  std::vector<uint16_t> x(rows * 896), a(896 * 896), b(896 * 1024), bias(1024), result(rows * 1024 + 16, 0xa5a5);
+  for (uint32_t r = 0; r < rows; ++r) x[r * 896 + 895] = r % 2 ? 0 : 0x3f80;
+  a.back() = b.back() = 0x3f80;
+  bias[0] = 0x3f00;
+  auto input = upload(x), w1 = upload(a), w2 = upload(b), out = upload(result), table = upload(asr::stem_gelu());
+  auto hidden = upload(x), shift = upload(bias);
+  auto zero = upload(std::vector<uint16_t>(896));
+  auto batch = test_value(ZeBatch::create(ctx, 2));
+  test_require(!asr::record_encoder_projection(batch, kernel, input, w1, zero, nullptr, out, rows),
+               "short final weights");
+  test_require(!asr::record_encoder_projection(batch, kernel, input, w1, zero, &zero, hidden, rows),
+               "short GELU table");
+  test_require(batch.size() == 0, "no partial projections");
+  test_ok(asr::record_encoder_projection(batch, kernel, input, w1, zero, &table, hidden, rows));
+  test_ok(asr::record_encoder_projection(batch, kernel, hidden, w2, shift, nullptr, out, rows));
+  test_ok(batch.prepare());
+  test_ok(batch.run());
+  test_ok(ctx.copy(result.data(), out.mapped(), out.size()));
+  for (size_t i = 0; i < result.size(); ++i) {
+    const auto expected = i >= rows * 1024 ? 0xa5a5 : i % 1024 == 0 ? 0x3f00 : i % 2048 == 1023 ? 0x3f57 : 0;
+    test_require(result[i] == expected, "projected rows, bias and output guard");
+  }
+}
 } // namespace
 int main(int argc, char** argv) {
   test_require(argc == 2, "kernel directory argument");
   auto ctx = test_value(ZeContext::create(false));
-  auto k = test_value(Qwen4ZeKernel::load(*ctx, argv[1], "asr_encoder_linear"));
+  auto k = test_value(Qwen4ZeKernel::load(*ctx, argv[1], "asr_encoder_project"));
   test_require(k.kernel.info().subgroup_size == 8 && !k.kernel.info().spill_bytes &&
                    !k.kernel.info().private_bytes,
                "spill-free SIMD8");
+  for (uint32_t n : {1u, 9u, 104u}) project(*ctx, k.kernel, n);
   for (uint32_t n : {1u, 2u, 13u, 39u, 103u, 104u}) {
     run(*ctx, k.kernel, n, nullptr);
     if (const char* dir = std::getenv("ZERO_ASR_ROW6_REFERENCE")) run(*ctx, k.kernel, n, dir);

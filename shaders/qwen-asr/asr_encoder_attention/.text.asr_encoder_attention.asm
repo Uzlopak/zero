@@ -283,9 +283,14 @@ L3256:
 (W)     add (1|M0)               r5.1<1>:f     r2.0<0;1,0>:f     r3.0<0;1,0>:f    {Compacted,F@2}
 (W)     mov (1|M0)               r8.0<1>:ud    0x344:uw
 (W)     add (1|M0)               r6.0<1>:f     r4.0<0;1,0>:f     r5.1<0;1,0>:f    {Compacted,F@1}
+// The shifted softmax sum is in [1,104]. Refine the hardware estimate y
+// with y + y*(1-sum*y) before rounding probabilities to BF16.
 (W)     math.inv (1|M0)          r7.0<1>:f     r6.0<0;1,0>:f                    {@1,$6}
-        sync.nop                             null                             {Compacted,I@1}
-(W)     send.slm (1|M0)          null     r8      r7:1    0x0            0x02008504           {$6} // wr:1+1, rd:0; store.slm.d32x1t.a32
+(W)     mov (1|M0)               r6.1<1>:f     1.0:f
+        sync.nop                             null                             {$6.dst}
+(W)     mad (1|M0)               r6.2<1>:f     r6.1<0;0>:f       r7.0<0;0>:f       -r6.0<0>:f        {A@1}
+(W)     mad (1|M0)               r7.0<1>:f     r7.0<0;0>:f       r6.2<0;0>:f       r7.0<0>:f         {F@1}
+(W)     send.slm (1|M0)          null     r8      r7:1    0x0            0x02008504           {A@1,$6} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L3400:
         join (8|M0)                          L3416
 L3416:

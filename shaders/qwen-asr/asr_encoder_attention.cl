@@ -1,4 +1,4 @@
-// ze-options:
+// ze-options: -cl-fp32-correctly-rounded-divide-sqrt
 // cpu_exp is derived from SLEEF, copyright Naoki Shibata and contributors 2010–2025.
 // Boost Software License - Version 1.0 - August 17th, 2003
 //

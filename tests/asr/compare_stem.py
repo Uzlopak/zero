@@ -1,4 +1,4 @@
-"""Compare native BF16 rows to the pinned Qwen3-ASR input to encoder layer 0."""
+"""Compare native BF16 rows to the pinned Qwen3-ASR stem, first block and projected encoder rows."""
 import argparse
 import json
 import os
@@ -24,7 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--build", type=Path, default=Path("build"))
-    parser.add_argument("--encoder", action="store_true", help="also check layer 0 through the attention residual")
+    parser.add_argument("--encoder", action="store_true", help="also check layer 0 and the complete audio tower")
     parser.add_argument("wav", type=Path)
     args = parser.parse_args()
     torch.set_num_threads(4)
@@ -33,7 +33,7 @@ def main():
     tower.config._attn_implementation = "eager"
     with safe_open(args.model / "model.safetensors", framework="pt", device="cpu") as source:
         for name, param in tower.named_parameters():
-            if name.startswith("conv") or (args.encoder and name.startswith("layers.0.self_attn")):
+            if args.encoder or name.startswith("conv"):
                 param.copy_(source.get_tensor("thinker.audio_tower." + name))
     extractor = WhisperFeatureExtractor.from_pretrained(args.model, local_files_only=True)
     waveform = normalize_audio_input(str(args.wav))
@@ -55,6 +55,17 @@ def main():
                 boundaries = torch.tensor([0, len(x)], dtype=torch.int32)
                 return x + layer.self_attn(layer.self_attn_layer_norm(x), cu_seqlens=boundaries)
             save(f"{frames}.attention", torch.cat([attend(x) for x in hidden.split(104)]))
+            # Call forward directly to avoid recursively firing the capture hook.
+            def block(x):
+                boundaries = torch.tensor([0, len(x)], dtype=torch.int32)
+                return layer.forward(x, cu_seqlens=boundaries)[0]
+            save(f"{frames}.block", torch.cat([block(x) for x in hidden.split(104)]))
+            def project(x):
+                boundaries = torch.tensor([0, len(x)], dtype=torch.int32)
+                for encoder_layer in tower.layers:
+                    x = encoder_layer.forward(x, cu_seqlens=boundaries)[0]
+                return tower.proj2(tower.act(tower.proj1(tower.ln_post(x))))
+            save(f"{frames}.tower", torch.cat([project(x) for x in hidden.split(104)]))
             if frames == 1100:
                 attn = layer.self_attn
                 for name, op in (("norm", layer.self_attn_layer_norm), ("q", attn.q_proj),

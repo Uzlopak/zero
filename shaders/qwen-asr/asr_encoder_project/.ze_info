@@ -1,7 +1,7 @@
 ---
 version:         '1.73'
 kernels:
-  - name:            asr_encoder_linear
+  - name:            asr_encoder_project
     user_attributes:
       intel_reqd_sub_group_size: 8
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
@@ -120,7 +120,7 @@ kernels:
         offset:          0
         size:            96
 kernels_misc_info:
-  - name:            asr_encoder_linear
+  - name:            asr_encoder_project
     args_info:
       - index:           0
         name:            input
@@ -141,7 +141,7 @@ kernels_misc_info:
         type_name:       'ushort*;8'
         type_qualifiers: const
       - index:           3
-        name:            residual
+        name:            aux
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'ushort*;8'
@@ -165,7 +165,7 @@ kernels_misc_info:
         type_name:       'uint;4'
         type_qualifiers: NONE
       - index:           7
-        name:            residual_mode
+        name:            mode
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'

@@ -9,10 +9,12 @@ user text. Transcription must work without Qwen4, PLE or a vision projector.
 
 **Match or beat the reference one feature at a time.** Use the same
 development cycle as the [Qwen-VL plan](../qwen-vl/PLAN.md). The optional
-GPU path now reaches the first attention residual of encoder block 0.
-[Row 6 measurements](README.md#first-encoder-attention) cover isolated
-windows and the complete PCM-to-residual graph. Row 7 adds the feed-forward
-network. See also the [native stem](README.md#convolution-and-input-projection) and [resampling
+GPU path now produces the full encoder's 1,024-wide audio embeddings.
+[Row 6 measurements](README.md#first-encoder-attention) cover attention and
+[row 7 measurements](README.md#first-complete-encoder-block) include the
+feed-forward network. [Row 8 measurements](README.md#complete-audio-encoder)
+cover all 18 layers and the output projection. Row 9 connects these rows
+to the causal decoder. See also the [native stem](README.md#convolution-and-input-projection) and [resampling
 experiments](resample-features.md). External performance parity remains open.
 
 **Design for minimal memory traffic while building each feature.** Choose
@@ -272,14 +274,20 @@ kernel separately and the stem-to-residual batch at twelve lengths.
 It also perturbs a second window on replay. Direct head-major writes had
 no consistent benefit through the full graph.
 
-**Rows 7–8.** Use window offsets and valid lengths to bound attention
-without a recording-wide square mask or score tensor. Test tiled attention
-against the reference reduction order. Reuse QKV space for the MLP after
-attention consumes it. Keep residuals live through their additions. Compare
-writing bias and GELU with the up projection and combining the down
-projection with the residual. Share one scratch layout across sequential
-layers and windows. Measure the complete block to catch spills and extra
-loads introduced by fusion.
+**Row 7 implemented.** The second LayerNorm and two biased projections
+bring the first block to seven dispatches per window. The up projection
+writes GELU results into the former QKV workspace. The down projection
+adds its rounded result to the residual in place. The complete block
+uses 910 KiB of scratch. The [comparison](README.md#first-complete-encoder-block)
+checks exact BF16 results and times isolated blocks and PCM through block 0.
+
+**Row 8 implemented.** All 18 layers share a single 910 KiB workspace.
+Each window uses its portion of the destination for intermediate residuals.
+The [projection kernel](../../shaders/qwen-asr/asr_encoder_project/) also
+handles Q/K/V and attention output. The tower ends with device-resident
+BF16 rows of 1,024 channels. The [benchmark](README.md#complete-audio-encoder)
+compares fresh command recording with replay and reports throughput,
+scratch, output bytes and process peak memory.
 
 ## 4. Decode on Level Zero
 

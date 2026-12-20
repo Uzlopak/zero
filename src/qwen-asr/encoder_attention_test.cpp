@@ -2,6 +2,7 @@
 #include "core/test_support.hpp"
 #include "runner/kernel.hpp"
 #include <array>
+#include <bit>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +33,25 @@ static void check(ZeContext& ctx, const ZeKernel& kernel, uint32_t n, const char
         qkv[i] = uint16_t(0x3e00 + (i % 128));
         qkv[count + i] = uint16_t(0x3d80 + (i % 128));
       }
+    }
+  }
+  if (!dir && n == 104) {
+    // All queries in head zero select the same softmax. V isolates key 32.
+    // Torch rounds its probability to 0x381f. A bare Xe reciprocal gives 0x3820.
+    constexpr int8_t keys[104] = {
+        -22,  -77,  1,    88,   117, -100, 38,   32,   -111, 51,   -111, -28, -33,  72,  -19,  112,  57,  -98,
+        27,   113,  -126, 113,  -45, 82,   -108, 22,   101,  100,  -45,  5,   33,   -28, -7,   -104, 82,  -57,
+        122,  -67,  -99,  -85,  15,  -5,   100,  43,   114,  -102, 108,  -57, 76,   86,  125,  -82,  -88, -90,
+        -62,  110,  61,   16,   -20, 104,  -89,  -29,  74,   -27,  -91,  -7,  -121, 45,  78,   36,   113, 3,
+        -117, -124, 51,   26,   -4,  -128, -86,  -100, -4,   -46,  -100, 115, 122,  65,  -102, -9,   123, -111,
+        -57,  106,  37,   -104, 111, 64,   -111, -35,  115,  86,   54,   101, -79,  39,
+    };
+    for (size_t i = 0; i < n; ++i) {
+      const auto offset = i * 896;
+      qkv[offset] = 0x40f0; // 7.5
+      qkv[count + offset] = uint16_t(std::bit_cast<uint32_t>(keys[i] / 16.0f) >> 16);
+      qkv[2 * count + offset] = i == 32 ? 0x3f80 : 0;
+      expected[offset] = 0x381f;
     }
   }
   auto in = test_value(ZeBuffer::create(ctx, qkv.size() * 2, ZeMemory::device_unfilled));

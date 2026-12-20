@@ -12,6 +12,10 @@ namespace zero::asr {
 [[nodiscard]] Status record_encoder_linear(ZeBatch& batch, const ZeKernel& kernel, const ZeBuffer& input,
                                            const ZeBuffer& weight, const ZeBuffer& bias, const ZeBuffer* residual,
                                            const ZeBuffer& output, uint32_t first, uint32_t rows);
+// With a GELU table, project to 896 activated channels. Otherwise write 1024 decoder channels.
+[[nodiscard]] Status record_encoder_projection(ZeBatch& batch, const ZeKernel& kernel, const ZeBuffer& input,
+                                               const ZeBuffer& weight, const ZeBuffer& bias, const ZeBuffer* gelu,
+                                               const ZeBuffer& output, uint32_t rows);
 [[nodiscard]] Status record_encoder_attention(ZeBatch& batch, const ZeKernel& kernel, const ZeBuffer& qkv,
                                               const ZeBuffer& output, uint32_t rows);
 } // namespace zero::asr

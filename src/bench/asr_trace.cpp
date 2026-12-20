@@ -12,142 +12,193 @@
 #include "runner/kernel.hpp"
 #include "ze/kernels.hpp"
 #include <fstream>
+#include <sys/resource.h>
 
 namespace {
 using namespace zero;
+using asr::EncoderStage;
 
-template<class T>
-[[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx,const T& data) {
-  const size_t bytes=data.size()*sizeof(*data.data());
-  ZERO_ASSIGN(buffer,ZeBuffer::create(ctx,bytes,ZeMemory::device_unfilled));
-  ZERO_CHECK(ctx.copy(buffer.mapped(),data.data(),bytes));
+template <class T> [[nodiscard]] Result<ZeBuffer> upload(ZeContext& ctx, const T& data) {
+  const size_t bytes = data.size() * sizeof(*data.data());
+  ZERO_ASSIGN(buffer, ZeBuffer::create(ctx, bytes, ZeMemory::device_unfilled));
+  ZERO_CHECK(ctx.copy(buffer.mapped(), data.data(), bytes));
   return buffer;
 }
 
-[[nodiscard]] Status trace_audio(const audio::Pcm16View& pcm,const std::string& directory,
-                                 const std::string& model,uint32_t runs,bool encoder,bool isolate) {
-  if (pcm.sample_rate!=16000 || pcm.frames<201)
+[[nodiscard]] Status trace_audio(const audio::Pcm16View& pcm, const std::string& directory,
+                                 const std::string& model, uint32_t runs, std::optional<EncoderStage> stage,
+                                 bool isolate, bool record_each) {
+  if (pcm.sample_rate != 16000 || pcm.frames < 201)
     return failure("ASR feature tracing needs at least 201 frames of 16 kHz mono or stereo PCM16");
-  const auto dir=ze_kernel_directory();
-  const uint32_t frames=pcm.frames/160;
-  ZERO_ASSIGN(rows,asr::encoder_rows(frames));
-  if (!model.empty() && rows>65536) return failure("ASR stem exceeds the encoder row limit");
-  ZERO_ASSIGN(ctx,ZeContext::create(!runs));
+  const auto dir = ze_kernel_directory();
+  const uint32_t frames = pcm.frames / 160;
+  ZERO_ASSIGN(rows, asr::encoder_rows(frames));
+  if (!model.empty() && rows > 65536) return failure("ASR stem exceeds the encoder row limit");
+  ZERO_ASSIGN(ctx, ZeContext::create(!runs));
   std::optional<asr::Stem> stem;
-  std::optional<asr::EncoderAttention> block;
-  ZeBuffer encoded,residual;
+  std::optional<asr::Encoder> encoder;
+  ZeBuffer encoded, residual;
   if (!model.empty()) {
-    ZERO_ASSIGN(file,SafeTensorsFile::open(model));
-    ZERO_ASSIGN(tensors,asr::stem_tensors(file));
-    ZERO_ASSIGN(stage,asr::Stem::create(*ctx,dir,tensors));
-    stem.emplace(std::move(stage));
-    ZERO_ASSIGN(out,ZeBuffer::create(*ctx,size_t(rows)*896*2,ZeMemory::device_unfilled));
-    encoded=std::move(out);
-    if (encoder) {
-      ZERO_ASSIGN(weights,asr::attention_tensors(file));
-      ZERO_ASSIGN(attention,asr::EncoderAttention::create(*ctx,dir,weights));
-      block.emplace(std::move(attention));
-      ZERO_ASSIGN(result,ZeBuffer::create(*ctx,encoded.size(),ZeMemory::device_unfilled));
-      residual=std::move(result);
+    ZERO_ASSIGN(file, SafeTensorsFile::open(model));
+    ZERO_ASSIGN(tensors, asr::stem_tensors(file));
+    ZERO_ASSIGN(front, asr::Stem::create(*ctx, dir, tensors));
+    stem.emplace(std::move(front));
+    ZERO_ASSIGN(out, ZeBuffer::create(*ctx, size_t(rows) * 896 * 2, ZeMemory::device_unfilled));
+    encoded = std::move(out);
+    if (stage) {
+      ZERO_ASSIGN(tower, asr::Encoder::load(*ctx, dir, file, *stage));
+      encoder.emplace(std::move(tower));
+      ZERO_ASSIGN(result,
+                  ZeBuffer::create(*ctx, size_t(rows) * encoder->output_width() * 2, ZeMemory::device_unfilled));
+      residual = std::move(result);
     }
   }
-  ZERO_ASSIGN(convert,Qwen4ZeKernel::load(*ctx,dir,"asr_pcm16_to_f32"));
-  ZERO_ASSIGN(stft,Qwen4ZeKernel::load(*ctx,dir,"asr_stft_power"));
-  ZERO_ASSIGN(validate,Qwen4ZeKernel::load(*ctx,dir,"asr_mel_validate"));
-  ZERO_ASSIGN(log,Qwen4ZeKernel::load(*ctx,dir,"asr_mel_log_sparse"));
-  ZERO_ASSIGN(reduce,Qwen4ZeKernel::load(*ctx,dir,"asr_mel_max_vec4"));
-  ZERO_ASSIGN(scale,Qwen4ZeKernel::load(*ctx,dir,"asr_mel_scale"));
+  ZERO_ASSIGN(convert, Qwen4ZeKernel::load(*ctx, dir, "asr_pcm16_to_f32"));
+  ZERO_ASSIGN(stft, Qwen4ZeKernel::load(*ctx, dir, "asr_stft_power"));
+  ZERO_ASSIGN(validate, Qwen4ZeKernel::load(*ctx, dir, "asr_mel_validate"));
+  ZERO_ASSIGN(log, Qwen4ZeKernel::load(*ctx, dir, "asr_mel_log_sparse"));
+  ZERO_ASSIGN(reduce, Qwen4ZeKernel::load(*ctx, dir, "asr_mel_max_vec4"));
+  ZERO_ASSIGN(scale, Qwen4ZeKernel::load(*ctx, dir, "asr_mel_scale"));
 
-  const auto filters=asr::mel_filters();
-  ZERO_ASSIGN(sparse,asr::sparse_mel_filters(filters));
-  ZERO_ASSIGN(hann,upload(*ctx,asr::hann_window()));
-  ZERO_ASSIGN(dense,upload(*ctx,filters));
-  ZERO_ASSIGN(twiddles,upload(*ctx,asr::feature_twiddles()));
-  ZERO_ASSIGN(ranges,upload(*ctx,sparse.ranges));
-  ZERO_ASSIGN(taps,upload(*ctx,sparse.taps));
-  ZERO_ASSIGN(input,upload(*ctx,pcm.bytes));
-  const auto floats=[&](size_t n){return ZeBuffer::create(*ctx,n*sizeof(float),ZeMemory::device_unfilled);};
-  ZERO_ASSIGN(wave,floats(pcm.frames));
-  ZERO_ASSIGN(power,floats(frames*201));
-  ZERO_ASSIGN(mel,floats(frames*128));
-  ZERO_ASSIGN(maximum,floats(1));
-  ZERO_ASSIGN(flags,floats(frames));
-  const uint32_t extra=block ? 4*((rows+103)/104) : 0;
-  ZERO_ASSIGN(batch,ZeBatch::create(*ctx,6+(stem ? 4*((frames+99)/100) : 0)+extra));
-  batch.set_section("asr.pcm");
-  ZERO_CHECK(asr::record_pcm16(batch,convert.kernel,input,wave,pcm.frames,pcm.channels));
-  ZERO_CHECK(asr::record_features(batch,{stft.kernel,validate.kernel,log.kernel,reduce.kernel,scale.kernel},
-      {wave,hann,dense,twiddles,power,mel,maximum,ranges,taps,flags},pcm.frames));
-  if (stem) ZERO_CHECK(stem->record(batch,mel,encoded,frames));
-  if (block && !isolate) ZERO_CHECK(block->record(batch,encoded,residual,rows));
-  ZERO_CHECK(batch.prepare());
-  std::optional<ZeBatch> isolated;
+  const auto filters = asr::mel_filters();
+  ZERO_ASSIGN(sparse, asr::sparse_mel_filters(filters));
+  ZERO_ASSIGN(hann, upload(*ctx, asr::hann_window()));
+  ZERO_ASSIGN(dense, upload(*ctx, filters));
+  ZERO_ASSIGN(twiddles, upload(*ctx, asr::feature_twiddles()));
+  ZERO_ASSIGN(ranges, upload(*ctx, sparse.ranges));
+  ZERO_ASSIGN(taps, upload(*ctx, sparse.taps));
+  ZERO_ASSIGN(input, upload(*ctx, pcm.bytes));
+  const auto floats = [&](size_t n) {
+    return ZeBuffer::create(*ctx, n * sizeof(float), ZeMemory::device_unfilled);
+  };
+  ZERO_ASSIGN(wave, floats(pcm.frames));
+  ZERO_ASSIGN(power, floats(frames * 201));
+  ZERO_ASSIGN(mel, floats(frames * 128));
+  ZERO_ASSIGN(maximum, floats(1));
+  ZERO_ASSIGN(flags, floats(frames));
+  const uint32_t extra = encoder ? encoder->dispatches(rows) : 0;
+  const auto prepare = [&](bool frontend, bool encode) -> Result<ZeBatch> {
+    const uint32_t features = frontend ? 6 + (stem ? 4 * ((frames + 99) / 100) : 0) : 0;
+    ZERO_ASSIGN(batch, ZeBatch::create(*ctx, features + (encode ? extra : 0)));
+    if (frontend) {
+      batch.set_section("asr.pcm");
+      ZERO_CHECK(asr::record_pcm16(batch, convert.kernel, input, wave, pcm.frames, pcm.channels));
+      ZERO_CHECK(asr::record_features(
+          batch, {stft.kernel, validate.kernel, log.kernel, reduce.kernel, scale.kernel},
+          {wave, hann, dense, twiddles, power, mel, maximum, ranges, taps, flags}, pcm.frames));
+      if (stem) ZERO_CHECK(stem->record(batch, mel, encoded, frames));
+    }
+    if (encode) ZERO_CHECK(encoder->record(batch, encoded, residual, rows));
+    ZERO_CHECK(batch.prepare());
+    return batch;
+  };
   if (isolate) {
-    ZERO_CHECK(batch.run());
-    ZERO_ASSIGN(stage,ZeBatch::create(*ctx,extra));
-    ZERO_CHECK(block->record(stage,encoded,residual,rows));
-    ZERO_CHECK(stage.prepare());
-    isolated.emplace(std::move(stage));
+    ZERO_ASSIGN(inputs, prepare(true, false));
+    ZERO_CHECK(inputs.run());
+  }
+  std::optional<ZeBatch> recorded;
+  if (!record_each) {
+    ZERO_ASSIGN(batch, prepare(!isolate, stage.has_value()));
+    recorded.emplace(std::move(batch));
   }
   if (runs) {
-    auto& measured=isolated ? *isolated : batch;
-    using Clock=std::chrono::steady_clock;
-    ZERO_CHECK(measured.run());
-    for (uint32_t i=0;i<runs;++i) {
-      const auto begin=Clock::now();
-      ZERO_CHECK(measured.run());
-      const double ms=std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
-      std::cout<<std::format("{{\"frames\":{},\"encoder_rows\":{},\"run\":{},\"ms\":{:.6f}}}\n",
-                             frames,stem ? rows : 0,i,ms);
+    const auto run_once = [&]() -> Status {
+      if (recorded) return recorded->run();
+      ZERO_ASSIGN(fresh, prepare(!isolate, stage.has_value()));
+      return fresh.run();
+    };
+    using Clock = std::chrono::steady_clock;
+    ZERO_CHECK(run_once());
+    for (uint32_t i = 0; i < runs; ++i) {
+      const auto begin = Clock::now();
+      ZERO_CHECK(run_once());
+      const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+      rusage usage{};
+      if (getrusage(RUSAGE_SELF, &usage)) return failure("cannot read peak process memory");
+      std::cout << std::format(
+                       R"({{"frames":{},"encoder_rows":{},"run":{},"ms":{:.6f},"audio_seconds_per_s":{:.4f},)"
+                       R"("record_each":{},"encoder_scratch_bytes":{},"output_bytes":{},"peak_rss_kib":{}}})",
+                       frames, stem ? rows : 0, i, ms, pcm.frames / (16.0 * ms), record_each,
+                       encoder ? encoder->scratch_bytes() : 0,
+                       encoder ? residual.size()
+                       : stem  ? encoded.size()
+                               : mel.size(),
+                       usage.ru_maxrss)
+                << '\n';
     }
     return {};
   }
   MediaTrace trace;
-  ZERO_CHECK(batch.run(true));
-  return trace.finish("asr",frames,"frame",directory,
-      std::format("16 kHz PCM16 | channels={} | {} input frames | 128 mel bins | device input to {}",
-                  pcm.channels,pcm.frames,stem ? std::format("encoder rows={}{}",rows,block ? " through first attention residual" : "") : "device features"));
+  ZERO_CHECK(recorded->run(true));
+  const char* endpoint = stage == EncoderStage::tower       ? " through all 18 layers and output projection"
+                         : stage == EncoderStage::block     ? " through encoder block 0"
+                         : stage == EncoderStage::attention ? " through first attention residual"
+                                                            : "";
+  return trace.finish(
+      "asr", frames, "frame", directory,
+      std::format("16 kHz PCM16 | channels={} | {} input frames | 128 mel bins | device input to {}", pcm.channels,
+                  pcm.frames, stem ? std::format("encoder rows={}{}", rows, endpoint) : "device features"));
 }
 
-[[nodiscard]] Status run(int argc,char** argv) {
-  std::string path,directory,model;
-  uint32_t runs=0;
-  bool trace=false,encoder=false,isolate=false;
-  for (int i=1;i<argc;++i) {
-    const std::string_view flag=argv[i];
-    if (flag=="--encoder") { encoder=true; continue; }
-    if (flag=="--encoder-only") { encoder=true; isolate=true; continue; }
-    if (i+1>=argc || !*argv[i+1]) return failure("missing value for "+std::string(flag));
-    const std::string_view value=argv[++i];
-    if (flag=="--audio") path=value;
-    else if (flag=="--model") model=value;
-    else if (flag=="--bench-runs") {
-      ZERO_ASSIGN(n,parse_number<uint32_t>(value,flag));
-      if (!n) return failure("benchmark runs must be positive");
-      runs=n;
+[[nodiscard]] Status run(int argc, char** argv) {
+  std::string path, directory, model;
+  uint32_t runs = 0;
+  bool trace = false, isolate = false, record_each = false;
+  std::optional<EncoderStage> stage;
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view flag = argv[i];
+    if (flag == "--record-each") {
+      record_each = true;
+      continue;
     }
-    else if (flag=="--trace-graph") directory=value;
-    else if (flag=="--trace" && value=="asr") trace=true;
-    else return failure("invalid ASR trace option: "+std::string(flag));
+    if (flag == "--tower" || flag == "--tower-only" || flag == "--encoder" || flag == "--encoder-only" ||
+        flag == "--block" || flag == "--block-only") {
+      if (stage) return failure("select one encoder stage");
+      stage = flag.starts_with("--tower")   ? EncoderStage::tower
+              : flag.starts_with("--block") ? EncoderStage::block
+                                            : EncoderStage::attention;
+      isolate = flag.ends_with("-only");
+      continue;
+    }
+    if (i + 1 >= argc || !*argv[i + 1]) return failure("missing value for " + std::string(flag));
+    const std::string_view value = argv[++i];
+    if (flag == "--audio")
+      path = value;
+    else if (flag == "--model")
+      model = value;
+    else if (flag == "--bench-runs") {
+      ZERO_ASSIGN(n, parse_number<uint32_t>(value, flag));
+      if (!n) return failure("benchmark runs must be positive");
+      runs = n;
+    } else if (flag == "--trace-graph")
+      directory = value;
+    else if (flag == "--trace" && value == "asr")
+      trace = true;
+    else
+      return failure("invalid ASR trace option: " + std::string(flag));
   }
-  if (encoder && model.empty()) return failure("encoder attention requires --model");
-  if (isolate && !runs) return failure("--encoder-only requires --bench-runs");
+  if (record_each && !runs) return failure("--record-each requires --bench-runs");
+  if (stage && model.empty()) return failure("encoder stage requires --model");
+  if (isolate && !runs) return failure("isolated timing requires --bench-runs");
   if (runs && (trace || !directory.empty())) return failure("benchmark timing and tracing require separate runs");
-  if (path.empty()) return failure("usage: asr_trace --audio FILE.wav [--model MODEL.safetensors [--encoder | --encoder-only]] [--trace-graph DIR | --bench-runs N]");
-  std::ifstream file(path,std::ios::binary|std::ios::ate);
-  if (!file) return failure("cannot open WAV: "+path,ErrorCode::io);
-  const auto size=file.tellg();
-  if (size<=0 || size>std::streamoff(UINT32_MAX)) return failure("invalid WAV file size");
-  std::vector<uint8_t> bytes(size_t(size),0);
-  if (!file.seekg(0).read(reinterpret_cast<char*>(bytes.data()),size))
-    return failure("cannot read WAV: "+path,ErrorCode::io);
-  ZERO_ASSIGN(pcm,audio::parse_wav(bytes,UINT32_MAX));
-  return trace_audio(pcm,directory,model,runs,encoder,isolate);
+  if (path.empty())
+    return failure(
+        "usage: asr_trace --audio FILE.wav [--model MODEL.safetensors [--encoder | --encoder-only | --block | "
+        "--block-only | --tower | --tower-only]] [--trace-graph DIR | --bench-runs N [--record-each]]");
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (!file) return failure("cannot open WAV: " + path, ErrorCode::io);
+  const auto size = file.tellg();
+  if (size <= 0 || size > std::streamoff(UINT32_MAX)) return failure("invalid WAV file size");
+  std::vector<uint8_t> bytes(size_t(size), 0);
+  if (!file.seekg(0).read(reinterpret_cast<char*>(bytes.data()), size))
+    return failure("cannot read WAV: " + path, ErrorCode::io);
+  ZERO_ASSIGN(pcm, audio::parse_wav(bytes, UINT32_MAX));
+  return trace_audio(pcm, directory, model, runs, stage, isolate, record_each);
 }
-}
+} // namespace
 
-int main(int argc,char** argv) {
-  const auto status=run(argc,argv);
-  if (!status) std::cerr<<"asr_trace: "<<status.error().message<<'\n';
-  return status?0:1;
+int main(int argc, char** argv) {
+  const auto status = run(argc, argv);
+  if (!status) std::cerr << "asr_trace: " << status.error().message << '\n';
+  return status ? 0 : 1;
 }

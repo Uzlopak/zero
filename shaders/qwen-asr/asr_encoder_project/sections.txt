@@ -1,9 +1,9 @@
 ElfType 64b
 Section name, Section type
-.text.asr_encoder_linear, 1
+.text.asr_encoder_project, 1
 .symtab, 2
 .spv, 4278190089
 .note.intelgt.metrics, 7
-.rel.text.asr_encoder_linear, 9
+.rel.text.asr_encoder_project, 9
 .ze_info, 4278190097
 .note.intelgt.compat, 7
