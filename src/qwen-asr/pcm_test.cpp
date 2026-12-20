@@ -3,8 +3,10 @@
 #include "ze/module.hpp"
 
 #include <array>
+#include <algorithm>
 #include <bit>
 #include <cstring>
+#include <sys/mman.h>
 #include <vector>
 
 int main(int argc, char** argv) {
@@ -15,6 +17,27 @@ int main(int argc, char** argv) {
   auto kernel = test_value(module.kernel("asr_pcm16_to_f32"));
   test_require(kernel.info().spill_bytes == 0 && kernel.info().private_bytes == 0,
                "PCM conversion has no spills or private scratch");
+  {
+    constexpr size_t mapping_size = 131072, capacity = 128000;
+    auto* mapped = static_cast<uint8_t*>(mmap(nullptr, mapping_size, PROT_READ | PROT_WRITE,
+                                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    test_require(mapped != MAP_FAILED, "create PCM mapping");
+    for (size_t i = 0; i < mapping_size; ++i) mapped[i] = uint8_t((i * 73 + i / 251) & 255);
+    test_require(mprotect(mapped, mapping_size, PROT_READ) == 0, "read-only PCM mapping");
+    auto device = test_value(ZeBuffer::create(*context, capacity, ZeMemory::device_unfilled));
+    for (size_t offset : {0u, 1u, 2u, 3u}) {
+      for (size_t bytes : {1u, 2u, 3u, 4u, 5u, 63u, 64u, 65u, 64000u, 128000u}) {
+        const std::span<const uint8_t> source(mapped + offset, bytes);
+        test_ok(asr::upload_pcm16(*context, device, source));
+        std::vector<uint8_t> result(bytes);
+        test_ok(context->copy(result.data(), device.mapped(), bytes));
+        test_require(std::equal(result.begin(), result.end(), source.begin()), "exact read-only PCM upload");
+      }
+    }
+    test_require(!asr::upload_pcm16(*context, device, std::span<const uint8_t>(mapped, capacity + 1)),
+                 "oversized PCM upload rejected");
+    test_require(munmap(mapped, mapping_size) == 0, "release PCM mapping");
+  }
   {
     auto storage = test_value(ZeBuffer::create(*context, 128, ZeMemory::host));
     auto unaligned = test_value(ZeBuffer::view(storage, 1, 16));

@@ -88,6 +88,7 @@ Status Stream::update(bool tail, bool commit, std::stop_token stop) {
   if (commit) {
     if (reset_) reset_();
     result.retained_kv_bytes = 0;
+    result.frontend_retained_bytes = 0;
     committed_text_ = result.text;
     languages_ = result.language;
     exhausted_ = result.exhausted;
@@ -107,6 +108,7 @@ void Stream::release() {
   history_.clear();
   committed_text_.clear();
   last_.result.retained_kv_bytes = 0;
+  last_.result.frontend_retained_bytes = 0;
 }
 
 Status Stream::consume(std::span<const uint8_t> bytes, const Sink& emit, std::stop_token stop) {
@@ -152,8 +154,12 @@ Result<StreamUpdate> Stream::finish(std::stop_token stop) {
     status = failure("incomplete or too short PCM16 stream");
   else if (total_ / stride_ != last_.frames)
     status = update(true, false, stop);
-  else
+  else {
     last_.result.reused_rows = 0;
+    last_.result.frontend_upload_bytes = 0;
+    last_.result.frontend_stft_frames = 0;
+    last_.result.frontend_ms = 0;
+  }
   release();
   ZERO_CHECK(status);
   last_.final = true;

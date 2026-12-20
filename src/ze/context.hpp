@@ -45,6 +45,9 @@ class ZeContext {
   // Device-resident memory cannot be mapped: fills and copies go through a synchronous command list.
   [[nodiscard]] Status fill_zero(void* destination, size_t bytes);
   [[nodiscard]] Status copy(void* destination, const void* source, size_t bytes);
+  // Copy a rectangle between non-overlapping allocations. Pitches are in bytes.
+  [[nodiscard]] Status copy_rows(void* dst, size_t dst_pitch, const void* src, size_t src_pitch,
+                                 size_t row_bytes, uint32_t rows);
   uint32_t timestamp_valid_bits() const noexcept { return timestamp_bits_; }
 
  private:

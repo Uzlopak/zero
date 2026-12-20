@@ -260,20 +260,36 @@ When `final` is true, the entire text is final. A truncated committed
 window keeps `exhausted` true. An EOF fragment shorter than 201 frames
 after a cut gets zero padding without advancing the source clock.
 
-One stream owns its PCM and decoder KV. Serialize operations on streams
-sharing a transcriber. The default PCM allocation reserves at most
-1,120,000 bytes mono or 2,240,000 bytes stereo. Each update uploads
-the current window and recomputes the frontend. A four-byte mel peak
-readback determines whether the global clipping floor changed. Reuse starts
-only after a complete eight-second encoder window plus 40 samples of right
-context. For every stable window, skip 104 tower rows and their decoder KV
-prefill. Always recompute the mutable audio and text suffix. A peak change
-forces full replay. When KV grows in 256-position units, the decoder copies
-only the fixed prompt and stable audio prefix on the GPU. It replaces one
-key or value buffer at a time to limit temporary storage. Closing the
-stream releases the PCM and retained KV. For comparisons with unbounded
-history within the 1,200-second input limit, the C++ API also accepts
-`StreamPolicy::continuous`. This policy reserves the full stream capacity.
+One stream owns its PCM, frontend buffers and decoder KV. Serialize operations
+on streams sharing a transcriber. The default PCM allocation reserves at most
+1,120,000 bytes mono or 2,240,000 bytes stereo. Reuse uploads only new PCM
+samples and keeps a short float waveform suffix on the GPU. It retains raw
+log-mel values for the active window and recomputes the mutable STFT tail.
+A regular two-second update adds 200 frames and computes 203 STFT frames.
+Two are halo frames and one is the previously mutable frame. The first update
+computes all its frames. The frontend recalculates the global maximum and
+normalizes all mel frames on every update. A new peak can change the clipping
+floor for old frames, so their normalized values cannot simply be reused.
+
+A four-byte mel peak readback determines whether encoder and decoder KV reuse
+is valid. Reuse starts only after a complete eight-second encoder window plus
+40 samples of right context. For every stable window, skip 104 tower rows and
+their decoder KV prefill. Always recompute the mutable audio and text suffix.
+A peak change forces the tower and decoder to replay the full active window,
+while the frontend still reuses raw log-mel values. When KV grows in
+256-position units, the decoder copies only the fixed prompt and stable audio
+prefix on the GPU. It replaces one key or value buffer at a time to limit
+temporary storage. Full replay mode uploads the whole active PCM window and
+recomputes the frontend and model on each update.
+
+Frontend device memory includes input and waveform buffers, raw and normalized
+mel, and retained power, flags and tail scratch. Allocations can exceed live
+data because buffers grow by capacity. PCM and KV are accounted separately.
+A pause cut resets frontend state, KV and rollback history. EOF processes the
+remaining tail or marks an exact-hop partial final, then releases the stream.
+Cancellation or an error also releases the stream. The C++ API also accepts
+`StreamPolicy::continuous` for unbounded history within the 1,200-second input
+limit. This policy reserves the full PCM stream capacity.
 
 ### Streaming benchmarks
 
@@ -289,10 +305,59 @@ ZERO_ASR_TEST_MODEL="$ASR_DIR" ZERO_ASR_TEST_WAV="$JFK_WAV" \
   ctest --test-dir build -R '^(asr_stream_cli|asr_http_overlap|qwen_asr_stream_reuse)$' --output-on-failure
 ```
 
-On Arc 140T with two copies of JFK, three alternating pairs produced the
-same generated IDs, text, language and exhaustion at all 12 events per
-run. The benchmark uses a 256-token budget per update. It excludes model
-startup and capture time.
+Each `asr_stream_bench` event reports `frontend_upload_bytes` for PCM bytes
+uploaded on that update, `frontend_stft_frames` for computed STFT frames,
+`frontend_retained_bytes` for retained frontend device buffer capacity, and
+`frontend_ms` for the frontend through normalized mel, before tower execution.
+Replay reports zero retained frontend bytes because its temporary buffers are
+released. The frontend count excludes host PCM and decoder KV, which have their
+own counters. An exact-hop final reports zero incremental work because it does
+not run another decode.
+
+For an isolated frontend comparison, build and run the standalone benchmark.
+It accepts a mono or stereo 16 kHz PCM16 WAV and does not load a model.
+
+```bash
+cmake --build build --parallel 4 --target asr_stream_frontend_bench
+build/asr_stream_frontend_bench build/ze build/stream/long.wav 3 >build/stream/frontend.csv
+```
+
+The benchmark processes successive two-second prefixes and the final tail.
+Each run starts with fresh incremental state. It performs one warmup run,
+then alternates full and incremental execution order across runs and updates.
+Timing covers allocation, upload and GPU work through normalized mel, but
+excludes setup and output verification. Each update checks normalized mel and
+the peak bit for bit against the full frontend. CSV rows identify the phase,
+run, update and sample count, followed by full and incremental times in
+milliseconds, upload bytes, STFT frame counts and retained incremental device
+buffer bytes. This isolates frontend work and does not measure the tower or
+decoder.
+
+On Arc 140T, ten measured paired runs followed a separate warmup using aligned
+host PCM as in the stream. Normalized mel and peak bits matched at every
+update. The table shows median total frontend time through normalized mel per
+clip, plus total PCM upload bytes and STFT frames across its updates. The
+50-second clip ran continuously without pause cuts.
+
+| Clip | Full / incremental time | Full / incremental upload bytes | Full / incremental STFT frames |
+|---|---:|---:|---:|
+| 11 s JFK | 15.04 / 10.03 ms | 1,312,000 / 352,000 | 4,100 / 1,115 |
+| 22 s doubled JFK | 36.85 / 14.71 ms | 4,224,000 / 704,000 | 13,200 / 2,230 |
+| 50 s continuous | 158.50 / 42.59 ms | 20,800,000 / 1,600,000 | 65,000 / 5,072 |
+
+The 22-second clip retained at most 5,038,976 bytes in incremental frontend
+buffers. An end-to-end reuse comparison of `b4da4f0` and the incremental path
+used ABBA order with a warmup per arm and two timed passes per arm, producing
+four observations per version. Mean time changed from 2.530 to 2.432 seconds
+for 11 seconds of JFK and from 5.131 to 5.170 seconds for the doubled clip.
+Token IDs and text matched at every event. The end-to-end results are mixed
+and do not show a consistent gain.
+
+The following historical measurements predate the incremental frontend. On
+Arc 140T with two copies of JFK, three alternating pairs produced the same
+generated IDs, text, language and exhaustion at all 12 events per run. The
+benchmark uses a 256-token budget per update. It excludes model startup and
+capture time.
 
 | Mode | Median total | First partial | Partial p50 / p95 | Median close | Real-time factor | Peak retained KV |
 |---|---:|---:|---:|---:|---:|---:|

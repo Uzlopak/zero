@@ -103,6 +103,18 @@ Status ZeContext::copy(void* destination, const void* source, size_t bytes) {
   return ze_check(zeCommandListAppendMemoryCopy(immediate_,destination,source,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryCopy");
 }
 
+Status ZeContext::copy_rows(void* dst, size_t dst_pitch, const void* src, size_t src_pitch,
+                            size_t row_bytes, uint32_t rows) {
+  if (!row_bytes || !rows) return {};
+  if (!dst || !src || dst_pitch < row_bytes || src_pitch < row_bytes ||
+      dst_pitch > UINT32_MAX || src_pitch > UINT32_MAX)
+    return failure("invalid pitched copy dimensions",ErrorCode::validation);
+  const ze_copy_region_t region{0,0,0,uint32_t(row_bytes),rows,0};
+  const std::lock_guard lock(immediate_mutex_);
+  return ze_check(zeCommandListAppendMemoryCopyRegion(immediate_,dst,&region,uint32_t(dst_pitch),0,
+                  src,&region,uint32_t(src_pitch),0,nullptr,0,nullptr),"zeCommandListAppendMemoryCopyRegion");
+}
+
 ZeContext::~ZeContext() {
   metrics_.reset();  // deactivates its group on the context
   if (immediate_) zeCommandListDestroy(immediate_);

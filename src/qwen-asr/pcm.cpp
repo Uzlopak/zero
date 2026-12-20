@@ -1,6 +1,22 @@
 #include "qwen-asr/pcm.hpp"
+#include <algorithm>
+#include <cstring>
 
 namespace zero::asr {
+Status upload_pcm16(ZeContext& ctx, const ZeBuffer& input, std::span<const uint8_t> bytes) {
+  if (bytes.size() > input.size() || input.allocation_context() != ctx.context())
+    return failure("invalid ASR PCM upload buffer", ErrorCode::validation);
+  if (bytes.empty()) return {};
+  const size_t prefix = std::min(bytes.size(), size_t(-reinterpret_cast<uintptr_t>(bytes.data()) & 3u));
+  if (prefix) {
+    alignas(4) uint8_t leading[4]{};
+    std::memcpy(leading, bytes.data(), prefix);
+    ZERO_CHECK(ctx.copy(input.mapped(), leading, prefix));
+  }
+  if (prefix == bytes.size()) return {};
+  return ctx.copy(input.data<uint8_t>() + prefix, bytes.data() + prefix, bytes.size() - prefix);
+}
+
 Status record_pcm16(ZeBatch& batch, const ZeKernel& kernel, const ZeBuffer& input,
                     const ZeBuffer& output, uint32_t frames, uint32_t channels) {
   if (!frames || (channels != 1 && channels != 2))

@@ -4,6 +4,7 @@
 #include "qwen-asr/decoder.hpp"
 #include "qwen-asr/decoder_queue.hpp"
 #include "qwen-asr/output.hpp"
+#include "qwen-asr/stream_frontend.hpp"
 #include "qwen-asr/tokenizer.hpp"
 #include "core/file_read.hpp"
 #include "format/safetensors.hpp"
@@ -223,23 +224,33 @@ Result<Stream> Transcriber::stream(uint32_t channels, std::string language, std:
   struct Session {
     std::shared_ptr<Impl> owner;
     Impl::StreamCache cache;
+    StreamFrontend frontend;
   };
-  auto session = std::make_shared<Session>(impl_, Impl::StreamCache{});
+  auto session = std::make_shared<Session>();
+  session->owner = impl_;
   return Stream::create(
       channels,
       [session, language = std::move(language), context = std::move(context), budget,
-       mode](const audio::Pcm16View& pcm, std::string& history, bool tail, std::stop_token stop) {
+       mode](const audio::Pcm16View& pcm, std::string& history, bool tail, std::stop_token stop)
+          -> Result<Transcription> {
         // The stream only appends PCM. Context, language and all tokens preceding the audio are fixed.
         const auto& model = session->owner;
         auto* cache = mode == StreamMode::reuse && pcm.frames > 128000 ? &session->cache : nullptr;
+        auto* frontend = mode == StreamMode::reuse ? &session->frontend : nullptr;
+        Transcription stats{};
         const AudioChunk chunk{0, pcm.frames, 0};
-        return model->run(
+        ZERO_ASSIGN(result, model->run(
             {std::span(&chunk, 1)}, language, context, budget, [&] { return stop.stop_requested(); },
             [&](AudioChunk, const ZeBuffer& dst) {
-              return model->encoder.encode(pcm, dst, cache ? &cache->windows : nullptr);
+              return model->encoder.encode(pcm, dst, cache ? &cache->windows : nullptr, frontend, &stats);
             },
-            Clock::now(), &history, tail, cache);
+            Clock::now(), &history, tail, cache));
+        result.frontend_upload_bytes = stats.frontend_upload_bytes;
+        result.frontend_retained_bytes = stats.frontend_retained_bytes;
+        result.frontend_stft_frames = stats.frontend_stft_frames;
+        result.frontend_ms = stats.frontend_ms;
+        return result;
       },
-      capacity, policy, [session] { session->cache = {}; });
+      capacity, policy, [session] { session->cache = {}; session->frontend = {}; });
 }
 } // namespace zero::asr

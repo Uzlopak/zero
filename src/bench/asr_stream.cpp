@@ -31,6 +31,10 @@ Status measure(asr::Transcriber& model, const audio::Pcm16View& pcm, uint32_t ru
               << "\",\"reused_rows\":" << r.reused_rows
               << ",\"kv_grew\":" << (grew ? "true" : "false") << ",\"previous_kv_bytes\":" << previous_kv
               << ",\"retained_kv_bytes\":" << r.retained_kv_bytes << ",\"update_ms\":" << ms
+              << ",\"frontend_upload_bytes\":" << r.frontend_upload_bytes
+              << ",\"frontend_retained_bytes\":" << r.frontend_retained_bytes
+              << ",\"frontend_stft_frames\":" << r.frontend_stft_frames
+              << ",\"frontend_ms\":" << r.frontend_ms
               << ",\"retained_pcm_bytes\":" << bytes << ",\"revised_bytes\":" << previous.size() - kept
               << ",\"ids\":[";
     for (size_t i = 0; i < r.ids.size(); ++i) std::cout << (i ? "," : "") << r.ids[i];

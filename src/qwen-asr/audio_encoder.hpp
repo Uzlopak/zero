@@ -9,6 +9,8 @@ class SafeTensorsFile;
 class ZeBuffer;
 class ZeContext;
 namespace asr {
+struct StreamFrontend;
+struct Transcription;
 struct WindowHistory {
   uint32_t samples = 0;
   float peak = 0;
@@ -41,11 +43,13 @@ private:
   friend class Transcriber;
   // With history, append only to the same PCM stream. The first history->reused
   // rows are left unwritten and must already be represented in decoder KV.
-  [[nodiscard]] Status encode(const audio::Pcm16View& pcm, const ZeBuffer& output, WindowHistory* history);
+  [[nodiscard]] Status encode(const audio::Pcm16View& pcm, const ZeBuffer& output, WindowHistory* history,
+                              StreamFrontend* frontend = nullptr, Transcription* stats = nullptr);
   struct State;
   explicit AudioEncoder(std::unique_ptr<State> state);
   [[nodiscard]] Status run(const audio::Pcm16View* pcm, std::span<const float> mono, uint32_t samples,
-                           uint32_t rows, const ZeBuffer& output, WindowHistory* history = nullptr);
+                           uint32_t rows, const ZeBuffer& output, WindowHistory* history = nullptr,
+                           StreamFrontend* frontend = nullptr, Transcription* stats = nullptr);
   std::unique_ptr<State> state_;
 };
 } // namespace asr

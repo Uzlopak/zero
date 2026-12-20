@@ -16,10 +16,10 @@ assembly as the source of truth.
 
 | Priority | Candidate | Potential benefit | Existing zero coverage |
 | --- | --- | --- | --- |
-| 1 | Batch ASR decoder steps across independent sequences | Reuse decoder weights across simultaneous tokens | ASR transcriber currently walks chunks and decoder steps individually |
+| 1 | Batch ASR decoder steps across independent sequences | Reuse decoder weights across simultaneous tokens | [Pairs ready steps across two requests](../src/qwen-asr/README.md#independent-decoder-batching) |
 | 2 | Batch independent ASR encoder windows | Reuse each encoder layer's weights over more rows | [Implemented for the audio tower](../src/qwen-asr/README.md#grouped-encoder-windows) |
-| 3 | Batch compatible uncached images in the vision tower | Reuse vision projection and MLP weights across images | Projection cache, deduplication and image range planning already exist |
-| 4 | Incrementally compute the streaming ASR frontend | Avoid processing accumulated audio on every update | Stable encoder windows and decoder KV are already reused |
+| 3 | Batch compatible uncached images in the vision tower | Reuse vision projection and MLP weights across images | [Groups small cache misses within one prompt](../src/qwen-vl/pipeline.md#fresh-image-batching) |
+| 4 | Incrementally compute the streaming ASR frontend | Avoid repeated audio uploads and STFT work | [Reuses raw log-mel values and normalizes the current window](../src/qwen-asr/README.md#streaming-benchmarks) |
 | 5 | Budget encoder work in mixed traffic | Limit image/audio interference and memory pressure | Zero already has image cache and request scheduling machinery |
 | 6 | Audit remaining vision-tower passes for exact fusion | Reduce memory traffic and dispatches | Zero already has packed QKV, tiled attention and existing fusions |
 | 7 | Strengthen multimodal cache and batch identity checks | Prevent state or output reuse across incompatible media | Zero already tracks vision identity and projection-buffer leases |
@@ -105,32 +105,26 @@ request or text decode is delayed unnecessarily.
 
 ## 4. Incremental streaming ASR frontend
 
-Zero's [streaming documentation](../src/qwen-asr/README.md) already describes
-reuse of stable encoder windows and decoder KV, with the mutable suffix
-recomputed. It also says every update still uploads accumulated audio and
-recomputes the frontend. A possible next step is to retain stable frontend
-intermediates and compute only newly available samples and frames. This is an
-inference from zero's current implementation; the surveyed engines do not
-establish an equivalent exact incremental implementation.
+Zero now implements an incremental frontend in its production streaming reuse
+path. It uploads new PCM, retains a short float waveform suffix and keeps raw
+log-mel values for the active window. A two-second update adds 200 frames and
+computes 203 STFT frames, including two halo frames and one previously mutable
+frame. The full mel history is still reduced and normalized each update.
 
-The main complication is global mel clipping. In
-[audio_encoder.cpp](../src/qwen-asr/audio_encoder.cpp), a changed peak can
-change the clipping floor for earlier frames, and the last STFT window has
-right-context requirements. Retaining pre-clipping results could allow a new
-floor to be applied to old frames, or the implementation could fall back to
-full replay when the peak changes. Either way, use the same framing, padding,
-normalization and rounding as the current path; do not assume that old
-normalized features remain valid after new audio arrives.
+A changed peak alters the clipping floor and forces encoder and decoder KV
+replay. Raw log-mel values remain reusable. Stable encoder windows and decoder
+KV can otherwise be reused after the required right context arrives. Full replay
+mode instead uploads and recomputes the complete active window each update.
+Pause cuts, EOF, cancellation and errors release or reset stream state.
 
-Test exact-hop and partial final updates, all supported input channel layouts,
-silence, peaks that increase late, impulses around frame and eight-second
-boundaries, very short inputs, cancellation and reset. Compare frontend
-intermediates, reused rows, decoder state and every partial and final result
-against full replay. Measure upload bytes, frontend latency, total update
-latency, memory retained per stream and the frequency and cost of fallback.
-The current reference comparison has known feature-related output differences
-recorded in the streaming documentation; do not claim those are fixed by a
-scheduling change without testing.
+Retained frontend device capacity includes PCM and waveform buffers, raw and
+normalized mel, and power, flags and tail scratch. It grows with the active
+window and allocation capacity. Host PCM and decoder KV are separate. The
+`asr_stream_bench` counters report uploaded bytes, retained frontend bytes,
+computed STFT frames and frontend time through normalized mel. Replay reports
+zero retained frontend bytes after its temporary buffers are released. See the
+[streaming documentation](../src/qwen-asr/README.md#streaming-transcription)
+for the benchmark and existing reference-comparison limitations.
 
 ## 5. Per-clip audio preprocessing before batching
 

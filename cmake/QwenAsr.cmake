@@ -28,6 +28,7 @@ add_library(qwen_asr_validation STATIC src/qwen-asr/config.cpp src/qwen-asr/weig
   src/qwen-asr/output.cpp src/qwen-asr/chunks.cpp src/qwen-asr/stream.cpp src/cli/asr.cpp)
 target_link_libraries(qwen_asr_validation PUBLIC zero_core PRIVATE simdjson zero_utf8proc)
 add_library(qwen_asr_ze STATIC src/qwen-asr/device_weights.cpp src/qwen-asr/pcm.cpp src/qwen-asr/features.cpp
+  src/qwen-asr/stream_pcm.cpp src/qwen-asr/stream_features.cpp
   src/qwen-asr/stem.cpp src/qwen-asr/stem_conv1.cpp src/qwen-asr/encoder.cpp src/qwen-asr/encoder_weights.cpp
   src/qwen-asr/encoder_norm.cpp src/qwen-asr/encoder_linear.cpp src/qwen-asr/encoder_attention.cpp
   src/qwen-asr/decoder.cpp src/qwen-asr/decoder_select.cpp src/qwen-asr/decoder_queue.cpp src/qwen-asr/decoder_state.cpp

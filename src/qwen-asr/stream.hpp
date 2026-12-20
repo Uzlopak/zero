@@ -20,6 +20,9 @@ struct Transcription {
   size_t peak_kv_bytes = 0;
   uint32_t paired_steps = 0;
   double queue_ms = 0;
+  size_t frontend_upload_bytes = 0, frontend_retained_bytes = 0;
+  uint32_t frontend_stft_frames = 0;
+  double frontend_ms = 0;
 };
 struct StreamUpdate {
   uint32_t frames;

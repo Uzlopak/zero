@@ -38,6 +38,16 @@ int main() {
   test_ok(ctx->fill_zero(device.mapped(),64));
   test_ok(ctx->copy(&back,device.mapped(),4));
   test_require(back==0,"fill_zero left data behind");
+  auto rows=test_value(ZeBuffer::create(*ctx,64,ZeMemory::device));
+  const uint32_t source[]={1,2,3,4,5,6};
+  test_ok(ctx->copy(device.mapped(),source,sizeof(source)));
+  test_ok(ctx->copy_rows(rows.data<uint32_t>()+1,16,device.mapped(),12,8,2));
+  uint32_t copied[8]{};
+  test_ok(ctx->copy(copied,rows.mapped(),sizeof(copied)));
+  const uint32_t expected[]={0,1,2,0,0,4,5,0};
+  test_require(std::ranges::equal(copied,expected),"pitched device copy corrupted row padding");
+  test_require(!ctx->copy_rows(rows.mapped(),4,device.mapped(),12,8,2),"short destination pitch");
+  test_require(!ctx->copy_rows(rows.mapped(),16,device.mapped(),SIZE_MAX,8,2),"pitch overflow");
 
   const auto empty=ZeBuffer::create(*ctx,0);
   test_require(!empty && empty.error().code==ErrorCode::invalid_argument,"zero-size buffer was accepted");
