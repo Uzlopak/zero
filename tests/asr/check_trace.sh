@@ -21,3 +21,10 @@ actual=$(sed -nE 's/^    b[0-9]+d[0-9]+\["([^<]+)<br.*/\1/p' "$file" | paste -sd
 if "$binary" --audio "$tmp/audio.wav" --trace asr --trace-graph "$tmp/audio.wav"; then exit 1; fi
 if "$binary" --audio "$tmp/log" --trace asr --trace-graph "$tmp/bad"; then exit 1; fi
 [[ ! -e "$tmp/bad/asr.mmd" ]]
+if [[ -n ${ZERO_ASR_TEST_MODEL:-} ]]; then
+  "$binary" --audio "$tmp/audio.wav" --model "$ZERO_ASR_TEST_MODEL/model.safetensors" --trace-graph "$tmp/encoder"
+  grep -qF '["asr.stem.0"]' "$tmp/encoder/asr.mmd"
+  grep -qF 'encoder rows=1' "$tmp/encoder/asr.mmd"
+  actual=$(sed -nE 's/^    b[0-9]+d[0-9]+\["([^<]+)<br.*/\1/p' "$tmp/encoder/asr.mmd" | paste -sd ' ')
+  [[ $actual == "$expected asr_stem_input asr_stem_conv2 asr_stem_conv3 asr_stem_project1" ]]
+fi

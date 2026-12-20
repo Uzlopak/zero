@@ -8,9 +8,10 @@ live transcription. Qwen4 can use the completed transcript as ordinary
 user text. Transcription must work without Qwen4, PLE or a vision projector.
 
 **Match or beat the reference one feature at a time.** Use the same
-development cycle as the [Qwen-VL plan](../qwen-vl/PLAN.md). Establish
-performance on the Arc 140T before writing the first kernel. No ASR timings
-on this machine have been established yet.
+development cycle as the [Qwen-VL plan](../qwen-vl/PLAN.md). The optional
+GPU path now reaches the input to encoder block 0. See the [native stem
+measurements](README.md#convolution-and-input-projection) and [resampling
+experiments](resample-features.md). External performance parity remains open.
 
 **Design for minimal memory traffic while building each feature.** Choose
 the output layout with the next operation in mind. Prefer one write into
@@ -226,6 +227,15 @@ buffer. Avoid expanding a complete recording into convolution patches.
 Apply bias and GELU when storing outputs where exact. Let the third
 convolution write the projection's feature order. Use live lengths to skip
 padded output rows while preserving the reference boundary values.
+
+The current implementation uses direct reads, a fixed two-buffer workspace
+and weights packed on upload. It matches the pinned model at the entrance
+to block 0 on the tested lengths. Keep the one-row reduction separate.
+An eight-frame clip exposed a rounding difference when it used the regular
+matrix multiplication order. A separate BF16 packing pass reused 25,600 bytes
+of scratch but added one dispatch per chunk. Direct/packed medians on the
+11-second clip were 30.69/30.55 ms and 30.25/31.14 ms with reversed order,
+16 samples per arm in each run. Keep direct reads.
 
 Once row 5 has a measured GPU baseline, the optional
 [Intel NPU experiment](../../docs/npu.md) can test this whole stage during

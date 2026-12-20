@@ -46,7 +46,10 @@ Open `build/trace/asr.mmd` in [the Mermaid viewer](../../scripts/mermaid_viewer.
 The six GPU dispatches cover PCM conversion, STFT power, filter validation,
 log-mel, peak reduction and scaling. The summary counts output mel frames.
 Timing starts with device-resident input and ends with device-resident features.
-The standalone frontend has no integrated speech encoder or transcript decoder.
+With `--model "$ASR_DIR/model.safetensors"` the same batch continues through
+the three convolutions, input projection and positional addition. It stops
+at the input to the first encoder attention block. The trace groups these
+dispatches by chunk and reports the number of live encoder rows.
 The script uses the same optional hardware counters as the text tracing scripts.
 Set `ZERO_COUNTERS=0` for timestamps only, or run `build/asr_trace --audio "$WAV"`
 for a stderr report alone.
@@ -64,10 +67,46 @@ ZERO_ASR_TRACE_GRAPH=build/trace/48k scripts/bench_asr_resample_features.sh \
 This mode traces the original GPU input, runs the normal reference and replay
 checks, and skips benchmark timing loops.
 
+## Convolution and input projection
+
+The [stem](stem.cpp) reads the device FP32 mel matrix in place. The first
+convolution rounds inputs to BF16 and handles chunk padding during the load.
+All three convolutions apply bias, round to BF16 and apply the reference
+GELU before storing. A 6 KiB [lookup table](gelu_bits.inc) covers the nonlinear
+range. The last convolution writes the projection order directly. Scratch
+stays at 3,840,000 bytes across clip lengths. Convolutions one and three
+share the larger of two buffers. Weights are packed once during upload.
+
+The projection uses eight time steps per tile, reducing in 1,024-element
+blocks. When the entire clip produces one row the pinned CPU model uses a
+matrix-vector reduction instead. A dedicated kernel preserves that order.
+The output is a device BF16 matrix of 896 values per live row.
+
+Run the model comparison in the pinned CPU reference environment with at
+least 11 seconds of speech. The test captures the actual inputs to encoder
+layer 0 at twelve lengths from 1 to 1,100 frames, including both sides of
+the 100- and 800-frame boundaries. It supplies the same FP32 mel matrix to
+the GPU and checks the positioned rows bit for bit, including replay.
+
+```sh
+HF_HUB_OFFLINE=1 python tests/asr/compare_stem.py --model "$ASR_DIR" "$WAV"
+scripts/trace_graph_asr.sh --audio "$WAV" --model "$ASR_DIR/model.safetensors"
+build/asr_trace --audio "$WAV" --model "$ASR_DIR/model.safetensors" --bench-runs 16
+scripts/bench_asr_stem.sh build-base build "$ASR_DIR/model.safetensors" "$WAV"
+```
+
+The last two commands time unprofiled device PCM16 through device encoder
+inputs. They exclude loading, recording and one warm replay. The comparison
+script expects two builds with ASR tests enabled and alternates their order.
+On Arc 140T with the 11-second JFK clip, the first native version measured
+106.12 ms median (102.67–110.89 ms) and the tiled version measured 29.23 ms
+(27.85–33.72 ms), 16 samples each. These are local stage measurements.
+External performance parity and transcription throughput remain open.
+
 ## Feature and transcript comparison
 
-The optional GPU tests assemble six Xe kernels from `shaders/qwen-asr/`.
-They cover PCM conversion, STFT power, the safety check for sparse filters,
+The six feature kernels in `shaders/qwen-asr/` cover PCM conversion,
+STFT power, the safety check for sparse filters,
 log-mel, the clip maximum and in-place scaling. The OpenCL files are the
 original compiler inputs. Subsequent assembly edits belong in the saved
 `.text.*.asm` files.
