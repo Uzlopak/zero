@@ -10,7 +10,7 @@ Result<Prompt> decoder_prompt(uint32_t audio_rows) {
   return p;
 }
 Result<DecoderState> DecoderState::create(ZeContext& ctx, const Prompt& prompt, uint32_t audio_rows,
-                                          uint32_t budget, uint32_t capacity, DecoderMode mode) {
+                                          uint32_t budget, uint32_t capacity, DecoderMode mode, Storage* storage) {
   const size_t n = prompt.ids.size(), offset = prompt.audio_offset;
   if (!budget || capacity > 65536 || n > capacity || budget > capacity - n || !offset || !audio_rows ||
       offset >= n || audio_rows >= n - offset || prompt.ids[offset - 1] != 151669 ||
@@ -38,11 +38,16 @@ Result<DecoderState> DecoderState::create(ZeContext& ctx, const Prompt& prompt, 
   ZERO_CHECK(ctx.copy(s.ids_.mapped(), prompt.ids.data(), n * 4));
   const bool full = mode != DecoderMode::block;
   ZERO_CHECK(allocate(s.hidden_, (full ? total : n + 1) * 2048));
-  s.kv_.resize(full ? 28 : 1);
-  for (auto& cache : s.kv_) {
-    ZERO_CHECK(allocate(cache.keys, total * 2048));
-    ZERO_CHECK(allocate(cache.values, total * 2048));
+  if (storage && mode != DecoderMode::tiled) return failure("streaming requires the tiled ASR decoder");
+  s.slots_ = storage ? std::min(capacity, (total + 255u) & ~255u) : total;
+  if (storage && !storage->layers_.empty()) {
+    const auto& keys = storage->layers_.front().keys;
+    if (keys.allocation_context() != s.ids_.allocation_context()) return failure("foreign ASR KV allocation");
+    s.kv_ = std::move(storage->layers_);
+    s.previous_audio_ = storage->audio_rows_;
   }
+  // Streaming learns how much of the old KV is valid only after the new mel peak is known.
+  if (!storage) ZERO_CHECK(s.prepare_kv(ctx, 0));
   if (full) {
     ZERO_CHECK(allocate(s.output_, mode == DecoderMode::logits ? 151936 * 2 : (151936 / 16) * 8));
     ZERO_CHECK(allocate(s.selected_, budget * 4));
@@ -55,6 +60,27 @@ Result<DecoderState> DecoderState::create(ZeContext& ctx, const Prompt& prompt, 
     ZERO_CHECK(allocate(s.scores_, scores * 16 * 4));
   }
   return s;
+}
+Status DecoderState::prepare_kv(ZeContext& ctx, uint32_t reused_rows) {
+  if (reused_rows > previous_audio_ || reused_rows % 104 || reused_rows >= audio_)
+    return failure("invalid cached audio prefix");
+  resume_ = reused_rows ? offset_ + reused_rows : 0;
+  const size_t bytes = size_t(slots_) * 2048;
+  if (!kv_.empty() && kv_.front().keys.size() >= bytes) return {};
+  if (!resume_) kv_.clear();
+  kv_.resize(mode_ == DecoderMode::block ? 1 : 28);
+  // Each K/V row is 1024 BF16 values. Copy only the fixed prompt and stable audio,
+  // retiring one buffer at a time after the synchronous device-to-device copy.
+  const size_t prefix = size_t(resume_) * 2048;
+  for (auto& layer : kv_) {
+    for (auto* buffer : {&layer.keys, &layer.values}) {
+      if (prefix > buffer->size()) return failure("ASR KV prefix exceeds previous capacity");
+      ZERO_ASSIGN(next, ZeBuffer::create(ctx, bytes, ZeMemory::device_unfilled));
+      if (prefix) ZERO_CHECK(ctx.copy(next.mapped(), buffer->mapped(), prefix));
+      *buffer = std::move(next);
+    }
+  }
+  return {};
 }
 Result<uint32_t> DecoderState::token(ZeContext& ctx, uint32_t index) const {
   if (index >= selected_.size() / 4) return failure("ASR token index exceeds budget");

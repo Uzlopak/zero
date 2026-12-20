@@ -373,7 +373,8 @@ the benchmark. Use this same implementation for all entry points.
    languages after skipping whole silent edge windows. Measure sustained
    speech separately. Compare smaller recognition segments with full-chunk
    prefill, tracking changed context, duplicated words and dropped words.
-   Streaming PCM transfers alone leaves the decoder attention cost unchanged.
+   [Shorter segments](README.md#segment-comparison) cost more on a 15-second clip.
+   Sending PCM in smaller transfers leaves the decoder attention cost unchanged.
    Follow the reference's low-energy splitting around
    1,200 seconds, preserve original sample offsets and pad short tails as
    specified. Reuse input spans and retain only the boundary search region
@@ -398,7 +399,11 @@ the benchmark. Use this same implementation for all entry points.
    across ASR requests. Bound queued audio bytes and release completed ASR
    scratch before Qwen4 prefill. Transfer only transcript text across the
    model boundary. Allocate no ASR resources when disabled.
-4. **Streaming.** Mirror the [reference streaming behavior](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/inference/qwen3_asr.py)
+4. **Streaming in validation.** [The CLI and C++ API](README.md#streaming-transcription)
+   implement replay and reuse. [Paired runs](README.md#streaming-benchmarks)
+   matched native replay, including the late peak and short tail. Check
+   longer conversations and the frontend punctuation difference before
+   declaring reference parity. Mirror the [reference streaming behavior](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/inference/qwen3_asr.py)
    with two-second updates, two initial chunks without a fixed prefix,
    five-token rollback and a final partial-chunk flush. Track provisional
    versus finalized text and UTF-8 boundaries. Establish full replay first.

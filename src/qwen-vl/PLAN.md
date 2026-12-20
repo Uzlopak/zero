@@ -34,7 +34,8 @@ newspaper JPEG and pattern PNG after tuning the QKV and MLP assembly.
 With resident experts, median fresh JPEG preparation fell from 368.6 to
 304.6 ms and the full 40-token request fell from 2,720.8 to 2,654.7 ms.
 Keep the [queued cache measurements](projection_cache.md) separate from
-real concurrent HTTP latency, which still needs a paired measurement.
+[real concurrent HTTP latency](../../docs/mmproj.md#http-mixed-traffic-and-image-cache-measurements),
+which still needs a paired measurement with all experts resident.
 
 On Arc 140T a two-slot FP32 server exhausted GPU memory during a mixed-format
 sweep when it allocated one queue per layer and width. Grouping the layers

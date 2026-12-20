@@ -53,7 +53,7 @@ Status Decoder::record_range(ZeBatch& batch, const DecoderState& s, uint32_t beg
         (x <= y ? y - x < copy->size() : x - y < s.hidden_.size()))
       return failure("invalid decoder audio buffer");
   }
-  if (!begin) {
+  if (!begin || begin == s.resume_) {
     batch.set_section("asr.decoder.input");
     ZERO_CHECK(batch.add("asr_decoder_embed", kernels_.at("embed").kernel,
                          {copy ? s.rows_ : s.rows_ - s.audio_, 1, 1}, {128, 1, 1},

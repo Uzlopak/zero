@@ -11,3 +11,6 @@ experts.bin.tmp.*
 
 # Level Zero kernel dumps carry a section file literally named .spv; it is a kernel source.
 !shaders/**/.spv
+
+# Local Python reference and benchmark imports.
+__pycache__/

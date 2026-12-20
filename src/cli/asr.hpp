@@ -8,7 +8,7 @@ namespace zero::cli {
 struct AsrOptions {
   std::string model, audio, language, context;
   uint32_t max_tokens = 1024;
-  bool json = false;
+  bool json = false, stream = false;
 };
 [[nodiscard]] Result<AsrOptions> parse_asr(std::span<const std::string_view> args);
 [[nodiscard]] Result<std::string> format_asr(std::string_view language, std::string_view text, bool exhausted,

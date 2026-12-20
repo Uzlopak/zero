@@ -49,9 +49,9 @@ Reproduce the production boundary case with the two corpus WAVs.
 
 ```bash
 cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON
-cmake --build build --target asr_transcribe_bench asr_pcm
+cmake --build build --target asr_transcribe_bench asr_pcm asr_long_recording
 build/asr_pcm build/ze/asr_pcm16_to_f32.bin --long
-python3 tests/asr/long_recording.py build/asr_transcribe_bench "$ASR_DIR" build/qwen-asr/corpus
+build/asr_long_recording build/asr_transcribe_bench "$ASR_DIR" build/qwen-asr/corpus
 ```
 
 The 1,201.2-second test places the JFK clip immediately before the first
@@ -86,6 +86,140 @@ Streaming PCM can overlap capture and encoding. To bound attention work,
 compare shorter independently decoded speech segments with the current
 long prompt. Check words spanning cuts, changes of language, and partial
 versus final text before choosing a segmentation policy.
+
+### Segment comparison
+
+On 15.05 seconds of continuous English speech (the normalized `asr_en`
+fixture converted to 16 kHz PCM16), the three warm runs gave median
+transcription times of 1,715 ms for the full recording, 2,006 ms for
+eight-second cuts and 2,579 ms for four-second cuts. Eight-second cuts
+matched the continuous decode after ignoring case and punctuation.
+Four-second cuts changed one word out of 36. Neither introduced insertions
+or deletions. The comparison uses the continuous decode as a control.
+This short clip gives no evidence that shorter cuts help sustained speech.
+
+```bash
+cmake --build build --parallel 4 --target asr_transcribe_bench asr_segment_sweep
+build/asr_segment_sweep --bench build/asr_transcribe_bench \
+  --model "$ASR_DIR" --audio "$WAV" --seconds 4 8 --runs 3
+```
+
+Each cut gets its own process. Warm times exclude model loading, lock
+waiting and writing the temporary WAVs. Use `--reference transcript.txt`
+to compare both paths with known words.
+
+## Streaming transcription
+
+```bash
+build/zero asr --model "$ASR_DIR" --audio speech.wav --stream
+build/zero asr --model "$ASR_DIR" --audio - --stream < microphone.pcm
+```
+
+The WAV path accepts mono or stereo. Stdin accepts signed little-endian
+mono PCM16 at 16 kHz without a header. Each line is a complete replacement
+hypothesis with `frames` per channel, `final`, `language`, `text` and
+`exhausted`. The first partial is flushed after 32,000 frames. The first
+two partials can change freely. Later updates roll back five tokens and
+back up further if needed to preserve UTF-8. A short last chunk keeps at
+least one prior token when possible. EOF flushes the tail or marks the
+last exact hop final without decoding it again. The minimum is 201 frames,
+the maximum is 1,200 seconds, and partial PCM samples at EOF are rejected.
+Live input is available through the CLI and [C++ API](transcriber.hpp).
+HTTP uploads still take a complete WAV.
+
+One stream owns its PCM and decoder KV. Serialize operations on streams
+sharing a transcriber. The PCM allocation reserves at most 38.4 MB mono or
+76.8 MB stereo, touching pages as samples arrive. Each update still uploads
+the accumulated signal and recomputes the frontend. A four-byte mel peak
+readback determines whether the global clipping floor changed. Reuse starts
+only after a complete eight-second encoder window plus 40 samples of right
+context. For every stable window, skip 104 tower rows and their decoder KV
+prefill. Always recompute the mutable audio and text suffix. A peak change
+forces full replay. When KV grows in 256-position units, the decoder copies
+only the fixed prompt and stable audio prefix on the GPU. It replaces one
+key or value buffer at a time to limit temporary storage. Closing the
+stream releases the PCM and retained KV.
+
+### Streaming benchmarks
+
+Build the opt-in ASR targets below first. Set `JFK_WAV` to the 11-second
+mono 16 kHz JFK fixture.
+
+```bash
+cmake --build build --parallel 4 --target asr_stream_bench asr_stream_fixtures asr_stream_compare
+build/asr_stream_fixtures --wav "$JFK_WAV" --out build/stream
+build/asr_stream_bench "$ASR_DIR" build/stream/long.wav 3 both >build/stream/paired.jsonl
+build/asr_stream_compare build/stream/paired.jsonl
+ZERO_ASR_TEST_MODEL="$ASR_DIR" ZERO_ASR_TEST_WAV="$JFK_WAV" \
+  ctest --test-dir build -R '^(asr_stream_cli|asr_http_overlap|qwen_asr_stream_reuse)$' --output-on-failure
+```
+
+On Arc 140T with two copies of JFK, three alternating pairs produced the
+same generated IDs, text, language and exhaustion at all 12 events per
+run. The benchmark uses a 256-token budget per update. It excludes model
+startup and capture time.
+
+| Mode | Median total | First partial | Partial p50 / p95 | Median close | Real-time factor | Peak retained KV |
+|---|---:|---:|---:|---:|---:|---:|
+| Replay | 6.714 s | 388 ms | 616 / 864 ms | <0.01 ms | 0.305 | 0 |
+| Reuse | 5.579 s | 344 ms | 465 / 768 ms | 30.46 ms | 0.254 | 84 MiB |
+
+Five updates per run reused audio rows. Both modes retained up to 704,000
+PCM bytes and revised at most one byte of prior text. The first partial
+executes the same path in both modes. The close time includes freeing KV
+on this exact-hop recording. All 15 partials that actually reused KV
+were faster, with a median paired saving of 193 ms. Early and rebuilt
+updates showed mixed results.
+
+A separate single pair used seconds 30–80 of Chris Goringe's
+[LibriVox reading of Pride and Prejudice](https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_01-03_austen.mp3).
+With the optional reference targets enabled, run
+`build/asr_speech_fixture source.mp3 speech.wav` on that recording.
+The [fixture tool](../../tests/asr/speech_fixture.cpp) decodes the
+44.1 kHz stereo interval, averages channels in FP64, and resamples to
+16 kHz mono PCM16. The resulting WAV has SHA-256
+`fe69cfbaaaa78c35c0817779fcdbb4829afa06fd30686ca7ac3d90b89b4e7ca6`.
+Use the same benchmark with `1 both`. All 26 events matched across modes.
+Replay took 31.00 s and reuse took 21.29 s. Reuse skipped work on 17 of
+25 partials and retained up to 140 MiB of KV. At 48 s the KV allocation
+grew from 112 to 140 MiB and prefill restarted. That update took 2.09 s.
+Each mode exceeded two seconds once. This diagnostic predates the fix
+for prefix reuse across allocation growth.
+
+The C++ benchmark records `previous_kv_bytes` and `kv_grew` on each event.
+Initial allocation and final release are excluded from growth. Inspect
+`reused_rows` and `update_ms` on those events to distinguish a preserved
+prefix from a full replay.
+
+On the same 50-second clip, two runs per version with `2 reuse` showed
+the following update latencies. Every generated ID, language, transcript
+and exhaustion flag matched the saved replay at all 26 events per run.
+
+| Audio received | Before growth fix | After growth fix | Reused audio rows after fix |
+|---|---:|---:|---:|
+| 16 s | 684–694 ms | 535–550 ms | 104 |
+| 32 s | 1,273–1,303 ms | 758–811 ms | 312 |
+| 48 s | 2,028–2,080 ms | 1,101–1,103 ms | 520 |
+
+Total processing time fell from 21.06–21.53 s to 18.87–19.15 s. Both
+updated runs reused 20 of 25 partials and stayed below two seconds per
+update. Peak retained KV stayed at 140 MiB. That counter excludes the
+temporary overlap of one old buffer with its replacement.
+
+The comparison tool also simulates a serial consumer receiving 16 kHz
+audio in real time. Each event waits for both its audio and the previous
+event. An exact-hop final arrives at the same time as the last partial.
+The simulated delays exclude capture, scheduling and transport overhead.
+
+[The reference driver](../../tests/asr/reference_transcript.cpp) implements
+Qwen's streaming schedule with the window-masked eager CPU backend for
+generation. Run `build/asr_reference stream --model "$ASR_DIR"`
+and one or more WAV paths, then pass the JSON lines to `build/asr_stream_compare`
+with `--reference FILE --clip BASENAME`. On JFK, Chinese speech and the
+late impulse, 11 of 13 events matched. A comma in place of a semicolon
+at 10 seconds on JFK carried through to the final result. With
+`--native-features build` the same CPU backend matched all 13 events.
+The ordinary reference comparison reports the mismatch as a failure.
 
 ## HTTP transcription
 
@@ -133,8 +267,13 @@ The loopback check measures multipart latency, verifies repeatability and
 compares plain text with the transcript handed to the echo chat backend.
 On the 11-second JFK clip, the first request took 1.262 s. Five warm
 requests had median 1.155 s and maximum 1.168 s. These exclude startup.
-Combined Qwen4 and ASR throughput, shared-context performance and image
-controls remain unmeasured.
+The C++ loopback test also checks HTTP 429 on overlap, observes cancellation
+after the client disconnects and verifies recovery. The [mixed HTTP
+benchmark](../../docs/mmproj.md#http-mixed-traffic-and-image-cache-measurements)
+requires room for all three models. A two-slot 512-token estimate with
+checkpoints off reached 25,481 MiB including the two additional weight
+payloads, before their scratch and a 2,048 MiB reserve. Only 22,588 MiB
+was available at the time. Mixed throughput remains unmeasured.
 
 ## Build and tests
 
@@ -146,10 +285,29 @@ assembled ASR kernels.
 ```bash
 cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON
 cmake --build build --parallel 4
-ctest --test-dir build -R '^(qwen_asr_|ze_asm_asr_)' --output-on-failure
+ctest --test-dir build -R '^(asr_|qwen_asr_|ze_asm_asr_)' --output-on-failure
 # Optionally validate the local Qwen3-ASR-0.6B directory as well
 ZERO_ASR_TEST_MODEL="$ASR_DIR" ctest --test-dir build -R '^qwen_asr_' --output-on-failure
 ```
+
+The benchmark tools and their tests are C++ executables. The optional
+HTTP benchmarks need development packages for libcurl and OpenSSL.
+The standalone CPU reference additionally needs CPU LibTorch, libsndfile
+and libsoxr development files. None of these reference dependencies are
+linked into the engine. Point CMake at the LibTorch distribution if it is
+outside the default search paths.
+
+```bash
+cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON -DZERO_BUILD_ASR_REFERENCE=ON \
+  -DCMAKE_PREFIX_PATH=/path/to/libtorch
+cmake --build build --parallel 4 --target asr_reference asr_speech_fixture qwen_asr_generation_test
+```
+
+The [C++ reference](../../tests/asr/reference.cpp) reads the checkpoint
+directly. Its frontend, encoder and decoder use independent CPU operations
+and share the application's tokenizer and transcript parser. The reference
+is a separate executable because LibTorch headers require exception support.
+The engine and its tests keep their existing exception-free build.
 
 The model directory also contains `config.json`, `generation_config.json`,
 `preprocessor_config.json` and `model.safetensors`. The [configuration
@@ -231,7 +389,7 @@ the 100- and 800-frame boundaries. It supplies the same FP32 mel matrix to
 the GPU and checks the positioned rows bit for bit, including replay.
 
 ```sh
-HF_HUB_OFFLINE=1 python tests/asr/compare_stem.py --model "$ASR_DIR" "$WAV"
+build/asr_reference stem --model "$ASR_DIR" "$WAV"
 scripts/trace_graph_asr.sh --audio "$WAV" --model "$ASR_DIR/model.safetensors"
 build/asr_trace --audio "$WAV" --model "$ASR_DIR/model.safetensors" --bench-runs 16
 scripts/bench_asr_stem.sh build-base build "$ASR_DIR/model.safetensors" "$WAV"
@@ -265,7 +423,7 @@ JFK and `asr_en` matched bit for bit with Torch CPU AVX2. The LayerNorm
 reduction, softmax and single-row matmul depend on the reference arithmetic.
 
 ```sh
-HF_HUB_OFFLINE=1 python tests/asr/compare_stem.py --encoder --model "$ASR_DIR" "$WAV"
+build/asr_reference stem --encoder --model "$ASR_DIR" "$WAV"
 scripts/trace_graph_asr.sh --audio "$WAV" --model "$ASR_DIR/model.safetensors" --encoder
 build/asr_trace --audio "$WAV" --model "$ASR_DIR/model.safetensors" --encoder-only --bench-runs 20
 scripts/bench_asr_encoder.sh build-base build "$ASR_DIR/model.safetensors" "$WAV"
@@ -303,7 +461,7 @@ tails use its matrix-vector order. The 728 KiB buffer for activated rows
 also holds Q/K/V earlier in the window. Total scratch is 910 KiB per
 recording, independent of clip length.
 
-The same `compare_stem.py --encoder` command checks the full block against
+The same `build/asr_reference stem --encoder` command checks the full block against
 the pinned layer's forward pass. JFK and `asr_en` matched bit for bit at
 all twelve lengths, including replay and the combined mel-to-block batch.
 
@@ -338,7 +496,7 @@ occupy the beginning of each window's output allocation. After the last
 LayerNorm consumes them, the decoder projection overwrites that window.
 Output storage costs 2,048 bytes per live row.
 
-The pinned `compare_stem.py --encoder` test also evaluates all 18 reference
+The pinned `build/asr_reference stem --encoder` test also evaluates all 18 reference
 layers and both projections independently per window. On JFK and `asr_en`,
 all twelve lengths matched bit for bit from identical mel inputs. The
 attention kernel refines the reciprocal of the softmax denominator before
@@ -383,8 +541,8 @@ an empty context, automatic language selection and 15 fixed tokens around
 the audio span. A cached step feeds token 9707 at the first new position.
 This stage stops before the remaining layers and output head.
 
-The [reference](../../tests/asr/decoder_reference.py) uses the pinned
-PyTorch layer, rotary embedding and dynamic cache. On JFK and `asr_en`,
+The [reference](../../tests/asr/decoder_reference.cpp) uses ATen operations
+for the decoder layers, rotary embedding and dynamic cache. On JFK and `asr_en`,
 prefill outputs, one cached output and the entire layer's K and V matched
 bit for bit at 1, 13, 104 and 143 audio rows. Repeating real features up to
 500 rows exercises the 515-position prompt across the local score limit.
@@ -398,7 +556,7 @@ the reference capture.
 ```bash
 cmake --build build --parallel 4
 cmake --build build --parallel 4 --target asr_decoder_bench
-HF_HUB_OFFLINE=1 python -B tests/asr/compare_stem.py --decoder --model "$ASR_DIR" \
+build/asr_reference stem --decoder --model "$ASR_DIR" \
   --save-projected build/asr-projected "$WAV"
 model="$ASR_DIR/model.safetensors"
 build/asr_decoder_bench "$model" build/asr-projected/800.tower.bf16 20
@@ -463,9 +621,8 @@ the reference environment described below. Keep tracing separate from timing.
 
 ```bash
 cmake --build build --parallel 4 --target asr_generation_bench asr_transcribe_bench
-export HF_HUB_OFFLINE=1
-python -B tests/asr/compare_stem.py --encoder --model "$ASR_DIR" --save-projected build/asr-projected "$WAV"
-python -B tests/asr/generation_reference.py --model "$ASR_DIR" build/asr-projected
+build/asr_reference stem --encoder --model "$ASR_DIR" --save-projected build/asr-projected "$WAV"
+build/asr_reference generation --model "$ASR_DIR" build/asr-projected
 ZERO_ASR_TEST_MODEL="$ASR_DIR" ZERO_ASR_GENERATION_REFERENCE=build/asr-projected build/qwen_asr_generation_test
 build/asr_generation_bench "$ASR_DIR/model.safetensors" build/asr-projected/800.tower.bf16 16
 build/asr_transcribe_bench "$ASR_DIR" "$WAV" 6
@@ -505,9 +662,8 @@ These figures exclude model load and WAV mapping from transcription time.
 ## Native transcript comparison
 
 ```bash
-export HF_HUB_OFFLINE=1
-python -B tests/asr/window_reference.py --model "$ASR_DIR" /path/to/corpus/*.wav >build/asr-window.jsonl
-python -B tests/asr/check_native.py --model "$ASR_DIR" --reference build/asr-window.jsonl /path/to/corpus/*.wav
+build/asr_reference window --model "$ASR_DIR" /path/to/corpus/*.wav >build/asr-window.jsonl
+build/asr_reference check-native --model "$ASR_DIR" --reference build/asr-window.jsonl /path/to/corpus/*.wav
 ```
 
 The reference converts the checkpoint's audio window boundaries into an
@@ -530,14 +686,14 @@ log-mel, the clip maximum and in-place scaling. The OpenCL files are the
 original compiler inputs. Subsequent assembly edits belong in the saved
 `.text.*.asm` files.
 
-The reference test requires the pinned Qwen3-ASR checkout from the plan,
-Transformers 4.57.6, Torch 2.9.1 CPU and the local 0.6B checkpoint. Run it
-from the repository root in that reference environment. Supply local audio
+The C++ reference follows the pinned Qwen3-ASR and Transformers 4.57.6
+implementations and was checked with LibTorch 2.9.1 CPU and the local 0.6B
+checkpoint. Run it from the repository root. Supply local audio
 clips with different languages and speakers, including noisy and mixed
 speech. No reference package is linked into Zero.
 
 ```sh
-HF_HUB_OFFLINE=1 python tests/asr/compare_transcripts.py --model "$ASR_DIR" \
+build/asr_reference compare --model "$ASR_DIR" \
   /path/to/corpus/*.wav > build/asr-transcript-comparison.jsonl
 ```
 

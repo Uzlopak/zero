@@ -25,7 +25,7 @@ target_compile_definitions(zero_utf8proc PUBLIC UTF8PROC_STATIC)
 add_library(qwen_asr_validation STATIC src/qwen-asr/config.cpp src/qwen-asr/weights.cpp src/audio/wav.cpp src/audio/wav_file.cpp
   src/qwen-asr/feature_constants.cpp src/qwen-asr/mel_sparse.cpp src/qwen-asr/feature_compare.cpp
   src/qwen-asr/stem_layout.cpp src/qwen-asr/normalize.cpp src/qwen-asr/tokenizer.cpp src/qwen-asr/prompt.cpp
-  src/qwen-asr/output.cpp src/qwen-asr/chunks.cpp src/cli/asr.cpp)
+  src/qwen-asr/output.cpp src/qwen-asr/chunks.cpp src/qwen-asr/stream.cpp src/cli/asr.cpp)
 target_link_libraries(qwen_asr_validation PUBLIC zero_core PRIVATE simdjson zero_utf8proc)
 add_library(qwen_asr_ze STATIC src/qwen-asr/device_weights.cpp src/qwen-asr/pcm.cpp src/qwen-asr/features.cpp
   src/qwen-asr/stem.cpp src/qwen-asr/stem_conv1.cpp src/qwen-asr/encoder.cpp src/qwen-asr/encoder_weights.cpp

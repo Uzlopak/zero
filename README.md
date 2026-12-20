@@ -42,7 +42,12 @@ local checkpoint directory and a 16 kHz mono or stereo PCM16 WAV file.
 
 ```sh
 ./build/zero asr --model "$ASR_DIR" --audio speech.wav --output json
+./build/zero asr --model "$ASR_DIR" --stream --audio - < microphone.pcm
 ```
+
+[Streaming](src/qwen-asr/README.md#streaming-transcription) accepts a WAV
+file or raw 16 kHz mono PCM16LE on stdin. Each JSON line replaces the
+previous transcript until `final` is true.
 
 Add `--asr-model "$ASR_DIR"` to `zero serve` to enable
 [WAV uploads and audio in chat](src/qwen-asr/README.md#http-transcription).

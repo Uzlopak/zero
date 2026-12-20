@@ -79,14 +79,21 @@ Result<AudioEncoder> AudioEncoder::load(ZeContext& ctx, const std::string& dir, 
   return AudioEncoder(std::move(state));
 }
 
-Status AudioEncoder::encode(const audio::Pcm16View& pcm, const ZeBuffer& output) {
+uint32_t stable_audio_rows(uint32_t samples, float previous_peak, float current_peak) {
+  // The final STFT window in an 800-hop block reads through sample 128039.
+  // Any new mel peak changes the clipping floor, including in the oldest frames.
+  if (samples < 40 || !std::isfinite(current_peak) || previous_peak != current_peak) return 0;
+  return ((samples - 40) / 128000) * 104;
+}
+
+Status AudioEncoder::encode(const audio::Pcm16View& pcm, const ZeBuffer& output, WindowHistory* history) {
   if (!state_) return failure("ASR audio encoder was moved from");
   if (pcm.sample_rate != 16000) return failure("ASR audio encoder requires 16 kHz PCM16", ErrorCode::unsupported);
   if ((pcm.channels != 1 && pcm.channels != 2) || pcm.stride != pcm.channels * 2 ||
       pcm.bytes.size() != size_t(pcm.frames) * pcm.stride)
     return failure("invalid interleaved ASR PCM16 shape", ErrorCode::validation);
   ZERO_ASSIGN(rows, audio_encoder_rows(pcm.frames));
-  return run(&pcm, {}, pcm.frames, rows, output);
+  return run(&pcm, {}, pcm.frames, rows, output, history);
 }
 Status AudioEncoder::encode(std::span<const float> mono, const ZeBuffer& output) {
   if (!state_) return failure("ASR audio encoder was moved from");
@@ -97,7 +104,7 @@ Status AudioEncoder::encode(std::span<const float> mono, const ZeBuffer& output)
 }
 
 Status AudioEncoder::run(const audio::Pcm16View* pcm, std::span<const float> mono, uint32_t samples, uint32_t rows,
-                         const ZeBuffer& output) {
+                         const ZeBuffer& output, WindowHistory* history) {
   auto& s = *state_;
   auto& ctx = *s.ctx;
   if (output.allocation_context() != s.hann.allocation_context() || output.size() < size_t(rows) * 1024 * 2 ||
@@ -116,16 +123,32 @@ Status AudioEncoder::run(const audio::Pcm16View* pcm, std::span<const float> mon
   ZERO_ASSIGN(mel, alloc(size_t(frames) * 128 * 4));
   ZERO_ASSIGN(maximum, alloc(4));
   ZERO_ASSIGN(flags, alloc(size_t(frames) * 4));
-  ZERO_ASSIGN(encoded, alloc(size_t(rows) * 896 * 2));
   const uint32_t capacity = 5 + (pcm ? 1 : 0) + 4 * ((frames + 99) / 100) + s.encoder->dispatches(rows);
-  ZERO_ASSIGN(batch, ZeBatch::create(ctx, capacity));
+  ZERO_ASSIGN(batch, ZeBatch::create(ctx, history ? 6 : capacity));
   if (pcm) ZERO_CHECK(record_pcm16(batch, s.convert->kernel, *input, wave, samples, pcm->channels));
   ZERO_CHECK(record_features(
       batch, {s.stft->kernel, s.validate->kernel, s.log->kernel, s.reduce->kernel, s.scale->kernel},
       {wave, s.hann, s.dense, s.twiddles, power, mel, maximum, s.ranges, s.taps, flags}, samples));
-  ZERO_CHECK(s.stem->record(batch, mel, encoded, frames));
-  ZERO_CHECK(s.encoder->record(batch, encoded, output, rows));
+  const auto project = [&](ZeBatch& graph, uint32_t skip) -> Status {
+    if (skip >= rows) return failure("invalid ASR stream window count");
+    ZERO_ASSIGN(encoded, alloc(size_t(rows - skip) * 896 * 2));
+    ZERO_ASSIGN(dst, ZeBuffer::view(output, size_t(skip) * 2048, size_t(rows - skip) * 2048));
+    ZERO_CHECK(s.stem->record(graph, mel, encoded, frames, skip));
+    ZERO_CHECK(s.encoder->record(graph, encoded, dst, rows - skip));
+    ZERO_CHECK(graph.prepare());
+    return graph.run();
+  };
+  if (!history) return project(batch, 0);
   ZERO_CHECK(batch.prepare());
-  return batch.run();
+  ZERO_CHECK(batch.run());
+  float peak;
+  ZERO_CHECK(ctx.copy(&peak, maximum.mapped(), sizeof(peak)));
+  const uint32_t skip = stable_audio_rows(history->samples, history->peak, peak);
+  if (skip >= rows) return failure("ASR stream must append new audio");
+  ZERO_ASSIGN(tower, ZeBatch::create(ctx, 4 * ((frames + 99) / 100 - (skip / 104) * 8) +
+                                              s.encoder->dispatches(rows - skip)));
+  ZERO_CHECK(project(tower, skip));
+  *history = {samples, peak, skip};
+  return {};
 }
 } // namespace zero::asr

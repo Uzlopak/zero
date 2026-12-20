@@ -17,15 +17,39 @@ namespace zero::asr {
 enum class DecoderMode { block, logits, tiled };
 
 class DecoderState {
+  struct KV {
+    ZeBuffer keys, values;
+  };
+
+  // Only the owning stream can prove that the PCM and prompt prefix are unchanged.
+  friend class Transcriber;
+  class Storage {
+    friend class DecoderState;
+    std::vector<KV> layers_;
+    uint32_t audio_rows_ = 0;
+  };
+  void release_kv(Storage& storage) {
+    storage.layers_ = std::move(kv_);
+    storage.audio_rows_ = audio_;
+  }
+  bool restored() const { return previous_audio_ != 0; }
+  [[nodiscard]] Status prepare_kv(ZeContext& ctx, uint32_t reused_rows);
+  uint32_t resume_position() const { return resume_; }
+  [[nodiscard]] static Result<DecoderState> create(ZeContext& ctx, const Prompt& prompt, uint32_t audio_rows,
+                                                   uint32_t budget, uint32_t capacity, DecoderMode mode,
+                                                   Storage* storage);
+
 public:
   [[nodiscard]] static Result<DecoderState> create(ZeContext& ctx, const Prompt& prompt, uint32_t audio_rows,
                                                    uint32_t budget, uint32_t capacity,
-                                                   DecoderMode mode = DecoderMode::block);
+                                                   DecoderMode mode = DecoderMode::block) {
+    return create(ctx, prompt, audio_rows, budget, capacity, mode, nullptr);
+  }
   [[nodiscard]] Result<ZeBuffer> audio_view() const;
   const ZeBuffer& hidden() const { return hidden_; }
   const ZeBuffer& keys() const { return kv_[0].keys; }
   const ZeBuffer& values() const { return kv_[0].values; }
-  size_t kv_bytes() const { return kv_.size() * (keys().size() + values().size()); }
+  size_t kv_bytes() const { return kv_.empty() ? 0 : kv_.size() * (keys().size() + values().size()); }
   size_t scratch_bytes() const { return work_.size() + temp_.size() + scores_.size(); }
   const ZeBuffer& output() const { return output_; }
   [[nodiscard]] Result<uint32_t> token(ZeContext& ctx, uint32_t index) const;
@@ -36,9 +60,8 @@ private:
   friend class Decoder;
   DecoderState() = default;
   uint32_t offset_, audio_, rows_, tile_;
-  struct KV {
-    ZeBuffer keys, values;
-  };
+  uint32_t slots_ = 0, previous_audio_ = 0;
+  uint32_t resume_ = 0;
   std::vector<KV> kv_;
   DecoderMode mode_;
   ZeBuffer ids_, hidden_, work_, temp_, scores_, output_, selected_;

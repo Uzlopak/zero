@@ -30,6 +30,11 @@ Result<Tokenizer> read_model(const std::string& root) {
 } // namespace
 
 struct Transcriber::Impl {
+  struct StreamCache {
+    DecoderState::Storage storage;
+    WindowHistory windows;
+  };
+
   std::unique_ptr<ZeContext> ctx;
   Tokenizer tokenizer;
   AudioEncoder encoder;
@@ -37,19 +42,37 @@ struct Transcriber::Impl {
 
   [[nodiscard]] Result<Transcription> run(const std::vector<AudioChunk>& chunks, std::string_view language,
                                           std::string_view context, uint32_t budget, const auto& cancelled,
-                                          const auto& encode, Clock::time_point start) {
+                                          const auto& encode, Clock::time_point start,
+                                          std::string* history = nullptr, bool tail = false,
+                                          StreamCache* cache = nullptr) {
     Transcription out{};
     std::string previous;
     for (const auto chunk : chunks) {
       if (cancelled()) return failure("ASR transcription cancelled");
       ZERO_ASSIGN(rows, audio_encoder_rows(chunk.frames + chunk.padding));
       ZERO_ASSIGN(prompt, prepare_prompt(tokenizer, context, language, rows, budget));
-      ZERO_ASSIGN(state, DecoderState::create(*ctx, prompt, rows, budget, 65536, DecoderMode::tiled));
+      std::string prefix;
+      if (history && !history->empty()) {
+        ZERO_ASSIGN(retained, stream_prefix(tokenizer, *history, tail));
+        prefix = std::move(retained);
+        ZERO_ASSIGN(ids, encode_text(tokenizer, prefix));
+        if (ids.size() > 65536 - budget - prompt.ids.size())
+          return failure("ASR streaming prefix exceeds context");
+        prompt.ids.insert(prompt.ids.end(), ids.begin(), ids.end());
+      }
+      ZERO_ASSIGN(state, DecoderState::create(*ctx, prompt, rows, budget, 65536, DecoderMode::tiled,
+                                              cache ? &cache->storage : nullptr));
+      if (cache && !state.restored()) cache->windows = {};
       ZERO_ASSIGN(audio, state.audio_view());
       ZERO_CHECK(encode(chunk, audio));
+      if (cache) {
+        if (cancelled()) return failure("ASR transcription cancelled");
+        ZERO_CHECK(state.prepare_kv(*ctx, cache->windows.reused));
+        out.reused_rows = cache->windows.reused;
+      }
       // Bound the command lists (including timestamp events) on long prompts.
       const auto limit = 4 * state.tile_rows();
-      for (uint32_t first = 0; first < state.prompt_rows(); first += limit) {
+      for (uint32_t first = state.resume_position(); first < state.prompt_rows(); first += limit) {
         if (cancelled()) return failure("ASR transcription cancelled");
         ZERO_ASSIGN(batch, ZeBatch::create(*ctx, 4 * Decoder::next_dispatches));
         ZERO_CHECK(decoder.record_range(batch, state, first, std::min(limit, state.prompt_rows() - first)));
@@ -74,8 +97,16 @@ struct Transcriber::Impl {
         if (!tokenizer.is_special(int32_t(token))) text.push_back(int32_t(token));
         if (i + 1 == budget) out.exhausted = true;
       }
+      if (cache) {
+        out.retained_kv_bytes = state.kv_bytes();
+        state.release_kv(cache->storage);
+      }
       ZERO_ASSIGN(raw, tokenizer.decode(text));
-      auto part = parse_output(raw, prompt.language);
+      if (history) {
+        prefix += raw;
+        *history = std::move(prefix);
+      }
+      auto part = parse_output(history ? *history : raw, prompt.language);
       if (!part.language.empty() && part.language != previous) {
         if (!out.language.empty()) out.language += ',';
         out.language += part.language;
@@ -142,5 +173,31 @@ Result<Transcription> Transcriber::transcribe(std::span<const float> mono, std::
         return impl_->encoder.encode(padded, dst);
       },
       start);
+}
+
+Result<Stream> Transcriber::stream(uint32_t channels, std::string language, std::string context, uint32_t budget,
+                                   uint32_t capacity, StreamMode mode) {
+  if (!impl_ || !budget) return failure("invalid streaming transcriber or output budget");
+  ZERO_CHECK(prepare_prompt(impl_->tokenizer, context, language, 1, budget));
+  struct Session {
+    std::shared_ptr<Impl> owner;
+    Impl::StreamCache cache;
+  };
+  auto session = std::make_shared<Session>(impl_, Impl::StreamCache{});
+  return Stream::create(
+      channels,
+      [session = std::move(session), language = std::move(language), context = std::move(context), budget,
+       mode](const audio::Pcm16View& pcm, std::string& history, bool tail, std::stop_token stop) {
+        // The stream only appends PCM. Context, language and all tokens preceding the audio are fixed.
+        const auto& model = session->owner;
+        auto* cache = mode == StreamMode::reuse && pcm.frames > 128000 ? &session->cache : nullptr;
+        return model->run(
+            {{0, pcm.frames, 0}}, language, context, budget, [&] { return stop.stop_requested(); },
+            [&](AudioChunk, const ZeBuffer& dst) {
+              return model->encoder.encode(pcm, dst, cache ? &cache->windows : nullptr);
+            },
+            Clock::now(), &history, tail, cache);
+      },
+      capacity);
 }
 } // namespace zero::asr

@@ -4,7 +4,8 @@
 namespace zero::cli {
 std::string_view asr_help() {
   return "usage: zero asr --model DIR --audio FILE [--language LANGUAGE] [--context TEXT] "
-         "[--max-tokens N] [--output text|json]\n"
+         "[--max-tokens N] [--output text|json] [--stream]\n"
+         "--stream emits JSON lines every two seconds. Use --audio - for raw mono PCM16LE at 16 kHz.\n"
          "Transcribe an audio file. Language is detected automatically when omitted; "
          "the default token limit is 1024.\n";
 }
@@ -14,6 +15,11 @@ Result<AsrOptions> parse_asr(std::span<const std::string_view> args) {
   std::array<bool, 6> seen{};
   for (size_t i = 0; i < args.size(); ++i) {
     auto flag = args[i];
+    if (flag == "--stream") {
+      if (options.stream) return failure("duplicate --stream");
+      options.stream = true;
+      continue;
+    }
     size_t id = 0;
     if (flag == "--model" || flag == "-m")
       id = 0;
@@ -63,6 +69,9 @@ Result<AsrOptions> parse_asr(std::span<const std::string_view> args) {
     }
   }
   if (!seen[0] || !seen[1]) return failure("--model and --audio are required");
+  if (options.stream && seen[5] && !options.json) return failure("--stream requires JSON output");
+  if (options.audio == "-" && !options.stream) return failure("raw PCM on stdin requires --stream");
+  if (options.stream) options.json = true;
   return options;
 }
 

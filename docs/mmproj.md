@@ -1121,6 +1121,92 @@ unprofiled PP and TG comparisons on the same text fixtures. Collect traces
 separately. Require output parity and the repository's throughput gates
 before accepting an optimization.
 
+### HTTP mixed traffic and image cache measurements
+
+Run these checks with Qwen4-35B-A3B and all experts resident in unified RAM.
+Use the same model, engram, projector, prompts and timing settings throughout.
+Choose a nonempty 16 kHz PCM16 speech WAV for `WAV` and a supported image for
+`IMAGE`. The cache comparison below uses the red and blue PNG fixtures.
+
+The opt-in tools require the libcurl, OpenSSL and zlib development headers and
+libraries. On Ubuntu, the corresponding packages are `libcurl4-openssl-dev`,
+`libssl-dev` and `zlib1g-dev`. Enable both media test groups and build the
+native benchmark targets:
+
+```sh
+cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON -DZERO_BUILD_QWEN_VL_TESTS=ON
+cmake --build build --parallel 4 --target asr_residency asr_http_concurrency vision_http_cache
+```
+
+First capture unprofiled text PP and TG evidence, before starting the server.
+
+```sh
+build/zero bench -m "$MODEL" --ple "$PLE" --expert-cache-max-slots 0 \
+  -p 128 -n 32 -r 3 --seed 42 -o json > resident-bench.json
+```
+
+For simultaneous transcription, text and image requests, start one server
+with both models and two Qwen4 slots. Once it is ready, run the preflight and
+the [mixed benchmark](../src/bench/asr_http_concurrency.cpp) from another shell.
+
+```sh
+build/zero serve -m "$MODEL" --ple "$PLE" --mmproj "$MMPROJ" \
+  --asr-model "$ASR_DIR" --parallel 2 --expert-cache-max-slots 0 \
+  --port 8080 --api-key local-test
+
+build/asr_residency --bench-json resident-bench.json \
+  --url http://127.0.0.1:8080 --api-key local-test > mixed-residency-before.json
+build/asr_http_concurrency --url http://127.0.0.1:8080 \
+  --api-key local-test --wav "$WAV" --image "$IMAGE" \
+  --runs 5 --warmups 1 > mixed-http.json
+build/asr_residency --bench-json resident-bench.json \
+  --url http://127.0.0.1:8080 --api-key local-test > mixed-residency-after.json
+```
+
+The mixed benchmark compares isolated requests with waves containing one of
+each type, checks responses against the isolated results, and reports latency,
+throughput and available chat queue times. Audio queue time is not exposed.
+The [residency preflight](../src/bench/asr_residency.cpp) requires bench `runtime.profiling=false`,
+`runtime.max_expert_cache_slots_per_layer=0` and `runtime.expert_cache_file=null`,
+plus live metrics `zero_experts_loaded=10240` and
+`zero_expert_cache_loads_total=0`. The bench JSON and server metrics are
+separate evidence. Record the server command and model identity as well.
+
+Stop that server before starting an ASR-free vision-only server with the same
+Qwen4 settings. This avoids loading two model copies on the GPU. Use a request
+concurrency greater than the two server slots to exercise queueing.
+
+```sh
+build/zero serve -m "$MODEL" --ple "$PLE" --mmproj "$MMPROJ" \
+  --parallel 2 --expert-cache-max-slots 0 --port 8080 --api-key local-test
+
+build/asr_residency --bench-json resident-bench.json \
+  --url http://127.0.0.1:8080 --api-key local-test > vision-residency-before.json
+ZERO_API_KEY=local-test build/vision_http_cache \
+  --url http://127.0.0.1:8080 --image-a tests/vision/red.png \
+  --image-b tests/vision/blue.png --concurrency 3 --rounds 3 > vision-http.jsonl
+build/asr_residency --bench-json resident-bench.json \
+  --url http://127.0.0.1:8080 --api-key local-test > vision-residency-after.json
+```
+
+The [vision benchmark](../src/bench/vision_http_cache.cpp) alternates fresh image
+identities and primed identities, with identical pixels and matching request
+text across cases. It checks the color answer and records prefix-cache and
+queue evidence. Each wave reports elapsed time, throughput and peak
+concurrency from the client request intervals. Pair records match round
+and worker, and distinguish missing prefix counts from measured zeroes.
+Projection-cache hits are not exposed by HTTP, so its fresh
+and primed labels describe the expected state.
+
+The host-only CTest cases exercise the native tools through local stub servers.
+Enable both optional test groups to run them on the CPU.
+
+```sh
+cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON -DZERO_BUILD_QWEN_VL_TESTS=ON
+cmake --build build --parallel 4 --target asr_http_concurrency_test asr_residency_test vision_http_cache_test
+ctest --test-dir build --output-on-failure -R '^(asr_http_concurrency|asr_residency|vision_http_cache)$'
+```
+
 ## Verification
 
 ```sh

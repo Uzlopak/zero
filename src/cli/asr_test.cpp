@@ -26,6 +26,11 @@ int main() {
                "explicit text output");
   test_require(test_value(parse({"--model", "m", "--audio", "a", "--context", "-prefix"})).context == "-prefix",
                "dash in context");
+  auto stream = test_value(parse({"-m","m","--audio","-","--stream"}));
+  test_require(stream.stream && stream.json,"streaming JSON lines");
+  reject({"-m","m","--audio","-"});
+  reject({"-m","m","--audio","x","--stream","--stream"});
+  reject({"-m","m","--audio","x","--stream","--output","text"});
   reject({});
   reject({"--model", "m"});
   reject({"--audio", "a"});

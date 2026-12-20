@@ -9,6 +9,13 @@ class SafeTensorsFile;
 class ZeBuffer;
 class ZeContext;
 namespace asr {
+struct WindowHistory {
+  uint32_t samples = 0;
+  float peak = 0;
+  uint32_t reused = 0;
+};
+[[nodiscard]] uint32_t stable_audio_rows(uint32_t samples, float previous_peak, float current_peak);
+
 // Number of 1024-wide BF16 output rows for a 16 kHz waveform.
 [[nodiscard]] Result<uint32_t> audio_encoder_rows(size_t samples);
 
@@ -25,14 +32,20 @@ public:
   AudioEncoder& operator=(const AudioEncoder&) = delete;
 
   // Writes [audio_encoder_rows(samples),1024] BF16 to the caller's device buffer.
-  [[nodiscard]] Status encode(const audio::Pcm16View& pcm, const ZeBuffer& output);
+  [[nodiscard]] Status encode(const audio::Pcm16View& pcm, const ZeBuffer& output) {
+    return encode(pcm, output, nullptr);
+  }
   [[nodiscard]] Status encode(std::span<const float> mono, const ZeBuffer& output);
 
 private:
+  friend class Transcriber;
+  // With history, append only to the same PCM stream. The first history->reused
+  // rows are left unwritten and must already be represented in decoder KV.
+  [[nodiscard]] Status encode(const audio::Pcm16View& pcm, const ZeBuffer& output, WindowHistory* history);
   struct State;
   explicit AudioEncoder(std::unique_ptr<State> state);
   [[nodiscard]] Status run(const audio::Pcm16View* pcm, std::span<const float> mono, uint32_t samples,
-                           uint32_t rows, const ZeBuffer& output);
+                           uint32_t rows, const ZeBuffer& output, WindowHistory* history = nullptr);
   std::unique_ptr<State> state_;
 };
 } // namespace asr

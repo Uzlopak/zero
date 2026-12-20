@@ -93,8 +93,10 @@ Result<Stem> Stem::create(ZeContext& ctx, const std::string& dir, const StemTens
   return result;
 }
 
-Status Stem::record(ZeBatch& batch, const ZeBuffer& mel, const ZeBuffer& output, uint32_t frames) const {
+Status Stem::record(ZeBatch& batch, const ZeBuffer& mel, const ZeBuffer& output, uint32_t frames, uint32_t skip_rows) const {
   ZERO_ASSIGN(rows,encoder_rows(frames));
+  if (skip_rows>=rows || skip_rows%104) return failure("invalid ASR stem window offset");
+  rows-=skip_rows;
   const auto src=reinterpret_cast<uintptr_t>(mel.mapped()), dst=reinterpret_cast<uintptr_t>(output.mapped());
   const bool overlap=src<=dst ? dst-src<size_t(frames)*512 : src-dst<size_t(rows)*896*2;
   if (!frames || rows>65536 || mel.size()/512<frames || output.size()/(896*2)<rows ||
@@ -105,6 +107,7 @@ Status Stem::record(ZeBatch& batch, const ZeBuffer& mel, const ZeBuffer& output,
   uint32_t first=0;
   const auto& w=weights_;
   for (const auto& chunk:plan.chunks) {
+    if (chunk.input_offset<(skip_rows/104)*800) continue;
     batch.set_section("asr.stem."+std::to_string(chunk.input_offset/100));
     ZERO_CHECK(record_stem_conv1(batch,input_.kernel,mel,w[0],w[1],gelu_,first_,frames,
                                  chunk.input_offset,chunk.conv1_required));
@@ -112,7 +115,7 @@ Status Stem::record(ZeBatch& batch, const ZeBuffer& mel, const ZeBuffer& output,
         {first_,w[2],w[3],gelu_,second_,ZeArg::u32(64),ZeArg::u32(chunk.conv1_required)}));
     ZERO_CHECK(batch.add("asr_stem_conv3",conv_.kernel,{5,2,chunk.live_rows},{48,1,1},
         {second_,w[4],w[5],gelu_,first_,ZeArg::u32(32),ZeArg::u32(chunk.conv2_required)}));
-    if (rows==1) {
+    if (rows==1 && !skip_rows) {
       ZERO_CHECK(batch.add("asr_stem_project1",single_.kernel,{112,1,1},{8,8,1},
           {first_,w[6],positions_,output}));
     } else ZERO_CHECK(batch.add("asr_stem_project8",project_.kernel,{112,1,(chunk.live_rows+7)/8},{8,8,1},

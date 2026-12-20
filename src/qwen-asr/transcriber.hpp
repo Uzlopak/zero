@@ -1,18 +1,7 @@
 #pragma once
-#include "audio/wav.hpp"
-#include <memory>
-#include <functional>
-#include <stop_token>
-#include <vector>
+#include "qwen-asr/stream.hpp"
 
 namespace zero::asr {
-struct Transcription {
-  std::string language, text;
-  bool exhausted;
-  std::vector<uint32_t> ids;
-  double first_ms, decode_ms;
-};
-
 // A transcriber owns one serial Level Zero queue. Input is borrowed until return.
 class Transcriber {
 public:
@@ -24,12 +13,16 @@ public:
   [[nodiscard]] Result<Transcription> transcribe(std::span<const float> mono, std::string_view language,
                                                  std::string_view context, uint32_t max_tokens,
                                                  std::stop_token stop = {});
+  // Streams retain the model. Serialize calls across all streams using the same queue.
+  [[nodiscard]] Result<Stream> stream(uint32_t channels, std::string language, std::string context,
+                                      uint32_t max_tokens, uint32_t capacity = Stream::maximum,
+                                      StreamMode mode = StreamMode::reuse);
   ~Transcriber();
   Transcriber(Transcriber&&) noexcept;
 
 private:
   struct Impl;
   explicit Transcriber(std::unique_ptr<Impl> impl);
-  std::unique_ptr<Impl> impl_;
+  std::shared_ptr<Impl> impl_;
 };
 } // namespace zero::asr

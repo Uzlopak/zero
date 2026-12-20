@@ -15,7 +15,7 @@ class Stem {
  public:
   [[nodiscard]] static Result<Stem> create(ZeContext& ctx, const std::string& dir, const StemTensors& tensors);
   // Four dispatches per 100 frames. FP32 [128,frames] -> BF16 [live rows,896].
-  [[nodiscard]] Status record(ZeBatch& batch, const ZeBuffer& mel, const ZeBuffer& output, uint32_t frames) const;
+  [[nodiscard]] Status record(ZeBatch& batch, const ZeBuffer& mel, const ZeBuffer& output, uint32_t frames, uint32_t skip_rows=0) const;
   size_t scratch_bytes() const { return first_.size()+second_.size(); }
  private:
   Stem(Qwen4ZeKernel input, Qwen4ZeKernel conv, Qwen4ZeKernel project, Qwen4ZeKernel single)
