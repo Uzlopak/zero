@@ -128,10 +128,13 @@ class Qwen4ZePrefill {
   // Device address of token t's residual after the last run(), hidden * streams floats.
   const void* residual(uint32_t t) const;
   const ZeBuffer& residuals() const { return *buffers_.at("residual"); }
+  // Diagnostic views expire on return. Cells are present only for sparse attention layers.
+  using Observer=std::function<Status(uint32_t position,uint32_t layer,uint32_t rows,
+                                      std::span<const uint32_t> counts,std::span<const uint32_t> cells)>;
   // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position,
                            ZeProfile* profile=nullptr,const std::function<void()>& yield={},
-                           std::span<const uint32_t> peer={},uint32_t peer_position=0);
+                           std::span<const uint32_t> peer={},uint32_t peer_position=0,const Observer* observer=nullptr);
 
  private:
   Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)

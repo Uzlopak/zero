@@ -109,6 +109,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
   }
 
   const uint32_t lows=rank+streams;
+  // Only recurrent attention can consume both FP16 planes without a separate
+  // FP32 reader. Verification can borrow this graph for a different row count.
+  const bool fuse_pack=!pending && c_.recurrent[i] && kernels_.contains("hc_up_mix_pack16");
   const HcPrefill hc{batch,kernels_,buffers_,live==1?1u:m,c_.epsilon,layers,c_.ple.layer};
   const auto connect=[&](const std::string& prefix, bool prepared, const std::string& next, auto&& block)->Status {
     ZERO_ASSIGN(norm,w_.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
@@ -125,14 +128,18 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     // Keep an eight-token remainder on the SLM kernel. A partial tile already
     // covering 16 tokens can take another eight without an extra dispatch.
     const uint32_t full=m%32==8?m-8:m;
-    if (full) ZERO_CHECK(add("hc_up_mix_batch16",{(full+31)/32,hidden/64,1},64,
+    const bool attention_block=prefix.ends_with("hc_attn");
+    if (attention_block && fuse_pack)
+      ZERO_CHECK(add("hc_up_mix_pack16",{full/32,hidden/64,1},64,
+          {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("x16"),buffer("x16lo"),
+           u(full),u(hidden),u(lows)}));
+    else if (full) ZERO_CHECK(add("hc_up_mix_batch16",{(full+31)/32,hidden/64,1},64,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(full),u(hidden),u(lows)},full==m));
     if (live>1 && full<m) {
       const auto tail=[&](const char* name,uint32_t stride) { return ZeArg(buffer(name),size_t(full)*stride*4); };
       ZERO_CHECK(add("hc_up_mix_batch",{1,hidden/32,1},128,{tail("low",lows),*up,tail("residual",wide),
           *norm,tail("norms",streams),tail("mixed",hidden),u(8),u(hidden),u(lows)}));
     }
-    const bool attention_block=prefix.ends_with("hc_attn");
     if (attention_block) {
       if (joint) ZERO_CHECK(pending->joint_taps(batch,i));
       else if (taps_) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step,live));
@@ -181,7 +188,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     // The recurrent state amplifies FP16 rounding of these activations, so each goes to the matrix
     // engine as FP16 value plus FP16 rounding error, both in one pass over the weights.
     // Eight-token tiles let each copy subgroup read both halves in two block reads.
-    ZERO_CHECK(add("f16_pack_tiled",{pack_rows*hidden/256,1,1},128,
+    if (!fuse_pack) ZERO_CHECK(add("f16_pack_tiled",{pack_rows*hidden/256,1,1},128,
         {buffer("mixed"),buffer("x16"),buffer("x16lo"),u(m),u(hidden)}));
     const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n, bool wait=true)->Status {
       if (live==1 && hidden==2048 && n%32==0)

@@ -67,6 +67,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   if (config.hidden==2048 && config.value_heads==32) {
     ZERO_ASSIGN(rates,Qwen4ZeKernel::load(context,directory,"gdn_rates"));
     p->kernels_.emplace("gdn_rates",std::move(rates));
+    if (width%32==0 && !pair.peer && !taps && !vision) {
+      ZERO_ASSIGN(pack,Qwen4ZeKernel::load(context,directory,"hc_up_mix_pack16"));
+      p->kernels_.emplace("hc_up_mix_pack16",std::move(pack));
+    }
   }
   if (config.key_heads==16 && config.value_heads==32) {
     const auto name=gdn_dispatch(width).kernel;
@@ -212,7 +216,7 @@ const void* Qwen4ZePrefill::residual(uint32_t t) const {
 
 Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
                            ZeProfile* profile,const std::function<void()>& yield,
-                           std::span<const uint32_t> peer,uint32_t peer_position) {
+                           std::span<const uint32_t> peer,uint32_t peer_position,const Observer* observer) {
   if (tokens.size()!=(pair_.peer?pair_.split:width) || peer.size()!=width-tokens.size())
     return failure("Qwen4: a prompt chunk has a fixed width");
   std::memcpy(ids_.mapped(),tokens.data(),tokens.size_bytes());
@@ -245,6 +249,9 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   // A single token selects distinct experts. Direct row projections leave
   // counts untouched, and a streamed row always uses the cached planes.
   const bool single=width==1;
+  if (observer && !single && (batches_.size()!=c_.layers || w_.experts() || pair_.peer))
+    return failure("prefill observation needs separate resident layer submissions",ErrorCode::unsupported);
+  std::vector<uint32_t> selected;
   if (!single && !counts_.size()) {
     ZERO_ASSIGN(counts,ZeBuffer::create(context_,buffers_.at("counts")->size()));
     counts_=std::move(counts);
@@ -260,6 +267,17 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
       const auto& source=layer_counts_.empty()?w_.expert_buffer(layer,scratch):scratch;
       ZERO_CHECK(context_.copy(counts_.mapped(),source.mapped(),counts_.size()));
       counts=counts_.data<uint32_t>();
+      if (observer) {
+        // The next layer reuses both scratch buffers. Copy only live sparse rows before it runs.
+        const auto blocks=c_.indexer_top_k/c_.pool;
+        std::span<const uint32_t> cells;
+        if (!c_.recurrent[layer] && qwen4_qsa_selects_at(end-1,blocks)) {
+          selected.resize(size_t(width)*qwen4_qsa_row(blocks));
+          ZERO_CHECK(context_.copy(selected.data(),buffers_.at("cells")->mapped(),selected.size()*4));
+          cells=selected;
+        }
+        ZERO_CHECK((*observer)(position,uint32_t(layer),width,{counts,c_.experts},cells));
+      }
       if (midpoint_ && layer) counts+=midpoint_*c_.experts;
     }
     uint64_t listed=c_.experts_used;

@@ -727,7 +727,7 @@ add_dependencies(qwen4_ze_hc_test ze_kernel_hc_norm ze_kernel_hc_down_q8 ze_kern
 add_test(NAME qwen4_ze_hc COMMAND qwen4_ze_hc_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
 # Batched hyper-connection up projection and mix.
-foreach(name hc_up_mix_batch hc_up_mix_batch16 hc_up_mix_row)
+foreach(name hc_up_mix_batch hc_up_mix_batch16 hc_up_mix_pack16 hc_up_mix_row)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_hc_batch_test src/layers/hc_batch_test.cpp)
@@ -735,6 +735,12 @@ target_link_libraries(qwen4_ze_hc_batch_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_pack_f32 ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_row)
 add_test(NAME qwen4_ze_hc_batch COMMAND qwen4_ze_hc_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc_batch PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen4_ze_hc_pack_test src/layers/hc_pack_test.cpp)
+target_link_libraries(qwen4_ze_hc_pack_test PRIVATE zero_ze)
+add_dependencies(qwen4_ze_hc_pack_test ze_kernel_hc_pack_f32 ze_kernel_hc_up_mix_batch16
+  ze_kernel_hc_up_mix_pack16 ze_kernel_f16_pack_tiled)
+add_test(NAME qwen4_ze_hc_pack COMMAND qwen4_ze_hc_pack_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_hc_pack PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_hc_layout_test src/layers/hc_layout_test.cpp)
 target_link_libraries(qwen4_ze_hc_layout_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_hc_layout_test ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16)
@@ -1052,6 +1058,11 @@ add_executable(qwen4_penalties_check src/runner/penalties_check.cpp)
 target_link_libraries(qwen4_penalties_check PRIVATE qwen4_ze)
 add_executable(paired_prefill_bench EXCLUDE_FROM_ALL src/bench/paired_prefill.cpp)
 target_link_libraries(paired_prefill_bench PRIVATE qwen4_ze)
+add_executable(prefill_overlap_bench EXCLUDE_FROM_ALL src/bench/prefill_overlap.cpp)
+target_link_libraries(prefill_overlap_bench PRIVATE qwen4_ze)
+add_executable(prefill_overlap_test src/bench/prefill_overlap_test.cpp)
+target_link_libraries(prefill_overlap_test PRIVATE zero_core)
+add_test(NAME prefill_overlap COMMAND prefill_overlap_test)
 add_executable(qwen4_joint_check src/runner/joint_check.cpp)
 target_link_libraries(qwen4_joint_check PRIVATE qwen4_ze zero_serve)
 add_executable(qwen4_cache_ttft src/bench/cache_ttft.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp)
@@ -1073,7 +1084,7 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_hc_down_q8_m32 ze_kernel_hc_pack_f32 ze_kernel_moe_hc_pack
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m8 ze_kernel_screen ze_kernel_screen_pair ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m8 ze_kernel_moe_q4k_m8
-  ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_row
+  ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_pack16 ze_kernel_hc_up_mix_row
   ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_score_nvfp4_pair ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)
 add_executable(qwen4_ze_prefill_exact_check src/runner/prefill_exact_check.cpp)
 target_link_libraries(qwen4_ze_prefill_exact_check PRIVATE qwen4_ze)

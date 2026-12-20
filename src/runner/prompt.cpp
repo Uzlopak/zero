@@ -15,7 +15,8 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph,std::span<const uint32_t> tokens,con
     ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,start+t,rows));
     ZERO_CHECK(engram_.read(rows,graph.rows(t)));
   }
-  ZERO_CHECK(graph.run(tokens,start,profiling_?&profile_:nullptr,yield));
+  ZERO_CHECK(graph.run(tokens,start,profiling_?&profile_:nullptr,yield,{},0,
+                       profiling_ && prefill_observer_?&prefill_observer_:nullptr));
   if (activity_) ZERO_CHECK(collect_experts(uint32_t(tokens.size()),0,true));
   if (!draft_block_) return {};
   // The block follows the chunk: token t + 1 with the residual after token t, then the last residual stays

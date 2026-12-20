@@ -146,6 +146,7 @@ class Qwen4Ze {
   // residual after `layer` of the last token. Valid until the next call.
   // While enabled, each submission's GPU time per dispatch name is summed into profile().
   void enable_profile(bool on) { profiling_=on; }
+  void observe_prefill(Qwen4ZePrefill::Observer observer) { prefill_observer_=std::move(observer); }
   void set_batched(bool on) { options_.batched=on; }
   const ZeProfile& profile() const { return profile_; }
   void clear_profile() { profile_.clear(); }
@@ -449,5 +450,6 @@ class Qwen4Ze {
   double temperature_=0, top_p_=1;
   bool failed_=false, selected_=false, sampled_=false, profiling_=false;
   ZeProfile profile_;
+  Qwen4ZePrefill::Observer prefill_observer_;
 };
 }
