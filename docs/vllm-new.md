@@ -180,6 +180,15 @@ arms overlap substantially, so this retest does not establish a model-level
 gain. The production kernel remains unchanged; raw results are the
 `retest-*.json` files in `build/qsa-pair-schedule/`.
 
+A further retest after commit `e9998e2` used the same 8,192-token context
+and four launches in control, trial, trial, control order, with three samples
+each. PP512 means were 529.89, 524.23, 529.40 and 537.86 tokens/s; TG96
+means were 21.26, 21.27, 21.18 and 21.06 tokens/s. All runs had resident
+experts and profiling disabled. The samples overlap, and there is no
+established end-to-end benefit. **Reject the write-drain removal** and keep
+the existing two-row kernel. Raw results are the `postcommit-*.json` files
+in `build/qsa-pair-schedule/`.
+
 The XPU [paged QSA indexer](../../vllm/vllm/models/qwen4_exp/xpu/ops/qsa_indexer.py)
 loads a tile of index keys and scores it against multiple query rows and heads.
 It computes the maximum visible length of a query tile to skip later key
