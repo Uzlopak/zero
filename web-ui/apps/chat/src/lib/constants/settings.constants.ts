@@ -545,7 +545,8 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 				type: SettingsFieldType.CHECKBOX
 			},
 			{
-				defaultValue: false,
+				// on in the Zero build: a summary request there continues the live context, so it is cheap
+				defaultValue: ZERO_UI,
 				help: 'Summarize an agentic conversation once it reaches the budget below: before a message goes out, between the steps of a run, and when a run ends. A run that overflows the model context is compacted and runs again once.',
 				key: SETTINGS_KEYS.AGENTIC_AUTO_COMPACT,
 				label: 'Compact automatically',

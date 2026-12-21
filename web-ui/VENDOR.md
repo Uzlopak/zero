@@ -49,6 +49,23 @@ Run the upstream npm build and the CMake frontend build one at a time.
   `zero-timing.ts` supplies the uncached prefill estimate and the fallback
   rates for older messages. `ZeroReplyStats.svelte` groups measurements under
   the reply and preserves the server's first-token accounting.
+- The summary request of a compaction continues the live context. It sends the
+  messages a normal next turn sends, the steps the compaction keeps included,
+  then the summarize instruction as the last user message. For kept steps the
+  instruction says that the last N steps stay in the conversation word for
+  word and that the summary leaves them out. The server holds that
+  conversation and reads only the instruction. The compaction node still
+  records the kept steps, and the request after it is unchanged (`compaction.ts`,
+  `summarizeIntoNode`).
+- The context gauge's "Compact conversation" button always shows. While
+  compaction is not possible it is disabled with a short reason beside it, such
+  as "Needs more than 10 steps" with the actual number of kept steps, or while
+  a run or compaction is in progress (`compactBlocker`).
+- The open conversation's menu (sidebar row, tab, context menu) also offers
+  "Compact conversation", disabled with the same reason as a tooltip, so it is
+  reachable without the gauge and on a phone (`ConversationActions.svelte`).
+- "Compact automatically" defaults to on in the Zero build (`ZERO_UI`) and stays
+  off upstream. The 80% budget is unchanged.
 - The TypeScript configuration preserves the demo package link so that its
   Playwright imports resolve against the app's locked dependencies.
 - The Zero request unit tests, Playwright configuration and `tests/zero` exercise

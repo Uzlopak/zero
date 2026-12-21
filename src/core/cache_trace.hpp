@@ -19,7 +19,7 @@ struct CacheTrace {
   std::optional<GrowthTrace> growth;
   bool growth_error=false;
   std::optional<double> predicted_ms;
-  size_t disk_staging_bytes=0,message_start=0;
+  size_t disk_staging_bytes=0,message_start=0,conversation_start=0;
   double disk_wait_ms=0;
   double lookup_ms=0,apply_ms=0,capture_ms=0;
   std::string_view source="none",miss="";

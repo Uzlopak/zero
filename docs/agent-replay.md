@@ -223,6 +223,7 @@ calls, responses and a final compacted prompt.
 | `boundaries` | Repeat short prompts and extend one live sequence across page boundaries. Use two slots and at least 8,194 positions. |
 | `alignment` | Edit the last message across 17 system prompt lengths. Use PREFIX 264 to span the first aligned checkpoint on this model. |
 | `admission` | Two 128-token generations plus delayed arrivals and one over-context request. Choose at least three slots and context between PREFIX + 4 and PREFIX + 1024. |
+| `compaction`, `compaction-codex`, `compaction-ui` | Replay a client compaction with one system message and tool list throughout: six agent steps, a summary request, then a post-compaction request with the summary and the last kept steps copied verbatim. `compaction` appends a summarize instruction to the whole history. The Codex variant sends the summary request without tools. The UI variant leaves the kept steps out of it. Use PREFIX 9000 for a system prompt of about 9K tokens. Turns carry a `tools` array, so the trace parser and chat request must forward it. |
 | `vision` | Repeat, change, reorder and duplicate the red and blue PNGs from `tests/vision`, then issue a text request. Supply `--mmproj`. |
 
 ### GPU sweep

@@ -55,6 +55,7 @@ import type {
 } from '#lib/types/index.ts';
 import {
 	canCompactMessages,
+	compactionBlocker,
 	compactionCut,
 	compactionThreshold,
 	contextTokensOf,
@@ -72,7 +73,8 @@ import {
 	shouldCompactPrompt,
 	sliceAtLastCompaction,
 	timingsTokens,
-	toolActivityOf
+	toolActivityOf,
+	withCompactionInstruction
 } from '#lib/utils/index.ts';
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -295,6 +297,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		this.chatStreamingStates.delete(convId);
 	}
+
 	clearEditMode(): void {
 		this.isEditModeActive = false;
 		this.addFilesHandler = null;
@@ -302,9 +305,26 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	clearPendingEditMessageId(): void {
 		this.pendingEditMessageId = null;
 	}
-
 	clearPendingMessage(convId: string): void {
 		this.pendingMessages.delete(convId);
+	}
+
+	/**
+	 * Why the active conversation cannot be compacted now, in a few words; null when it can. A
+	 * run in progress, a compaction included, blocks it like a branch with too few steps.
+	 */
+	compactBlocker(messages: DatabaseMessage[]): string | null {
+		const convId = conversationsStore.activeConversation?.id;
+
+		if (!convId) return 'No conversation';
+
+		if (this.isCompacting(convId)) return 'Compacting';
+
+		if (this.isChatLoadingInternal(convId) || agenticStore.isRunning(convId)) {
+			return 'Wait for the response';
+		}
+
+		return compactionBlocker(messages, this.stepsToKeep(sliceAtLastCompaction(messages)));
 	}
 
 	/**
@@ -1972,9 +1992,9 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 			if (idx >= 0) conversationsStore.updateMessageAtIndex(idx, updates);
 		};
-		// The steps the compaction keeps are part of the source the caller
-		// handed over; the summarization itself reads only what lies before
-		// them, so the summary describes the steps the model will still see.
+		// The steps the compaction keeps stay in the request, as a normal next turn
+		// sends them, so the server holds the whole conversation already; the
+		// instruction tells the model to leave them out of the summary.
 		const preserve = this.stepsToKeep(source);
 		const cut = compactionCut(source, preserve);
 
@@ -1993,10 +2013,10 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		try {
 			// The request is the one the chat sends, its options, tools and
-			// message shaping, cut before the preserved steps: the server
-			// reuses the prefix it cached and only the instruction is new.
+			// message shaping, kept steps included: the server reuses the
+			// conversation it cached and only the instruction is new.
 			const request = await agenticStore.requestFor(
-				await ChatService.normalizeMessagesForApi(source.slice(0, cut), effectiveModel),
+				await ChatService.normalizeMessagesForApi(source, effectiveModel),
 				this.toolPolicy()
 			);
 			const configValue = settingsStore.config;
@@ -2006,7 +2026,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 					: COMPACTION.DEFAULT_PROMPT;
 
 			await ChatService.sendMessage(
-				[...request.messages, { content: compactionPrompt, role: MessageRole.USER }],
+				withCompactionInstruction(request.messages, compactionPrompt, preserve),
 				{
 					...this.getApiOptions(),
 					model: effectiveModel,

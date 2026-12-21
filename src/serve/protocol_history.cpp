@@ -1,4 +1,5 @@
 #include "serve/protocol_input.hpp"
+#include "serve/protocol.hpp"
 
 namespace zero::serve::protocol {
 namespace {
@@ -99,6 +100,12 @@ std::string message(std::string_view role, std::string_view body, std::string ex
       flush();
       ZERO_ASSIGN(tool,result(item,false));
       append(list,tool);
+    } else if (type=="compaction" || type=="context_compaction") {
+      // The summary is plain text in encrypted_content (see the compact endpoint).
+      std::string_view summary;
+      if (item["encrypted_content"].get(summary)) return failure("a compaction item needs string encrypted_content");
+      flush();
+      append(list,message("user",std::string(compaction_context)+std::string(summary)));
     } else if (type=="reasoning") {
       if (field(item,"encrypted_content")) return failure("encrypted reasoning is unsupported");
       Array parts;

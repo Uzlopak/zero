@@ -46,8 +46,9 @@ Status Replay::clear_slots() {
 }
 Status Replay::api_request(const Turn& t,Row& row,bool diagnostics) {
   Response response(row);
-  const auto body=std::format(R"({{"messages":{},"session_id":"{}","temperature":{},"seed":{},"max_tokens":{},"stream":true,"stream_options":{{"include_usage":true}}}})",
-                              t.messages,t.session,t.temperature,t.seed,t.limit);
+  const auto tools=t.tools.empty()?std::string():",\"tools\":"+t.tools;
+  const auto body=std::format(R"({{"messages":{}{},"session_id":"{}","temperature":{},"seed":{},"max_tokens":{},"stream":true,"stream_options":{{"include_usage":true}}}})",
+                              t.messages,tools,t.session,t.temperature,t.seed,t.limit);
   api_->handle({"POST","/v1/chat/completions",auth_,"application/json","localhost",body},response);
   if(t.reject && response.code==400 && response.error.contains("context_length_exceeded")) {
     row.rejected=true;row.finish="rejected";return {};

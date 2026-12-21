@@ -8,7 +8,7 @@
 	import { FoldVertical, Loader2 } from '@lucide/svelte';
 	import { useContextBreakdown } from '#lib/hooks/use-context-breakdown.svelte.ts';
 	import { useContextGauge } from '#lib/hooks/use-context-gauge.svelte.ts';
-	import { agenticStore, chatStore, conversationsStore, deviceStore } from '#lib/stores/index.ts';
+	import { chatStore, conversationsStore, deviceStore } from '#lib/stores/index.ts';
 	import { formatParameters } from '#lib/utils/formatters.ts';
 
 	interface Props {
@@ -38,7 +38,8 @@
 
 	// a phone's drawer: a button a thumb finds
 	const isTouchSized = $derived(inDrawer || deviceStore.isMobile);
-	const showCompactButton = $derived(chatStore.canCompact(conversationsStore.activeMessages));
+	// the button always shows: while compaction is not possible it says why
+	const compactBlocker = $derived(chatStore.compactBlocker(conversationsStore.activeMessages));
 
 	const activeConvId = $derived(conversationsStore.activeConversation?.id ?? null);
 
@@ -46,11 +47,7 @@
 	// reports the run instead of inviting a second one.
 	const isCompacting = $derived(activeConvId !== null && chatStore.isCompacting(activeConvId));
 
-	const isCompactDisabled = $derived.by(() => {
-		if (!activeConvId) return true;
-
-		return chatStore.isChatLoading(activeConvId) || agenticStore.isRunning(activeConvId);
-	});
+	const isCompactDisabled = $derived(compactBlocker !== null);
 
 	function handleCompact() {
 		gaugePopupClose();
@@ -66,22 +63,29 @@
 {/snippet}
 
 {#snippet compactAction()}
-	{#if showCompactButton}
-		<Button
-			class="w-full gap-1.5"
-			disabled={isCompactDisabled}
-			onclick={handleCompact}
-			size={isTouchSized ? 'lg' : 'sm'}
-			variant="secondary"
+	<Button
+		class="w-full gap-1.5"
+		disabled={isCompactDisabled}
+		onclick={handleCompact}
+		size={isTouchSized ? 'lg' : 'sm'}
+		variant="secondary"
+	>
+		{#if isCompacting}
+			<Loader2 class="size-icon-md animate-spin" />
+			Compacting...
+		{:else}
+			<FoldVertical class="size-icon-md" />
+			Compact conversation
+		{/if}
+	</Button>
+
+	{#if compactBlocker && !isCompacting}
+		<span
+			class="mt-1 text-center text-caption text-muted-foreground max-md:text-body-sm"
+			data-testid="compact-blocker"
 		>
-			{#if isCompacting}
-				<Loader2 class="size-icon-md animate-spin" />
-				Compacting...
-			{:else}
-				<FoldVertical class="size-icon-md" />
-				Compact conversation
-			{/if}
-		</Button>
+			{compactBlocker}
+		</span>
 	{/if}
 {/snippet}
 
@@ -150,9 +154,7 @@
 	{@render body()}
 
 	<!-- apart from the numbers above: the button compacts now -->
-	{#if showCompactButton}
-		<div class="mt-2 flex flex-col">
-			{@render compactAction()}
-		</div>
-	{/if}
+	<div class="mt-2 flex flex-col">
+		{@render compactAction()}
+	</div>
 </div>

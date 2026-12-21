@@ -8,6 +8,8 @@ namespace zero::serve {
 namespace {
 constexpr uint32_t end_token = 256, answer_token = 257, close_token=258;
 constexpr uint32_t fim_prefix=259,fim_suffix=260,fim_middle=261;
+// Opens a system or developer message so the fake prompt shows its leading roles; it detokenizes to nothing.
+constexpr uint32_t system_token=262;
 
 // The reply is a function of the consumed tokens, so any rewind works.
 class EchoModel : public ServeModel {
@@ -89,6 +91,8 @@ Result<ChatRequest> encode_chat(const std::string& json) {
     else if (!message["content"].get(parts))
       for (auto part : parts)
         if (!part.get(content) || !part["text"].get(content)) text += content;
+    std::string_view role;
+    if (!message["role"].get(role) && (role == "system" || role == "developer")) request.tokens.push_back(int32_t(system_token));
     const auto encoded = bytes(text);
     request.tokens.insert(request.tokens.end(), encoded.begin(), encoded.end());
     request.tokens.push_back(int32_t(end_token));
@@ -103,7 +107,7 @@ ServeEngine fake_engine(uint32_t context,uint32_t sequences) {
   ServeEngine engine;
   engine.model_id = "zero-fake";
   engine.context = context;
-  engine.vocabulary=fim_middle+1;
+  engine.vocabulary=system_token+1;
   engine.fim_tokens=std::array<int32_t,3>{fim_prefix,fim_suffix,fim_middle};
   engine.reasoning_end=close_token;
   engine.model = std::make_unique<EchoModel>();
@@ -113,7 +117,7 @@ ServeEngine fake_engine(uint32_t context,uint32_t sequences) {
   engine.detokenize = [](std::span<const int32_t> tokens) -> Result<std::string> {
     std::string text;
     for (const int32_t token:tokens) {
-      if (token<0 || token>int32_t(fim_middle)) return failure("invalid fake token ID");
+      if (token<0 || token>int32_t(system_token)) return failure("invalid fake token ID");
       if (token==close_token) text+="</think>";
       if (token==fim_prefix) text+="<|fim_prefix|>";
       if (token==fim_suffix) text+="<|fim_suffix|>";
@@ -143,7 +147,11 @@ ServeEngine fake_engine(uint32_t context,uint32_t sequences) {
     for (size_t at = 0; at < prompt.size(); ++at)
       if (prompt[at] == end_token) starts.push_back(at + 1);
     if (!prompt.empty() && prompt.back() == answer_token) starts.push_back(prompt.size() - 1);
-    return starts;
+    // A message opened by system_token leads; the role token is the message's first token.
+    size_t lead = 0;
+    while (lead + 1 < starts.size() && starts[lead] < prompt.size() && prompt[starts[lead]] == system_token) ++lead;
+    const size_t first = lead && lead + 1 < starts.size() ? starts[lead] : 0;
+    return PromptMessages{std::move(starts), first};
   };
   return engine;
 }

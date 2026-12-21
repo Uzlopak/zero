@@ -1,4 +1,5 @@
 #include "serve/protocol_input.hpp"
+#include "serve/protocol.hpp"
 
 namespace zero::serve::protocol {
 namespace {
@@ -116,12 +117,34 @@ namespace {
 }
 }
 
-Result<std::string> translate(std::string_view body,bool messages,bool counting) {
+namespace {
+// A summary is free text: structured output and forced tool calls are refused, never silently dropped.
+[[nodiscard]] Status compaction_request(Element root) {
+  if (const auto options=field(root,"text")) {
+    const auto format=field(*options,"format");
+    const auto type=format ? text(*format,"type") : std::string_view{};
+    if (type=="json_schema" || type=="json_object") return failure("compaction does not support structured output");
+  }
+  if (const auto choice=field(root,"tool_choice"); choice && !(choice->is_string() && (text(root,"tool_choice")=="auto" || text(root,"tool_choice")=="none")))
+    return failure("compaction needs tool_choice auto or none");
+  if (const auto streaming=field(root,"stream")) {
+    bool enabled=false;
+    if (!streaming->get(enabled) && enabled) return failure("compaction does not support stream");
+  }
+  return {};
+}
+// With `compact`, the rendered conversation is followed by one summary request; nothing before it changes.
+[[nodiscard]] Result<std::string> build(std::string_view body,bool messages,bool counting,bool compact) {
   simdjson::dom::parser parser;
   Element root;
   if (parser.parse(body.data(),body.size()).get(root) || !root.is_object()) return failure("expected a JSON object");
   ZERO_ASSIGN(source,JsonDocument::parse(body));
   ZERO_ASSIGN(items,history(root,messages));
+  if (compact) {
+    ZERO_CHECK(compaction_request(root));
+    items.pop_back();
+    items+=",{\"role\":\"user\",\"content\":"+json_quote(compaction_instruction)+"}]";
+  }
   std::string out="{\"messages\":"+items;
   if (messages) ZERO_CHECK(message_options(out,root));
   else ZERO_CHECK(response_options(out,root,source));
@@ -134,6 +157,7 @@ Result<std::string> translate(std::string_view body,bool messages,bool counting)
     if (limit->get(n) || !n || n>UINT32_MAX) return failure("invalid output token limit");
     out+=",\"max_completion_tokens\":"+std::to_string(n);
   } else if (messages && !counting) return failure("max_tokens is required");
+  else if (compact) out+=",\"max_completion_tokens\":"+std::to_string(compaction_default_tokens);
   if (const auto streaming=field(root,"stream")) {
     bool enabled=false;
     if (streaming->get(enabled)) return failure("stream must be boolean");
@@ -141,4 +165,8 @@ Result<std::string> translate(std::string_view body,bool messages,bool counting)
   }
   return out+"}";
 }
+}
+
+Result<std::string> translate(std::string_view body,bool messages,bool counting) { return build(body,messages,counting,false); }
+Result<std::string> translate_compact(std::string_view body) { return build(body,false,false,true); }
 }

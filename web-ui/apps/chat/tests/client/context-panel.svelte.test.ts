@@ -15,6 +15,7 @@ import ChatFormContextGauge from '#lib/components/app/chat/ChatForm/ChatFormCont
 import ContextGaugeDrawer from '#lib/components/app/chat/ChatForm/ChatFormContextGauge/ContextGaugeDrawer.svelte';
 import ContextGaugePanel from '#lib/components/app/chat/ChatForm/ChatFormContextGauge/ContextGaugePanel.svelte';
 import { gaugePopup } from '#lib/components/app/chat/ChatForm/ChatFormContextGauge/gauge-popup.svelte.ts';
+import { MessageRole } from '#lib/enums/index.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
@@ -152,5 +153,61 @@ describe('context gauge summary', () => {
 		await expect
 			.poll(() => valueClasses(screen.container).every((c) => c.includes('text-fg-danger')))
 			.toBe(true);
+	});
+});
+
+describe('compact button', () => {
+	let restore: (() => void) | null = null;
+
+	const seed = (messages = conversationMessages(6000)) => {
+		restore = seedStores({
+			activeConversation: conversation,
+			activeMessages: messages,
+			modelProps: {
+				[MODEL_NAME]: modelServerProps({
+					default_generation_settings: { n_ctx: N_CTX }
+				} as Partial<ApiLlamaCppServerProps>)
+			},
+			serverProps: modelServerProps(),
+			serverRole: ServerRole.MODEL
+		});
+	};
+
+	afterEach(() => {
+		restore?.();
+		restore = null;
+	});
+
+	it('shows disabled with its reason while there are too few steps', async () => {
+		seed();
+
+		const screen = render(ContextGaugePanel);
+		const button = screen.getByRole('button', { name: 'Compact conversation' });
+
+		await expect.element(button).toBeVisible();
+		await expect.element(button).toBeDisabled();
+		await expect
+			.element(screen.getByTestId('compact-blocker'))
+			.toHaveTextContent(/Needs more than \d+ steps/);
+	});
+
+	it('is enabled without a reason once a step lies before the kept ones', async () => {
+		const base = conversationMessages(6000)[0];
+		const many = Array.from({ length: 24 }, (_, i) => ({
+			...base,
+			content: `message ${i}`,
+			id: `n${i}`,
+			parent: i === 0 ? null : `n${i - 1}`,
+			role: i % 2 === 0 ? MessageRole.USER : MessageRole.ASSISTANT
+		})) as DatabaseMessage[];
+
+		seed(many);
+
+		const screen = render(ContextGaugePanel);
+
+		await expect
+			.element(screen.getByRole('button', { name: 'Compact conversation' }))
+			.toBeEnabled();
+		expect(screen.getByTestId('compact-blocker').query()).toBeNull();
 	});
 });

@@ -24,6 +24,49 @@ std::string result(uint32_t step,const std::string& text) {
       R"(,"type":"function","function":{"name":"read","arguments":"{\"path\":\"calc.hpp\"}"}}]},{"role":"tool","tool_call_id":)"+id+
       ",\"content\":"+json_quote(text)+"}";
 }
+constexpr std::string_view tool_list=
+    R"([{"type":"function","function":{"name":"read","description":"Read a file.","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}},)"
+    R"({"type":"function","function":{"name":"edit","description":"Replace text in a file.","parameters":{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"]}}}])";
+// Requests of a client compaction: one agent, the same system message and tools throughout.
+// The summary request is the history plus an instruction (OpenCode), the same without
+// tools (Codex, "compaction-codex"), or the history without its kept steps ("compaction-ui",
+// the web UI's `compactionCut`; a step is a user message or an assistant message with its
+// tool results). The last request keeps those steps verbatim behind a summary message.
+struct Request {std::string messages,tools,extra;};
+std::vector<Request> compaction(std::string_view name,uint32_t prefix,size_t first) {
+  std::string repo="Review this local C++ project.\n";
+  for(unsigned j=0;j<prefix/16;++j) repo+=std::format("int file_{}(int a) {{return a + {};}}\n",j,j);
+  const auto system=message("system",repo);
+  const std::string tools(tool_list);
+  const auto calls=[](unsigned step){return result(step,std::format("calc.hpp revision {}\nif (x < 0) sum += x;",step));};
+  const auto tool_result=[](unsigned step){return ",\"tool_result\":"+json_quote(std::format("calc.hpp revision {}\nif (x < 0) sum += x;",step));};
+  const auto open=message("user","Inspect calc.hpp and calc_test.cpp. Fix sum_positive and test mixed signs.");
+  const auto done=message("assistant","The fix ignores negatives. Tests cover mixed signs.");
+  const auto next=message("user","Now make sum_positive ignore zero as well.");
+  const std::string kept=","+next+calls(4);
+  std::string history=system+","+open;
+  std::vector<Request> out;
+  const auto link=[&](std::string extra){return (out.empty()?"":",\"parent\":"+std::to_string(first+out.size()-1))+extra;};
+  out.push_back({history,tools,link("")});
+  for(unsigned step=1;step<=3;++step) {
+    history+=calls(step);
+    out.push_back({history,tools,link(tool_result(step))});
+  }
+  history+=","+done;
+  const auto before_kept=history;
+  history+=kept;
+  out.push_back({before_kept+","+next,tools,link("")});
+  out.push_back({history,tools,link(tool_result(4))});
+  const auto instruction=message("user","Summarize the conversation so far so work can continue from the summary alone.");
+  const bool ui=name=="compaction-ui",codex=name=="compaction-codex";
+  out.push_back({(ui?before_kept:history)+","+instruction,codex?"":tools,link("")});
+  const auto summary=message("user","This conversation was compacted. Summary of the earlier exchange:\n\n"
+      "The user asked to fix sum_positive in calc.hpp and test mixed signs. The function now skips negative values "
+      "and the tests cover mixed signs. The follow-up is to skip zero as well.");
+  out.push_back({system+","+summary+kept+","+message("user","Run the tests and report."),tools,
+      ",\"after\":"+std::to_string(first+out.size()-1)});
+  return out;
+}
 Result<std::string> image(std::string name) {
   ZERO_ASSIGN(data,read_trace("tests/vision/"+name+".png"));
   constexpr std::string_view alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -130,6 +173,9 @@ Result<std::string> fixture(std::string_view name,uint32_t prefix,uint32_t branc
       }
       add(i,"\"messages\":["+history[i]+"]",extra);
     }
+  } else if(name=="compaction" || name=="compaction-codex" || name=="compaction-ui") {
+    for(auto& r:compaction(name,prefix,count))
+      add(0,"\"messages\":["+r.messages+"]"+(r.tools.empty()?"":",\"tools\":"+r.tools),r.extra);
   } else if(name=="vision") {
     ZERO_ASSIGN(red,image("red"));ZERO_ASSIGN(blue,image("blue"));
     const auto text=R"({"type":"text","text":"Name the colors."})";

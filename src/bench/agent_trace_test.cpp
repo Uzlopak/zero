@@ -37,6 +37,21 @@ int main() {
     const auto json=test_value(fixture(name,320,4));
     test_require(json==test_value(fixture(name,320,4)) && !test_value(parse_trace(json)).empty(),"stable trace");
   }
+  // A client compaction: the summary request (6) continues request 5, drops the tools (Codex) or ends
+  // before the kept steps (web UI); the last request starts over with the same system message and tools.
+  for (const std::string_view name:{"compaction","compaction-codex","compaction-ui"}) {
+    const auto trace=test_value(parse_trace(test_value(fixture(name,320,1))));
+    test_require(trace.size()==8,"compaction requests");
+    for (size_t i=0;i<trace.size();++i)
+      test_require(trace[i].tools.empty()==(i==6 && name=="compaction-codex") && (trace[i].tools.empty() || trace[i].tools==trace[0].tools),
+                   "same tools except the Codex summary");
+    const auto open=[](const std::string& m){return std::string_view(m).substr(0,m.size()-1);};
+    const auto system=std::string_view(trace[0].messages).substr(0,trace[0].messages.find("},{")+1);
+    test_require(trace[7].messages.starts_with(system) && trace[7].after==6,"post-compaction request keeps the system message");
+    test_require(trace[6].messages.starts_with(open(name=="compaction-ui"?trace[3].messages:trace[5].messages)),
+                 "summary request continues the history");
+  }
+  test_require(!trace("{\"tools\":[],"+first.substr(1)),"tools without messages");
   for (const auto prefix:{160u,3000u}) {
     const auto routes=test_value(parse_trace(test_value(fixture("route",prefix,2))));
     const size_t match=prefix==160?224:4000;

@@ -106,6 +106,35 @@ export function compactionCut(view: DatabaseMessage[], preserve: number): number
 }
 
 /**
+ * The summary request: the messages a normal next turn sends, the kept steps included, then the
+ * instruction as the last user message. The server holds that very conversation, so it reads only
+ * the instruction. The prompt says what to leave out: the kept steps stay in the conversation
+ * after the summary.
+ */
+export function withCompactionInstruction<T extends { content: unknown; role: unknown }>(
+	messages: T[],
+	prompt: string,
+	kept: number
+): Array<T | { content: string; role: MessageRole.USER }> {
+	const scope =
+		kept > 0
+			? `${COMPACTION.KEPT_STEPS_SCOPE.replace(COMPACTION.KEPT_PLACEHOLDER, kept === 1 ? 'step' : `${kept} steps`)}\n\n`
+			: '';
+
+	return [...messages, { content: scope + prompt, role: MessageRole.USER }];
+}
+
+/**
+ * Why a conversation cannot be compacted now, in a few words for the button that would do it; null
+ * when it can. `preserve` is the number of steps a compaction keeps as written.
+ */
+export function compactionBlocker(messages: DatabaseMessage[], preserve: number): string | null {
+	if (canCompactMessages(messages, preserve)) return null;
+
+	return preserve > 0 ? `Needs more than ${preserve} steps` : 'Nothing to compact yet';
+}
+
+/**
  * A branch is compactable when the list the model reads holds at least one
  * step before the preserved ones: anything less has nothing worth
  * summarizing.

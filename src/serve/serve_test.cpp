@@ -639,7 +639,7 @@ void placement_variants() {
   PromptCache policy;
   policy.near_tail=true;
   Session session(model,2048,[](int32_t t){return !t;},policy,
-      [](std::span<const uint32_t>){return std::vector<size_t>{0,512,760};});
+      [](std::span<const uint32_t>){return PromptMessages{{0,512,760},0};});
   test_value(session.run(std::vector<uint32_t>(800,1),{},collect));
   test_require(model.copies.size()==2 && model.checkpoints==1,"message checkpoint already covers the tail");
 }
@@ -722,6 +722,52 @@ void long_reads() {
   }
 }
 
+// The first message after the leading system blocks: the anchor position for a conversation's shared start.
+void conversation_starts() {
+  static constexpr uint32_t mark = 1000, system = 7, user = 8, reply = 9, newline = 10;
+  const std::vector<std::vector<uint32_t>> roles{{system, newline}};
+  const auto place = [&](std::vector<std::vector<uint32_t>> messages) {
+    std::vector<uint32_t> prompt;
+    for (const auto& message : messages) {
+      prompt.push_back(mark);
+      prompt.insert(prompt.end(), message.begin(), message.end());
+    }
+    prompt.push_back(mark);  // the reply's opening
+    prompt.push_back(reply);
+    return conversation_start(prompt, message_starts(prompt, mark), roles);
+  };
+  const std::vector<uint32_t> sys{system, newline, 1, 1}, usr{user, newline, 2};
+  test_require(place({sys}) == 0, "only a system message");
+  test_require(place({sys, usr}) == 5, "system then user");
+  test_require(place({sys, sys, usr}) == 10, "two leading system blocks");
+  test_require(place({usr, sys}) == 0, "no leading system message");
+  test_require(place({usr}) == 0 && place({}) == 0, "no system message");
+  test_require(place({{system, 1, 2}, usr}) == 0, "a message starting with the role word is not a role");
+  test_require(place({{system}, usr}) == 0, "the role needs its newline");
+  test_require(place({sys, usr, sys, usr}) == 5, "later system messages do not extend the lead");
+
+  const std::vector<uint32_t> prompt{mark, system, newline, 1, mark, user, mark, reply};
+  test_require(conversation_start({}, {}, roles) == 0, "empty prompt");
+  test_require(conversation_start(prompt, {}, roles) == 0, "no starts");
+  test_require(conversation_start(prompt, std::vector<size_t>{0, 4, 6}, {}) == 0, "no roles");
+  test_require(conversation_start(prompt, std::vector<size_t>{0, 40, 50}, roles) == 0, "starts out of range");
+  test_require(conversation_start(prompt, std::vector<size_t>{7, 12}, roles) == 0, "a role cut off by the prompt end");
+  test_require(conversation_start(prompt, std::vector<size_t>{0, 4, 6}, roles) == 4, "valid starts");
+
+  const auto engine = fake_engine();
+  const auto starts = [&](std::string_view json) {
+    const auto request = test_value(engine.encode_chat(std::string(json)));
+    const std::vector<uint32_t> tokens(request.tokens.begin(), request.tokens.end());
+    return engine.message_starts(tokens).conversation_start;
+  };
+  test_require(starts(R"({"messages":[{"role":"system","content":"abc"},{"role":"user","content":"hi"}]})") == 5,
+               "the fake engine skips a system message");
+  test_require(starts(R"({"messages":[{"role":"developer","content":"a"},{"role":"system","content":"b"},{"role":"user","content":"hi"}]})") == 6,
+               "and a developer message");
+  test_require(starts(R"({"messages":[{"role":"user","content":"hi"}]})") == 0, "a user message leads nothing");
+  test_require(starts(R"({"messages":[{"role":"system","content":"abc"}]})") == 0, "a system message alone");
+}
+
 // A checkpoint where the last message begins: editing that message need not read what came before it again.
 void message_checkpoints() {
   static constexpr uint32_t mark = 1000;  // begins each message and the reply's opening
@@ -729,7 +775,7 @@ void message_checkpoints() {
     prompt.push_back(mark);
     prompt.insert(prompt.end(), length - 1, word);
   };
-  const MessageStarts starts = [](std::span<const uint32_t> prompt) { return message_starts(prompt, mark); };
+  const MessageStarts starts = [](std::span<const uint32_t> prompt) { return PromptMessages{message_starts(prompt, mark), 0}; };
   ScriptModel model;
   model.refuse_rewind = true;
   model.chunk = 64;  // the checkpoint falls inside a chunk
@@ -1034,6 +1080,7 @@ int main() {
   long_reads();
   observed_forks();
   placement_variants();
+  conversation_starts();
   message_checkpoints();
   cached_sessions();
   interrupted_sessions();

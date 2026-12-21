@@ -6,6 +6,7 @@ namespace zero::agent {
 // Inputs are complete requests. History links never splice generated output into a replay.
 struct Turn {
   std::string session, messages, tool;
+  std::string tools;  // the request's minified tools array, empty for none
   std::vector<uint32_t> tokens;
   std::optional<size_t> parent,after;
   uint64_t seed=0;

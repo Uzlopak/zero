@@ -363,6 +363,7 @@ export { getToolArgNames, getToolDisplay, getToolUi } from './tool-ui';
 export { getChatCommands } from './chat-commands';
 export {
 	canCompactMessages,
+	compactionBlocker,
 	compactionCut,
 	compactionThreshold,
 	compactionTokensBefore,
@@ -376,7 +377,8 @@ export {
 	shouldCompactPrompt,
 	sliceAtLastCompaction,
 	timingsTokens,
-	toolActivityOf
+	toolActivityOf,
+	withCompactionInstruction
 } from './compaction';
 
 // Sandbox tool definition

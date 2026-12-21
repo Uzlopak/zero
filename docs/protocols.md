@@ -94,6 +94,29 @@ Example follow-up after the client executes a function locally.
   delta includes output usage and the stop reason (`end_turn`, `tool_use`,
   `max_tokens` or `stop_sequence`). Local thinking blocks have no signature.
 
+## Compacting a conversation
+
+`POST /v1/responses/compact` takes the same body as `/v1/responses` and returns
+a summary of it. The server renders the body exactly as `/v1/responses` would,
+with the same instructions, tools and reasoning setting, and then appends one
+user message that asks for a summary. The prompt cache already holds the
+conversation, so only that message is read.
+
+- The summary is free text of at most `max_output_tokens`, or 2048 tokens when
+  the field is absent. Tool calls are ignored. `stream: true`, JSON output
+  formats and `tool_choice` other than `auto` or `none` give a 400 error.
+- The reply is `{"id":"resp_...","object":"response.compaction","created_at":...,
+  "output":[{"type":"compaction","id":"cmp_...","encrypted_content":"<summary>"}],
+  "usage":{...}}`. The usage object has the same fields as `/v1/responses`.
+  The `encrypted_content` is plain text.
+- `/v1/responses` and `/v1/responses/compact` accept input items of type
+  `compaction` or `context_compaction`. Their string `encrypted_content`
+  becomes a user message that starts with "This conversation was compacted.
+  Summary of the earlier exchange:". Other content gives a 400 error.
+- The reply holds only the compaction item. It does not return the recent user
+  messages that the OpenAI service may keep. `zero connect codex` does not use
+  this endpoint yet.
+
 ## Boundaries and verification
 
 Both adapters deliver function arguments only after the chat path validates

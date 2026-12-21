@@ -31,10 +31,20 @@ struct Speculation {
   std::optional<float> mtp_threshold;  // state at the snapshot, never a counter delta
 };
 
-// Where each message of a prompt begins, ascending.
-using MessageStarts = std::function<std::vector<size_t>(std::span<const uint32_t>)>;
+// Where each message of a prompt begins, ascending, and where its conversation begins: the start of the first
+// message after the leading system messages (system prompt and tools), 0 when the prompt has none.
+struct PromptMessages {
+  std::vector<size_t> starts;
+  size_t conversation_start = 0;
+};
+using MessageStarts = std::function<PromptMessages(std::span<const uint32_t>)>;
 // For a template that opens every message, and the reply, with `marker`: the markers' positions.
 [[nodiscard]] std::vector<size_t> message_starts(std::span<const uint32_t> prompt, uint32_t marker);
+// The start of the first message after the leading run of messages whose role (the tokens right after the
+// message's opening marker) is one of `leading_roles`, such as system and developer. 0 when the prompt does not
+// open with such a message or nothing follows the run.
+[[nodiscard]] size_t conversation_start(std::span<const uint32_t> prompt, std::span<const size_t> starts,
+                                        std::span<const std::vector<uint32_t>> leading_roles);
 // Where reading a prompt is split so that the state is kept: where its last message begins (the last start but one, the
 // last being the reply's), rounded down to a multiple of 8, so no piece needs single tokens; 0 for none, also below
 // 256 tokens. Nowhere else: a short piece costs as much as reading hundreds of tokens. A read resumed there is split,

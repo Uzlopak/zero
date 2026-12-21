@@ -3,21 +3,24 @@
 
 namespace zero::serve {
 bool protocol_path(std::string_view path) {
-  return path=="/v1/responses" || path=="/v1/responses/input_tokens" ||
+  return path=="/v1/responses" || path=="/v1/responses/input_tokens" || path=="/v1/responses/compact" ||
          path=="/v1/messages" || path=="/v1/messages/count_tokens";
 }
 
 void serve_protocol(const HttpCall& call,Responder& out,const std::function<void(const HttpCall&,Responder&)>& dispatch) {
   const bool messages=call.path.starts_with("/v1/messages");
   const bool counting=call.path.ends_with("_tokens");
+  const bool compact=call.path=="/v1/responses/compact";
   protocol::Adapter adapter(out,messages,counting);
-  auto body=protocol::translate(call.body,messages,counting);
+  protocol::CompactionReply summary(out);
+  auto body=compact ? protocol::translate_compact(call.body) : protocol::translate(call.body,messages,counting);
   if (!body) {
     adapter.error(400,body.error().message);
     return;
   }
   dispatch({"POST",counting?"/v1/chat/completions/count_tokens":"/v1/chat/completions",
-    call.authorization,call.content_type,call.host,std::move(*body)},adapter);
+    call.authorization,call.content_type,call.host,std::move(*body)},
+    compact ? static_cast<Responder&>(summary) : adapter);
 }
 
 namespace protocol {

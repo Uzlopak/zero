@@ -35,6 +35,10 @@ Result<Turn> parse_turn(simdjson::dom::element value,size_t index) {
           t.tokens.push_back(uint32_t(token));
         }
       }
+    } else if(key=="tools") {
+      simdjson::dom::array items;
+      if(v.get(items)) return failure("tools must be an array");
+      t.tools=simdjson::minify(v);
     } else if(key=="temperature") {
       if(v.get(t.temperature) || t.temperature<0 || t.temperature>2) return failure("invalid temperature");
     } else if(key=="expect_rejection") {
@@ -56,6 +60,7 @@ Result<Turn> parse_turn(simdjson::dom::element value,size_t index) {
   }
   if(has_tool && (!last_tool || *last_tool!=t.tool)) return failure("tool_result differs from the last tool message");
   ZERO_ASSIGN(session,serve::parse_session_id(std::string_view(t.session)));
+  if(!t.tools.empty() && t.messages.empty()) return failure("tools need messages");
   if(!session || !seeded || !t.limit || t.tokens.empty()==t.messages.empty() ||
      t.cancel_after>t.limit || (t.delay_ms && !t.parent && !t.after) || (t.reject && t.cancel_after))
     return failure("invalid UUIDv4, input, seed, dependency or output budget");

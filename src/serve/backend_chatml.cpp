@@ -28,9 +28,16 @@ Status configure_chatml(ServeEngine& engine, const std::shared_ptr<Files>& files
   engine.is_stop = [files, stop = *end](int32_t token) {
     return token == stop || token == files->tokenizer->eos_id();
   };
+  // The template renders developer messages as system ones: "<|im_start|>system\n" opens both. The role and its
+  // newline are matched together, so a user message beginning with the word "system" does not lead.
+  ZERO_ASSIGN(system_role, tokenizer.encode("system\n"));
+  std::vector<std::vector<uint32_t>> leading_roles(1);
+  for (const int32_t token : system_role) leading_roles[0].push_back(uint32_t(token));
   // Message text is never tokenized as a control token, so every marker begins a message.
-  engine.message_starts = [marker = uint32_t(*start)](std::span<const uint32_t> prompt) {
-    return message_starts(prompt, marker);
+  engine.message_starts = [marker = uint32_t(*start), leading_roles = std::move(leading_roles)](std::span<const uint32_t> prompt) {
+    auto starts = message_starts(prompt, marker);
+    const size_t first = conversation_start(prompt, starts, leading_roles);
+    return PromptMessages{std::move(starts), first};
   };
   engine.parser = [think, close](const ChatRequest& request, const ApiRequest& api) {
     const bool open = think && close && prompt_ends_in_think(request.tokens, *think, *close);

@@ -25,6 +25,23 @@ std::vector<size_t> message_starts(std::span<const uint32_t> prompt, uint32_t ma
   return starts;
 }
 
+size_t conversation_start(std::span<const uint32_t> prompt, std::span<const size_t> starts,
+                          std::span<const std::vector<uint32_t>> leading_roles) {
+  // The last start is the reply's opening; only the messages before it can lead.
+  const size_t messages = starts.empty() ? 0 : starts.size() - 1;
+  const auto leading = [&](size_t at) {
+    if (at >= prompt.size()) return false;
+    const auto rest = prompt.subspan(at + 1);
+    return std::ranges::any_of(leading_roles, [&](const std::vector<uint32_t>& role) {
+      return !role.empty() && rest.size() >= role.size() && std::ranges::equal(rest.first(role.size()), role);
+    });
+  };
+  size_t run = 0;
+  while (run < messages && leading(starts[run])) ++run;
+  if (!run || run == messages || starts[run] >= prompt.size()) return 0;
+  return starts[run];
+}
+
 size_t message_place(std::span<const size_t> starts) {
   const size_t at = rounded(last_message(starts));
   return at >= first_place ? at : 0;
@@ -115,9 +132,13 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   size_t snapshot_from=common;
   const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
-  const auto starts = !vision && message_starts_ ? message_starts_(prompt) : std::vector<size_t>{};
+  const auto messages = !vision && message_starts_ ? message_starts_(prompt) : PromptMessages{};
+  const auto& starts = messages.starts;
   const size_t mark = message_place(starts);
-  if(auto* trace=CacheTrace::current) trace->message_start=last_message(starts);
+  if(auto* trace=CacheTrace::current) {
+    trace->message_start=last_message(starts);
+    trace->conversation_start=messages.conversation_start;
+  }
   // Where the last message begins, the state is kept so that an edited or replaced last message goes on from there.
   // The piece is split there, unless a continued sequence already passed the rounded place: then it is kept at the
   // message's start itself. One resumed at the place is not: a cold read is not split at the start.

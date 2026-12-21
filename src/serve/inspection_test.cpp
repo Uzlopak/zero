@@ -34,7 +34,7 @@ void inspect() {
   test_require(post(api,"/apply-template",body).body==R"({"prompt":"Hi😃"})","inspect formatted input");
   test_require(post(api,"/detokenize",R"({"tokens":[72,105,240,159,152,131]})").body==R"({"content":"Hi😃"})",
                "detokenize joins byte fragments");
-  for(const auto item:{"-1","1.5","false","2147483648","262",R"("Hi")"})
+  for(const auto item:{"-1","1.5","false","2147483648","263",R"("Hi")"})
     test_require(post(api,"/detokenize",std::string(R"({"tokens":[)")+item+"]}").status==400,"reject invalid token");
   const auto over=post(api,count_path,R"({"messages":[{"role":"user","content":"123456789012345678901234567890123"}]})");
   test_require(over.status==200 && over.body.contains(R"("remaining_tokens":0)"),"count even when over context");

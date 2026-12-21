@@ -148,8 +148,57 @@ void calls(ServeApi& api,std::string& history) {
   test_require(invalid.ended && !invalid.events.empty() && invalid.names.back()=="error" &&
     !std::ranges::contains(invalid.names,"response.completed"),"invalid generated tool is a terminal error");
 }
+// The compact request renders the conversation exactly as /v1/responses does, then adds one user message.
+void compaction() {
+  struct Render { std::string json; std::vector<int32_t> tokens; };
+  std::vector<Render> renders;
+  auto engine=fake_engine();
+  engine.encode_chat=[&renders,encode=engine.encode_chat](const std::string& text) {
+    auto chat=encode(text);
+    if (chat) renders.push_back({text,chat->tokens});
+    return chat;
+  };
+  ServeApi api(std::move(engine),{});
+  const std::string conversation=
+      R"("instructions":"be brief","reasoning":{"effort":"low"},"tools":[{"type":"function","name":"read","parameters":{"type":"object"}}],)"
+      R"("input":[{"role":"user","content":"hi"},{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"},)"
+      R"({"type":"function_call_output","call_id":"c1","output":"ok"},{"role":"assistant","content":"done"},{"role":"user","content":"more"}])";
+  post(api,"/v1/responses","{"+conversation+"}");
+  const auto compact=post(api,"/v1/responses/compact","{"+conversation+"}");
+  test_require(renders.size()==2,"each request renders once");
+  const auto normal=renders[0],summary=renders[1];
+  const auto end=normal.json.find("],\"");
+  test_require(end!=std::string::npos && summary.json.starts_with(normal.json.substr(0,end)+",{\"role\":\"user\",\"content\":"),
+    "the summary request only appends a message to the normal render");
+  for (const std::string key:{"\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"read\""})
+    test_require(normal.json.contains(key) && summary.json.contains(key),"same " + key);
+  const auto request=protocol::translate_compact("{"+conversation+"}");
+  test_require(request && request->contains("\"reasoning_effort\":\"low\""),"the reasoning setting is kept");
+  test_require(normal.tokens.size()<summary.tokens.size() &&
+    std::equal(normal.tokens.begin(),normal.tokens.end()-1,summary.tokens.begin()),
+    "the normal prompt is a token prefix of the summary prompt");
+  test_require(request->contains("\"max_completion_tokens\":2048"),"default summary cap");
+  test_require(value(compact.body,"/object")=="\"response.compaction\"" && value(compact.body,"/output/0/type")=="\"compaction\"" &&
+    value(compact.body,"/output/0/encrypted_content")==json_quote(protocol::compaction_instruction) &&
+    value(compact.body,"/id").starts_with("\"resp_") && value(compact.body,"/output/0/id").starts_with("\"cmp_") &&
+    value(compact.body,"/usage/total_tokens")!="0" && value(compact.body,"/usage/input_tokens_details/cached_tokens")!="0" &&
+    value(compact.body,"/usage/output_tokens_details/reasoning_tokens")=="0","compaction response");
+  const auto limited=post(api,"/v1/responses/compact",R"({"input":"x","max_output_tokens":7})");
+  test_require(value(limited.body,"/usage/output_tokens")=="7","caller limit");
+  for (const auto bad:{R"({"input":"x","stream":true})",R"({"input":"x","tool_choice":"required"})",
+      R"({"input":"x","text":{"format":{"type":"json_object"}}})",R"({"input":[{"type":"compaction","id":"c"}]})",
+      R"({"input":[{"type":"compaction","encrypted_content":3}]})"})
+    post(api,"/v1/responses/compact",bad,400);
+  const auto resumed=post(api,"/v1/responses",
+      R"({"input":[{"type":"compaction","id":"cmp_1","encrypted_content":"the gist"},{"role":"user","content":"next"}]})");
+  test_require(renders.back().json.contains(json_quote(std::string(protocol::compaction_context)+"the gist")) &&
+    value(resumed.body,"/status")=="\"completed\"","compaction item becomes a user message");
+  post(api,"/v1/responses",R"({"input":[{"type":"context_compaction","encrypted_content":"s"},{"role":"user","content":"q"}]})");
+  post(api,"/v1/responses",R"({"input":[{"type":"compaction"}]})",400);
+}
 }
 int main() {
+  compaction();
   malformed_backend();
   auto engine=fake_engine();
   std::string history;

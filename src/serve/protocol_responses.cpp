@@ -1,3 +1,4 @@
+#include "serve/protocol_input.hpp"
 #include "serve/protocol_output.hpp"
 
 namespace zero::serve::protocol {
@@ -60,5 +61,37 @@ void Adapter::response_block(const Block& block,std::string_view delta,bool star
     } else emit(name+".delta",location+",\"delta\":"+json_quote(delta)+details);
   }
   if (done) emit("response.output_item.done",position+",\"item\":"+item(block,id,false,finish_=="length"));
+}
+}
+
+namespace zero::serve::protocol {
+bool CompactionReply::fail(int code,std::string_view reason) {
+  Adapter errors(target_,false,false);
+  return errors.error(code,reason);
+}
+
+bool CompactionReply::send(int code,std::string_view type,std::string_view data) {
+  if (code!=200) return target_.send(code,type,data);
+  simdjson::dom::parser parser;
+  Element root,choice;
+  uint64_t created=0,input=0,output=0;
+  if (parser.parse(data.data(),data.size()).get(root) || root["choices"].at(0).get(choice) ||
+      root["created"].get(created) || root["usage"]["prompt_tokens"].get(input) ||
+      root["usage"]["completion_tokens"].get(output))
+    return fail(500,"invalid chat reply");
+  // Tool calls are not summaries: only the text counts, so a call-only reply fails.
+  Element message;
+  if (choice["message"].get(message)) return fail(500,"invalid chat reply");
+  const auto summary=text(message,"content");
+  if (summary.empty()) return fail(500,"the model produced no summary text");
+  uint64_t cached=0,reasoning=0;
+  if (root["usage"]["prompt_tokens_details"]["cached_tokens"].get(cached)) cached=0;
+  if (root["usage"]["completion_tokens_details"]["reasoning_tokens"].get(reasoning)) reasoning=0;
+  const auto id=std::string(text(root,"id"));
+  return target_.send(200,"application/json","{\"id\":"+json_quote("resp_"+id)+",\"object\":\"response.compaction\",\"created_at\":"+
+      std::to_string(created)+",\"output\":[{\"type\":\"compaction\",\"id\":"+json_quote("cmp_"+id)+",\"encrypted_content\":"+
+      json_quote(summary)+"}],\"usage\":{\"input_tokens\":"+std::to_string(input)+",\"input_tokens_details\":{\"cached_tokens\":"+
+      std::to_string(cached)+"},\"output_tokens\":"+std::to_string(output)+",\"output_tokens_details\":{\"reasoning_tokens\":"+
+      std::to_string(reasoning)+"},\"total_tokens\":"+std::to_string(input+output)+"}}");
 }
 }

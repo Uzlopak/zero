@@ -3,6 +3,7 @@ import { AttachmentType, MessageRole, MessageType } from '#lib/enums/index.ts';
 import type { DatabaseMessage } from '#lib/types/index.ts';
 import {
 	canCompactMessages,
+	compactionBlocker,
 	compactionCut,
 	compactionThreshold,
 	compactionTokensBefore,
@@ -12,7 +13,8 @@ import {
 	overflowKeptSteps,
 	shouldAutoCompact,
 	sliceAtLastCompaction,
-	toolActivityOf
+	toolActivityOf,
+	withCompactionInstruction
 } from '#lib/utils/index.ts';
 import { describe, expect, it } from 'vitest';
 
@@ -513,5 +515,72 @@ describe('overflowKeptSteps', () => {
 
 		expect(overflowKeptSteps(single, 2)).toBe(0);
 		expect(canCompactMessages(single, overflowKeptSteps(single, 2))).toBe(true);
+	});
+});
+
+describe('summary request', () => {
+	const steps = Array.from({ length: 6 }, (_, i) =>
+		makeMessage(`m${i}`, i % 2 === 0 ? MessageRole.USER : MessageRole.ASSISTANT, `text ${i}`)
+	);
+	const view = sliceAtLastCompaction([makeMessage('s', MessageRole.SYSTEM, 'sys'), ...steps]);
+	const asApi = (messages: DatabaseMessage[]) =>
+		messages.map((m) => ({ content: m.content, role: m.role }));
+
+	it('is the view a normal turn sends plus one instruction message', () => {
+		const request = withCompactionInstruction(asApi(view), COMPACTION.DEFAULT_PROMPT, 2);
+
+		expect(request.slice(0, -1)).toEqual(asApi(view));
+		expect(request).toHaveLength(view.length + 1);
+		expect(request.at(-1)?.role).toBe(MessageRole.USER);
+	});
+
+	it('includes the kept steps, which a cut at the kept steps would drop', () => {
+		const preserve = 2;
+		const cut = compactionCut(view, preserve);
+		const request = withCompactionInstruction(asApi(view), COMPACTION.DEFAULT_PROMPT, preserve);
+
+		expect(cut).not.toBeNull();
+		expect(request.map((m) => m.content)).toContain(view[view.length - 1].content);
+		expect(request.map((m) => m.content)).toContain(view[cut as number].content);
+	});
+
+	it('names what to leave out and keeps the prompt sections', () => {
+		const text = String(
+			withCompactionInstruction(asApi(view), COMPACTION.DEFAULT_PROMPT, 3).at(-1)?.content
+		);
+
+		expect(text).toContain('last 3 steps');
+		expect(text).toContain('leave them out of the summary');
+		expect(text).toContain(COMPACTION.DEFAULT_PROMPT);
+		expect(text).not.toContain('{{');
+	});
+
+	it('uses the singular for one kept step and the bare prompt for none', () => {
+		const one = String(withCompactionInstruction([], 'P', 1).at(-1)?.content);
+
+		expect(one).toContain('its last step word for word');
+		expect(withCompactionInstruction([], 'P', 0)).toEqual([
+			{ content: 'P', role: MessageRole.USER }
+		]);
+	});
+});
+
+describe('compactionBlocker', () => {
+	const exchange = (n: number) =>
+		Array.from({ length: n }, (_, i) =>
+			makeMessage(`x${i}`, i % 2 === 0 ? MessageRole.USER : MessageRole.ASSISTANT, 't')
+		);
+
+	it('names the number of kept steps while there are too few steps', () => {
+		expect(compactionBlocker(exchange(10), 10)).toBe('Needs more than 10 steps');
+		expect(compactionBlocker(exchange(3), 3)).toBe('Needs more than 3 steps');
+	});
+
+	it('has no reason once a step lies before the kept ones', () => {
+		expect(compactionBlocker(exchange(11), 10)).toBeNull();
+	});
+
+	it('has its own reason when nothing is kept and nothing exists', () => {
+		expect(compactionBlocker([], 0)).toBe('Nothing to compact yet');
 	});
 });

@@ -5,6 +5,7 @@
 		ArchiveRestore,
 		Download,
 		FolderInput,
+		FoldVertical,
 		ListChecks,
 		PanelTopOpen,
 		Pencil,
@@ -22,6 +23,7 @@
 	} from '#lib/constants/index.ts';
 	import type { MenuKind } from '#lib/enums/index.ts';
 	import {
+		chatStore,
 		conversationsStore,
 		groupsStore,
 		settingsStore,
@@ -75,6 +77,11 @@
 		void conversationsStore.setConversationGroup(conversation.id, groupId);
 	}
 
+	// compaction acts on the open conversation, so only its menu offers it
+	let compactBlocker = $derived(
+		isActive ? chatStore.compactBlocker(conversationsStore.activeMessages) : null
+	);
+
 	let conversationActions = $derived<MenuAction[]>([
 		...(canOpenInNewTab
 			? [
@@ -122,6 +129,17 @@
 		},
 		...(groupId
 			? [{ icon: Unlink, label: 'Remove from group', onclick: run(() => setGroup(null)) }]
+			: []),
+		...(isActive
+			? [
+					{
+						disabled: compactBlocker !== null,
+						icon: FoldVertical,
+						label: 'Compact conversation',
+						onclick: run(() => void chatStore.compactConversation()),
+						tooltip: compactBlocker ?? undefined
+					}
+				]
 			: []),
 		{
 			icon: Download,
