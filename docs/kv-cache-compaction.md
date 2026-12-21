@@ -125,10 +125,15 @@ The goal is a robust implementation with little RAM.
   anchor stays in RAM, inside `--cache-ram` and evicted last. Under
   `--parallel`, slots share one immutable copy of the rows (the
   [split KV](split-kv.md) prefix), not one each.
-* **Chunked copies.** Disk writes and restores move the rows through a fixed
-  staging buffer (16 MiB), straight between device memory and the file, never
-  through a full host copy.
-* **Pressure.** Under memory pressure the anchor capture is skipped.
+* **Chunked copies.** Disk writes move the rows through a fixed staging buffer
+  (16 MiB), straight from device memory to the file, without a full host copy.
+  Restores read and verify the whole file into host memory before the state
+  changes, and that copy stays in `--cache-ram` as an ordinary entry, so the
+  next restore does not read the disk. Streaming restores to the device was
+  considered and rejected: it saves no memory beyond the `--cache-ram` limit
+  and reworks the path where a mistake corrupts model output.
+* **Pressure.** Under memory pressure the anchor is taken as an ordinary
+  checkpoint and not written to disk.
 * **A cache problem is a miss.** A hash hit with different tokens, a wrong
   state key, a bad checksum, a short read, a full disk or a failed write falls
   back to reading the prompt. A bad file is deleted and logged once. The file

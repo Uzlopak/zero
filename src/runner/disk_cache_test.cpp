@@ -7,6 +7,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <sstream>
 #include <semaphore>
 #include <thread>
 #include <sys/stat.h>
@@ -248,6 +250,26 @@ void start_cache() {
   test_ok(cache->flush());
   test_require(files(root.path).size()==1 && !cache->holds(id,large->tokens) && cache->holds(id,anchor->tokens),
                "an oversized anchor is skipped and the stored one kept");
+  // A damaged file is deleted and reported once; later lookups are quiet misses.
+  test_ok(cache->spill(id,*anchor));
+  test_ok(cache->flush());
+  const auto damaged=files(root.path).front();
+  {
+    std::fstream file(damaged,std::ios::in|std::ios::out|std::ios::binary);
+    file.seekp(-20,std::ios::end);
+    file.put('\x55');
+  }
+  std::ostringstream log;
+  auto* previous=std::cerr.rdbuf(log.rdbuf());
+  const auto first=cache->find(id,Tokens{1,2,3,4},0);
+  const auto second=cache->find(id,Tokens{1,2,3,4},0);
+  std::cerr.rdbuf(previous);
+  test_require(first && !*first && second && !*second && !fs::exists(damaged),"a damaged file is a miss and is deleted");
+  const auto text=log.str();
+  test_require(std::ranges::count(text,'\n')==1 && text.find(damaged.string())!=std::string::npos,
+               "the damaged file is named once");
+  test_ok(cache->spill(id,*anchor));
+  test_ok(cache->flush());
   // A file removed after it was indexed is a miss, not an error.
   fs::remove(files(root.path).front());
   const auto gone=cache->find(id,Tokens{1,2,3,4},0);

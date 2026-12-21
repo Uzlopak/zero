@@ -69,7 +69,7 @@ build/zero serve -m "$MODEL" --ple "$PLE" \
 - `--start-prompt-cache` is a `zero serve` option.
 - A restore checks the model layout and the exact tokens. A missing, damaged
   or unreadable file is a miss: the prompt is read again and the request
-  does not fail.
+  does not fail. A damaged file is deleted and named once on stderr.
 
 ## Choosing limits
 

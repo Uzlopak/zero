@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iostream>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -69,6 +70,7 @@ Status DiskFiles::open(const std::string& path, uint64_t limit) {
   if (directory<0 || fstat(directory,&st) || st.st_uid!=geteuid() || (st.st_mode&0077))
     return failure("disk cache needs a private directory owned by this user (mode 0700): "+path,ErrorCode::io);
   if (flock(directory,LOCK_EX|LOCK_NB)) return failure("cannot lock disk cache "+path,ErrorCode::io,errno);
+  given=path;
   root="/proc/self/fd/"+std::to_string(directory)+"/";
   max_bytes=limit;
   const int fd=dup(directory);
@@ -96,7 +98,10 @@ Status DiskFiles::open(const std::string& path, uint64_t limit) {
       entries.push_back(std::move(*entry));
     } else {
       const File invalid{::open((root+name).c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)};
-      if (invalid.regular(st)) unlink((root+name).c_str());
+      if (invalid.regular(st)) {
+        report_damaged(name);
+        unlink((root+name).c_str());
+      }
     }
   }
   const int error=errno;
@@ -111,6 +116,10 @@ Status DiskFiles::open(const std::string& path, uint64_t limit) {
   if (stage.fd<0) return failure("cannot write disk cache "+path,ErrorCode::io,errno);
   staging=std::move(temporary);
   return {};
+}
+
+void DiskFiles::report_damaged(const std::string& file) const {
+  std::cerr<<"cache: removed a damaged file: "<<given<<'/'<<file<<std::endl;
 }
 
 Status DiskFiles::discard(const std::string& path,bool remove_file,bool eviction) {
@@ -184,6 +193,8 @@ Result<DiskCache::Entry> DiskFiles::load(const DiskEntry& entry, const HostAlloc
       return restored.entries().front();
     }
   }
+  // A file that was removed is an ordinary miss; a present but unreadable one is deleted and named.
+  if (regular) report_damaged(entry.path.substr(entry.path.rfind('/')+1));
   ZERO_CHECK(discard(entry.path,regular,false));
   return DiskCache::Entry{};
 }

@@ -24,7 +24,9 @@ struct DiskFiles {
   [[nodiscard]] Status discard(const std::string& path,bool remove_file,bool eviction);
   [[nodiscard]] Status trim(uint64_t incoming);
   int directory=-1;
+  std::string given;  // The directory as the user named it; root addresses it through its descriptor.
   std::string root, staging;
+  void report_damaged(const std::string& file) const;
   uint64_t max_bytes=0, bytes=0;
   std::vector<DiskEntry> entries;
   std::shared_ptr<CheckpointMetrics> metrics;
