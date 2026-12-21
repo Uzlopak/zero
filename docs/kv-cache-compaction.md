@@ -371,19 +371,25 @@ loss on the normal tool-loop fixtures.
 After compaction the old conversation's checkpoints and KV pages match no
 future request except a retry or a fork.
 
-* Checked 2026-12-21 (two slots, private KV, a 33,190-token history
-  compacted to 2,597 tokens; all turns bit-exact against cold runs): the
-  slot keeps 414 MB committed after the post-compaction request, against
-  78.6 MB for a cold run of the same prompt. This is by design. A restore
-  trims private pages only when it changes the shared prefix binding
-  ([kv-growth](kv-growth.md)). Otherwise the pages above the live end stay
-  committed: the slot reuses them as it grows, and admission releases them
-  from idle slots (`trim_idle`) when a request does not fit. Releasing them
-  on every restore would add unmap and remap work to retries and forks.
-* Gap, not specific to compaction: `trim_idle` releases nothing with
-  `--draft`, DFlash 2 or n-gram drafting, so in those modes a slot keeps the
-  pages of its longest conversation even under pressure. Fixing it needs its
-  own exactness check of the speculation state.
+* Done: every successful restore, and every fresh sequence, returns the
+  private KV pages above the new end (`Qwen4ZeWeights::release_tail`, called
+  from `apply()` and `reset()`; [kv-growth](kv-growth.md)). It keeps the
+  first mapping, which recorded graphs bind, and while a request holds a
+  growth claim, every page up to the claim's horizon, so the request never
+  grows past its claim. Before this, a restore trimmed only when it changed
+  the shared prefix binding, and a slot held the backing of its longest
+  conversation until admission ran short. This also covers `--draft`,
+  DFlash 2 and n-gram drafting, where `trim_idle` releases nothing. The
+  cost on a retry is remapping the discarded reply's pages as it regrows.
+* Test: `kv_growth_test` (`release`) checks the claim horizon, the release
+  down to the live rows, preserved rows, a rejected end and regrowth. Both
+  rules were mutation-checked.
+* Measured 2026-12-21 (two slots, private KV, a 33,190-token history
+  compacted to 2,597 tokens): before the change, the slot kept 414 MB
+  committed after the post-compaction request, against 78.6 MB for a cold
+  run of the same prompt. That run streamed experts. The figure after the
+  change is still to be measured with every expert resident (about 20.2
+  GiB free), on the padded trace with `--verify` and with `--draft`.
 * Not yet measured with a shared prefix (`--parallel`, NVFP4 KV, every expert
   resident). That run needs about 20.2 GiB free.
 * Leave the old checkpoints to the normal eviction order, behind the anchor.

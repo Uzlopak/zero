@@ -48,8 +48,13 @@ row, including at a split that falls partway through a physical page.
 No eager or deferred copy of the discarded page fragment is needed.
 
 The old binding remains pinned through synchronization. A successful
-restore invalidates graphs that captured the old boundary, installs the
-new binding and trims excess private pages. A transfer failure resets
+restore invalidates graphs that captured the old boundary and installs the
+new binding. Every successful restore and every fresh sequence then returns
+the private pages above the new end (`release_tail`), after a compaction,
+a discarded reply or an unrelated earlier conversation in a reused slot.
+It keeps the first mapping, which recorded graphs bind, and while a request
+holds a growth claim, every page up to the claim's horizon. The claim was
+sized against those pages, so the request can never grow past it. A transfer failure resets
 the affected slot. The [restore test](../src/runner/checkpoint_restore_test.cpp)
 fails the first, middle and last copy and retries each one. Short views
 charge the entire allocation once while any reader remains. Named saves

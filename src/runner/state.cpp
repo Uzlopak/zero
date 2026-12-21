@@ -260,7 +260,6 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied,size_t* device_byte
   // The batch replaces every whole buffer. A failed transfer drains before
   // reset clears recurrent state, and only success publishes a new position.
   clear_sequence_metadata();
-  const bool attaching=next && next!=bound_prefix_;
   size_t total=0,direct=0;
   const auto restore=[&]()->Status {
     std::vector<ZeCopyRegion> transfers;
@@ -330,11 +329,9 @@ Status Qwen4Ze::apply(const Checkpoint& saved,size_t* copied,size_t* device_byte
   // The old binding stays pinned through the last copy. No graph can
   // observe the new boundary until the entire restore has drained.
   bind_prefix(std::move(next));
-  if (attaching) {
-    if (auto status=trim_private_kv(saved.tokens.size()-bound_prefix_->to);!status) {
-      reset();
-      return status;
-    }
+  if (auto status=release_abandoned(saved.tokens.size());!status) {
+    reset();
+    return status;
   }
   failed_=false;
   tokens_=saved.tokens;
@@ -410,7 +407,7 @@ Status Qwen4Ze::checkpoint(bool end,CheckpointRetention retention) {
   if (!bound_prefix_ && (*made)->segments.front()->device && std::ranges::contains(checkpoints_.entries(),*made)) {
     live_=(*made)->segments;
     bind_prefix(live_.front());
-    if (auto status=trim_private_kv(0);!status) { reset();return status; }
+    if (auto status=release_abandoned(tokens_.size());!status) { reset();return status; }
   }
   if(trace) trace->capture_ms+=CacheTrace::elapsed(started);
   if (pool_ && !std::ranges::contains(checkpoints_.entries(),*made)) {

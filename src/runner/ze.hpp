@@ -247,7 +247,7 @@ class Qwen4Ze {
   void invalidate_joint();
   void bind_prefix(std::shared_ptr<Segment>);
   [[nodiscard]] Status ensure_private_layout();
-  [[nodiscard]] Status trim_private_kv(size_t rows);
+  [[nodiscard]] Status release_abandoned(size_t end);
   bool can_share_kv() const;
   bool shareable_length(size_t count) const;
   [[nodiscard]] Result<std::shared_ptr<Segment>> retain_prefix(const Checkpoint&) const;

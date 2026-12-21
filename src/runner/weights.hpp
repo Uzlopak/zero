@@ -37,6 +37,8 @@ class Qwen4ZeWeights {
   [[nodiscard]] static Status prepare_writes(std::span<const StateWrite>);
   [[nodiscard]] Result<GrowthTrace> predict_growth(size_t prompt,size_t shared,size_t drafts) const;
   [[nodiscard]] Result<size_t> trim_idle(size_t end);
+  // Returns the pages above position `end` (and above an active claim's horizon); keeps the first mapping.
+  [[nodiscard]] Result<size_t> release_tail(size_t end);
   [[nodiscard]] Status prepare_write(size_t begin,size_t end) {
     const StateWrite write{this,begin,end};
     return prepare_writes({&write,1});

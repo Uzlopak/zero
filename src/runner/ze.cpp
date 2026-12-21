@@ -138,7 +138,7 @@ void Qwen4Ze::reset() {
   clear_sequence_metadata();
   // Reset and checkpoint restore use the same whole-state classification.
   // Only a fresh sequence needs zeros. Position rows are written on append.
-  bool cleared=true;
+  bool cleared=bool(release_abandoned(0));
   for (const auto& [name,buffer]:weights_->states())
     if (!state_rows(name,buffer->size()).row)
       cleared=bool(context_->fill_zero(buffer->mapped(),buffer->size())) && cleared;

@@ -69,10 +69,49 @@ struct KvGrowthTest {
     test_require(read==std::array<uint8_t,stride>{},"the last context row is accessible and initialized");
   }
 
+  // A restore to a shorter history (compaction) returns the abandoned tail.
+  static void release(ZeContext& ctx,GgufFile& file) {
+    constexpr size_t positions=32768,row=288;
+    auto weights=test_value(Qwen4ZeWeights::create(ctx,file));
+    auto& w=*weights;
+    w.page_state(positions,positions/4,4);
+    const auto* keys=test_value(w.state("blk.0.keys",row*positions));
+    (void)test_value(w.state("blk.0.values",row*positions));
+    const auto page=w.paged_.front().memory->committed();
+    const auto base=w.device_bytes();
+    const auto boundary=page/row;
+    test_ok(w.prepare_write(0,3*boundary));
+    const auto grown=w.device_bytes();
+    test_require(grown==base+4*page,"fixture maps three pages per buffer");
+    std::array<uint8_t,row> marker{},read{};
+    marker.fill(0x3c);
+    auto* live=keys->data<uint8_t>()+(boundary-1)*row;
+    test_ok(ctx.copy(live,marker.data(),row));
+    Guard claim;
+    claim.limit=SIZE_MAX;
+    claim.end=2*boundary;
+    w.growth_guard_=&claim;
+    test_require(test_value(w.release_tail(boundary))==2*page && w.device_bytes()==base+2*page,
+                 "an active claim keeps the pages up to its horizon");
+    test_require(!w.trim_idle(boundary),"idle trimming still refuses a leased slot");
+    w.growth_guard_=nullptr;
+    test_require(test_value(w.release_tail(boundary))==2*page && w.device_bytes()==base,
+                 "without a claim only the live rows and the first mapping stay");
+    test_require(!test_value(w.release_tail(boundary)),"a second release frees nothing");
+    test_require(!w.release_tail(positions+1),"reject an end beyond the context");
+    test_ok(ctx.copy(read.data(),live,row));
+    test_require(read==marker,"releasing the tail preserves live rows");
+    test_ok(w.prepare_write(boundary,3*boundary));
+    test_require(w.device_bytes()==grown,"released pages map again on growth");
+    test_ok(ctx.copy(read.data(),live,row));
+    test_require(read==marker,"regrowth preserves live rows");
+  }
+
   static void run() {
     GgufFile file;
     std::shared_ptr<ZeContext> ctx=test_value(ZeContext::create());
     partial(*ctx,file);
+    release(*ctx,file);
     auto first=test_value(Qwen4ZeWeights::create(*ctx,file));
     constexpr size_t positions=32768,row=288;
     first->page_state(positions,positions/4,4);

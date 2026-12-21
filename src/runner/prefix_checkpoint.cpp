@@ -8,16 +8,14 @@ bool Qwen4Ze::can_share_kv() const {
          !options_.max_expert_cache && !options_.trace;
 }
 
-// Keep the first mapping for recorded pointer arguments. Reused slots may
-// still have private backing from a much longer, unrelated conversation.
-Status Qwen4Ze::trim_private_kv(size_t rows) {
-  // Keep pages already counted as backing for the protected private tail.
-  if (auto* guard=weights_->growth_guard_;guard && guard->end>weights_->prefix_rows_)
-    rows=std::max(rows,guard->end-weights_->prefix_rows_);
-  for (auto& item:weights_->paged_) if (item.attention) {
-    const size_t keep=std::max(item.memory->first_mapping_bytes(),rows*item.rows.row);
-    if (item.memory->committed()>keep) ZERO_CHECK(item.memory->trim(keep));
-  }
+// A restored or fresh sequence never reads rows above its end: they belong to
+// abandoned history (a compacted conversation, a discarded reply, an unrelated
+// earlier conversation in a reused slot). Return those pages now instead of
+// holding the longest conversation's backing until admission runs short.
+Status Qwen4Ze::release_abandoned(size_t end) {
+  if (!weights_->paged_state()) return {};
+  ZERO_ASSIGN(freed,weights_->release_tail(end));
+  (void)freed;
   return {};
 }
 

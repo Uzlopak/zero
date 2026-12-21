@@ -13,8 +13,15 @@ KvWriteRequest extension(const ZePagedMemory& memory,size_t bytes) {
 }
 
 Result<size_t> Qwen4ZeWeights::trim_idle(size_t end) {
-  if (growth_guard_ || end<prefix_rows_ || end>positions_)
-    return failure("invalid idle sequence range or active growth claim",ErrorCode::internal);
+  if (growth_guard_) return failure("invalid idle sequence range or active growth claim",ErrorCode::internal);
+  return release_tail(end);
+}
+
+Result<size_t> Qwen4ZeWeights::release_tail(size_t end) {
+  if (end<prefix_rows_ || end>positions_) return failure("invalid sequence end",ErrorCode::internal);
+  // An active claim was sized against the pages already mapped up to its
+  // horizon. Keeping them means that growth never exceeds the claim.
+  if (growth_guard_) end=std::max(end,std::min(growth_guard_->end,positions_));
   size_t freed=0;
   for (auto& item:paged_) {
     auto& memory=*item.memory;
