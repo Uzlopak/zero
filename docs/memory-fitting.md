@@ -46,9 +46,13 @@ included `--prompt` or `--api-key`. The report hides both values.
 
 For eligible single-sequence NVFP4 Qwen4 35B-A3B runs, the optional
 [adjacent prefill graph](prefill-investigation.md#routing-adjacent-chunks-in-the-runner)
-appears separately from the required peak. On the tested model the estimate
-is 287.8 MiB, including 199.8 MiB of device scratch, command lists and host
-buffers. The runner checks headroom when a full 2,048-token prefix arrives.
+appears separately from the required peak. On the tested model the
+1,024-token prefill workspace uses 337.5 MiB. The optional graph adds
+120.1 MiB, including 32 MiB for the second chunk's normalized rows and
+88.1 MiB for command lists and host buffers. The ordinary graph borrows
+its normalized rows from attention scratch. The paired graph needs both
+sets of rows while the same scratch holds routed expert outputs.
+The runner checks headroom when a full 2,048-token prefix arrives.
 If the graph would consume the reserve, the two chunks run separately
 with the same resident experts.
 

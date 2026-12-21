@@ -4,60 +4,76 @@
 #include "layers/dense.hpp"
 
 namespace zero {
-Status AdjacentPrefill::bind(ZeContext& context,const Qwen4Config& c,
-    std::map<std::string,const ZeBuffer*>& all,const ZeBuffer& step,const ZeBuffer& rows) {
-  const auto plan=adjacent_scratch(c);
-  const auto grow=[&](const char* name,size_t bytes)->Status {
-    if (!bytes) return {};
-    ZERO_ASSIGN(buffer,ZeBuffer::create(context,bytes,ZeMemory::device));
-    storage.push_back(std::move(buffer));
-    all.at(name)=&storage.back();
-    return {};
+std::vector<AdjacentRange> adjacent_ranges(const Qwen4Config& c) {
+  using enum AdjacentScope;
+  const size_t m=adjacent_chunk,h=m*c.hidden,wide=h*c.hc_count;
+  const size_t channels=m*(2*c.key_heads*c.state_size+c.inner);
+  const size_t entries=adjacent_width*c.experts_used+8*c.experts;
+  const size_t low=m*(c.hc_rank+16),norms=m*c.hc_count,gates=m*16;
+  const size_t tail=wide+h;
+  std::vector<AdjacentRange> views{
+    // PLE, GDN and attention run separately. Their inputs and outputs fit in
+    // disjoint sections of the partials allocation during each respective stage.
+    {common,"ple_gated","partials",wide,wide},
+    {common,"key","partials",2*wide,wide},
+    {common,"ple_normed","partials",2*wide,wide},
+    {common,"conv","partials",channels,channels},
+    {common,"z","partials",2*channels,m*c.inner},
+    {right,"residual","key",0,wide},
+    // The left HC down consumes normalized rows before attention writes QG.
+    // Layer zero finishes the left half early, so its right half must be recurrent.
+    {left,"key_normed","qg",0,wide},
+    // Both halves must survive the expert sum. The second half's ordinary
+    // view overlaps the combined outputs and cannot outlive left attention.
+    {right,"key_normed",nullptr,0,wide},
+    {common,"embedding","mixed",0,h},
+    {right,"shared","mixed",0,h},
+    // The ordinary INT16 tile allocation behind QG is larger than QG. Its
+    // tail preserves the first shared output and both halves' routing data.
+    {left,"shared","qg",wide,h},
+    {right,"low","qg",tail,low},
+    {right,"norms","qg",tail+low,norms},
+    {right,"gate_sum","qg",tail+low+norms,gates},
+    // The joint projection finishes reading packed inputs before down
+    // scatters into the same allocation. Layer zero keeps its own slot tiles.
+    {common,"x16_tiles","partials",0,entries*(c.hidden/32)*17},
+    {combined,"slot_tiles","qg",0,entries*c.expert_width/2},
+    {common,"order","x16",0,adjacent_width*c.experts},
   };
-  ZERO_CHECK(grow("residual",plan.residual));
-  ZERO_CHECK(grow("mixed",plan.mixed));
-  ZERO_CHECK(grow("routes",plan.routes));
-  ZERO_CHECK(grow("outputs",plan.outputs));
-  ZERO_CHECK(grow("x16_tiles",plan.tiles));
-  ZERO_CHECK(grow("order",plan.order));
-  // Layer zero records two separate lists. Keep both counts for the profiler.
-  ZERO_CHECK(grow("counts",plan.counts));
-  if (plan.slots) ZERO_CHECK(grow("slot_tiles",plan.slots));
-  else all.at("slot_tiles")=all.at("key");
+  const auto pair=[&](const char* name,const char* owner,size_t offset,size_t words) {
+    views.push_back({left,name,owner,offset,words});
+    views.push_back({right,name,owner,offset+words,words});
+    views.push_back({combined,name,owner,offset,2*words});
+  };
+  const size_t routes=tail+low+norms+gates;
+  pair("routes","qg",routes,2*m*c.experts_used);
+  pair("counts","qg",routes+4*m*c.experts_used,c.experts);
+  pair("mixed","z",0,h);
+  pair("outputs","partials",0,h*c.experts_used);
+  return views;
+}
 
+Status AdjacentPrefill::bind(ZeContext& context,const Qwen4Config& c,std::map<std::string,const ZeBuffer*>& all,
+                            const ZeBuffer& step,const ZeBuffer& rows) {
+  const auto original=all;
   for (size_t i=0;i<halves.size();++i) {
     auto& half=halves[i];
-    half.buffers=all;
+    half.buffers=original;
     ZERO_ASSIGN(header,ZeBuffer::view(step,i*step.size()/2,step.size()/2));
     ZERO_ASSIGN(engram,ZeBuffer::view(rows,i*rows.size()/2,rows.size()/2));
     half.step=std::move(header);
     half.rows=std::move(engram);
   }
-  const auto second=[&](const char* name,size_t bytes)->Status {
-    ZERO_ASSIGN(view,ZeBuffer::view(*all.at(name),bytes/2,bytes/2));
+  using enum AdjacentScope;
+  for (const auto& range:adjacent_ranges(c)) {
+    ZERO_ASSIGN(view,range.owner?ZeBuffer::view(*original.at(range.owner),range.offset*4,range.words*4)
+                                :ZeBuffer::create(context,range.words*4,ZeMemory::device));
     storage.push_back(std::move(view));
-    halves[1].buffers.at(name)=&storage.back();
-    return {};
-  };
-  ZERO_CHECK(second("residual",plan.residual));
-  ZERO_CHECK(second("mixed",plan.mixed));
-  ZERO_CHECK(second("routes",plan.routes));
-  ZERO_CHECK(second("counts",plan.counts));
-  ZERO_CHECK(second("outputs",size_t(adjacent_width)*c.hidden*c.experts_used*4));
-
-  // The second chunk's recurrent Z can overwrite the original shared-expert
-  // allocation. Keep the first shared result elsewhere until both down passes finish.
-  const auto retain=[&](size_t i,const char* name,size_t bytes)->Status {
-    ZERO_ASSIGN(buffer,ZeBuffer::create(context,bytes,ZeMemory::device));
-    storage.push_back(std::move(buffer));
-    halves[i].buffers.at(name)=&storage.back();
-    return {};
-  };
-  ZERO_CHECK(retain(0,"shared",plan.shared));
-  ZERO_CHECK(retain(1,"key_normed",plan.normalized));
-  ZERO_CHECK(retain(1,"low",plan.low));
-  ZERO_CHECK(retain(1,"norms",plan.norms));
-  return retain(1,"gate_sum",plan.gates);
+    if (range.scope==common || range.scope==left) halves[0].buffers.at(range.name)=&storage.back();
+    if (range.scope==common || range.scope==right) halves[1].buffers.at(range.name)=&storage.back();
+    if (range.scope==common || range.scope==combined) all.at(range.name)=&storage.back();
+  }
+  return {};
 }
 
 Status Qwen4ZePrefill::record_adjacent(ZeBatch& batch,uint32_t layer,uint32_t layers) {

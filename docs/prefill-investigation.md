@@ -351,26 +351,45 @@ schedule. Separate calls stay separate. Paged sequences, sparse transitions,
 streamed experts, visual prompts, speculation, observation and layer yields
 keep their existing paths.
 
-The [paired graph](../src/runner/prefill_adjacent.cpp) borrows attention
-partials for routed outputs and the expired PLE key for down inputs.
-Only one additional copy of each half's independent normalized state,
-gates and shared output is needed. This reduces extra device scratch
-from the prototype's 258.91 MiB to 199.77 MiB. The graph stays cached
-for the runner's lifetime. Its size is independent of KV context length.
+The [paired graph](../src/runner/prefill_adjacent.cpp) uses views into
+the 1,024-token graph's device scratch. Each chunk embeds directly into
+its own residual span. Moving the PLE key into the attention workspace
+frees its original span for the second residual. The same workspace
+later holds packed expert inputs, then routed outputs after the joint
+projection has consumed those inputs. The unused tail of the QG allocation
+keeps routing data and the first chunk's shared output live across chunks.
+Layer zero finishes each half separately and requires a recurrent layer
+so the second half preserves the first half's normalized rows.
 
 `--fit` reports the optional graph separately from the required base
 estimate. The runtime checks free memory including the cgroup limit before
-recording, allowing for scratch, command lists, engram rows, headers and
+recording, allowing for command lists, engram rows, headers, gates and
 the memory reserve. If memory is tight, the runner processes the original
 chunks independently, keeping all experts resident.
 
-Against `c53d295`, the final runner averaged 597.34 versus 576.89 PP2048
+Against `c53d295`, the original paired runner (`d212552`) averaged
+597.34 versus 576.89 PP2048
 (+3.54%) and 21.45 versus 21.70 TG64 (−1.13%) over four unprofiled
 samples per arm. The two TG comparisons went in opposite directions.
 One stalled control invocation produced no samples and was rerun.
 Separate counters averaged 76.49 versus 82.02 GB read and 39.64 versus
 39.93 GB written over two samples per arm. A 30,720 MiB reserve exercised
 the fallback with all experts still resident.
+
+The first version that reused the base workspace removed 11 successful `zeMemAllocDevice`
+calls totaling 209,471,488 bytes (199.77 MiB) compared with `d212552`.
+Its optional graph allowance fell from 287.8 to 88.1 MiB. The real-model
+check matched saved state, logits and selected IDs bit for bit at both
+2,048 and 2,304 tokens.
+
+The first comparison favored the original paired layout. With all experts resident and
+profiling disabled, four comparisons (two in each order, eight samples
+per version) averaged 598.83 → 567.59 PP2048 (−5.22%) and 21.76 → 21.05
+TG64 (−3.30%). Prefill was slower in three comparisons and generation
+in all four. The decode path was unchanged, so the cause of the generation
+gap remains open. Separate device counters averaged 76.07 → 76.60 GB read
+and 39.59 → 39.78 GB written over two samples per version. The saving is
+in allocated capacity. These measurements show no reduction in traffic.
 
 Two chunks produce 16,384 routes across 256 experts, averaging 64 per
 expert. In the six-pair overlap capture, the 39 later layers averaged
@@ -379,6 +398,109 @@ Routing is uneven. The saved pair totals cannot predict how many partial
 tiles would combine across four or eight chunks. That calculation requires
 per-expert counts across all of those chunks. Neither larger schedule has
 been benchmarked here.
+
+### Isolating the scratch layout from the paired schedule
+
+The original speedup and the first scratch comparison used different
+baselines. The table shows fresh PP2048 results in tokens/s. Every row
+compares the same synthetic tokens on a resident 35B-A3B with NVFP4 KV.
+Compare schedules within each row. Performance varied across launches,
+and GT0 reported PL4 power limiting during parts of the runs.
+
+| Experiment | Separate chunks | Original pair | Smaller pair |
+|---|---:|---:|---:|
+| Three executables, forward and reverse order, four samples each | 612.62 | 608.96 | 602.13 |
+| One resident model, all six schedule orders, six samples each | 588.83 | 604.42 | 592.09 |
+| Same executable, fallback versus pairing, four samples each | 599.78 | — | 609.87 |
+
+The middle row is a diagnostic replay. It retained both graphs, warmed each
+schedule, cleared state between prompts and checked all final logits bit for
+bit. The outer rows use unprofiled `zero bench`. In the last row, pairing
+won both comparisons (+1.68% overall). TG64 was 21.87 versus 21.90 tokens/s.
+The results support a modest benefit over separate chunks under some
+conditions. They do not establish parity with the original paired layout.
+
+In four separate profiles per layout, the second chunk's attention
+`hc_down_q8_m32` took 2.46 ms per layer at the median, up from 1.71 ms
+across 160 dispatches per layout. Overall HC projection time rose from
+320.23 to 353.10 ms. The two embedding dispatches together cost under
+2 ms in the initial profiles. Swapping the normalized input with a
+residual, moving its norms and shifting its start by 64 KiB, 1 MiB or
+2 MiB did not restore the original HC timing. A dedicated 32 MiB input
+allocated during paired graph creation did. A dedicated input allocated
+earlier during base graph creation did not. The underlying hardware
+cause remains unconfirmed.
+
+I also tested recording each chunk's next attention down projection
+immediately after its fused expert sum and normalization. This moved
+work across the layer boundary only after the first joint layer and
+skipped the transition into PLE. Both real-model exact checks passed.
+Over two profiles per schedule, total `hc_down_q8_m32` time fell from
+358.57 to 333.62 ms. Moving only the second chunk's projection yielded
+348.52 ms. The two-chunk change lost its advantage in unprofiled
+`zero bench` runs, winning one comparison and losing the other. Four
+samples per arm averaged 609.83 → 605.04 PP2048 and 21.91 → 21.60 TG64.
+Two counter samples per arm measured 76.38 → 76.40 GB read and
+39.84 → 39.83 GB written.
+
+### Moving the second normalized span to the paired graph
+
+The regular 1,024-token graph now places normalized rows at 96–128 MiB
+in the 129 MiB attention allocation. The HC down projection consumes
+them before attention writes partials. While producing the rows, PLE
+and the expert sum use only the beginning of that allocation. Paired
+expert outputs occupy 128 MiB, so the pair uses the QG workspace for
+the first chunk and allocates 32 MiB for the second when recording the
+optional graph. The projection order stays unchanged.
+
+| NVFP4 35B-A3B, MiB | Original pair | First reuse layout | Current |
+|---|---:|---:|---:|
+| Required prefill estimate | 369.5 | 369.5 | 337.5 |
+| Optional graph estimate | 287.8 | 88.1 | 120.1 |
+| Additional device scratch for pairing | 199.77 | 0 | 32 |
+| Device allocation savings versus original | 0 | 199.77 | 231.77 |
+
+The estimates count logical buffer sizes. Dropping the regular 32 MiB
+span freed an entire 64 MiB arena block on the test machine. Allocation
+tracing in separate PP2048 runs recorded 20,648,204,288 bytes in the
+original, 20,438,732,800 in the first reuse layout and 20,405,178,368
+in the current layout. These are successful Level Zero device allocation
+requests. Arena packing can vary with the model and context size.
+
+The initial trial improved PP2048 from 610.77 to 624.50 tokens/s over
+the first reuse layout, with TG64 at 21.80 and 21.82 tokens/s. A second
+trial shared the QG span between both chunks by projecting each input
+early, including at layer zero. It saved the full 64 MiB. That trial
+beat the 32 MiB version in a direct comparison (625.44 versus 602.66
+PP2048), but the latter varied between 569.02 and 636.31 tokens/s.
+Against the first reuse layout it won one comparison and lost the other, averaging
+612.62 versus 624.72 PP2048 and 21.48 versus 22.28 TG64. Both trials
+passed the 2,048 and 2,304-token exact checks.
+
+The integrated 32 MiB version won both comparisons against the first
+reuse layout. Four unprofiled samples per arm with all experts resident
+gave the following results. Each pair of launches used the reverse order
+of the previous pair. The slowest control sample was 570.96 PP2048.
+
+| Tokens/s | First reuse layout | Integrated | Change |
+|---|---:|---:|---:|
+| PP2048 mean | 601.35 | 615.91 | +2.42% |
+| PP2048 median | 608.60 | 612.71 | +0.68% |
+| TG64 mean | 21.81 | 21.98 | +0.79% |
+
+The decode path is unchanged. The smaller median prefill difference and
+GT clock variation make the precise speedup uncertain. The allocation
+reduction was reproducible in both the trial and the integrated build.
+Two separate counter samples per layout averaged 75.94 → 76.33 GB read
+and 39.48 → 39.58 GB written. There was no measured traffic saving.
+
+The direct comparison with the original paired runner (`d212552`) used
+the same kernel binaries and four unprofiled samples per arm in two
+opposite launch orders. PP2048 averaged 621.15 → 620.87 tokens/s
+(−0.04%) and TG64 averaged 21.925 → 21.908 tokens/s (−0.08%).
+Each version won one comparison on each metric. The integrated version
+preserved observed throughput while requesting 231.77 MiB less device
+memory on this machine.
 
 Use the real-model check to compare one call against separate calls on
 the same runner. It requires the paired graph to have been created and
@@ -393,6 +515,13 @@ build/zero bench -m "$MODEL" --ple "$PLE" -ctk nvfp4 -ctv nvfp4 \
 jq -e '.runtime | .adjacent_expert_prefill=="on" and .max_expert_cache_slots_per_layer==0 and
   .expert_cache_file==null and .profiling==false' build/adjacent.json
 ```
+
+To isolate the scheduling effect, repeat the same bench command with
+`--expert-cache-memory-reserve-mib 30720` on this 32 GiB machine. Check
+that `adjacent_expert_prefill` changes to `off` and that both expert
+residency fields and profiling stay unchanged. Run the separate, paired,
+paired and separate cases in that order. The high reserve prevents the
+optional graph from being recorded after model loading.
 
 ## Reproduction
 

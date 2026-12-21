@@ -17,13 +17,13 @@ constexpr uint64_t mib=1u<<20;
 
 // Only the widest graph owns activations. Narrow graphs keep their own
 // engram rows and step descriptors.
-uint64_t prompt_bytes(const Qwen4Config& c,uint32_t positions,uint64_t row,bool grouped,bool stream) {
+uint64_t prompt_bytes(const Qwen4Config& c,uint32_t positions,uint64_t row,bool grouped,bool stream,bool reuse_partials=false) {
   const auto widths=Qwen4ZePrefill::widths_for(positions);
   if (widths.empty()) return 0;
   const uint64_t m=std::max(widths.front(),std::min({positions/8*8,widths.front()+64,Qwen4ZePrefill::widths.front()}));
   uint64_t bytes=0;
   const size_t lists=c.experts*(stream?2u:1u);
-  for (const auto& b:prefill_scratch(c,m,std::max(1u,positions/c.pool),lists,stream||grouped?c.layers:1))
+  for (const auto& b:prefill_scratch(c,m,std::max(1u,positions/c.pool),lists,stream||grouped?c.layers:1,reuse_partials))
     bytes+=4*b.capacity;
   for (const auto width:widths) bytes+=width*(row+20)+32;
   return bytes;
@@ -114,9 +114,10 @@ Result<FitSizes> estimate_fit(const CliOptions& o,uint32_t parallel) {
   // can fall back to staging after Level Zero checks the mapping.
   const auto row=uint64_t(c.ple.heads())*engram.row_bytes();
   const bool grouped=Qwen4ZePrefill::group_layers(parallel>1,false,nv,!o.mmproj.empty());
-  s.prefill=parallel*prompt_bytes(c,o.context,row,grouped,false);
-  if (parallel==1 && nv && !o.draft && o.drafter.empty() && !o.ngram && o.mmproj.empty() &&
-      adjacent_supported(c,o.context)) s.adjacent_prefill=adjacent_bytes(c,row);
+  const bool adjacent=parallel==1 && nv && !o.draft && o.drafter.empty() && !o.ngram && o.mmproj.empty() &&
+                      adjacent_supported(c,o.context);
+  s.prefill=parallel*prompt_bytes(c,o.context,row,grouped,false,adjacent);
+  if (adjacent) s.adjacent_prefill=adjacent_bytes(c,row);
   const auto streamed=parallel*prompt_bytes(c,o.context,row,grouped,true);
   s.stream_fixed=fixed-3*s.page*c.layers+(streamed-s.prefill);
   const auto packed=ExpertFile::open(file,c,expert_file_path(o.gguf,o.expert_cache_unpacked_path));

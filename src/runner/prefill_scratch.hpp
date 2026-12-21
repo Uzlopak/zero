@@ -12,18 +12,23 @@ struct PrefillBuffer {
   size_t words;
   size_t group=0;
   // Only the first member of a group allocates storage, sized for its largest member.
-  size_t owner=0,capacity=0;
+  size_t owner=0,capacity=0,offset=0;
 };
 
 // PLE, GDN or attention, and the FFN run in order with a barrier between
-// stages, including on paired graphs. Each group has one live buffer at a time.
-inline auto prefill_scratch(const Qwen4Config& config,size_t m,size_t stride,size_t lists,size_t count_rows) {
+// stages. Simultaneously live views of an allocation must be disjoint.
+inline auto prefill_scratch(const Qwen4Config& config,size_t m,size_t stride,size_t lists,size_t count_rows,
+                            bool reuse_partials=false) {
   const size_t hidden=config.hidden,wide=hidden*config.hc_count,d=config.head_dim;
   const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner,vh=config.value_heads;
   // The verifier retains ple_normed through acceptance. Its only predecessor
   // is the raw PLE key, consumed before ple_gate. Retained GDN inputs use
   // per-layer verifier storage. Counts and selected cells stay observable.
   enum : size_t { separate, attention, gates, queries, shared_expert, ple, groups };
+  // On the 1,024-row graph attention consumes the normalized rows before
+  // writing partials. PLE and the expert sum still need the start of this
+  // allocation while producing normalized rows, so use the last 32 MiB.
+  const size_t normalized_at=reuse_partials?3*m*wide:0;
   auto layout=std::to_array<PrefillBuffer>({
       {"query",m*wide,attention}, {"ple_gated",m*wide,gates},
       {"value",m*hidden,queries}, {"embedding",m*hidden,shared_expert},
@@ -51,7 +56,8 @@ inline auto prefill_scratch(const Qwen4Config& config,size_t m,size_t stride,siz
       {"cells",m*qwen4_qsa_row(config.indexer_top_k/config.pool)},
       {"logits",m*config.experts},{"routes",m*2*config.experts_used},
       {"gate_sum",m*16},{"counts",lists*count_rows},{"order",lists*m},
-      {"s_gate",m*config.shared_width},{"s_up",m*config.shared_width},{"key_normed",m*wide},
+      {"s_gate",m*config.shared_width},{"s_up",m*config.shared_width},
+      {"key_normed",m*wide,reuse_partials?attention:separate,0,0,normalized_at},
       {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"starts",lists},{"wide16",m*wide/2}});
   std::array<size_t,groups> first;
   first.fill(layout.size());
@@ -62,7 +68,7 @@ inline auto prefill_scratch(const Qwen4Config& config,size_t m,size_t stride,siz
     if (group==separate || first[group]==layout.size()) first[group]=i;
     buffer.owner=first[group];
     auto& capacity=layout[buffer.owner].capacity;
-    capacity=std::max(capacity,buffer.words);
+    capacity=std::max(capacity,buffer.offset+buffer.words);
   }
   return layout;
 }

@@ -7,6 +7,7 @@
 #include <deque>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace zero {
 // Only the routed projection spans both chunks. Keep the two causal
@@ -17,7 +18,9 @@ inline constexpr uint32_t adjacent_steps=adjacent_chunk+2;
 inline bool adjacent_supported(const Qwen4Config& c,uint32_t positions) {
   return positions>=adjacent_width && c.layers==40 && c.hidden==2048 && c.hc_count==4 &&
          c.experts==256 && c.experts_used==8 && c.expert_width==512 && c.pool==4 &&
-         c.heads==16 && c.head_dim==256 && c.indexer_top_k==2048;
+         c.heads==16 && c.head_dim==256 && c.indexer_top_k==2048 && c.hc_rank==256 &&
+         c.key_heads==16 && c.value_heads==32 && c.state_size==128 && c.inner==4096 &&
+         c.recurrent.size()==c.layers && c.recurrent.front();
 }
 
 inline bool adjacent_prompt(size_t position,size_t tokens,uint32_t blocks) {
@@ -30,30 +33,21 @@ inline constexpr uint32_t adjacent_segments(uint32_t slot) {
   return (slot/slices)%2==0?adjacent_chunk/64:qwen4_attn_segments;
 }
 
-struct AdjacentScratch {
-  // Contiguous pairs feed the embedding, grouping, gather and scatter kernels.
-  // The other retained values only need an independent copy for one half.
-  size_t residual,mixed,routes,outputs,tiles,slots,order,counts,normalized,low,norms,gates,shared;
-  size_t bytes() const {
-    return residual+mixed+routes+outputs+tiles+slots+order+counts+normalized+low+norms+gates+shared;
-  }
+// Offsets and lengths are in 32-bit words relative to the original 1,024-row
+// allocation. A null owner requests independent storage at graph creation.
+enum class AdjacentScope { common, left, right, combined };
+struct AdjacentRange {
+  AdjacentScope scope;
+  const char* name;
+  const char* owner;
+  size_t offset,words;
 };
-
-inline AdjacentScratch adjacent_scratch(const Qwen4Config& c) {
-  const size_t m=adjacent_chunk,k=c.hidden,wide=k*c.hc_count;
-  const size_t entries=adjacent_width*c.experts_used+8*c.experts;
-  const size_t outputs=adjacent_width*c.experts_used*k;
-  const size_t partials=size_t(qwen4_attn_slice)*c.heads*qwen4_attn_segments*(c.head_dim+2);
-  const size_t slots=entries*c.expert_width/2;
-  // Attention partials and the PLE key are dead before routed outputs and down inputs.
-  return {8*m*wide,8*m*k,16*m*c.experts_used,outputs<=partials?0:4*outputs,
-          4*entries*(k/32)*17,slots<=m*wide?0:4*slots,8*m*c.experts,8*c.experts,
-          4*m*wide,4*m*(c.hc_rank+16),4*m*c.hc_count,4*m*16,4*m*k};
-}
+[[nodiscard]] std::vector<AdjacentRange> adjacent_ranges(const Qwen4Config&);
 
 inline uint64_t adjacent_bytes(const Qwen4Config& c,uint64_t row_bytes) {
   // As in the fit model, allow one MiB per plain and timed command list.
-  return adjacent_scratch(c).bytes()+adjacent_width*(row_bytes+20)+64+
+  const uint64_t normalized=uint64_t(adjacent_chunk)*c.hidden*c.hc_count*sizeof(float);
+  return normalized+adjacent_width*(row_bytes+20)+64+
          2ull*c.layers*(1u<<20)+2ull*16*(128+2*qwen4_qsa_gate_slots);
 }
 

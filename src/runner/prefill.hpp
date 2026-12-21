@@ -156,6 +156,7 @@ class Qwen4ZePrefill {
                                       const ZeBuffer&,const ZeBuffer&);
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
+  ZeBuffer normalized_view_;
   std::unique_ptr<AdjacentPrefill> adjacent_;
   std::vector<ZeBatch> batches_;
   uint32_t midpoint_=0;

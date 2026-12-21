@@ -133,7 +133,9 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   const bool together=single_batch(width,stream,grouped);
   const bool per_layer=stream || grouped;
   const size_t lists=config.experts*(stream?2u:1u);
-  const auto sizes=prefill_scratch(config,p->capacity_,p->stride_,lists,per_layer?layers:1);
+  const bool reuse_partials=nvfp4 && !stream && !weights.paged_state() && !vision && !vision_server &&
+      !taps && p->capacity_==adjacent_chunk && adjacent_supported(config,positions);
+  const auto sizes=prefill_scratch(config,p->capacity_,p->stride_,lists,per_layer?layers:1,reuse_partials);
   // Kernels that address a buffer with 32-bit offsets (stateful addressing): the attention kernels, the batched
   // expert kernels (tiles and outputs), hyper-connection buffers, and f16_pack.
   for (const auto& scratch:sizes) {
@@ -153,6 +155,11 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     if (scratch.capacity) {
       ZERO_ASSIGN(buffer,weights.zeros(scratch.capacity*4));
       p->buffers_[scratch.name]=buffer;
+    } else if (scratch.offset) {
+      const auto& owner=*p->buffers_.at(sizes[scratch.owner].name);
+      ZERO_ASSIGN(view,ZeBuffer::view(owner,scratch.offset*4,scratch.words*4));
+      p->normalized_view_=std::move(view);
+      p->buffers_[scratch.name]=&p->normalized_view_;
     } else p->buffers_[scratch.name]=p->buffers_.at(sizes[scratch.owner].name);
   }
 
@@ -176,10 +183,17 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       ZERO_ASSIGN(batch,ZeBatch::create(context,(40*width+64)*count,stream));
       p->batches_.push_back(std::move(batch));
     }
-    if (!i)
-      ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/128,width,1},
-          {128,1,1},{p->ids_,ZeArg(*table).reads(table->size()/config.vocab*width),*p->buffers_.at("residual"),
-           ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)}));
+    if (!i) {
+      // The adjacent graph keeps two independent residual spans. Embed
+      // directly into each so neither a contiguous copy nor a gather is needed.
+      const auto count=adjacent?adjacent_chunk:width;
+      for (uint32_t start=0;start<width;start+=count) {
+        const auto& buffers=adjacent?p->adjacent_->halves[start/count].buffers:p->buffers_;
+        ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/128,count,1},
+            {128,1,1},{ZeArg(p->ids_,start*4),ZeArg(*table).reads(table->size()/config.vocab*count),
+             *buffers.at("residual"),ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)}));
+      }
+    }
     if (!i && vision)
       ZERO_CHECK(p->batches_.back().add("vision_embed",p->kernels_.at("vision_embed").kernel,{config.hidden/128,width,1},
           {128,1,1},{*p->buffers_.at("residual"),vision->embeddings,vision->positions,p->step_,
@@ -207,8 +221,11 @@ std::span<uint8_t> Qwen4ZePrefill::rows(uint32_t t) {
 }
 
 const void* Qwen4ZePrefill::residual(uint32_t t) const {
-  const auto it=buffers_.find("residual");
-  if (it==buffers_.end() || t>=width) return nullptr;
+  if (t>=width) return nullptr;
+  const auto& buffers=adjacent_?adjacent_->halves[t/adjacent_chunk].buffers:buffers_;
+  if (adjacent_) t%=adjacent_chunk;
+  const auto it=buffers.find("residual");
+  if (it==buffers.end()) return nullptr;
   return static_cast<const char*>(it->second->mapped())+size_t(t)*c_.hidden*c_.hc_count*4;
 }
 

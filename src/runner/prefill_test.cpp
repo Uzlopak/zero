@@ -7,6 +7,75 @@
 #include <algorithm>
 #include <string_view>
 
+namespace {
+using namespace zero;
+void check_adjacent_scratch(const Qwen4Config& model) {
+  const auto original=prefill_scratch(model,adjacent_chunk,1024,model.experts,1);
+  const auto base=prefill_scratch(model,adjacent_chunk,1024,model.experts,1,true);
+  const auto total=[](const auto& layout) {
+    size_t words=0;
+    for (const auto& b:layout) words+=b.capacity;
+    return words*4;
+  };
+  test_require(total(original)==total(base)+(32u<<20),"reuse the regular normalized scratch");
+  const auto views=adjacent_ranges(model);
+  using enum AdjacentScope;
+  struct Range { size_t owner,first,end; };
+  const auto base_range=[&](std::string_view name) {
+    const auto it=std::ranges::find(base,name,&PrefillBuffer::name);
+    test_require(it!=base.end(),"unknown adjacent buffer");
+    return Range{it->owner,it->offset,it->offset+it->words};
+  };
+  const auto range=[&](AdjacentScope scope,std::string_view name) {
+    auto result=base_range(name);
+    for (const auto& v:views) if (v.name==name && (v.scope==common || v.scope==scope)) {
+      result={v.owner?base_range(v.owner).owner:base.size(),v.offset,v.offset+v.words};
+    }
+    return result;
+  };
+  size_t allocated=0;
+  for (const auto& v:views) {
+    if (!v.owner) {
+      test_require(v.scope==right && std::string_view(v.name)=="key_normed" && !v.offset,
+                   "only the second chunk's normalized rows need their own allocation");
+      allocated+=4*v.words;
+      continue;
+    }
+    const auto owner=base_range(v.owner).owner;
+    test_require(v.words && v.offset%16==0 && v.offset+v.words<=base[owner].capacity,"adjacent view outside scratch");
+  }
+  const auto separate=[](std::initializer_list<Range> live) {
+    for (auto a=live.begin();a!=live.end();++a) for (auto b=a+1;b!=live.end();++b)
+      test_require(a->owner!=b->owner || a->end<=b->first || b->end<=a->first,"overlapping adjacent lifetimes");
+  };
+  const auto l=[&](const char* n){return range(left,n);};
+  const auto r=[&](const char* n){return range(right,n);};
+  const auto both=[&](const char* n){return range(combined,n);};
+  const auto normalized=base_range("key_normed");
+  test_require(normalized.owner==base_range("partials").owner && normalized.end<=base[normalized.owner].capacity,
+               "normalized rows must fit in the regular attention workspace");
+  separate({normalized,base_range("query"),base_range("ple_gated"),base_range("key"),base_range("value")});
+  separate({normalized,base_range("outputs"),base_range("residual"),base_range("shared"),base_range("low")});
+  test_require(allocated==(32u<<20) && total(base)+allocated==total(original),
+               "move the normalized allocation into the optional graph");
+  separate({l("residual"),r("residual"),l("key_normed"),r("key_normed"),l("norms"),r("norms"),
+            l("low"),r("low"),both("outputs")});
+  separate({l("residual"),r("residual"),r("query"),r("key_normed"),r("value"),r("ple_gated"),r("ple_normed")});
+  separate({r("qkv"),r("conv"),r("z"),r("delta"),l("mixed"),l("shared"),l("low"),l("key_normed")});
+  separate({r("qg"),r("partials"),r("q"),l("mixed"),l("shared"),l("low"),l("gate_sum"),l("routes"),
+            r("low"),r("norms")});
+  separate({both("mixed"),both("x16_tiles"),both("order"),both("counts"),both("routes")});
+  separate({both("x16_tiles"),both("slot_tiles"),both("order"),l("shared"),r("shared"),l("low"),r("low")});
+  separate({both("outputs"),both("slot_tiles"),both("order"),both("counts"),both("routes"),
+            l("low"),r("low"),l("gate_sum"),r("gate_sum"),l("shared"),r("shared"),l("residual"),r("residual")});
+  for (const char* name:{"mixed","routes","counts","outputs"}) {
+    const auto a=l(name),b=r(name),pair=both(name);
+    test_require(a.owner==pair.owner && b.owner==pair.owner && a.first==pair.first &&
+                 a.end==b.first && b.end==pair.end,"expert rows must concatenate in token order");
+  }
+}
+}
+
 int main() {
   using namespace zero;
   Qwen4Config config;
@@ -18,17 +87,19 @@ int main() {
   {
     auto model=config;
     model.experts=256;
+    model.recurrent.assign(model.layers,true);
     test_require(adjacent_supported(model,2048) && !adjacent_supported(model,2047) &&
                  !adjacent_supported(config,2048),"restrict the paired expert graph to its tested shape");
     test_require(adjacent_prompt(0,2048,512) && adjacent_prompt(0,2304,512) &&
                  !adjacent_prompt(0,2047,512) && !adjacent_prompt(0,2049,512) &&
                  !adjacent_prompt(0,2048,511) && !adjacent_prompt(1024,2048,512),
                  "keep short calls, leading remainders and sparse transitions separate");
-    const auto plan=adjacent_scratch(model);
-    test_require(plan.bytes()>0 && plan.bytes()<220u*1024*1024,"bounded extra prompt scratch");
-    test_require(plan.outputs==0 && plan.slots==0,"borrow partials and expired PLE scratch");
+    check_adjacent_scratch(model);
+    model.recurrent[0]=false;
+    test_require(!adjacent_supported(model,2048),"keep the paired schedule restricted to the tested layer order");
+    model.recurrent[0]=true;
     const auto bytes=adjacent_bytes(model,1024);
-    test_require(bytes>plan.bytes() && adjacent_fits(bytes+4096,4096,bytes) &&
+    test_require(bytes>(114u<<20) && bytes<(115u<<20) && adjacent_fits(bytes+4096,4096,bytes) &&
                  !adjacent_fits(bytes+4095,4096,bytes) && !adjacent_fits(1,4096,bytes),
                  "preserve headroom without unsigned underflow");
     test_require(adjacent_segments(3)==16 && adjacent_segments(4)==32 &&
