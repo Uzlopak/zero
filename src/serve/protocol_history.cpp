@@ -44,6 +44,12 @@ std::string message(std::string_view role, std::string_view body, std::string ex
 [[nodiscard]] Status anthropic(Element item,std::string& list) {
   const auto role=text(item,"role");
   const auto value=field(item,"content");
+  // Claude Code adds system messages between turns; they are rendered where they stand.
+  if (role=="system" && value) {
+    ZERO_ASSIGN(body,content(*value,true));
+    append(list,message("system",body));
+    return {};
+  }
   if ((role!="user" && role!="assistant") || !value) return failure("each message needs a user or assistant role and content");
   if (value->is_string()) {
     append(list,message(role,text(item,"content")));

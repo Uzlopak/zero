@@ -95,6 +95,8 @@ std::vector<std::pair<std::string, std::string>> claude_env(const ConnectTarget&
       {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"},
       {"DISABLE_AUTOUPDATER", "1"},
       {"DISABLE_TELEMETRY", "1"},
+      // Its attribution line opens the system prompt and changes after compaction, voiding the prompt cache.
+      {"CLAUDE_CODE_ATTRIBUTION_HEADER", "0"},
       {"CLAUDE_CODE_MAX_CONTEXT_TOKENS", std::to_string(target.context)},
       {"CLAUDE_CODE_MAX_OUTPUT_TOKENS", std::to_string(output_cap(target))},
   };
@@ -325,8 +327,8 @@ const std::vector<Harness>& harnesses() {
        "opencode --model zero/qwen4", "npm i -g opencode-ai", {}},
       {AppKind::codex, "codex", "Codex CLI", "responses + tools", "codex-cli 0.179.0", "tested (codex-cli 0.179.0)", "responses",
        "codex exec --skip-git-repo-check \"your task\"", "npm i -g @openai/codex", {}},
-      {AppKind::claude_code, "claude-code", "Claude Code", "messages + tools", "Claude Code 2.1.302",
-       "tested (Claude Code 2.1.302)", "messages", "claude -p \"your task\"", "npm i -g @anthropic-ai/claude-code",
+      {AppKind::claude_code, "claude-code", "Claude Code", "messages + tools", "Claude Code 2.1.354",
+       "tested (Claude Code 2.1.354)", "messages", "claude -p \"your task\"", "npm i -g @anthropic-ai/claude-code",
        {"claude"}},
       {AppKind::cline, "cline", "Cline", "chat + tools", "Cline 3.17", "tested (Cline 3.17)", "chat", "",
        "Install Cline in VS Code (saoudrizwan.claude-dev)", {}},

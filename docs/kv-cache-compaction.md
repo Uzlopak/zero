@@ -184,6 +184,13 @@ The goal is a robust implementation with little RAM.
 Acceptance: the trace shows, per request, which boundary was used and why the
 longer ones were not.
 
+Status (2026-12-22): recorded with Codex 0.179.0, OpenCode 2.6.6 and Claude
+Code 2.1.354. Codex and Claude Code needed server support for new request
+fields first. Claude Code's attribution line changes after compaction and
+voided the cache; `zero connect claude-code` now turns it off, after which
+`/compact` and the next turn resume from checkpoints. pi, omp and Hermes are
+not installed and not recorded.
+
 ### 1. Keep an anchor checkpoint at the conversation start
 
 Status (2026-12-21): implemented and checked on the GPU with the compaction

@@ -122,6 +122,15 @@ conversation, so only that message is read.
   when asked. `zero connect codex` writes this setting.
 - Zero takes function tools only, so `zero connect codex` also turns off
   Codex's web search, subagent, goal and user-question tools.
+- `/v1/messages` takes what Claude Code 2.1.354 sends: `output_config.effort`
+  (checked, not applied), `thinking: {"type": "adaptive"}` (the server's
+  default), a `context_management` edit that keeps all thinking,
+  `defer_loading` on tools (they are offered as usual) and `system` messages
+  between turns.
+  `zero connect claude-code` sets `CLAUDE_CODE_ATTRIBUTION_HEADER=0`: that
+  line opens the system prompt and changes after compaction, so nothing would
+  be reused. With `--constrain-tools`, Claude Code 2.1.354's tool schemas
+  exceed the GPU grammar's string limit and requests fail; serve without it.
 - `/v1/responses` accepts and ignores `prompt_cache_key`, `client_metadata`,
   `reasoning.summary` and `include: ["reasoning.encrypted_content"]`.
 

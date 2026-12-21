@@ -231,6 +231,8 @@ void test_roots_and_config() {
                !toml.contains("multi_agent"), "Codex compacts on the server, without the deprecated agent flag");
   const auto& claude = *find_harness("claude-code");
   const auto claude_files = render_files(claude, target);
+  // The attribution line starts the system prompt and changes after compaction, which would void the whole cache.
+  test_require(claude_files[0].text.contains("\"CLAUDE_CODE_ATTRIBUTION_HEADER\": \"0\""), "Claude Code keeps its prompt cacheable");
   test_require(claude_files.size() == 1 && claude_files[0].text.contains("\"ANTHROPIC_BASE_URL\": \"http://127.0.0.1:8080\""),
                "Claude Code config points at the server root without /v1");
   bool simple = false;

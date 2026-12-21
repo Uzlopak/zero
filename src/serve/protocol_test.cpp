@@ -157,6 +157,20 @@ void calls(ServeApi& api,std::string& history) {
   auto invalid=post(api,"/v1/responses","{\"input\":"+json_quote(xml)+",\"stream\":true}");
   test_require(invalid.ended && !invalid.events.empty() && invalid.names.back()=="error" &&
     !std::ranges::contains(invalid.names,"response.completed"),"invalid generated tool is a terminal error");
+  // Claude Code 2.1.354: effort, adaptive thinking, keep-all context management, deferred tools
+  // and a system message after the first user message.
+  const std::string turns=R"({"max_tokens":2,"messages":[{"role":"user","content":"hi"},)"
+      R"({"role":"system","content":[{"type":"text","text":"env note"}]},{"role":"user","content":"go"}])";
+  post(api,"/v1/messages",turns+R"(,"output_config":{"effort":"high"},"thinking":{"type":"adaptive","display":"omitted"},)"
+      R"("context_management":{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]},)"
+      R"("tools":[{"name":"read","defer_loading":true,"input_schema":{"type":"object"}}]})");
+  test_require(history.contains("env note") && history.find("\"hi\"")<history.find("env note") &&
+      history.find("env note")<history.find("\"go\""),"a later system message keeps its place");
+  for (const auto bad:{R"(,"output_config":{"effort":"huge"}})",R"(,"output_config":{"format":{}}})",
+      R"(,"context_management":{"edits":[{"type":"clear_tool_uses_20250919"}]}})",
+      R"(,"context_management":{"edits":[{"type":"clear_thinking_20251015","keep":1}]}})",
+      R"(,"tools":[{"name":"r","defer_loading":1,"input_schema":{}}]})"})
+    post(api,"/v1/messages",turns+bad,400);
 }
 // The compact request renders the conversation exactly as /v1/responses does, then adds one user message.
 void compaction() {

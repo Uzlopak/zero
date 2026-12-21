@@ -10,10 +10,15 @@ namespace {
     std::string list;
     size_t index=0;
     for (auto tool:entries) {
-      if (messages) ZERO_CHECK(check_keys(tool,{"name","type","description","input_schema","strict","cache_control"}));
+      if (messages) ZERO_CHECK(check_keys(tool,{"name","type","description","input_schema","strict","cache_control","defer_loading"}));
       else ZERO_CHECK(check_keys(tool,{"name","type","description","parameters","strict"}));
       if (messages ? field(tool,"type") && text(tool,"type")!="custom" : text(tool,"type")!="function")
         return failure("only client function tools are supported");
+      // A deferred tool is offered like any other.
+      if (const auto deferred=field(tool,"defer_loading")) {
+        bool flag=false;
+        if (deferred->get(flag)) return failure("defer_loading must be boolean");
+      }
       const auto name=text(tool,"name");
       if (name.empty()) return failure("tools need a name");
       std::string definition="{\"type\":\"function\",\"function\":{\"name\":"+json_quote(name);
@@ -107,14 +112,32 @@ namespace {
 }
 [[nodiscard]] Status message_options(std::string& out,Element root) {
   ZERO_CHECK(check_keys(root,{"model","messages","system","stream","temperature","top_p","top_k","max_tokens",
-      "tools","tool_choice","stop_sequences","thinking","metadata","cache_control"}));
+      "tools","tool_choice","stop_sequences","thinking","metadata","cache_control","output_config","context_management"}));
+  // The effort is checked and not applied: it must not turn thinking on for every request.
+  if (const auto output=field(root,"output_config")) {
+    ZERO_CHECK(check_keys(*output,{"effort"}));
+    const auto effort=text(*output,"effort");
+    if (effort!="low" && effort!="medium" && effort!="high" && effort!="xhigh" && effort!="max")
+      return failure("unsupported output effort");
+  }
+  // Zero always keeps the thinking it is sent, so only that edit is a no-op.
+  if (const auto management=field(root,"context_management")) {
+    ZERO_CHECK(check_keys(*management,{"edits"}));
+    Array edits;
+    if ((*management)["edits"].get(edits)) return failure("context_management needs edits");
+    for (auto edit:edits) {
+      ZERO_CHECK(check_keys(edit,{"type","keep"}));
+      if (text(edit,"type")!="clear_thinking_20251015" || text(edit,"keep")!="all")
+        return failure("unsupported context management edit");
+    }
+  }
   if (const auto stop=field(root,"stop_sequences")) {
     if (!stop->is_array()) return failure("stop_sequences must be an array");
     out+=",\"stop\":"+simdjson::minify(*stop);
   }
   if (const auto k=field(root,"top_k")) out+=",\"top_k\":"+simdjson::minify(*k);
   if (const auto thinking=field(root,"thinking")) {
-    ZERO_CHECK(check_keys(*thinking,{"type","budget_tokens"}));
+    ZERO_CHECK(check_keys(*thinking,{"type","budget_tokens","display"}));
     const auto type=text(*thinking,"type");
     if (type=="disabled" && !field(*thinking,"budget_tokens")) out+=",\"enable_thinking\":false";
     else if (type=="enabled") {
@@ -122,7 +145,7 @@ namespace {
       if ((*thinking)["budget_tokens"].get(budget) || !budget || budget>UINT32_MAX)
         return failure("thinking needs a positive budget_tokens");
       out+=",\"enable_thinking\":true,\"reasoning_budget\":"+std::to_string(budget);
-    } else return failure("unsupported thinking mode");
+    } else if (type!="adaptive" || field(*thinking,"budget_tokens")) return failure("unsupported thinking mode");
   }
   return {};
 }
