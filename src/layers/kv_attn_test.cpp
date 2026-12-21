@@ -7,6 +7,7 @@
 #include "core/test_support.hpp"
 #include "ze/batch.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -109,6 +110,19 @@ int main(int argc, char** argv) {
 
   test_require(std::memcmp(plain.mapped(),over_all.mapped(),tokens*partial*4)==0,
       "attn_qsa_nvfp4 over every cell equals attn_g8_nvfp4");
+  for (uint32_t live : {1u,3u,7u}) {
+    std::vector<float> guarded(tokens*partial,-777.f);
+    std::fill_n(guarded.data(),size_t(live)*partial,0.f);
+    auto shorter=upload(*context,guarded);
+    auto check=test_value(ZeBatch::create(*context,1));
+    test_ok(check.add("attn_g8_nvfp4",dense.kernel,{kv,live,runs},{128,1,1},{q,shorter,k,v,step,u(kv)}));
+    test_ok(check.prepare());
+    test_ok(check.run());
+    test_require(!std::memcmp(plain.mapped(),shorter.mapped(),size_t(live)*partial*4),"dense partial prefix changed");
+    auto* tail=shorter.data<float>()+size_t(live)*partial;
+    test_require(std::all_of(tail,shorter.data<float>()+guarded.size(),[](float x){return x==-777.f;}),
+                 "dense partial prefix overran output");
+  }
   // The vision decoder preserves the FP32 dot-product order after KV rounding.
   // Compare all partials, including the empty runs and the last short chunk.
   const auto full_k=upload(*context,keys), full_v=upload(*context,values);

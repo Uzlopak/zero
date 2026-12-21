@@ -4,6 +4,7 @@
 #include "ze/kernels.hpp"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 namespace {
 using namespace zero;
@@ -77,6 +78,9 @@ void compare(ZeContext& ctx, const Decoder& decoder, const std::string& dir, uin
 }
 void silu_midpoint(ZeContext& ctx) {
   auto kernel = test_value(Qwen4ZeKernel::load(ctx, ze_kernel_directory(), "asr_decoder_silu"));
+  const auto& info=kernel.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes && !info.private_bytes,
+               "BF16 SiLU resources");
   auto src = test_value(ZeBuffer::create(ctx, 6144 * 2));
   auto dst = test_value(ZeBuffer::create(ctx, 3072 * 2));
   std::fill_n(src.data<uint16_t>(), 3072, uint16_t(0x40be));
@@ -86,6 +90,55 @@ void silu_midpoint(ZeContext& ctx) {
   test_ok(b.prepare());
   test_ok(b.run());
   for (uint32_t i = 0; i < 3072; ++i) test_require(dst.data<uint16_t>()[i] == 0x40bd, "BF16 SiLU midpoint");
+  for (uint32_t rows : {1u,2u,3u}) {
+    auto original=test_value(ZeBuffer::create(ctx,size_t(rows)*6144*2));
+    auto permuted=test_value(ZeBuffer::create(ctx,size_t(rows)*6144*2));
+    auto expected=test_value(ZeBuffer::create(ctx,(size_t(rows)*3072+16)*2));
+    auto actual=test_value(ZeBuffer::create(ctx,(size_t(rows)*3072+16)*2));
+    for (uint32_t row=0;row<rows;++row) for (uint32_t i=0;i<3072;++i) {
+      const uint16_t gate=uint16_t(0x3e00u+((i*37u+row*101u)%0x300u));
+      const uint16_t up=uint16_t(0x3f00u+((i*53u+row*79u)%0x100u));
+      const uint32_t j=(i&~3u)+(3u-(i&3u));
+      original.data<uint16_t>()[size_t(row)*6144+i]=gate;
+      original.data<uint16_t>()[size_t(row)*6144+3072+i]=up;
+      permuted.data<uint16_t>()[size_t(row)*6144+j]=gate;
+      permuted.data<uint16_t>()[size_t(row)*6144+3072+j]=up;
+    }
+    std::fill_n(expected.data<uint16_t>(),size_t(rows)*3072+16,uint16_t(0xa55a));
+    std::fill_n(actual.data<uint16_t>(),size_t(rows)*3072+16,uint16_t(0xa55a));
+    auto compare=test_value(ZeBatch::create(ctx,2));
+    test_ok(compare.add("silu",kernel.kernel,{rows*6,1,1},{128,1,1},{original,expected}));
+    test_ok(compare.add("silu",kernel.kernel,{rows*6,1,1},{128,1,1},{permuted,actual}));
+    test_ok(compare.prepare());
+    test_ok(compare.run());
+    for (uint32_t row=0;row<rows;++row) for (uint32_t i=0;i<3072;++i) {
+      const uint32_t j=(i&~3u)+(3u-(i&3u));
+      test_require(expected.data<uint16_t>()[size_t(row)*3072+i]==actual.data<uint16_t>()[size_t(row)*3072+j],
+                   "BF16 SiLU lane permutation");
+    }
+    for (size_t i=size_t(rows)*3072;i<size_t(rows)*3072+16;++i)
+      test_require(expected.data<uint16_t>()[i]==0xa55a && actual.data<uint16_t>()[i]==0xa55a,"BF16 SiLU guard");
+  }
+  if (const char* baseline=std::getenv("ZERO_ASR_SILU_BASELINE")) {
+    auto control=test_value(Qwen4ZeKernel::load(ctx,baseline,"asr_decoder_silu"));
+    constexpr uint32_t rows=22, count=rows*3072;
+    auto input=test_value(ZeBuffer::create(ctx,size_t(rows)*6144*2));
+    auto a=test_value(ZeBuffer::create(ctx,(size_t(count)+16)*2));
+    auto z=test_value(ZeBuffer::create(ctx,(size_t(count)+16)*2));
+    for (uint32_t row=0;row<rows;++row) for (uint32_t i=0;i<3072;++i) {
+      input.data<uint16_t>()[size_t(row)*6144+i]=uint16_t(row*3072+i);
+      input.data<uint16_t>()[size_t(row)*6144+3072+i]=uint16_t(0x3e00u+((i*37u+row*101u)%0x300u));
+    }
+    std::fill_n(a.data<uint16_t>(),count+16,uint16_t(0xa55a));
+    std::fill_n(z.data<uint16_t>(),count+16,uint16_t(0xa55a));
+    auto check=test_value(ZeBatch::create(ctx,2));
+    test_ok(check.add("silu control",control.kernel,{rows*6,1,1},{128,1,1},{input,a}));
+    test_ok(check.add("silu candidate",kernel.kernel,{rows*6,1,1},{128,1,1},{input,z}));
+    test_ok(check.prepare());
+    test_ok(check.run());
+    test_require(!std::memcmp(a.mapped(),z.mapped(),(size_t(count)+16)*2),"BF16 SiLU differs from control");
+    for (uint32_t i=count;i<count+16;++i) test_require(a.data<uint16_t>()[i]==0xa55a,"BF16 SiLU control guard");
+  }
 }
 void ties(ZeContext& ctx) {
   auto kernel = test_value(Qwen4ZeKernel::load(ctx, ze_kernel_directory(), "asr_decoder_argmax"));

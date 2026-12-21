@@ -34,6 +34,26 @@ check register use and zero spills/fills. Level Zero kernel assembly in
 | 9 | Review direct-load and packed tile layouts | Register tiles encode DPAS operand mappings and transpose loads | Existing 140T assembly has established Q4_K and SLM contracts |
 | 10 | Tighten benchmark diagnostics | The project records manifests, spills and paired regression trials | Zero already requires stronger end-to-end PP/TG acceptance |
 
+## Screening status
+
+The December 21 screens below used Qwen4-35B-A3B UD-IQ4_XS, a BF16 engram,
+NVFP4 KV and resident experts on the Arc 140T. These results cover specific
+implementations, not every possible application of each idea.
+
+| Survey item | Current status |
+| --- | --- |
+| 1. Descriptor reuse | Q8 decode surface handles are already outside the panel loop; no redundant 2D descriptor was identified there. No new variant benchmarked. |
+| 2. Cooperative prefetch | Q8 multi-row load-ahead screen: no established throughput gain; restored. |
+| 3. Projection destinations | Repeated existing paired QSA/GDN screens: slower or indistinguishable; not adopted. |
+| 4. Tile traversal | Q8 prefill snake-order screen: no established PP/TG gain; restored. |
+| 5. Attention scheduling | Dense NVFP4 reverse-query-order screen: no established PP/TG gain; restored. |
+| 6. Wide vector loads | ASR BF16 SiLU wider-load screen: bit-identical, but no full-transcription gain; restored. |
+| 7. Rotary/cache writes | Qwen4 and ASR already write rotary keys directly; the existing vision fusion was benchmarked and retained. |
+| 8. Register tiles and SLM | Existing packed eight-row Q8 decode trial remeasured; slower medians on all four tested projections. |
+| 9. Normalization/activation fusion | Vision up/GELU is already fused; a single-token ASR gate/up/SiLU prototype did not improve transcription. |
+| 10. Split reductions | The proposed atomic split-K changes reduction order and is outside the current exactness contract. |
+| 11. Benchmark diagnostics | Existing trace and benchmark metadata cover the measured paths; no diagnostic change proposed. |
+
 ## 1. Hoist a 2D block-load descriptor out of a loop
 
 The optional [2D descriptor helper](../../SyclKittens/include/ops/warp/memory/tile/gl_desc.dp.hpp)
@@ -61,6 +81,31 @@ outputs and full continuation exactly. Do not copy inline SYCL assembly or
 assume that another device's payload encoding or intrinsic is identical.
 
 ## 2. Deduplicate cooperative prefetch
+
+### Q8 verification load-ahead screen
+
+`q8_xmx_row` already sets its four stateful surface handles outside its
+panel loop and pipelines demand loads; these are not the library's 2D-load
+payloads. The [existing audit](performance-investigation.md#projection-screens)
+did not find a separate prefetch stream to deduplicate. The related
+`q8_xmx_verify` has a separate multi-row loop. A hand-edited trial issued
+the next panel after the current DPAS operands were consumed, without
+changing the accumulation or output layout. It skipped the final read.
+
+The Q8/A16 layer test passed with 128 GRFs, SIMD8 and no spills, including
+verification widths 2–8, partial output tiles and a single 64-channel panel.
+In separate profiled MTP runs, `q8_xmx_verify` used 559.97 ms control versus
+556.02 ms trial over 127 decoded tokens; the outputs and accepted drafts
+matched. These are aggregate profiled dispatch times, not throughput.
+
+Four unprofiled code-prompt MTP launches, in control/trial/trial/control
+order with three 128-token samples per launch, averaged 38.96 / 38.96 /
+38.81 / 39.28 decode tokens/s. All runs used NVFP4 KV, resident experts
+and no profiling; all accepted 92 of 108 drafts. The difference did not
+establish a gain, so the production assembly was restored. Raw JSON and the
+trial assembly are in `build/sycl-q8-*.json` and `build/sycl-q8-trial/`.
+No inference about other prefetch mappings or projection shapes follows from
+this result.
 
 In [bf16_gemm.dp.cpp](../../SyclKittens/kernels/gemm/bf16_gemm.dp.cpp), each
 subgroup prefetches an assigned portion of the A/B workgroup panel instead of
@@ -91,6 +136,27 @@ hardware width, and the bank-contiguous stride.
 
 ## 3. Direct destinations for paired or combined projections
 
+### Paired verification projection recheck
+
+Zero's [packed recorder](../src/runner/prefill_record.cpp) already writes
+QKV and its gate directly to their consumers, and uses `gdn_rates` to project
+both recurrence rates. The older non-packed verifier records separate QSA
+Q and K projections. Two older OpenCL-compiled paired projection probes
+were rerun with the [existing paired harness](performance-investigation.md#projection-screens).
+It checked both outputs byte for byte for widths 2–8, alternated the arms,
+and reported median host submit-to-completion time per projection pair.
+
+The 256-GRF paired QSA form was 8.1–13.4% slower than separate launches;
+its paired GDN form was 5.5–9.4% slower. The 128-GRF narrower QSA form
+changed time by −1.1% to +1.5%, without a consistent win. The accompanying
+128-GRF GDN trial spilled 320 bytes and was 139–170% slower. The packed
+recorder's existing `gdn_rates` is a different implementation and remains
+in use. These are isolated projection screens, not end-to-end throughput;
+the failed or tied forms were not adopted. The local samples and resource
+reports are `build/sycl-projection-pair*.csv` and `.log`. These old probes
+were used only to screen the idea; any retained kernel would require the
+repository's hand-kept Xe assembly and full acceptance checks.
+
 The [QKV GEMM example](../../SyclKittens/kernels/gemm/qkv_gemm.dp.cpp)
 accepts a weight matrix transposed once and can either write one combined
 output or route complete output-column tiles directly to three contiguous Q,
@@ -118,6 +184,30 @@ projection output, tails and following attention or recurrence.
 
 ## 4. Tile traversal and cache locality
 
+### Q8 prefill snake-order screen
+
+`q8_xmx_a16` launches independent 16-token by 512-output-row workgroups.
+The production traversal varies token tiles within an output band. A
+hand-edited trial reversed token-tile order in alternate output bands so
+the band boundary reused the adjacent activation tile. It preserved each
+tile's operations and weight traversal. The Q8/A16 layer test passed,
+including a 40-token, 1,032-output case with partial tiles in both grid
+dimensions; assembly validation passed and resources stayed unchanged.
+
+Four unprofiled `zero bench` launches on Arc 140T with resident experts,
+NVFP4 KV and three samples per launch gave the following mean tokens/s:
+
+| Launch | Control | Trial | Trial | Control |
+| --- | ---: | ---: | ---: | ---: |
+| PP512 | 657.13 | 655.57 | 662.32 | 665.20 |
+| TG96 | 22.45 | 22.37 | 22.38 | 22.39 |
+
+Every JSON report confirmed zero expert-cache slots, a null cache file
+and profiling off. Neither result establishes a gain. The original tile
+order is restored; `build/sycl-snake-*.json` and
+`build/sycl-snake-trial/q8_xmx_a16.asm` retain this local screen. This
+does not rule out a different ordering for a different projection or shape.
+
 SyclKittens' [GEMM](../../SyclKittens/kernels/gemm/bf16_gemm.dp.cpp) includes
 a snake-shaped workgroup traversal for selected shapes and uses different
 prefetch depths by shape. The comments explicitly restrict snake traversal to
@@ -141,6 +231,25 @@ cache gains.
 
 ## 5. Query reuse, causal load balance and attention shapes
 
+### Dense NVFP4 causal query order screen
+
+`attn_g8_nvfp4` already keeps the eight query heads in local memory across
+the K/V loop. A hand-edited trial reversed the independent query workgroups
+within each dense attention slice, putting later and longer causal rows
+first. Each token still used its original query, position and partial-output
+location. The NVFP4 attention test passed byte-for-byte comparisons against
+the all-cells sparse kernel, plus widths 1, 3 and 7 with guarded unused rows;
+the assembly check passed. The kernel retained SIMD8, 128 GRFs and no spills.
+
+Unprofiled resident-model PP512/TG96, three samples per launch in
+control/trial/trial/control order, averaged 655.98/22.32, 655.97/22.39,
+649.25/22.37 and 658.07/22.40 tokens/s respectively. All JSON reports
+showed zero expert-cache slots, a null cache file and profiling disabled.
+This did not establish a gain, so the original query order was restored.
+The local trial and samples are in `build/sycl-attn-trial/` and
+`build/sycl-attn-*.json`. This screens dense NVFP4 attention at the chosen
+prompt length; it does not cover sparse attention or other devices.
+
 The [GQA forward example](../../SyclKittens/kernels/attention/gqa_forward.dp.cpp)
 loads Q into registers once for the K/V loop and reverses the order of causal
 query blocks so larger blocks are scheduled earlier. It chooses some tile and
@@ -162,6 +271,36 @@ actual query tile occupancy and total attention and end-to-end time. Do not
 adopt the example's `seq_q`, subgroup or GRF values from PVC as a rule.
 
 ## 6. Wide vector loads, stores and normalization
+
+The Qwen4 `swiglu` baseline already loads and stores `float4` per work-item.
+In contrast, [`hc_norm`](../shaders/common/hc_norm.cl) assigns each lane
+elements 128 floats apart, accumulating in a fixed order and then reducing
+logical groups of 16. Consecutive lanes already access consecutive floats;
+a wider per-lane load would need a redistribution that preserves each lane's
+existing reduction order and handles the tail. No such exact variant has
+yet been benchmarked.
+
+In the 127-token MTP control trace above, `verify hc_norm` took 2.53 ms and
+`draft hc_norm` 5.07 ms of 3,681 ms reported GPU time. That is a scoped
+profile of those dispatches, not a comparison of vector-load variants or a
+measurement of all normalization in the model.
+
+For ASR, the source-level `asr_decoder_silu` processes four adjacent BF16
+values per lane, but the installed assembly issued separate 16-bit loads.
+A hand-edited trial fetched two dwords per lane for each of the gate and up
+vectors, then kept the existing SiLU and BF16 rounding instructions. An
+exhaustive control comparison covered all 65,536 BF16 gate patterns with
+varied up values; one- to three-row lane permutations and output guards also
+passed. The trial used SIMD8 and 128 GRFs without spills or private memory.
+
+On the JFK audio fixture, four unprofiled full-transcription launches in
+control/trial/trial/control order, each with one first and three warm runs,
+had warm mean wall times of 1,040.88 / 1,058.62 / 1,042.25 / 1,046.95 ms.
+All transcripts and generated-token counts matched. A separate 50-sample
+cached-step screen favored the trial, but that did not translate into a
+repeatable full-transcription gain. The production kernel was restored.
+Local samples and the trial assembly are in `build/sycl-asr-transcribe-*.jsonl`,
+`build/sycl-asr-silu-v2-*.jsonl` and `build/sycl-asr-silu-trial/`.
 
 The [RMSNorm](../../SyclKittens/kernels/norm/rmsnorm.dp.cpp) and
 [LayerNorm](../../SyclKittens/kernels/norm/layernorm.dp.cpp) examples load and
@@ -187,6 +326,20 @@ extra layout pass.
 
 ## 7. Rotary preparation and cache writes
 
+The production [`attn_prep_nvfp4`](../shaders/qwen4/attn/attn_prep_nvfp4.cl)
+already normalizes and rotates Q/K and writes K and V into their cache rows.
+The same MTP control trace attributed 6.39 ms to verification and 1.98 ms to
+draft `attn_prep`, out of 3,681 ms reported GPU time. No separate cache-copy
+dispatch was identified in this path, so there is no new Qwen4 candidate
+comparison. ASR's `asr_decoder_norm` likewise rotates and writes K directly,
+while its QKV projection writes V to cache. Vision's `vl_rope_interleave`
+already rotates Q, places K in the attention layout and packs V. Its earlier
+[resident benchmark](../src/qwen-vl/pipeline.md#fused-attention-and-layernorm-on-arc-140t)
+measured median image encoding of 293.64 → 270.30 ms for 1,200 patches and
+248.96 → 226.50 ms for 1,024 patches. Those measurements cover several
+related fusions, not RoPE alone. The FP32-cache path still needs its own
+audit.
+
 SyclKittens has a [fused Q/K rotary kernel](../../SyclKittens/kernels/rotary/rotary_qk.dp.cpp)
 and a [rotary K plus KV-cache write](../../SyclKittens/kernels/rotary/rope_kvwrite.dp.cpp).
 The latter loads aligned eight-BF16-element chunks, applies rotary to K and
@@ -210,6 +363,29 @@ unnecessary host queue wait; a cache write must complete before publication.
 Compare state and subsequent logits, not just rotary output.
 
 ## 8. Register tiles, DPAS operands and packed SLM
+
+### Packed Q8 row layout screen
+
+The earlier eight-row Q8 decode trial repacks each eight-row group into
+contiguous panels and keeps FP32 accumulation order. Its existing paired
+benchmark was rerun twice against the current control on Arc 140T. It
+reconstructed the original packed weights and checked every output bit and
+the output guard before and after timing. Both arms used SIMD8 and 128 GRFs,
+with no spills or private memory. Each run has 160 measured GPU-event
+samples per arm and shape, alternating order after four warmup rounds.
+
+| Projection | Run 1 control → packed median | Run 2 control → packed median |
+| --- | ---: | ---: |
+| 2,048 → 512 | 20.49 → 24.86 µs | 19.55 → 21.11 µs |
+| 512 → 2,048 | 18.30 → 18.51 µs | 17.99 → 18.30 µs |
+| 4,096 → 2,048 | 132.08 → 133.02 µs | 131.87 → 132.70 µs |
+| 2,048 → 8,192 | 252.72 → 257.35 µs | 253.14 → 258.39 µs |
+
+These are per-projection GPU timings, excluding the weight repack. The
+packed arm did not win any median, so it was not promoted to full-model
+testing. The raw samples are `build/sycl-q8-packed*.csv`, with resources in
+the corresponding logs. This confirms only these shapes and this specific
+layout; it is not a general verdict on packed SLM or block-load mappings.
 
 The library separates register-tile layouts, block loads and matrix operations
 in [register tile layout](../../SyclKittens/include/types/register/rt_layout.dp.hpp),
@@ -237,6 +413,51 @@ order or representation of DPAS operands. Measure unpack/address instructions,
 SLM traffic, GRF usage and occupancy as well as per-projection GPU time.
 
 ## 9. Normalization and activation fusion: find the actual remaining pass
+
+In the packed Qwen4 [prefill and verification recorder](../src/runner/prefill_record.cpp),
+the shared expert uses `q16_pack` mode 7 to compute SiLU(gate) × up and
+produce the next projection's input. In the 127-token MTP control trace,
+all verification `q16_pack` calls together took 15.27 ms of 3,681 ms
+reported GPU time; this includes more than the SiLU operation. A separate
+draft `swiglu` accounted for 0.92 ms. These measurements do not identify a
+remaining profitable exact fusion, and no new variant was benchmarked here.
+The ASR decoder still has a separate `asr_decoder_silu` dispatch; its
+wide-load screen above did not improve complete transcription. A subsequent
+single-token prototype projected gate and up in one workgroup, rounded each
+to BF16, and applied the existing SiLU expression before the down projection.
+It matched the separate kernels and the paired decoder's state on the
+tested model. A hand-scheduled surface-handle change failed the exactness
+check and was discarded; the correct prototype was screened as assembled
+from its initial baseline, not accepted as a hand-tuned kernel.
+
+Four unprofiled full JFK transcription launches, control/prototype/
+prototype/control, each with three warm samples, averaged 1,052.86 /
+1,057.42 / 1,086.73 / 1,057.03 ms wall time. All output transcripts and
+token counts matched. The prototype was slower in this screen and was
+removed. Sources and samples remain under `build/sycl-asr-gate-prototype/`
+and `build/sycl-asr-gate-*.jsonl`.
+
+Vision's
+`vl_mlp_up_fused` already computes GELU in the up projection and emits the
+down projection's FP16 input. Its [earlier paired screen](../src/qwen-vl/mlp.md)
+matched final outputs exactly and measured separate/fused medians of
+5.604/5.645 ms and 5.595/5.643 ms at 1,200 patches, and 18.862/18.080 ms
+and 18.856/18.229 ms at 4,096 patches. These are historical isolated MLP
+measurements, not a new inference result. A new ASR fusion remains untested.
+
+A repeat of the vision MLP screen used the existing captured inputs and
+outputs, with the separate `vl_mlp_up` assembled from its hand-kept source.
+For each arm the harness checked the complete output against the capture and
+timed 21 resident, unprofiled graph replays. In separate/fused/fused/separate
+process order, medians were 4.572 / 4.187 / 3.879 / 4.564 ms for 1,200
+patches and 17.483 / 13.494 / 14.661 / 17.102 ms for 4,096 patches. These
+are MLP timings, not full inference, and the fused path was already the
+production choice. Configure with `-DZERO_BUILD_QWEN_VL_TESTS=ON`, then build
+the benchmark and its non-runtime dependencies with
+`cmake --build build --parallel 4 --target vision_mlp_bench`.
+Raw samples are under `build/sycl-vl-mlp-*.csv`.
+An earlier zero-byte separate-arm file records the failed attempt before
+the missing benchmark kernel was assembled; it contains no sample.
 
 SyclKittens' [SiLU multiply](../../SyclKittens/kernels/activation/silu_mul.dp.cpp)
 combines activation and multiplication in one streaming pass. Its norm
@@ -280,6 +501,14 @@ collectives and remote XeLink cache policies are outside the current single
 140T target. Do not treat those source paths as a validated local feature.
 
 ## 11. Benchmark and diagnostic practices
+
+`ZeBatch` records launch geometry, subgroup, GRF, SLM, spills and estimated
+occupancy for trace graphs. `zero bench` reports the selected kernel directory,
+device, raw samples, profiling and expert-residency settings. The projection
+screen above additionally reports private memory and checks output guards.
+These are already sufficient to record the evidence used by these trials;
+no new diagnostic path was introduced or benchmarked. Device-event screens,
+traces and unprofiled model throughput remain separate measurements.
 
 SyclKittens' [benchmark suite](../../SyclKittens/benchmarks/README.md) builds a
 base and candidate, records device/toolchain manifests, runs multiple trials,

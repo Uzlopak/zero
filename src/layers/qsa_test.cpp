@@ -248,4 +248,26 @@ int main(int argc, char** argv) {
     test_require(expected.size()==keep*P+2 && got_cells[0]==expected.size() &&
         std::equal(expected.begin(),expected.end(),got_cells+1),"cells over three chunks, "+std::to_string(keep)+" kept");
   }
+  // Each work-item sees long equal-digit runs, interrupted by another digit
+  // and by keys outside the active radix prefix.
+  constexpr uint32_t runs_position=8193, runs_count=(runs_position+1)/P;
+  std::vector<float> run_scores(runs_count);
+  for (uint32_t b=0;b<runs_count;++b)
+    run_scores[b]=b/128%8==6 ? 0.125f : (b%13==0 ? 2.f : 1.f);
+  run_scores[128]=NAN;
+  run_scores[257]=-0.f;
+  auto runs_input=upload(*context,run_scores);
+  steps(step,runs_position,1);
+  const Qwen4QsaShape runs_shape{H,W,P,70,rope,base,epsilon};
+  const uint32_t runs_width=1+70*P+P-1;
+  auto runs_cells=zeros(*context,runs_width*4);
+  auto runs_batch=test_value(ZeBatch::create(*context,1));
+  test_ok(runs_batch.add("qsa_select",select_kernel.kernel,{1,1,1},{128,1,1},
+      {runs_input,runs_cells,ZeArg(step,16),u(70),u(runs_count),u(runs_width)}));
+  test_ok(runs_batch.prepare());
+  test_ok(runs_batch.run());
+  const auto runs_expected=test_value(qwen4_qsa_cells(run_scores,runs_position,runs_shape));
+  const uint32_t* runs_got=runs_cells.data<uint32_t>();
+  test_require(runs_got[0]==runs_expected.size() &&
+      std::equal(runs_expected.begin(),runs_expected.end(),runs_got+1),"radix runs preserve ordered cells");
 }

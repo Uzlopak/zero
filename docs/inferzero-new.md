@@ -26,9 +26,9 @@ mapping consistent, and verify zero spills and fills.
 
 | Priority | Candidate | Evidence and scope | Relationship to zero |
 | --- | --- | --- | --- |
-| 1 | Reduce QSA radix histogram contention and parallelize bin selection | 125H, long context: selection −55%; reported generation +1.7% | Current `qsa_select` has contended atomics and a lane-zero bin walk |
-| 2 | Audit and fuse speculative GDN preparation / saved-state traffic | 140T, Qwen4 MTP: 19.03 → 20.22 tok/s (+6.3%) | Zero already defers updates and writes commit inputs; measure actual remaining work |
-| 3 | HC mix / normalization / packing fusion | 140T, Qwen4 PP4096: +14.6% fast, +6.1% precise for inferzero's two steps | Zero has several related fusions; identify remaining passes rather than duplicating them |
+| 1 | Audit speculative GDN preparation / saved-state traffic | 140T, Qwen4 MTP: 19.03 → 20.22 tok/s (+6.3%) | Zero already defers updates and writes commit inputs; two initial trials did not show a gain |
+| 2 | HC mix / normalization / packing fusion | 140T, Qwen4 PP4096: +14.6% fast, +6.1% precise for inferzero's two steps | Zero has several related fusions; identify remaining passes rather than duplicating them |
+| 3 | Reduce QSA radix histogram contention | 125H, long context: selection −55%; reported generation +1.7% | Zero's parallel bin search was already screened without a model-level gain; run aggregation remains untested |
 | 4 | Wider prefill reuse across chunks or a layer-major segment | 125H, resident IQ2_XXS, ~10.5K prompt: +1.5%, extra memory | Zero processes chunks and already groups experts; architecture and exactness need study |
 | 5 | Verify-row projection geometry, stacking and expert-down reuse | 125H and A770 results, model- and mode-dependent | Zero already has multi-row kernels and selected stacked projections |
 | 6 | Safe barrier reduction for independent launches | A770 recorded lists, Qwen4 +1.3–2.9% in cited modes | Zero already records whole lists and sometimes omits barriers; dependency audit first |
@@ -71,7 +71,79 @@ inputs, incomplete blocks, width and guard boundaries, and all supported
 verification rows. Compare the selected indices byte for byte with the CPU
 reference and current kernel before comparing logits and throughput.
 
+Zero has since tested a parallel rank search and alternative bin walks on the
+140T. Isolated selection improved, but the measured full-model long-context
+generation and prefill did not. See the [follow-up](performance-investigation.md#long-context-follow-up-on-arc-140t).
+Inferzero's run aggregation is a separate, untested candidate; the search
+result alone is not a reason to promote it.
+
 ## 2. Speculative GDN: saved rows, gates and commit
+
+### Zero audit and MTP trace
+
+The packed verifier projects QKV and alpha directly into per-layer retained
+scratch, and `conv` writes its output directly into retained scratch. It uses
+`gdn_rates` for both rate projections when available. Deferred `gdn` computes
+softplus, decay and beta in the recurrence and saves one delta per value row;
+there is no separate gate launch or set of four buffer copies to remove. The
+joint verifier retains the same inputs, partitioned by sequence. See
+[prefill recording](../src/runner/prefill_record.cpp),
+[deferred commit](../src/speculation/verify_record.cpp) and
+[joint state recording](../src/speculation/verify_joint_states.cpp).
+
+After the host knows the accepted prefix, a separate recorded commit batch
+updates convolution history with `conv_commit` and recurrent memory with
+`gdn_accept`. These dispatches are recorded without waits between them; their
+outputs are independent. `gdn_accept` reads the saved convolution keys, alpha
+and deltas, recomputes decay and replays the accepted state updates. It reads
+and writes the persistent state once per commit. Saving all intermediate
+states would avoid replay but multiply the state storage by verification width;
+it is not equivalent to eliminating a copy.
+
+One diagnostic run on Arc 140T used the existing `build/zero`, Qwen4-35B-A3B
+UD-IQ4_XS, BF16 engram, NVFP4 KV, resident experts, MTP width at most 3,
+greedy code prompt and 64 output tokens. Decode tracing covered 63 tokens:
+45 of 56 proposals were accepted, with 1,978 ms reported GPU time and
+2,063 ms wall time. `gdn_accept` accounted for 45.94 ms (2.3% of reported
+GPU time), `conv_commit` 6.17 ms (0.3%), `gdn` 29.21 ms (1.5%), and
+`gdn_rates` 11.38 ms (0.6%). These are profiled dispatch totals from one
+short prompt, not unprofiled throughput or a speedup. The working tree had
+uncommitted changes and the existing binary was not rebuilt for this audit.
+
+The concrete candidate is to retain the already computed per-token, per-head
+decay for the commit, instead of recalculating it per value row in
+`gdn_accept`. This adds a retained buffer and a write during verification;
+it does not remove recurrent state replay. First establish a unique writer
+and preserve the exact decay bits produced by the installed assembly, including
+the arithmetic sequence and rounding. Compare the extra write and reads,
+register pressure and synchronization against the existing recomputation.
+Check accepted-prefix state byte for byte, including joint sequences and
+successive windows, then measure unprofiled MTP and DFlash2 generation as
+well as PP and TG. The 2.3% profile share is a ceiling on eliminating that
+dispatch in this one trace, not an estimate of the candidate's gain.
+
+A saved-decay prototype passed the deferred-state test for every accepted
+prefix in the exercised widths and the 16-key-head model shape. In four
+unprofiled MTP launches on `prompts/bench-code.txt`, control, candidate,
+candidate, control, each with a warmup and three 128-token samples, mean
+decode rates were 38.31, 38.78, 37.63 and 39.92 tokens/s respectively.
+All samples produced identical token IDs and accepted 92 of 108 drafts;
+JSON reported resident experts and profiling disabled. The candidate's
+apparent change is not distinguishable from run variation, so it was removed
+from the production path. Its sources and raw JSON are under
+`build/gdn-saved-trial/` and `build/gdn-{control,candidate}-*.json`; these
+are local build artifacts, not checked-in results. The prototype was not
+screened on DFlash2 or accepted as a performance improvement.
+
+A second trial kept the original ABI and hand-edited `gdn_accept` to mask
+the head index when there are 16 key heads, retaining the general remainder
+for other shapes. The state fixture passed both paths, including every
+accepted prefix for the model shape, and the assembly check passed. The same
+unprofiled MTP comparison gave 39.00, 37.76, 36.16 and 37.80 decode
+tokens/s in control, candidate, candidate, control order. Tokens and
+acceptance matched across samples. This does not establish a gain, so the
+original assembly remains in use. Raw samples are in
+`build/gdn-mask-{control,candidate}-*.json`.
 
 Inferzero's [`ARC_GDN_SPEC_FUSE`](../../inferzero/zero/engine_qwen.h) makes the
 GDN recurrence form gates during verification, writes projection and

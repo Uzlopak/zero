@@ -43,6 +43,13 @@ a similarly named kernel computes the same model.
 
 ## 1. PLE hash: investigate a concrete signed/unsigned difference
 
+**Local model follow-up:** This difference does not affect the current
+Qwen4-35B-A3B GGUF: its valid token IDs and multipliers cannot set bit 63,
+and the GGUF reference uses unsigned remainder. The existing hash test
+covers the model boundary and synthetic high-bit cases. See the detailed
+[model and reference audit](performance-investigation.md#ple-row-ids).
+Recheck the bound and format contract for other models.
+
 The XPU [Qwen4 PLE ID kernel](../../vllm-xpu-kernels/csrc/xpu/qwen4_exp/qwen4_exp_ops.cpp)
 computes the XOR/multiply hash using defined unsigned 64-bit wraparound, then
 bit-casts the resulting bits to signed `int64_t`, takes a signed remainder and
@@ -138,6 +145,21 @@ actual 140T subgroup mapping, SLM consumption, GRFs and spills. Earlier
 identify related histogram ideas; this repository adds concrete grouped-row,
 register-resident and candidate-overflow implementations to inspect.
 
+**140T follow-up:** Four histogram copies have already been screened and
+were inconsistent; parallel threshold search did not improve full-model
+PP and TG in the long-context follow-up. Neither is an established win.
+Run aggregation was subsequently tried in handwritten SIMD8 assembly.
+It passed the selector reference screen with 128 GRFs and 2,208 bytes of
+SLM. At 24,576 tokens and one row the broad-score control and trial were
+111.90 and 112.42 µs; all-equal scores were 195.52 and 135.30 µs.
+Four unprofiled model launches (control, trial, trial, control; two samples
+each) gave PP512 means of 503.22, 489.75, 532.19 and 471.49 tokens/s and
+TG96 means of 19.75, 20.59, 21.25 and 20.24 tokens/s, after 4,096 context
+tokens. All experts were resident and profiling was off. The variation and
+overlapping samples do not establish an end-to-end gain, so the trial was
+not adopted. Raw results are under `build/qsa-run-aggregation/`. See also
+the earlier [selection measurements](performance-investigation.md#qsa-selection).
+
 ## 3. Tiled GDN convolution: cooperative halo loads
 
 The Xe2 [tiled causal convolution](../../vllm-xpu-kernels/csrc/xpu/gdn_attn/xe_2/chunk_causal_conv1d_tiled_xe2.hpp)
@@ -158,6 +180,13 @@ its reductions and rounding remain identical. Explicitly document logical
 lane-to-word mapping, physical SIMD8 and bank-contiguous strides for packed
 SLM loads. Compare halo loads saved against barriers, shared memory, GRFs and
 occupancy.
+
+The current [convolution](../shaders/qwen4/deltanet/conv.cl) retains its
+three previous values in registers as it advances through tokens, loading
+each new value once per channel. Staging that same serial window in SLM
+would not remove repeated halo loads. A cooperative tile would need a
+different token-parallel mapping, whose traffic, barriers and occupancy must
+justify it while preserving each output's arithmetic order.
 
 Test chunk lengths below, at and above the token tile, unequal sequences,
 sequence boundaries, initial/empty history, partial tiles, checkpoint positions,
@@ -198,6 +227,17 @@ workgroups cannot overwrite history that another still reads; preserve zero's
 ordering and ABI. Include shape and alias checks as checked `Status` returns.
 
 ## 5. Compact split plans for mixed-length attention
+
+**Paired dense prefill trial:** A host dispatch experiment assigned each
+sequence slice its own dense grid and passed that grid to the existing
+handwritten merge kernel. It passed the uneven-prompt continuation checks
+in `paired_prefill_bench --edges`. In two alternating launches per arm,
+two samples per shape, paired prefill at 288+312 rows averaged 606.5 and
+645.3 tokens/s for the control versus 646.0 and 655.3 for the candidate;
+at 30+29 rows the controls averaged 290.2 and 286.8 versus 278.3 and 286.8.
+Results varied by shape and launch, without a consistent improvement, so
+the change was not adopted. All experts were resident; profiling was off.
+The saved patch and raw timings are under `build/vllm-pair-compact/`.
 
 The XPU [group split-K design](../../vllm-xpu-kernels/docs/group_split_kv_design.md)
 describes a compact list of `(sequence, tile start, tile count, split index)`

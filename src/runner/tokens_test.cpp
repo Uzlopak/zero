@@ -603,6 +603,7 @@ int main(int argc, char** argv) {
   batched(*context,argv[1],rng);
   recurrent(*context,argv[1],rng,2,4,{2u,4u,5u,8u});
   recurrent(*context,argv[1],rng,3,9,{3});
+  recurrent(*context,argv[1],rng,16,32,{2,4});
   engram(*context,argv[1],rng);
   // The shared expert kernels handle short batches too. Exercise both sides of the eight-slot gather.
   for (uint32_t used:{1u,4u,8u,9u,16u}) experts(*context,argv[1],rng,used);

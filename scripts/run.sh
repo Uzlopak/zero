@@ -7,5 +7,6 @@ exec ./build/zero serve \
   --ple "$model_dir/engram/Qwen4-35B-A3B-engram-BF16.gguf_file" \
   --mmproj "$model_dir/mmproj-F16.gguf" \
   -ctk nvfp4 -ctv nvfp4 \
-  --draft --fit --expert-cache-max-slots 0 \
-  -c "${ZERO_CONTEXT:-4096}" "$@"
+  --draft \
+  --expert-cache-max-slots 64 \
+  -c "${ZERO_CONTEXT:-131072}" "$@"

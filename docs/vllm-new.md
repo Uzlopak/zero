@@ -39,6 +39,15 @@ including draft preparation, acceptance and sampling, stays on the GPU.
 
 ## 1. HC up/down: weight staging and exact fusion
 
+**140T trial:** A handwritten `hc_up_mix_batch16` variant issued the next
+weight octet before the first stream's final dot products instead of before
+the second stream. It passed the partial-tile and 32-row layout comparisons.
+Across four alternating unprofiled model launches per arm, two samples per
+launch, PP512 averaged 655.94 tokens/s for the control and 654.07 for the
+trial; TG96 averaged 22.27 and 22.34. All experts were resident and profiling
+was off. This is not a PP and TG improvement, so the trial was not adopted.
+Raw model runs are in `build/vllm-hc-load/`.
+
 vLLM's NVIDIA [small-M HC up/gate/mix kernel](../../vllm/vllm/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py)
 preloads weight rows into registers, stages low-rank inputs in shared memory,
 and reuses the same shared allocation for gated outputs after the staged inputs
@@ -86,6 +95,90 @@ spills/fills, per-projection GPU time and repeated unprofiled PP/TG. Use the
 same harness and fixtures for baseline and candidate.
 
 ## 2. QSA indexer: reuse keys across queries while preserving selection
+
+**Register-mode screen:** A handwritten variant of the existing two-row
+scorer used the same instructions in 256-GRF mode, with the end-of-thread
+payload moved to the upper bank. Scores and selected cells matched. Over
+three runs per arm, each with 12 alternating samples in the existing
+projection harness, median launch times for 1,024 queries were 1.33 ms at
+8,192 positions and 9.74 ms at 65,536 positions in 128-GRF mode, versus
+2.06 ms and 16.31 ms in 256-GRF mode. These measure the cost of the register
+mode only; no four-row implementation or end-to-end conclusion follows.
+Raw samples are under `build/vllm-qsa-registers/`.
+
+**Four- and eight-row follow-up:** A four-row source reference was
+bootstrapped into an isolated assembly candidate and edited by hand. It
+loads each pooled key once for four independently masked queries. The
+256-GRF candidate had no reported spill or private scratch and passed the
+scalar score and selected-cell tests repeatedly. In a 12-round alternating
+dispatch screen with 1,024 query rows, median two-row/four-row host times
+were 1.50/1.79 ms at 8,192 positions, 9.74/13.69 ms at 65,536, and
+40.97/58.49 ms at 262,144. A first hand-edited store schedule failed
+correctness and was removed. The slower four-row candidate was not adopted;
+its starting implementation was compiler-produced, not fully handwritten,
+and the screen is not an end-to-end throughput result.
+
+The initial eight-row source reference spilled 2,112 bytes per thread in
+256-GRF mode. A later layout staged packed queries in 8 KiB of SLM, with
+logical SIMD8 lane `l` accessing words `l` and `l+8` in each plane. A
+hand-edited assembly version used 256 GRFs with no reported spills and
+matched scores and selected cells in repeated tests. At 65,536 positions
+and 1,024 queries it took 16.69 ms versus 9.52 ms for the two-row kernel;
+at 8,192 positions it took 2.21 versus 1.33 ms. The candidate began as a
+compiler-generated reference, so it is not fully handwritten assembly.
+
+A source-only mixed layout retained four queries in registers and staged
+the other four in 4 KiB SLM. It also avoided reported spills and passed the
+same comparison. At 65,536 positions its median was 14.16 ms versus 9.34 ms
+for two rows. Neither layout was adopted; these are isolated scorer times,
+not end-to-end throughput. References, assembly and raw samples are under
+`build/qsa-quad-trial/` and `build/qsa-octa-slm/`.
+
+The all-SLM source reference also ran in 128-GRF mode without reported
+scratch and passed the same test. Its 65,536-position median was 13.08 ms
+versus 9.55 ms for two rows. At 128 GRFs, the four-retained-query version
+spilled 1,248 bytes, and a two-retained-query version required 256 bytes of
+private storage; neither satisfies the no-scratch gate. These additional
+128-GRF screens used compiler-produced references, not handwritten kernels.
+
+A follow-up split the two retained query arrays and made their indexing
+explicit; the 128-GRF source reference still required 256 private bytes.
+Retaining one query and staging seven used 7 KiB SLM and 128 GRFs with no
+reported scratch. It passed the exact scorer comparison, but at 65,536
+positions its median was 13.40 ms versus 10.15 ms for the two-row control.
+Neither source reference was adopted or assessed end to end.
+
+A subsequent hand-edited assembly trial replaced the eight private visibility
+counts with scalar values in one GRF, retaining two queries and staging the
+other six in 6 KiB SLM. The 128-GRF kernel reported no spill or private
+scratch and passed the exact score and selection tests repeatedly. At
+65,536 positions and 1,024 query rows, three alternating scorer screens
+gave control medians of 9.68, 11.00 and 9.53 ms versus 13.20, 14.07 and
+13.51 ms for the candidate. The trial did not improve the scorer and was
+not adopted; it started from a compiler-produced reference. The assembly
+and raw results are under `build/qsa-octa-slm/`.
+
+A two-row follow-up removed the loop's global write drain while retaining
+the source wait. It passed repeated kernel tests and the model's exact
+trunk/draft-logit and selected-ID check. At 8,192 positions, three isolated
+scorer screens gave control medians of 1.57, 1.39 and 1.33 ms versus 1.50,
+1.30 and 1.30 ms for the trial; 65,536- and 262,144-position results were
+mixed. Four unprofiled model launches (control, trial, trial, control; two
+samples each) after a 4,096-token context gave PP512 means of 553.03,
+534.50, 495.91 and 507.07 tokens/s and TG96 means of 21.59, 19.81, 21.23
+and 20.00 tokens/s. All experts were resident, and profiling was off.
+The model results are variable and do not establish an end-to-end gain, so
+the existing assembly remains installed. Results and the isolated trial are
+under `build/qsa-pair-schedule/`.
+
+A retest at 8,192 context tokens used six unprofiled launches in the order
+control, trial, trial, control, control, trial, with two samples each.
+PP512 launch means were 524.53, 530.40, 544.84, 518.30, 545.01 and
+522.12 tokens/s; TG96 means were 20.28, 21.16, 21.24, 21.25, 21.56 and
+21.27. All launches reported resident experts and profiling disabled. The
+arms overlap substantially, so this retest does not establish a model-level
+gain. The production kernel remains unchanged; raw results are the
+`retest-*.json` files in `build/qsa-pair-schedule/`.
 
 The XPU [paged QSA indexer](../../vllm/vllm/models/qwen4_exp/xpu/ops/qsa_indexer.py)
 loads a tile of index keys and scores it against multiple query rows and heads.
