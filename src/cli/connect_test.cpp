@@ -221,6 +221,14 @@ void test_roots_and_config() {
   const auto& codex = *find_harness("codex");
   test_require(render_files(codex, target)[0].text.contains("wire_api = \"responses\"") &&
                render_env(codex, target)[0].first == "ZERO_API_KEY", "Codex uses the responses API");
+  // Zero takes function tools only: Codex 0.179 also sends namespace and hosted tools unless these are off.
+  const auto toml = render_files(codex, target)[0].text;
+  test_require(toml.contains("web_search = \"disabled\"") &&
+               toml.contains("goals = false") &&
+               toml.contains("[tools.experimental_request_user_input]\nenabled = false"),
+               "Codex sends function tools only");
+  test_require(toml.contains("remote_compaction = \"v2\"") && toml.contains("[agents]\nenabled = false") &&
+               !toml.contains("multi_agent"), "Codex compacts on the server, without the deprecated agent flag");
   const auto& claude = *find_harness("claude-code");
   const auto claude_files = render_files(claude, target);
   test_require(claude_files.size() == 1 && claude_files[0].text.contains("\"ANTHROPIC_BASE_URL\": \"http://127.0.0.1:8080\""),

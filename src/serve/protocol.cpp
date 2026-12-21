@@ -10,9 +10,10 @@ bool protocol_path(std::string_view path) {
 void serve_protocol(const HttpCall& call,Responder& out,const std::function<void(const HttpCall&,Responder&)>& dispatch) {
   const bool messages=call.path.starts_with("/v1/messages");
   const bool counting=call.path.ends_with("_tokens");
-  const bool compact=call.path=="/v1/responses/compact";
+  const auto triggered=call.path=="/v1/responses" ? protocol::compaction_trigger(call.body) : std::nullopt;
+  const bool compact=call.path=="/v1/responses/compact" || triggered;
   protocol::Adapter adapter(out,messages,counting);
-  protocol::CompactionReply summary(out);
+  protocol::CompactionReply summary(out,triggered);
   auto body=compact ? protocol::translate_compact(call.body) : protocol::translate(call.body,messages,counting);
   if (!body) {
     adapter.error(400,body.error().message);

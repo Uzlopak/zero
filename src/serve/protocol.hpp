@@ -31,10 +31,16 @@ inline constexpr unsigned compaction_default_tokens = 2048;
 // as usual, then one user message with the summary instruction.
 [[nodiscard]] Result<std::string> translate_compact(std::string_view body);
 
-// Turns the chat reply into a response.compaction object holding the summary.
+// Codex's remote compaction is a /v1/responses request whose last input item is
+// {"type":"compaction_trigger"}. It renders like /v1/responses/compact. The value
+// says whether the client asked for a stream; empty: no trigger.
+[[nodiscard]] std::optional<bool> compaction_trigger(std::string_view body);
+
+// Turns the chat reply into the summary: a response.compaction object, or, for a
+// trigger, a response (streamed or not) holding one compaction item.
 class CompactionReply final : public Responder {
  public:
-  explicit CompactionReply(Responder& target) : target_(target) {}
+  explicit CompactionReply(Responder& target, std::optional<bool> triggered={}) : target_(target),triggered_(triggered) {}
   bool send(int, std::string_view, std::string_view) override;
   bool begin_stream() override { return fail(500, "unexpected stream"); }
   bool event(std::string_view) override { return false; }
@@ -43,6 +49,7 @@ class CompactionReply final : public Responder {
  private:
   bool fail(int code, std::string_view reason);
   Responder& target_;
+  std::optional<bool> triggered_;
 };
 }
 }

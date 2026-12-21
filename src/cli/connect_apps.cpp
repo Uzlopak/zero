@@ -63,7 +63,9 @@ std::string codex_file(const ConnectTarget& target) {
          "model_reasoning_summary = \"auto\"\n"
          "approval_policy = \"never\"\n"
          "sandbox_mode = \"workspace-write\"\n"
-         "check_for_update_on_startup = false\n\n"
+         "check_for_update_on_startup = false\n"
+         // Zero takes function tools only; these switch off Codex's hosted and namespace tools.
+         "web_search = \"disabled\"\n\n"
          "[model_providers.zero]\n"
          "name = \"Zero (local)\"\n"
          "base_url = " + json_string(base_url(target)) + "\n"
@@ -71,7 +73,14 @@ std::string codex_file(const ConnectTarget& target) {
          "env_key = \"ZERO_API_KEY\"\n"
          "stream_idle_timeout_ms = 600000\n\n"
          "[model_providers.zero.capabilities]\n"
-         "remote_compaction = \"unsupported\"\n";
+         // Codex then asks Zero for the summary with the tools and history it already holds.
+         "remote_compaction = \"v2\"\n\n"
+         "[agents]\n"
+         "enabled = false\n\n"
+         "[features]\n"
+         "goals = false\n\n"
+         "[tools.experimental_request_user_input]\n"
+         "enabled = false\n";
 }
 
 std::vector<std::pair<std::string, std::string>> claude_env(const ConnectTarget& target) {
@@ -314,7 +323,7 @@ const std::vector<Harness>& harnesses() {
   static const std::vector<Harness> table{
       {AppKind::opencode, "opencode", "OpenCode", "chat + tools", "opencode 2.4.3", "tested (opencode 2.4.3)", "chat",
        "opencode --model zero/qwen4", "npm i -g opencode-ai", {}},
-      {AppKind::codex, "codex", "Codex CLI", "responses + tools", "codex-cli 0.163.0", "tested (codex-cli 0.163.0)", "responses",
+      {AppKind::codex, "codex", "Codex CLI", "responses + tools", "codex-cli 0.179.0", "tested (codex-cli 0.179.0)", "responses",
        "codex exec --skip-git-repo-check \"your task\"", "npm i -g @openai/codex", {}},
       {AppKind::claude_code, "claude-code", "Claude Code", "messages + tools", "Claude Code 2.1.302",
        "tested (Claude Code 2.1.302)", "messages", "claude -p \"your task\"", "npm i -g @anthropic-ai/claude-code",

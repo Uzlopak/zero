@@ -71,6 +71,16 @@ void responses(ServeApi& api) {
   post(api,"/v1/responses",R"({"input":"x","top_logprobs":21})",400);
   post(api,"/v1/responses",R"({"input":"x","include":["unsupported"]})",400);
   post(api,"/v1/responses",R"({"input":"x","include":[1]})",400);
+  // Codex hints: a cache key, its turn metadata and reasoning summaries change nothing that Zero renders.
+  const auto plain=post(api,"/v1/responses",R"({"input":"abc"})");
+  const auto hinted=post(api,"/v1/responses",R"({"input":"abc","prompt_cache_key":"k","client_metadata":{"thread_id":"t"},)"
+      R"("include":["reasoning.encrypted_content"],"reasoning":{"summary":"auto"},"store":false})");
+  test_require(value(hinted.body,"/output/0/content/0/text")==value(plain.body,"/output/0/content/0/text") &&
+               value(hinted.body,"/usage/input_tokens")==value(plain.body,"/usage/input_tokens") &&
+               value(hinted.body,"/output/0/content/0/logprobs")=="[]","client hints change nothing");
+  post(api,"/v1/responses",R"({"input":"x","prompt_cache_key":1})",400);
+  post(api,"/v1/responses",R"({"input":"x","client_metadata":"t"})",400);
+  post(api,"/v1/responses",R"({"input":"x","reasoning":{"summary":"auto","other":1}})",400);
   const std::string body=R"({"instructions":"help","input":[{"role":"user","content":[{"type":"input_text","text":"café"}]}])";
   auto r=post(api,"/v1/responses",body+"}");
   test_require(value(r.body,"/output/0/content/0/logprobs")=="[]","probabilities are opt-in");
@@ -195,6 +205,24 @@ void compaction() {
     value(resumed.body,"/status")=="\"completed\"","compaction item becomes a user message");
   post(api,"/v1/responses",R"({"input":[{"type":"context_compaction","encrypted_content":"s"},{"role":"user","content":"q"}]})");
   post(api,"/v1/responses",R"({"input":[{"type":"compaction"}]})",400);
+  // Codex's remote compaction: a /v1/responses request whose last input item asks for the summary.
+  const auto trigger=[&](const std::string& rest) {
+    return "{"+conversation.substr(0,conversation.size()-1)+R"(,{"type":"compaction_trigger"}])"+rest+"}";
+  };
+  renders.clear();
+  const auto streamed=post(api,"/v1/responses",trigger(R"(,"stream":true,"tool_choice":"auto")"));
+  test_require(renders.size()==1 && renders[0].json==summary.json,"the trigger renders like the compact endpoint");
+  test_require(streamed.ended && streamed.names==std::vector<std::string>{"response.created","response.output_item.added",
+      "response.output_item.done","response.completed"},"one compaction item is streamed");
+  test_require(value(streamed.events[2],"/item/type")=="\"compaction\"" &&
+      value(streamed.events[2],"/item/encrypted_content")==json_quote(protocol::compaction_instruction) &&
+      value(streamed.events[3],"/response/output/0")==value(streamed.events[2],"/item") &&
+      value(streamed.events[3],"/response/usage/total_tokens")!="0","streamed compaction item");
+  const auto whole=post(api,"/v1/responses",trigger(""));
+  test_require(value(whole.body,"/object")=="\"response\"" && value(whole.body,"/status")=="\"completed\"" &&
+      value(whole.body,"/output/0/type")=="\"compaction\"","unstreamed compaction item");
+  post(api,"/v1/responses",R"({"input":[{"type":"compaction_trigger"},{"role":"user","content":"q"}]})",400);
+  post(api,"/v1/responses",trigger(R"(,"text":{"format":{"type":"json_object"}})"),400);
 }
 }
 int main() {

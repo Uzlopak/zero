@@ -329,6 +329,15 @@ first request after the restart restores the anchor.
 
 ### 4. Codex: compact on the server with the session's tools
 
+Status (2026-12-21): implemented and checked with Codex 0.179.0. Codex does
+not call `/v1/responses/compact`: with `remote_compaction = "v2"` it sends
+`/v1/responses` ending in a `compaction_trigger` item, which Zero now renders
+like that endpoint. In a real run at 32,768 context with MTP (compaction
+forced at 9,000 tokens), the summary request read 1,864 of 10,751 tokens (the
+last tool output and the instruction), and the next request reused 5,328 of
+5,819 (system prompt and tools). `zero connect codex` writes this setting and
+turns off the tools Zero cannot take.
+
 Codex compacts locally with `tools: []` (`zero connect codex` writes
 `remote_compaction = "unsupported"`). Qwen4's template writes tools into the
 leading system block, so the summary request diverges a few hundred tokens in

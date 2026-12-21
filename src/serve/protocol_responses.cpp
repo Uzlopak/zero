@@ -88,10 +88,26 @@ bool CompactionReply::send(int code,std::string_view type,std::string_view data)
   if (root["usage"]["prompt_tokens_details"]["cached_tokens"].get(cached)) cached=0;
   if (root["usage"]["completion_tokens_details"]["reasoning_tokens"].get(reasoning)) reasoning=0;
   const auto id=std::string(text(root,"id"));
-  return target_.send(200,"application/json","{\"id\":"+json_quote("resp_"+id)+",\"object\":\"response.compaction\",\"created_at\":"+
-      std::to_string(created)+",\"output\":[{\"type\":\"compaction\",\"id\":"+json_quote("cmp_"+id)+",\"encrypted_content\":"+
-      json_quote(summary)+"}],\"usage\":{\"input_tokens\":"+std::to_string(input)+",\"input_tokens_details\":{\"cached_tokens\":"+
+  const auto item="{\"type\":\"compaction\",\"id\":"+json_quote("cmp_"+id)+",\"encrypted_content\":"+json_quote(summary)+"}";
+  const auto usage="{\"input_tokens\":"+std::to_string(input)+",\"input_tokens_details\":{\"cached_tokens\":"+
       std::to_string(cached)+"},\"output_tokens\":"+std::to_string(output)+",\"output_tokens_details\":{\"reasoning_tokens\":"+
-      std::to_string(reasoning)+"},\"total_tokens\":"+std::to_string(input+output)+"}}");
+      std::to_string(reasoning)+"},\"total_tokens\":"+std::to_string(input+output)+"}";
+  const auto reply=[&](std::string_view object,std::string_view status,const std::string& items,const std::string& used) {
+    return "{\"id\":"+json_quote("resp_"+id)+",\"object\":"+json_quote(object)+",\"created_at\":"+std::to_string(created)+
+        (status.empty()?std::string():",\"status\":"+json_quote(status))+",\"output\":["+items+"],\"usage\":"+used+"}";
+  };
+  if (!triggered_) return target_.send(200,"application/json",reply("response.compaction",{},item,usage));
+  if (!*triggered_) return target_.send(200,"application/json",reply("response","completed",item,usage));
+  if (!target_.begin_stream()) return false;
+  uint64_t sequence=0;
+  const auto emit=[&](std::string_view name,const std::string& fields) {
+    return target_.named_event(name,"{\"type\":"+json_quote(name)+fields+",\"sequence_number\":"+std::to_string(sequence++)+"}");
+  };
+  const bool delivered=emit("response.created",",\"response\":"+reply("response","in_progress",{},"null")) &&
+      emit("response.output_item.added",",\"output_index\":0,\"item\":"+item) &&
+      emit("response.output_item.done",",\"output_index\":0,\"item\":"+item) &&
+      emit("response.completed",",\"response\":"+reply("response","completed",item,usage));
+  target_.end_stream();
+  return delivered;
 }
 }

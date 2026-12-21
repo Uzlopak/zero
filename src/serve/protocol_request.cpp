@@ -52,7 +52,13 @@ namespace {
 }
 [[nodiscard]] Status response_options(std::string& out,Element root,const JsonDocument& source) {
   ZERO_CHECK(check_keys(root,{"model","input","instructions","stream","temperature","top_p","max_output_tokens",
-      "tools","tool_choice","parallel_tool_calls","text","reasoning","store","background","truncation","metadata","user","include","top_logprobs"}));
+      "tools","tool_choice","parallel_tool_calls","text","reasoning","store","background","truncation","metadata","user","include","top_logprobs",
+      "prompt_cache_key","client_metadata"}));
+  // Client hints. Zero caches by token prefix, so a cache key or turn metadata changes nothing.
+  if (const auto key=field(root,"prompt_cache_key"); key && !key->is_string())
+    return failure("prompt_cache_key must be a string");
+  if (const auto data=field(root,"client_metadata"); data && !data->is_object())
+    return failure("client_metadata must be an object");
   for (auto key:{"store","background"})
     if (const auto option=field(root,key)) {
       bool flag=false;
@@ -66,7 +72,10 @@ namespace {
     if (include->get(fields)) return failure("include must be an array");
     for (auto item:fields) {
       std::string_view name;
-      if (item.get(name) || name!="message.output_text.logprobs") return failure("unsupported response include");
+      if (item.get(name)) return failure("unsupported response include");
+      // Zero has no encrypted reasoning to return; the reasoning text is replayed as it is.
+      if (name=="reasoning.encrypted_content") continue;
+      if (name!="message.output_text.logprobs") return failure("unsupported response include");
       scores=true;
     }
   }
@@ -74,7 +83,9 @@ namespace {
   if (alternatives) out+=",\"top_logprobs\":"+simdjson::minify(*alternatives);
   if (const auto parallel=field(root,"parallel_tool_calls")) out+=",\"parallel_tool_calls\":"+simdjson::minify(*parallel);
   if (const auto reasoning=field(root,"reasoning")) {
-    ZERO_CHECK(check_keys(*reasoning,{"effort"}));
+    ZERO_CHECK(check_keys(*reasoning,{"effort","summary"}));
+    if (const auto summary=field(*reasoning,"summary"); summary && !summary->is_string())
+      return failure("reasoning summary must be a string");
     if (auto effort=field(*reasoning,"effort")) out+=",\"reasoning_effort\":"+simdjson::minify(*effort);
   }
   if (const auto options=field(root,"text")) {
@@ -119,7 +130,7 @@ namespace {
 
 namespace {
 // A summary is free text: structured output and forced tool calls are refused, never silently dropped.
-[[nodiscard]] Status compaction_request(Element root) {
+[[nodiscard]] Status compaction_request(Element root,bool triggered) {
   if (const auto options=field(root,"text")) {
     const auto format=field(*options,"format");
     const auto type=format ? text(*format,"type") : std::string_view{};
@@ -127,7 +138,8 @@ namespace {
   }
   if (const auto choice=field(root,"tool_choice"); choice && !(choice->is_string() && (text(root,"tool_choice")=="auto" || text(root,"tool_choice")=="none")))
     return failure("compaction needs tool_choice auto or none");
-  if (const auto streaming=field(root,"stream")) {
+  // Only the trigger form streams: its one item is sent when the summary is complete.
+  if (const auto streaming=field(root,"stream");streaming && !triggered) {
     bool enabled=false;
     if (!streaming->get(enabled) && enabled) return failure("compaction does not support stream");
   }
@@ -141,7 +153,7 @@ namespace {
   ZERO_ASSIGN(source,JsonDocument::parse(body));
   ZERO_ASSIGN(items,history(root,messages));
   if (compact) {
-    ZERO_CHECK(compaction_request(root));
+    ZERO_CHECK(compaction_request(root,compaction_trigger(body).has_value()));
     items.pop_back();
     items+=",{\"role\":\"user\",\"content\":"+json_quote(compaction_instruction)+"}]";
   }
@@ -161,10 +173,23 @@ namespace {
   if (const auto streaming=field(root,"stream")) {
     bool enabled=false;
     if (streaming->get(enabled)) return failure("stream must be boolean");
-    if (enabled && !counting) out+=",\"stream\":true,\"stream_options\":{\"include_usage\":true}";
+    if (enabled && !counting && !compact) out+=",\"stream\":true,\"stream_options\":{\"include_usage\":true}";
   }
   return out+"}";
 }
+}
+
+std::optional<bool> compaction_trigger(std::string_view body) {
+  simdjson::dom::parser parser;
+  Element root;
+  Array items;
+  if (parser.parse(body.data(),body.size()).get(root) || root["input"].get(items)) return {};
+  std::string_view last;
+  for (auto item:items) last=text(item,"type");
+  if (last!="compaction_trigger") return {};
+  bool stream=false;
+  if (root["stream"].get(stream)) stream=false;
+  return stream;
 }
 
 Result<std::string> translate(std::string_view body,bool messages,bool counting) { return build(body,messages,counting,false); }

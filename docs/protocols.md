@@ -114,8 +114,16 @@ conversation, so only that message is read.
   becomes a user message that starts with "This conversation was compacted.
   Summary of the earlier exchange:". Other content gives a 400 error.
 - The reply holds only the compaction item. It does not return the recent user
-  messages that the OpenAI service may keep. `zero connect codex` does not use
-  this endpoint yet.
+  messages that the OpenAI service may keep.
+- Codex 0.179 does not call `/v1/responses/compact`. With
+  `remote_compaction = "v2"` it sends `/v1/responses` with a last input item
+  `{"type":"compaction_trigger"}`. Zero renders that request like the compact
+  endpoint, keeping the tools, and answers with one `compaction` item, streamed
+  when asked. `zero connect codex` writes this setting.
+- Zero takes function tools only, so `zero connect codex` also turns off
+  Codex's web search, subagent, goal and user-question tools.
+- `/v1/responses` accepts and ignores `prompt_cache_key`, `client_metadata`,
+  `reasoning.summary` and `include: ["reasoning.encrypted_content"]`.
 
 ## Boundaries and verification
 

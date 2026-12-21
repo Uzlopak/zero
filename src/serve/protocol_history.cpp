@@ -91,7 +91,10 @@ std::string message(std::string_view role, std::string_view body, std::string ex
     assistant=false;
     calls.clear();body.clear();reasoning.clear();
   };
+  const size_t count=items.size();
+  size_t position=0;
   for (auto item:items) {
+    ++position;
     const auto type=text(item,"type"), role=text(item,"role");
     if (type=="function_call") {
       ZERO_ASSIGN(tool,call(item,false));
@@ -100,6 +103,10 @@ std::string message(std::string_view role, std::string_view body, std::string ex
       flush();
       ZERO_ASSIGN(tool,result(item,false));
       append(list,tool);
+    } else if (type=="compaction_trigger") {
+      // The summary instruction takes its place (translate_compact); it can only come last.
+      if (position!=count) return failure("a compaction_trigger item must be the last input item");
+      continue;
     } else if (type=="compaction" || type=="context_compaction") {
       // The summary is plain text in encrypted_content (see the compact endpoint).
       std::string_view summary;
