@@ -1,6 +1,7 @@
 // The `zero` binary: one front end with llama.cpp-style subcommands. Models run on Level Zero.
 #include "cli/cli.hpp"
 #include "cli/asr.hpp"
+#include "cli/connect.hpp"
 #include "cli/download.hpp"
 #include "cli/preset.hpp"
 #include "cli/split_experts.hpp"
@@ -42,6 +43,13 @@ static int dispatch(int argc, char** argv) {
     return 1;
   }
   if (command == "bench") return zero::run_inference_bench_cli(argc - 1, argv + 1);
+  if (command == "connect") {
+    const std::vector<std::string_view> args(argv + 2, argv + argc);
+    auto result = zero::run_connect(args);
+    if (result) return *result;
+    std::cerr << "zero connect: " << result.error().message << '\n';
+    return 2;
+  }
   if (command == "help" || command == "--help" || command == "-h") {
     std::cout << zero::cli_help();
     return 0;

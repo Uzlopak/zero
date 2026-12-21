@@ -21,6 +21,13 @@ build/zero serve -m MODEL.gguf --ple ENGRAM.gguf_file \
   --alias zero-agent -c 262144 -ctk nvfp4 -ctv nvfp4 --draft --temp 0 --constrain-tools
 ```
 
+`zero connect opencode` detects the running server's model, context and image
+support and prints the ready-to-merge OpenCode config (masking any API key).
+`--write` merges it into `~/.config/opencode/opencode.json` after asking, keeping
+a backup; `--check` sends one prompt and one tool call the way the app does.
+The same command also covers `codex`, `claude-code` (`claude`), `cline`, `omp`,
+`pi`, `hermes` and `openclaw`; `zero connect` alone lists them.
+
 Copy `docs/examples/opencode.json` into the project where OpenCode should work,
 then run `opencode --model zero/qwen4` there. Merge the `zero` provider into an
 existing configuration rather than overwriting it. The example uses port 8080;

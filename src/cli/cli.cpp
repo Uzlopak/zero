@@ -39,6 +39,7 @@ std::string_view cli_help() {
          "       zero --inspect-model -m FILE             inspect a GGUF without loading weights\n"
          "       zero download --repo OWNER/REPO --file PATH --output FILE [--revision REF]\n"
          "       zero split-experts -m FILE [--verify]     pack or verify routed experts beside the GGUF\n"
+         "       zero connect [opencode] [options]         setup for an app connected to a running server\n"
          "\n"
          "options of zero -m FILE (Qwen4):\n"
          "        --preset FILE NAME  read defaults from the named INI section (also serve and bench)\n"
