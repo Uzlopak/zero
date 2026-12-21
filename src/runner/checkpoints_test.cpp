@@ -94,6 +94,60 @@ void retention() {
   }
 }
 
+void anchors() {
+  const auto make=[](uint32_t n,CheckpointRetention policy={}){
+    auto entry=std::make_shared<Checkpoint>();
+    entry->tokens=run(n);
+    entry->segments={segment(0,n,10)};
+    entry->retention=policy;
+    return entry;
+  };
+  const auto sizes=[](const CheckpointStore& store){
+    std::vector<size_t> out;
+    for (const auto& e:store.entries()) out.push_back(e->tokens.size());
+    return out;
+  };
+  // Count pressure: optional, then the least recently used non-anchor, anchors last.
+  CheckpointStore store({3,1000});
+  store.add(make(4,{.anchor=true}));
+  store.add(make(5));
+  store.add(make(6,{.optional=true}));
+  store.add(make(7));
+  test_require(sizes(store)==std::vector<size_t>({4,5,7}),"optional entry evicted before the anchor");
+  store.add(make(8));
+  test_require(sizes(store)==std::vector<size_t>({4,7,8}),"the oldest non-anchor goes before the older anchor");
+  CheckpointStore only({2,1000});
+  only.add(make(4,{.anchor=true}));
+  only.add(make(5,{.anchor=true}));
+  only.add(make(6,{.anchor=true}));
+  test_require(sizes(only)==std::vector<size_t>({5,6}),"an all-anchor store still evicts, oldest first");
+  // Only the most recently used anchor is protected; an older one is an ordinary entry.
+  CheckpointStore two({2,1000});
+  two.add(make(4,{.anchor=true}));
+  two.add(make(5));
+  two.add(make(6,{.anchor=true}));
+  test_require(sizes(two)==std::vector<size_t>({5,6}),"an older anchor goes before an ordinary entry");
+  // Under memory pressure an anchor is taken as an ordinary checkpoint: not protected, not written.
+  test_require(anchor_fits(100,200,50) && anchor_fits(100,150,50),"room for the anchor and the reserve");
+  test_require(!anchor_fits(100,149,50) && !anchor_fits(100,0,0) && !anchor_fits(UINT64_MAX,UINT64_MAX,1),
+               "no anchor under pressure, with unknown memory, or on overflow");
+  CheckpointStore bytes({8,25});
+  bytes.add(make(4,{.anchor=true}));
+  bytes.add(make(5));
+  bytes.add(make(6));
+  test_require(sizes(bytes)==std::vector<size_t>({4,6}),"byte pressure also keeps the anchor");
+  // A path rule never prunes an anchor in the middle of the path.
+  CheckpointStore path({16,1000});
+  path.add(make(8));
+  path.add(make(9,{.anchor=true}));
+  path.add(make(10));
+  path.add(make(17,{.cap=2}));
+  const auto has=[&](size_t n){return std::ranges::contains(sizes(path),n);};
+  test_require(has(8) && has(9) && !has(10) && has(17),"redundant() holds the anchor");
+  path.add(make(20,{.interval=8}));
+  test_require(has(9) && !has(17) && has(20),"an interval boundary prunes around the anchor, never it");
+}
+
 void surviving_kv() {
   CheckpointRegistry index;
   CheckpointPool pool(130);
@@ -112,6 +166,27 @@ void surviving_kv() {
   test_require(!pool.usage().realized,"last active KV reader releases the remaining storage");
   pool.detach(left);
   pool.detach(right);
+}
+
+// One anchor restored by two slots (--parallel): charged once and kept while both slots add checkpoints.
+void shared_anchor() {
+  CheckpointStore a({4,1000}),b({4,1000});
+  CheckpointPool pool(360);
+  const auto left=pool.attach(a), right=pool.attach(b);
+  auto made=std::make_shared<Checkpoint>(*checkpoint({1},{segment(0,1,20)}));
+  made->retention.anchor=true;
+  const std::shared_ptr<const Checkpoint> anchor=made;
+  test_require(pool.add(left,anchor),"the anchor is kept");
+  {
+    auto entry=pool.find(left,Tokens{1,5},0);
+    test_require(entry==anchor && pool.add(right,entry) && pool.usage().realized==120,"a sibling restore shares the anchor");
+  }
+  for (uint32_t t=2;t<8;++t)
+    test_require(pool.add(t%2?left:right,checkpoint({t},{segment(0,1,20)})),"ordinary checkpoints are kept");
+  test_require(std::ranges::contains(a.entries(),anchor) && std::ranges::contains(b.entries(),anchor) &&
+               pool.usage().realized==360,"both slots keep the anchor under pressure");
+  pool.detach(right);
+  pool.detach(left);
 }
 
 void pooled() {
@@ -366,8 +441,10 @@ void file() {
 }
 int main() {
   surviving_kv();
+  anchors();
   retention();
   pooled();
+  shared_anchor();
   registry(false);
   registry(true);
   blocks();

@@ -135,6 +135,8 @@ Status generate(const CliOptions& o) {
 
 static Status run_model(int argc,char** argv) {
   ZERO_ASSIGN(options,parse_cli(argc,argv));
+  // A single prompt has no later conversation to resume; the server keeps conversation starts.
+  if (options.start_prompt_cache) return failure("--start-prompt-cache is a zero serve option");
   if (options.fit) {
     ZERO_ASSIGN(done,apply_memory_fit(options,1,{argv,size_t(argc)}));
     if (done) return {};

@@ -97,9 +97,20 @@ bool CheckpointStore::accepts_tail(std::span<const uint32_t> tokens) const {
   return true;
 }
 
+bool anchor_fits(uint64_t bytes, uint64_t free, uint64_t reserve) {
+  return bytes<=UINT64_MAX-reserve && free>=bytes+reserve;
+}
+
 const Checkpoint* CheckpointStore::victim() const {
+  // Optional entries first, then the least recently used entry, the protected anchor only when nothing else is left.
   const auto tail=std::ranges::find_if(entries_,[](const auto& e){return e->retention.optional;});
-  return tail!=entries_.end()?tail->get():entries_.empty()?nullptr:entries_.front().get();
+  if (tail!=entries_.end()) return tail->get();
+  // Only the most recently used anchor is protected; an older one is an ordinary entry.
+  const auto anchors=std::ranges::find_last_if(entries_,[](const auto& e){return e->retention.anchor;});
+  const Checkpoint* kept=anchors.empty()?nullptr:anchors.begin()->get();
+  const auto plain=std::ranges::find_if(entries_,[&](const auto& e){return e.get()!=kept;});
+  if (plain!=entries_.end()) return plain->get();
+  return entries_.empty()?nullptr:entries_.front().get();
 }
 
 // Prune only memberships on the exact incoming path. The earliest ancestor,
@@ -112,7 +123,7 @@ std::vector<const Checkpoint*> CheckpointStore::redundant(const Checkpoint& inco
   for (const auto& entry:entries_) {
     const auto n=entry->tokens.size();
     if (n<incoming.tokens.size() && std::ranges::equal(entry->tokens,std::span(incoming.tokens).first(n)))
-      path.push_back({entry.get(),entry.use_count()>1 || entry->retention.fork || entry->end});
+      path.push_back({entry.get(),entry.use_count()>1 || entry->retention.fork || entry->retention.anchor || entry->end});
   }
   std::ranges::sort(path,{},[](const Point& p){return p.entry->tokens.size();});
   std::vector<const Checkpoint*> remove;

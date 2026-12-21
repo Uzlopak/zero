@@ -79,10 +79,15 @@ Status Qwen4Ze::keep_checkpoint(std::shared_ptr<const Checkpoint> entry) {
 
 Status Qwen4Ze::flush_disk_cache() {
   const auto& disk=options_.disk_cache;
-  if (!disk) return {};
+  // Anchors are written as they are captured; this waits for the last write.
+  Status started=options_.start_cache?options_.start_cache->flush():Status{};
+  if (!disk) return started;
   // Disk-only mode can have a write in flight even when the sequence holds no entries. This path also runs
   // when model initialization failed before the runner could capture state.
-  if (checkpoints_.entries().empty()) return disk->flush();
+  if (checkpoints_.entries().empty()) {
+    auto flushed=disk->flush();
+    return started?flushed:started;
+  }
   ZERO_ASSIGN(identity,state_identity());
   Status result;
   for (const auto& entry:checkpoints_.entries()) {
@@ -90,7 +95,8 @@ Status Qwen4Ze::flush_disk_cache() {
     if (!spilled && result) result=std::move(spilled);
   }
   auto flushed=disk->flush();
-  return result?flushed:result;
+  auto both=result?std::move(flushed):std::move(result);
+  return started?both:started;
 }
 
 size_t Qwen4Ze::shared_checkpoint(SharedCheckpointProbe& view) const {
@@ -118,7 +124,7 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
   auto found=pool_?pool_->find(pool_slot_,input,beyond):checkpoints_.find(input,beyond);
   if (found && !fits_state(*found)) found.reset();
   CheckpointRegistry::Entry peer;
-  if (registry_.use_count()>1 || options_.disk_cache) {
+  if (registry_.use_count()>1 || options_.disk_cache || options_.start_cache) {
     ZERO_ASSIGN(identity,state_identity());
     peer=registry_->find(identity,input,found?found->tokens.size():beyond);
     if (peer && !fits_state(*peer)) peer.reset();
@@ -134,6 +140,18 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
       else if (*candidate && fits_state(**candidate)) {
         found=*candidate;
         source=pending?&CheckpointMetrics::pending:&CheckpointMetrics::disk;
+      }
+    }
+    // Conversation-start checkpoints last, after RAM, siblings and the disk cache. Any failure is a miss.
+    if (const auto& opening=options_.start_cache) {
+      const auto known=std::max({beyond,found?found->tokens.size():size_t(0),peer?peer->tokens.size():size_t(0)});
+      const auto candidate=opening->find(identity,input,known,checkpoints_.memory(),
+                                       cache_headroom(checkpoint_reserve()));
+      if (!candidate) report(std::unexpected(candidate.error()));
+      else if (*candidate && fits_state(**candidate)) {
+        found=*candidate;
+        peer.reset();
+        source=&CheckpointMetrics::start;
       }
     }
     if (source!=&CheckpointMetrics::local) ZERO_CHECK(keep_checkpoint(found));
@@ -171,7 +189,7 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
     trace->apply_ms=restore_ms-trace->lookup_ms;
     trace->copied=copied;
     trace->source=source==&CheckpointMetrics::local?"local":source==&CheckpointMetrics::shared?"shared":
-                  source==&CheckpointMetrics::pending?"pending":"disk";
+                  source==&CheckpointMetrics::pending?"pending":source==&CheckpointMetrics::start?"start":"disk";
   }
   if (auto* metrics=options_.checkpoint_metrics.get()) {
     (metrics->*source).record(copied,uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));

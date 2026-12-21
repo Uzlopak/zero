@@ -49,6 +49,7 @@ constexpr std::string_view usage =
     "       [--reasoning-budget N]  limit thinking tokens when enabled (-1 unrestricted, 0 closes immediately)\n"
     "       [--mcp-origin ORIGIN]  allow a browser MCP destination such as https://tools.example (repeatable)\n"
     "       [--cache-disk DIR [--cache-disk-max-size MIB]]  private cache, default limit 8192 MiB\n"
+    "       [--start-prompt-cache [--start-cache-dir DIR [--start-cache-max-size MIB]]]  keep conversation starts, default 2048 MiB\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
     "  --ple FILE                      Qwen4 engram table in Q8_0 or BF16 format\n"
     "  --asr-model DIR                 enable Qwen3-ASR WAV transcription and chat input_audio\n"
@@ -63,6 +64,7 @@ constexpr std::string_view usage =
 bool qwen4_flag(std::string_view flag) {
   return flag == "--ple" || flag == "--mmproj" || flag == "--model-draft" || flag == "--spec-type" || flag == "--spec-ngram-size-n" ||
          is_expert_cache_flag(flag) || flag == "--cache-ram" || flag == "--cache-disk" || flag == "--cache-disk-max-size" ||
+         flag == "--start-cache-dir" || flag == "--start-cache-max-size" ||
          flag == "--ctx-checkpoints" || is_kv_cache_type_flag(flag);
 }
 
@@ -97,7 +99,7 @@ Result<Options> parse(int argc, char** argv) {
     if (flag == "--constrain-tools") { options.api.constrain_tools = true; continue; }
     if (flag == "--think") { options.api.thinking = true; continue; }
     if (flag == "--prompt-cache-all") { options.backend.prompt_cache_all = true; continue; }
-    if (flag == "--draft") { options.backend.qwen4.emplace_back(flag); continue; }
+    if (flag == "--draft" || flag == "--start-prompt-cache") { options.backend.qwen4.emplace_back(flag); continue; }
     if (i + 1 == argc) return failure(std::string(flag) + " needs a value\n" + std::string(usage) + penalty_help);
     const std::string_view value = argv[++i];
     if (flag == "--model") options.backend.gguf = value;

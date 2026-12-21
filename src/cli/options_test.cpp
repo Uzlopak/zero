@@ -156,6 +156,19 @@ int main() {
   test_require(limited.cache_ram_mib==0 && limited.checkpoints==5,"checkpoint limits");
   test_require(!parse({"--model","m","--ple","e","--cache-ram","x"}) && !parse({"--model","m","--ple","e","--cache-ram"}) &&
                !parse({"--model","m","--ple","e","--ctx-checkpoints","-1"}),"bad checkpoint limits");
+  // The conversation-start checkpoint: opt-in, a directory that needs it, a size that needs the directory.
+  test_require(!kept.start_prompt_cache && kept.start_cache_dir.empty() && kept.start_cache_mib==2048,"start cache off by default");
+  const auto start=test_value(parse({"--model","m","--ple","e","--start-prompt-cache","--start-cache-dir","s","--start-cache-max-size","512"}));
+  test_require(start.start_prompt_cache && start.start_cache_dir=="s" && start.start_cache_mib==512,"start cache options");
+  test_require(test_value(parse({"--model","m","--ple","e","--start-prompt-cache"})).start_prompt_cache,"start prompt cache alone");
+  test_require(!parse({"--model","m","--ple","e","--start-cache-dir","s"}),"accepted a start cache directory without --start-prompt-cache");
+  test_require(!parse({"--model","m","--ple","e","--start-prompt-cache","--start-cache-max-size","512"}),
+               "accepted a start cache size without a directory");
+  test_require(!parse({"--model","m","--ple","e","--start-prompt-cache","--start-cache-dir","s","--start-cache-max-size","0"}) &&
+               !parse({"--model","m","--ple","e","--start-prompt-cache","--start-cache-dir","s","--start-cache-max-size","x"}) &&
+               !parse({"--model","m","--ple","e","--start-prompt-cache","--start-cache-dir"}),"bad start cache options");
+  test_require(!parse({"--model","m","--ple","e","--start-prompt-cache","--start-cache-dir","d","--cache-disk","d"}),
+               "accepted one directory for both caches");
   // llama.cpp's --spec-ngram-size-n: draft from the sequence's own repeats (needs a drafter); 0 or absent is off.
   test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-ngram-size-n","6"})).ngram==6,"an n-gram size");
   test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d"})).ngram==0,"no n-gram lookup by default");

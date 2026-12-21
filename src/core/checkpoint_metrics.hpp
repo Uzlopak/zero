@@ -13,7 +13,7 @@ struct CheckpointMetrics {
       ++count;
     }
   };
-  Restores local,shared,pending,disk;
+  Restores local,shared,pending,disk,start;  // start: --start-cache-dir
   std::atomic<uint64_t> ram_evictions{},disk_evictions{},disk_read_bytes{},disk_written_bytes{};
 };
 }

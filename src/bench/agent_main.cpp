@@ -206,8 +206,8 @@ Status execute(int argc,char** argv) {
     }
     ZERO_CHECK(inspection.memory(std::cout));
     print_memory(std::cout,ledger().snapshot());
-    if(metrics) std::cout<<std::format(R"({{"kind":"checkpoints","local":{},"shared":{},"pending":{},"disk":{},"evictions":{},"disk_read_bytes":{},"disk_written_bytes":{}}})",
-      metrics->local.count.load(),metrics->shared.count.load(),metrics->pending.count.load(),metrics->disk.count.load(),
+    if(metrics) std::cout<<std::format(R"({{"kind":"checkpoints","local":{},"shared":{},"pending":{},"disk":{},"start":{},"evictions":{},"disk_read_bytes":{},"disk_written_bytes":{}}})",
+      metrics->local.count.load(),metrics->shared.count.load(),metrics->pending.count.load(),metrics->disk.count.load(),metrics->start.count.load(),
       metrics->ram_evictions.load(),metrics->disk_read_bytes.load(),metrics->disk_written_bytes.load())<<'\n';
   }
   return inspection.resident();

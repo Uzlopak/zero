@@ -7,7 +7,7 @@
 namespace zero {
 void Qwen4Ze::initialize_group() {if(!group_)group_=std::make_shared<Group>();}
 Qwen4Ze::~Qwen4Ze() {
-  if (options_.disk_cache) {
+  if (options_.disk_cache || options_.start_cache) {
     if (const Status saved=flush_disk_cache();!saved)
       std::cerr<<"disk cache: "<<saved.error().message<<std::endl;
   }

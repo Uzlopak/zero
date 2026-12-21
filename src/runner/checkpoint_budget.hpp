@@ -91,7 +91,9 @@ class CheckpointBudget {
   static Blocks blocks(std::span<const HostBytes> buffers);
   static uint64_t now_ms();
   static size_t yield_bytes(const Checkpoint&);
-  static std::vector<size_t> collective(std::span<const Checkpoint* const>);
+  static std::vector<size_t> collective(std::span<const Checkpoint* const>,const Checkpoint* kept_anchor);
+  // The one anchor kept longest: the most recently kept or used. Older anchors are ordinary entries.
+  [[nodiscard]] const Checkpoint* kept_anchor() const;
   [[nodiscard]] Pending pending() const;
   [[nodiscard]] size_t new_bytes(const Blocks& candidate) const;
   [[nodiscard]] bool fits(size_t requested, size_t releasing = 0) const;

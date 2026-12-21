@@ -142,9 +142,9 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   // Where the last message begins, the state is kept so that an edited or replaced last message goes on from there.
   // The piece is split there, unless a continued sequence already passed the rounded place: then it is kept at the
   // message's start itself. One resumed at the place is not: a cold read is not split at the start.
-  const auto capture=[&](bool end,bool fork=false,bool optional=false) {
-    if (!fork && !optional && !cache_.interval && !cache_.path_cap) return model_.checkpoint(end);
-    return model_.checkpoint_at(end,{fork,optional,cache_.interval,cache_.path_cap});
+  const auto capture=[&](bool end,bool fork=false,bool optional=false,bool anchor=false) {
+    if (!fork && !optional && !anchor && !cache_.interval && !cache_.path_cap) return model_.checkpoint(end);
+    return model_.checkpoint_at(end,{fork,optional,anchor,cache_.interval,cache_.path_cap});
   };
   size_t split = mark > common ? mark : 0;
   if (const size_t last = last_message(starts); mark && mark <= common && last >= common &&
@@ -155,6 +155,11 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       result.snapshot_taken = true;
     }
   }
+  // The conversation start is kept for later conversations that share the system prompt. It reuses the message split
+  // when that lands on it; a read that already resumed past it needs none.
+  const size_t start_at=cache_.start_prompt && automatic && !vision ? rounded(messages.conversation_start) : 0;
+  const size_t anchor=start_at>=first_place && start_at+1<prompt.size() && start_at>common ? start_at : 0;
+  const size_t anchor_split=anchor!=split ? anchor : 0;
   // The old KV prefix identifies a fork, but only replay from the validated
   // restore point can supply the recurrent state at that exact position.
   const size_t prior=split<=matched?std::max(split,common):common;
@@ -182,6 +187,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     if (!vision && at + 1 < prompt.size()) take = std::min(take, prompt.size() - 1 - at);
     if (split > at) take = std::min(take, split - at);
     if (fork > at) take=std::min(take,fork-at);
+    if (anchor_split > at) take=std::min(take,anchor_split-at);
     const size_t offer=flight?flight->plan(at+take):0;
     if (offer) take=offer-at;
     const auto part = prompt.subspan(at, take);
@@ -215,7 +221,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
           return result;
         }
       }
-      const bool required=offer || at==split || at-kept>=place_period;
+      const bool required=offer || at==split || (anchor && at==anchor) || at-kept>=place_period;
       const bool try_tail=cache_.near_tail && !tail_attempted && !required && automatic &&
                           at>=first_place && at+1<prompt.size() && !model_.draft_width();
       CaptureReasons reasons;
@@ -225,7 +231,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
         reasons=plan.capture;
       }
       if (!vision && (required || reasons.fork || reasons.near_tail)) {
-        ZERO_CHECK(capture(false,reasons.fork || offer,reasons.near_tail));
+        ZERO_CHECK(capture(false,reasons.fork || offer,reasons.near_tail,anchor && at==anchor));
         if (offer) {
           // The scheduler has released its turn. A skipped or evicted
           // publication is a normal lookup miss for the waiting requests.

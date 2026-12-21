@@ -53,6 +53,11 @@ struct CliOptions {
   uint32_t cache_ram_mib=2048;  // --cache-ram N: the most host memory checkpoints take, MiB (0: none)
   uint32_t checkpoints=32;      // --ctx-checkpoints N: the most kept (0: none)
   bool prompt_cache_ro=false, prompt_cache_all=false;  // llama.cpp's --prompt-cache-ro and --prompt-cache-all
+  // --start-prompt-cache keeps the checkpoint where the conversation starts (after the system prompt and tools);
+  // --start-cache-dir DIR also stores those on disk, at most --start-cache-max-size MiB.
+  bool start_prompt_cache=false;
+  std::string start_cache_dir;
+  uint32_t start_cache_mib=2048;
   TracePhases trace;
 };
 [[nodiscard]] Result<CliOptions> parse_cli(int argc, const char* const* argv);

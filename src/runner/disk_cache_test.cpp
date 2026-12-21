@@ -215,6 +215,43 @@ void in_flight() {
                "an open reader survives eviction without resurrecting its index entry");
 }
 
+// The start cache is a second DiskCache in its own directory: anchors are written once and survive a restart.
+void start_cache() {
+  Scratch root;
+  auto counters=std::make_shared<CheckpointMetrics>();
+  auto cache=test_value(DiskCache::create(root.path,10000,counters));
+  const auto anchor=sample(2);
+  test_require(!cache->holds(id,anchor->tokens),"nothing written yet");
+  test_ok(cache->spill(id,*anchor));
+  test_require(cache->holds(id,anchor->tokens) && !cache->holds(id+1,anchor->tokens) &&
+               !cache->holds(id,sample(3)->tokens),"pending write is held for its identity and tokens only");
+  test_ok(cache->flush());
+  const auto written=counters->disk_written_bytes.load();
+  test_ok(cache->spill(id,*sample(2)));
+  test_ok(cache->flush());
+  test_require(counters->disk_written_bytes==written && files(root.path).size()==1,"same tokens are not rewritten");
+  cache.reset();
+  cache=test_value(DiskCache::create(root.path,10000));
+  test_require(cache->holds(id,anchor->tokens),"held after reopening");
+  test_require(bool(test_value(cache->find(id,Tokens{1,2,3,4},0))),"hit after reopening");
+  test_require(!test_value(cache->find(id+1,Tokens{1,2,3,4},0)),"wrong identity is a miss");
+  test_require(!test_value(cache->find(id,Tokens{1,9,3,4},0)),"other tokens are a miss");
+  // An anchor larger than the whole limit is not written and displaces nothing.
+  const auto bytes=fs::file_size(files(root.path).front());
+  cache.reset();
+  cache=test_value(DiskCache::create(root.path,bytes));
+  auto large=sample(7);
+  large->whole[0]=test_value(HostBytes::create(4096));
+  test_ok(cache->spill(id,*large));
+  test_ok(cache->flush());
+  test_require(files(root.path).size()==1 && !cache->holds(id,large->tokens) && cache->holds(id,anchor->tokens),
+               "an oversized anchor is skipped and the stored one kept");
+  // A file removed after it was indexed is a miss, not an error.
+  fs::remove(files(root.path).front());
+  const auto gone=cache->find(id,Tokens{1,2,3,4},0);
+  test_require(gone && !*gone,"a removed file is a miss");
+  test_require(!cache->holds(id,anchor->tokens),"a removed file is forgotten, so the anchor is written again");
+}
 void disk_only() {
   Scratch root;
   CheckpointStore no_ram({0,0});
@@ -253,5 +290,6 @@ int main() {
   transfer();
   eviction();
   disk_only();
+  start_cache();
   return 0;
 }

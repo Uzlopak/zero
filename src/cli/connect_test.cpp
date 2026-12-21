@@ -3,6 +3,7 @@
 #include "cli/connect_apps.hpp"
 #include "core/test_support.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -399,6 +400,18 @@ void test_check_contract() {
   unsetenv("ZERO_TEST_CURL_FAIL");
   unsetenv("ZERO_TEST_CURL_LOG");
 }
+
+// Every app re-sends the same system prompt and tools; the start cache resumes after them.
+void test_start_cache_note() {
+  const ConnectTarget target{"http://127.0.0.1:8080", "", "qwen4", 65536, false};
+  for (const auto& app : harnesses()) {
+    const auto notes = render_limits(app, target);
+    test_require(std::ranges::any_of(notes, [](const std::string& note) {
+                   return note.find("--start-prompt-cache --start-cache-dir") != std::string::npos;
+                 }),
+                 "recommend the start cache for " + std::string(app.id));
+  }
+}
 }
 
 int main() {
@@ -407,5 +420,6 @@ int main() {
   test_cli_and_detection();
   test_write_contract();
   test_check_contract();
+  test_start_cache_note();
   std::cout << "connect tests passed\n";
 }

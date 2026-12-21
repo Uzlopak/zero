@@ -1,11 +1,13 @@
 #include "core/cache_trace.hpp"
 // Sequence checkpoints can retain an immutable device prefix. Files contain host rows only.
 #include "core/memory.hpp"
+#include "runner/disk_cache.hpp"
 #include "runner/identity.hpp"
 #include "runner/shared.hpp"
 #include "runner/ze.hpp"
 
 #include <algorithm>
+#include <iostream>
 #include <mutex>
 
 namespace zero {
@@ -372,6 +374,14 @@ Status Qwen4Ze::checkpoint(bool end,CheckpointRetention retention) {
     if (limit.count<=1 || used>limit.bytes || bytes>(limit.bytes-used)/2 ||
         !checkpoints_.accepts_tail(tokens_)) return {};
   }
+  // Under memory pressure the anchor is an ordinary checkpoint: not protected and not written.
+  if (retention.anchor) {
+    const auto free=available_memory();
+    if (!anchor_fits(bytes,free?*free:0,checkpoint_reserve())) retention.anchor=false;
+  }
+  // With a start cache the disk copy serves later restores, so the RAM copy is an ordinary entry.
+  const bool anchor=retention.anchor && options_.start_cache;
+  if (anchor) retention.anchor=false;
   const auto made=capture(end,retention);
   if (!made) {
     // No memory for a copy: no checkpoint, the sequence goes on.
@@ -385,6 +395,21 @@ Status Qwen4Ze::checkpoint(bool end,CheckpointRetention retention) {
   // contiguous GPU state remains valid even if admission is denied.
   if (!bound_prefix_ && (*made)->segments.front()->device) live_.clear();
   ZERO_CHECK(keep_checkpoint(*made));
+  if (anchor) {
+    // Written once: a file or pending write for these tokens makes the host copy of the rows needless. A failed
+    // write is reported and never fails the request.
+    ZERO_ASSIGN(identity,state_identity());
+    const auto& start=options_.start_cache;
+    if (!start->holds(identity,(*made)->tokens)) {
+      ZERO_CHECK(materialize(**made));
+      if ((*made)->materialized()) {
+        const auto free=available_memory();
+        const auto reserve=checkpoint_reserve();
+        const auto spilled=start->spill(identity,**made,free && *free>reserve?*free-reserve:0);
+        if (!spilled) std::cerr<<"start cache: "<<spilled.error().message<<std::endl;
+      }
+    }
+  }
   if (!bound_prefix_ && (*made)->segments.front()->device && std::ranges::contains(checkpoints_.entries(),*made)) {
     live_=(*made)->segments;
     bind_prefix(live_.front());

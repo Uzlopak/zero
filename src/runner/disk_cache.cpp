@@ -111,6 +111,16 @@ Status DiskCache::spill(uint64_t identity, const Checkpoint& entry, uint64_t hea
   return {};
 }
 
+bool DiskCache::holds(uint64_t identity, std::span<const uint32_t> tokens) const {
+  auto& state=*state_;
+  std::lock_guard lock(state.files.mutex);
+  const auto same=[&](const std::vector<uint32_t>& other) { return std::ranges::equal(other,tokens); };
+  if (state.pending && state.model==identity && same(state.pending->tokens)) return true;
+  return std::ranges::any_of(state.files.entries,[&](const auto& item) {
+    return item.identity==identity && same(item.tokens);
+  });
+}
+
 Status DiskCache::flush() {
   auto& state=*state_;
   std::unique_lock lock(state.files.mutex);

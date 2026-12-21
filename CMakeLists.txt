@@ -1186,6 +1186,8 @@ set_tests_properties(inference_bench_invalid_options PROPERTIES WILL_FAIL TRUE)
 # The model command reports why a model cannot run, also when an option value looks like --model.
 add_test(NAME model_command_errors COMMAND zero --prompt --model --model missing.gguf --ple missing)
 set_tests_properties(model_command_errors PROPERTIES PASS_REGULAR_EXPRESSION "missing[.]gguf")
+add_test(NAME start_prompt_cache_serve_only COMMAND zero --model missing.gguf --ple missing --start-prompt-cache)
+set_tests_properties(start_prompt_cache_serve_only PROPERTIES PASS_REGULAR_EXPRESSION "--start-prompt-cache is a zero serve option")
 
 # Device-free unit gates, one process per gate.
 add_executable(engine_tests src/core/engine_tests_main.cpp src/core/status_test.cpp src/format/gguf_test.cpp src/text/tokenizer_test.cpp

@@ -161,6 +161,7 @@ struct PromptCache {
   bool observed_forks = false;  // Also keep a missing branch boundary reached during replay.
   bool turn_ends=false, near_tail=false;
   size_t interval=0, path_cap=0;
+  bool start_prompt=false;  // --start-prompt-cache: keep a checkpoint at the conversation start (an anchor)
   bool share_prefill=true;
   size_t prefill_wait_ms=120000;
   size_t growth_window=0;

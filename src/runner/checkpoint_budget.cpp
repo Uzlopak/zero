@@ -125,15 +125,27 @@ bool CheckpointBudget::evict_one(const Evict& evict,bool optional_only) {
   return removed;
 }
 
+const Checkpoint* CheckpointBudget::kept_anchor() const {
+  for (auto it=references_.rbegin();it!=references_.rend();++it)
+    if (const auto entry=it->entry.lock();entry && entry->retention.anchor) return it->address;
+  return nullptr;
+}
+
 bool CheckpointBudget::evict_lru(const Evict& evict,bool optional_only) {
+  const auto* kept=kept_anchor();
   auto oldest=references_.end();
+  bool oldest_anchor=false;
   for (auto it=references_.begin();it!=references_.end();++it) {
     auto entry=it->entry.lock();
     if (!entry || (optional_only && !entry->retention.optional) || protected_entry(*entry)) continue;
-    if (oldest==references_.end()) oldest=it;
+    // Optional first, then the oldest entry, the kept anchor last.
     if (entry->retention.optional) {
       oldest=it;
       break;
+    }
+    if (oldest==references_.end() || (oldest_anchor && entry.get()!=kept)) {
+      oldest=it;
+      oldest_anchor=entry.get()==kept;
     }
   }
   if (oldest == references_.end()) return false;

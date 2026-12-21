@@ -18,7 +18,7 @@ constexpr Alias aliases[]{{"-m","--model"},{"-p","--prompt"},{"-n","--predict"},
 constexpr std::string_view valued[]{
     "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--mmproj","--asr-model","--image","--host",
     "--port","--api-key","--api-key-file","--slot-save-path","--fit-target","--reasoning-budget","--top-k","--min-p","--mcp-origin","--alias","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
-    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-disk","--cache-disk-max-size","--json-schema-file","--grammar-file","--grammar-depth","--cache-ram","--ctx-checkpoints","--parallel","--draft-budget"};
+    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-disk","--cache-disk-max-size","--start-cache-dir","--start-cache-max-size","--json-schema-file","--grammar-file","--grammar-depth","--cache-ram","--ctx-checkpoints","--parallel","--draft-budget"};
 }
 std::vector<std::string> cli_llama_aliases(std::span<const char* const> arguments) {
   std::vector<std::string> out(arguments.begin(),arguments.end());

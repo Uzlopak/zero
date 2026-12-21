@@ -1,6 +1,7 @@
 # KV cache compaction
 
-Status: plan, 2026-12-21. Nothing here is implemented yet.
+Status: plan, 2026-12-21. Steps 0, 4 and 7 (wave 1) and steps 1 and 3 are
+implemented; none has run with the model yet.
 
 ## What compaction means here
 
@@ -55,9 +56,12 @@ Three observations:
   [`place_period` = 8,192](../src/serve/generate.cpp), taken during the cold
   summary read. Turn 1 did capture the end of `[system + tools]`, because its
   `message_place` split is the start of the first user message. The restart
-  dropped that capture in this run. Without a restart, later turns would
-  replace it, because the [pool](checkpoint-pool.md) replaces shorter ends
-  along a path with newer ones. Nothing keeps that boundary on purpose.
+  dropped that capture in this run. Without a restart it usually survives:
+  only `end` checkpoints replace shorter `end` ones, and every lookup marks
+  the checkpoints on its path as recently used (corrected 2026-12-21). It is
+  missing when the first request was not `[system + tools] [user]` (a resumed
+  session, or the summary request read cold after a restart, as here), and it
+  can be evicted under memory pressure. Nothing keeps that boundary on purpose.
 * **The summary request shares the conversation prefix.** Without the restart
   it would be a live extension. The 8,192-token hit in turn 2 can only come
   from the summary request's own read, so OpenCode sends that request with the
@@ -177,6 +181,9 @@ longer ones were not.
 
 ### 1. Keep an anchor checkpoint at the conversation start
 
+Status (2026-12-21): implemented and tested without a device. Not yet run on
+the GPU with the model.
+
 The post-compaction prompt, a new session in the same project and an
 OpenCode subagent all share `[system + tools]` and diverge right after it.
 Keep that boundary on purpose, behind the opt-in `--start-prompt-cache` (step 3):
@@ -196,8 +203,8 @@ Keep that boundary on purpose, behind the opt-in `--start-prompt-cache` (step 3)
   per server lifetime, and never with `--prompt-cache` (step 3).
 * **Retention.** Add `anchor` to `CaptureReasons`. An anchor is not replaced
   by a longer end on the same path, is shared across slots (a shared restore
-  creates a local reference), and is evicted last: `hard_pinned` up to a small
-  count (default 2, one per distinct prefix), LRU among anchors beyond that.
+  creates a local reference), and is evicted last. Only the most recently used anchor is protected; an older
+  one is an ordinary entry (as built, following the RAM decision above).
   It holds the recurrent snapshot (66,158,592 bytes, fixed) plus 11,200 bytes
   per token with NVFP4 (47,360 with FP32 KV) for the 10 attention layers'
   K/V, raw indexer keys and pooled keys: about 168 MB at 9,100 tokens with
@@ -262,26 +269,32 @@ logits match cold. The same holds for the web UI after its change.
 
 ### 3. `--start-prompt-cache`, `--start-cache-dir DIR`, `--start-cache-max-size MIB`
 
+Status (2026-12-21): implemented and tested without a device; see
+[the start cache](disk-cache.md#start-cache). Not yet run on the GPU with the model.
+
 Both are options, off by default.
 
 * **`--start-prompt-cache`** (boolean) turns on step 1's anchor: capture at
-  `conversation_start`, the `anchor` reason, keyed by
-  `hash(state key, tokens[0 .. conversation_start))` with an exact token
-  comparison on every hit. In RAM the anchor is not replaced by a longer end
+  `conversation_start`, the `anchor` reason, with the state key and an exact
+  token comparison on every hit. It is a `zero serve` option; the plain CLI
+  rejects it, because a single prompt has nothing later to resume. In RAM the anchor is not replaced by a longer end
   and is evicted last. It counts against `--cache-ram`: 66 MB while its slot
   still holds the rows, the full size (~168 MB at 9,100 tokens with NVFP4) once
   the rows are saved or shared.
 * **`--start-cache-dir DIR`** stores the anchors on disk so they survive
   restarts and idle unloads. It needs `--start-prompt-cache`, as
-  `--prompt-cache-ro` needs `--prompt-cache`. There is one file per anchor,
-  named by its hash. A file holds the tokens, the recurrent snapshot and the
+  `--prompt-cache-ro` needs `--prompt-cache`. There is one file per anchor
+  (the `--cache-disk` file format: random names, the tokens in the header,
+  a payload checksum). A file holds the tokens, the recurrent snapshot and the
   rows up to the anchor. Each file is written once, detached from the request
   path. At startup only the headers are indexed. A hit compares the tokens and
   restores the file (~0.1–0.2 s for 168 MB, against 14–21 s to read 9,100
   tokens). The directory follows the `--cache-disk` rules: mode `0700`, an
   exclusive lock, `0600` files written by atomic rename, no symlinks. It is
   separate from `--cache-disk` and `--prompt-cache`, where anchors stay
-  ordinary entries.
+  ordinary entries. Hits count as `start` restores in the checkpoint
+  metrics and the cache trace, apart from `--cache-disk` hits. Under memory
+  pressure an anchor is taken as an ordinary checkpoint and not written.
 * **`--start-cache-max-size MIB`** limits the total size of the anchor files
   in the directory. The default is 2,048 MiB, about 12 anchors of 9,100 tokens
   with NVFP4 or 4 with FP32 KV. It needs `--start-cache-dir` and must be

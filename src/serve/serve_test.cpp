@@ -265,6 +265,11 @@ struct ScriptModel : ServeModel {
     state = *best;
     return best->size();
   }
+  std::vector<size_t> anchors;  // where checkpoint_at was asked to keep an anchor
+  Status checkpoint_at(bool end, CheckpointRetention retention) override {
+    if (retention.anchor) anchors.push_back(state.size());
+    return checkpoint(end);
+  }
   CheckpointUse checkpoint_use() const override { return {copies.size(), 100 * copies.size()}; }
   // The sizes of the pieces a request read, to compare a resumed read with a cold one.
   std::vector<size_t> pieces;
@@ -768,6 +773,73 @@ void conversation_starts() {
   test_require(starts(R"({"messages":[{"role":"system","content":"abc"}]})") == 0, "a system message alone");
 }
 
+// The conversation start (after the system prompt) is kept as an anchor, reusing the message split when it lands there.
+void anchor_checkpoints() {
+  static constexpr uint32_t mark = 1000;
+  const MessageStarts starts = [](std::span<const uint32_t> prompt) {
+    auto at = message_starts(prompt, mark);
+    return PromptMessages{at, at.size() > 2 ? at[1] : 0};
+  };
+  const auto message = [](std::vector<uint32_t>& prompt, size_t length, uint32_t word) {
+    prompt.push_back(mark);
+    prompt.insert(prompt.end(), length - 1, word);
+  };
+  const auto build = [&](std::vector<size_t> lengths) {
+    std::vector<uint32_t> prompt;
+    for (size_t i = 0; i < lengths.size(); ++i) message(prompt, lengths[i], uint32_t(i + 1));
+    message(prompt, 3, 9);  // the reply's opening
+    return prompt;
+  };
+  const TokenSink collect = [](int32_t) -> Result<bool> { return true; };
+  struct Read { std::vector<size_t> pieces, anchors; size_t copies; };
+  const auto read = [&](const std::vector<uint32_t>& prompt, bool on, uint32_t width = 0) {
+    ScriptModel model;
+    model.refuse_rewind = true;
+    model.width = width;
+    model.script = {5, 6, 0};
+    PromptCache cache;
+    cache.start_prompt = on;
+    Session session(model, 4096, [](int32_t t) { return t == 0; }, cache, starts);
+    test_value(session.run(prompt, {}, collect));
+    return Read{model.pieces, model.anchors, model.copies.size()};
+  };
+
+  const auto first = build({300, 100});  // conversation and last message both begin at 296 after rounding
+  const auto same_on = read(first, true), same_off = read(first, false);
+  test_require(same_on.anchors == std::vector<size_t>{296} && same_on.pieces == same_off.pieces &&
+               same_on.copies == same_off.copies && same_off.anchors.empty(),
+               "an anchor on the message split adds a flag, not a split or a capture");
+
+  const auto cold = build({300, 500, 100});  // the last message begins at 800
+  const auto on = read(cold, true), off = read(cold, false);
+  test_require(on.anchors == std::vector<size_t>{296} && on.pieces.size() == off.pieces.size() + 1 &&
+               on.copies == off.copies + 1 && off.anchors.empty(), "an earlier conversation start adds one split");
+  auto without_anchor = on.pieces;
+  std::erase(without_anchor, 296u);
+  test_require(without_anchor == off.pieces, "the other pieces are unchanged");
+  const auto drafted = read(cold, true, 2);
+  test_require(drafted.anchors == std::vector<size_t>{296}, "a draft width still keeps the anchor");
+
+  // A read resumed at the message start, past the anchor, keeps none.
+  ScriptModel model;
+  model.refuse_rewind = true;
+  model.script = {5, 6, 0};
+  PromptCache cache;
+  cache.start_prompt = true;
+  Session session(model, 4096, [](int32_t t) { return t == 0; }, cache, starts);
+  test_value(session.run(cold, {}, collect));
+  auto edited = cold;
+  edited[850] = 7;
+  model.anchors.clear();
+  const auto resumed = test_value(session.run(edited, {}, collect));
+  test_require(resumed.start == Start::snapshot && resumed.cached_tokens >= 296 && model.anchors.empty(),
+               "a resumed read past the anchor takes none");
+
+  test_require(read(build({100, 100, 100}), true).anchors.empty(), "no anchor below 256 tokens");
+  const auto lone = build({400});
+  test_require(read(lone, true).anchors.empty(), "no conversation start, no anchor");
+}
+
 // A checkpoint where the last message begins: editing that message need not read what came before it again.
 void message_checkpoints() {
   static constexpr uint32_t mark = 1000;  // begins each message and the reply's opening
@@ -1081,6 +1153,7 @@ int main() {
   observed_forks();
   placement_variants();
   conversation_starts();
+  anchor_checkpoints();
   message_checkpoints();
   cached_sessions();
   interrupted_sessions();

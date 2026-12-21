@@ -38,12 +38,14 @@ bool CheckpointBudget::evict_ranked(const Evict& evict,bool optional_only) {
     uint64_t last_eviction=0;
   };
   std::vector<Group> groups;
+  const auto* kept=kept_anchor();
   for(const auto& ref:references_) {
     auto entry=ref.entry.lock();
     if (!entry) continue;
     auto it=std::ranges::find_if(groups,[&](const Group& group){return group.entry==entry;});
     if (it==groups.end()) {
       groups.push_back({std::move(entry),{},{}});
+      groups.back().score.anchor=groups.back().entry.get()==kept;
       it=std::prev(groups.end());
     }
     it->slots.push_back(ref.slot);
@@ -116,7 +118,7 @@ bool CheckpointBudget::evict_ranked(const Evict& evict,bool optional_only) {
     std::vector<const Checkpoint*> eligible;
     for (const auto& group:groups)
       eligible.push_back(group.score.hard_pinned?nullptr:group.entry.get());
-    const auto victims=collective(eligible);
+    const auto victims=collective(eligible,kept);
     if (victims.empty()) return false;
     for (auto i:victims) remove(groups[i]);
   }

@@ -39,6 +39,38 @@ different directory.
 may read it. Stop Zero before removing the directory to clear the cache.
 Use a trusted location outside any served static files.
 
+## Start cache
+
+`--start-prompt-cache` keeps a checkpoint at the conversation start, after
+the system prompt and tools. Later requests with the same system prompt and
+tools, such as a new session or a conversation after compaction, restore it
+and read only what follows. `--start-cache-dir DIR` also writes that
+checkpoint to disk, so it survives a restart. The directory needs
+`--start-prompt-cache` and must differ from `--cache-disk`. It follows the
+same directory rules as `--cache-disk`.
+
+```sh
+build/zero serve -m "$MODEL" --ple "$PLE" \
+  --start-prompt-cache --start-cache-dir "$HOME/.zero-start" \
+  --start-cache-max-size 2048
+```
+
+- Each distinct system prompt and tools is written once. Zero does not write
+  the same tokens again.
+- `--start-cache-max-size MIB` limits the directory. The default is 2048 MiB.
+  Zero removes the least recently used files first.
+- A checkpoint takes 66 MB plus 11,200 bytes per token with NVFP4 KV, about
+  168 MB at 9,100 tokens.
+- With the directory, the copy in RAM is an ordinary entry. Without it, the
+  most recently used one stays in RAM and is evicted last; older ones are
+  ordinary entries.
+- Under memory pressure the checkpoint is taken as an ordinary one and not
+  written.
+- `--start-prompt-cache` is a `zero serve` option.
+- A restore checks the model layout and the exact tokens. A missing, damaged
+  or unreadable file is a miss: the prompt is read again and the request
+  does not fail.
+
 ## Choosing limits
 
 - `--cache-disk-max-size MIB` limits the total published checkpoint files

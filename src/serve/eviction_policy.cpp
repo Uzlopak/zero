@@ -21,7 +21,7 @@ Result<std::optional<size_t>> select_eviction(std::span<const EvictionCandidate>
   if (aged && !options.age_scale_ms) return failure("eviction age scale must be positive");
 
   std::optional<size_t> victim;
-  std::tuple<bool, long double, uint64_t> best{};
+  std::tuple<bool, bool, long double, uint64_t> best{};
   for (size_t i = 0; i < candidates.size(); ++i) {
     const auto& candidate = candidates[i];
     if (candidate.last_used_ms > options.now_ms)
@@ -55,7 +55,7 @@ Result<std::optional<size_t>> select_eviction(std::span<const EvictionCandidate>
     }
     if (!std::isfinite(score)) return failure("eviction score exceeds numeric range for candidate " + std::to_string(i));
 
-    const auto priority = std::tuple{preferred, score, candidate.last_used_ms};
+    const auto priority = std::tuple{candidate.anchor, preferred, score, candidate.last_used_ms};
     if (!victim || priority < best) {
       victim = i;
       best = priority;

@@ -18,8 +18,15 @@ Start the server in one terminal:
 
 ```sh
 build/zero serve -m MODEL.gguf --ple ENGRAM.gguf_file \
-  --alias zero-agent -c 262144 -ctk nvfp4 -ctv nvfp4 --draft --temp 0 --constrain-tools
+  --alias zero-agent -c 262144 -ctk nvfp4 -ctv nvfp4 --draft --temp 0 --constrain-tools \
+  --start-prompt-cache --start-cache-dir ~/.zero-start
 ```
+
+Agents send the same system prompt and tools with every request.
+`--start-prompt-cache` keeps a checkpoint where the conversation starts, so a
+new conversation or a compacted one reads only its own messages.
+`--start-cache-dir` keeps those checkpoints on disk across restarts, up to
+`--start-cache-max-size` MiB (default 2048); see [the start cache](disk-cache.md#start-cache).
 
 `zero connect opencode` detects the running server's model, context and image
 support and prints the ready-to-merge OpenCode config (masking any API key).

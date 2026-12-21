@@ -17,6 +17,8 @@ struct EvictionCandidate {
   // All estimates must be finite and nonnegative. Refresh rebuild_ms when the retained ancestor changes.
   double rebuild_ms{}, replay_ms{}, restore_ms{};
   bool hard_pinned{};
+  // A conversation-start anchor: chosen only when no other candidate is eligible.
+  bool anchor{};
 };
 
 struct EvictionOptions {

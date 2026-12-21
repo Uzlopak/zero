@@ -37,7 +37,9 @@ or a specific JSON Schema. For terminal prompts and conversations, see
 
 Use [named presets](presets.md) for repeatable settings. Preview expert
 placement with [`--fit-dry-run`](memory-fitting.md). To retain prompt state
-across a restart, configure [`--cache-disk DIR`](disk-cache.md). To release
+across a restart, configure [`--cache-disk DIR`](disk-cache.md). Add
+`--start-prompt-cache --start-cache-dir DIR --start-cache-max-size MIB` to keep
+the [conversation-start checkpoint](disk-cache.md#start-cache) too. To release
 the model between sessions, set [`--sleep-idle-seconds N`](idle.md).
 
 For a saved conversation, enable [slot save, restore and erase](slot-control.md)

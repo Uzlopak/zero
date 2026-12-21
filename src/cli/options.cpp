@@ -74,7 +74,7 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   KvCacheTypes kv;
   bool given=false;  // --spec-draft-n-max was passed
   std::string_view spec_types;  // --spec-type LIST
-  bool disk_size=false;
+  bool disk_size=false,start_size=false;
   bool lookup_off=false;  // --spec-ngram-size-n 0 was passed
   for (int i=0;i<argc;++i) {
     const std::string_view flag=argv[i];
@@ -134,6 +134,19 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
       disk_size=true;
       continue;
     }
+    if (flag=="--start-cache-dir") {
+      if (i+1==argc || !*argv[i+1]) return failure("--start-cache-dir needs a directory");
+      o.start_cache_dir=argv[++i];
+      continue;
+    }
+    if (flag=="--start-cache-max-size") {
+      if (i+1==argc) return failure("--start-cache-max-size needs a size in MiB");
+      ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],flag));
+      if (!n) return failure("--start-cache-max-size must be positive");
+      o.start_cache_mib=n;
+      start_size=true;
+      continue;
+    }
     if (flag=="--prompt-cache") {
       if (i+1==argc) return failure("--prompt-cache needs a file");
       o.prompt_cache=argv[++i];
@@ -157,6 +170,7 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
       continue;
     }
     if (flag=="--prompt-cache-ro") { o.prompt_cache_ro=true; continue; }
+    if (flag=="--start-prompt-cache") { o.start_prompt_cache=true; continue; }
     if (flag=="--prompt-cache-all") { o.prompt_cache_all=true; continue; }
     if (flag=="--draft") { o.draft=true; continue; }
     if (flag=="--model-draft") {
@@ -208,6 +222,9 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   if (o.grammar_depth && o.grammar_file.empty()) return failure("--grammar-depth needs --grammar-file FILE");
   if (!o.json_schema_file.empty() && !o.grammar_file.empty()) return failure("--grammar-file and --json-schema-file are exclusive");
   if (disk_size && o.cache_disk.empty()) return failure("--cache-disk-max-size requires --cache-disk DIR");
+  if (!o.start_cache_dir.empty() && !o.start_prompt_cache) return failure("--start-cache-dir requires --start-prompt-cache");
+  if (start_size && o.start_cache_dir.empty()) return failure("--start-cache-max-size requires --start-cache-dir DIR");
+  if (!o.start_cache_dir.empty() && o.start_cache_dir==o.cache_disk) return failure("--start-cache-dir and --cache-disk need different directories");
   if (dflash2_type && o.drafter.empty()) return failure("--spec-type draft-dflash2 needs --model-draft DIR");
   if ((o.prompt_cache_ro || o.prompt_cache_all) && o.prompt_cache.empty())
     return failure("--prompt-cache-ro and --prompt-cache-all need --prompt-cache FILE");

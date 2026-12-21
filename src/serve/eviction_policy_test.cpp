@@ -82,6 +82,23 @@ void check_eligibility_and_ties() {
   test_require(test_value(select_eviction(candidates, options(saved_time_per_mib))) == 0, "remaining ties choose the first entry");
 }
 
+void check_anchor_last() {
+  for (const auto policy : {global_lru, recent_session, recurrent_rebuild, saved_time_per_mib}) {
+    // The anchor is the oldest, cheapest and least reused: every policy would pick it first without the flag.
+    std::array candidates{
+        EvictionCandidate{.last_used_ms = 100, .reclaimable_bytes = kMiB, .anchor = true},
+        EvictionCandidate{.last_used_ms = 900, .hits = 9, .reclaimable_bytes = kMiB, .rebuild_ms = 500, .replay_ms = 500},
+        EvictionCandidate{.last_used_ms = 950, .hits = 9, .reclaimable_bytes = kMiB, .rebuild_ms = 500, .replay_ms = 500},
+    };
+    test_require(test_value(select_eviction(candidates, options(policy))) == 1, "an anchor is not chosen while others remain");
+    candidates[1].hard_pinned = candidates[2].hard_pinned = true;
+    test_require(test_value(select_eviction(candidates, options(policy))) == 0, "an anchor is chosen when nothing else is eligible");
+    candidates[0].anchor = candidates[2].anchor = true;
+    candidates[2].hard_pinned = false;
+    test_require(test_value(select_eviction(candidates, options(policy))) == 0, "anchors keep the policy order among themselves");
+  }
+}
+
 void check_extremes_and_invalid_inputs() {
   constexpr double max = std::numeric_limits<double>::max();
   constexpr uint64_t largest = std::numeric_limits<uint64_t>::max();
@@ -121,5 +138,6 @@ int main() {
   check_rebuild_cost();
   check_saved_time_and_group_yield();
   check_eligibility_and_ties();
+  check_anchor_last();
   check_extremes_and_invalid_inputs();
 }

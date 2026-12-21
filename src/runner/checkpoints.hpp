@@ -92,6 +92,10 @@ struct CheckpointLimits {
   size_t bytes=size_t(2048)<<20;  // 0: none are kept
 };
 
+// An anchor is kept (protected, written once) only when free host memory covers its bytes and the reserve;
+// otherwise it is taken as an ordinary checkpoint. Unknown free memory (0) counts as pressure.
+[[nodiscard]] bool anchor_fits(uint64_t bytes, uint64_t free, uint64_t reserve);
+
 class CheckpointStore {
  public:
   explicit CheckpointStore(CheckpointLimits limits={}, HostAlloc memory={},std::shared_ptr<CheckpointMetrics> metrics={})

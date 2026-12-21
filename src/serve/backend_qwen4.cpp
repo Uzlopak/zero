@@ -61,9 +61,14 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
     ZERO_ASSIGN(cache,DiskCache::create(parsed.cache_disk,uint64_t(parsed.cache_disk_mib)<<20,gpu.checkpoint_metrics));
     gpu.disk_cache=std::move(cache);
   }
+  if (!parsed.start_cache_dir.empty()) {
+    ZERO_ASSIGN(cache,DiskCache::create(parsed.start_cache_dir,uint64_t(parsed.start_cache_mib)<<20));
+    gpu.start_cache=std::move(cache);
+  }
   gpu.checkpoints = {parsed.checkpoints, size_t(parsed.cache_ram_mib) << 20};
   const bool speculating = parsed.draft || !parsed.drafter.empty() || parsed.ngram;
   engine.cache = {options.prompt_cache, options.prompt_cache_all};
+  engine.cache.start_prompt = parsed.start_prompt_cache;
   if (gpu.paged_state) engine.cache.growth_window=32;
   if (gpu.paged_state && !engine.vision && !speculating) engine.cache.contended_prefill=512;
   if (gpu.paged_state && !engine.vision && !speculating && options.prompt_cache.empty() &&

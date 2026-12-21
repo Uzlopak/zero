@@ -2,6 +2,7 @@
 
 #include "core/test_support.hpp"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 
@@ -200,6 +201,71 @@ void check_optional_only() {
                "memory pressure may reclaim only optional checkpoints");
 }
 
+// The oldest, never restored entry is an anchor: no policy takes it while another entry can go.
+void check_anchor_last() {
+  using enum serve::EvictionPolicy;
+  for (const auto policy : {global_lru, recent_session, recurrent_rebuild, saved_time_per_mib}) {
+    Slots slots(64);
+    slots.budget.rank(policy, 1);
+    auto anchor = snapshot({1}, 16);
+    anchor->retention.anchor = true;
+    slots.keep(0, std::move(anchor), 16);
+    slots.keep(1, snapshot({2}, 16), 16);
+    slots.keep(2, snapshot({3}, 16), 16);
+    slots.budget.restored(*slots.kept[1].front(), 0);
+    test_require(slots.budget.evict_one(slots.evict()) && slots.budget.evict_one(slots.evict()) &&
+                 slots.evictions.size() == 2 && slots.evictions[0] != 0 && slots.evictions[1] != 0,
+                 "anchors are chosen only after every other checkpoint");
+    test_require(slots.budget.evict_one(slots.evict()) && slots.evictions.back() == 0,
+                 "an all-anchor pool still evicts");
+  }
+}
+
+// One anchor is protected in the pool: the most recently kept. An older one competes as an ordinary entry,
+// even when its restores rank it above the newer anchor.
+void check_newest_anchor_only() {
+  using enum serve::EvictionPolicy;
+  for (const auto policy : {global_lru, recent_session, recurrent_rebuild, saved_time_per_mib}) {
+    Slots slots(64);
+    slots.budget.rank(policy, 1);
+    auto older = snapshot({1}, 16), newer = snapshot({3}, 16);
+    older->retention.anchor = newer->retention.anchor = true;
+    slots.keep(0, std::move(older), 16);
+    slots.keep(1, snapshot({2}, 16), 16);
+    slots.keep(2, std::move(newer), 16);
+    slots.budget.restored(*slots.kept[0].front(), 0);
+    test_require(slots.budget.evict_one(slots.evict()) && slots.budget.evict_one(slots.evict()) &&
+                 std::ranges::count(slots.evictions, 2) == 0, "the newest anchor is kept longest");
+    if (policy == global_lru) test_require(slots.evictions.front() == 0, "least recently used, the older anchor goes first");
+  }
+}
+
+// Groups that free storage only together: the group holding an anchor goes last,
+// even when it would lose fewer required checkpoints.
+void check_collective_anchor_last() {
+  Slots slots(256);
+  slots.budget.rank(serve::EvictionPolicy::saved_time_per_mib,1);
+  slots.budget.measure_eviction();
+  auto held=std::make_shared<Segment>(), plain=std::make_shared<Segment>();
+  held->rows=block(16,16);
+  plain->rows=block(16,16);
+  for (uint32_t i=0;i<2;++i) {
+    auto entry=snapshot({1,i});
+    entry->retention.anchor=i==0;
+    entry->segments={held};
+    slots.keep(0,std::move(entry),i?0:32);
+  }
+  for (uint32_t i=0;i<3;++i) {
+    auto entry=snapshot({2,i});
+    entry->segments={plain};
+    slots.keep(1,std::move(entry),i?0:32);
+  }
+  held.reset();
+  plain.reset();
+  test_require(slots.budget.evict_one(slots.evict()) && slots.evictions==std::vector<size_t>{1,1,1},
+               "a shared group without an anchor is released first");
+}
+
 void check_shared_storage() {
   Slots slots(64);
   auto shared = std::make_shared<Segment>();
@@ -335,6 +401,9 @@ int main() {
   zero::check_changing_working_set();
   zero::check_saved_time();
   zero::check_optional_only();
+  zero::check_anchor_last();
+  zero::check_collective_anchor_last();
+  zero::check_newest_anchor_only();
   zero::check_shared_storage();
   zero::check_pending_copy();
   zero::check_global_lru();

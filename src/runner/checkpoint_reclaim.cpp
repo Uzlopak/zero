@@ -32,7 +32,7 @@ size_t CheckpointBudget::yield_bytes(const Checkpoint& entry) {
 
 // Called only when no individual checkpoint frees storage. Null entries
 // exclude pinned or ineligible owners without taking another strong reference.
-std::vector<size_t> CheckpointBudget::collective(std::span<const Checkpoint* const> entries) {
+std::vector<size_t> CheckpointBudget::collective(std::span<const Checkpoint* const> entries,const Checkpoint* kept_anchor) {
   struct Owners {
     long refs=0;
     std::set<size_t> checkpoints;
@@ -60,16 +60,19 @@ std::vector<size_t> CheckpointBudget::collective(std::span<const Checkpoint* con
     if (segment->device && segment->device_bytes) record(blocks[segment->device]);
   }
 
-  // Minimize required snapshots lost, then total removals. With equal
-  // costs prefer the group whose newest member is oldest in the LRU.
+  // Keep the protected anchor longest, then minimize required snapshots lost, then total
+  // removals. With equal costs prefer the group whose newest member is oldest in the LRU.
   std::vector<size_t> best;
-  std::tuple<size_t,size_t,size_t> priority;
+  std::tuple<size_t,size_t,size_t,size_t> priority;
   for (const auto& [weak,owners]:blocks) {
     if (weak.use_count()!=owners.refs) continue;
     const auto& ids=owners.checkpoints;
-    size_t required=0;
-    for (auto i:ids) required+=!entries[i]->retention.optional;
-    const auto rank=std::tuple{required,ids.size(),*ids.rbegin()};
+    size_t anchors=0,required=0;
+    for (auto i:ids) {
+      anchors+=entries[i]==kept_anchor;
+      required+=!entries[i]->retention.optional;
+    }
+    const auto rank=std::tuple{anchors,required,ids.size(),*ids.rbegin()};
     if (best.empty() || rank<priority) {
       best.assign(ids.begin(),ids.end());
       priority=rank;

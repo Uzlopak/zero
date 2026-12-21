@@ -75,6 +75,7 @@ struct Qwen4ZeOptions {
   CheckpointLimits checkpoints;  // the sequence's checkpoints in host memory (checkpoint())
   double checkpoint_replay_ms=0;  // cost per token for pooled eviction, zero keeps global LRU
   std::shared_ptr<DiskCache> disk_cache;  // optional, shared by sibling sequences
+  std::shared_ptr<DiskCache> start_cache;  // optional: conversation-start checkpoints, --start-cache-dir
   std::shared_ptr<CheckpointMetrics> checkpoint_metrics;
   std::vector<uint32_t> taps;   // DFlash 2 taps (taps.hpp): the trunk layers whose next attention read is kept per position
   uint32_t max_expert_cache=0;  // resident by default, otherwise maximum device slots per trunk layer

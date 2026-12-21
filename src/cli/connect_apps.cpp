@@ -394,7 +394,11 @@ std::vector<std::pair<std::string, std::string>> render_env(const Harness& harne
 }
 
 std::vector<std::string> render_limits(const Harness& harness, const ConnectTarget& target) {
-  return limits_for(harness, target);
+  auto notes = limits_for(harness, target);
+  notes.push_back(
+      "Start zero serve with --start-prompt-cache --start-cache-dir DIR: new conversations and compaction then resume "
+      "after the system prompt and tools instead of reading them again, also after a restart.");
+  return notes;
 }
 
 std::string mask_key(std::string_view text, std::string_view key) {
