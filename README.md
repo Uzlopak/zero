@@ -104,7 +104,8 @@ Omit `-p` for interactive chat. Use `/reset` to clear the conversation and
 
 For still-image input, see [Qwen4 vision and mmproj](docs/mmproj.md).
 Use `--mmproj FILE --image FILE` in terminal chat or start the server with
-`--mmproj FILE` for image input in the API and browser.
+`--mmproj FILE` for image input in the API and browser. Add `--draft`
+to use the built-in MTP block for text generation with either kind of input.
 Add `-ctk nvfp4 -ctv nvfp4` to use packed attention KV for both image and
 text prompts. Leave speculative decoding off when loading a projector.
 

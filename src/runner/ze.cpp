@@ -152,7 +152,7 @@ void Qwen4Ze::clear_sequence_metadata() {
   // image storage across requests and discard failed submissions.
   if (vision_ && (failed_ || options_.max_expert_cache ||
       vision_inputs_.embeddings.size()>size_t(chunks_.front()->capacity())*c_.hidden*sizeof(float))) {
-    vision_graphs_={};
+    clear_vision_graphs();
     vision_inputs_={};
   }
   vision_=false;

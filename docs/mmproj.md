@@ -8,10 +8,19 @@ Projected rows remain on the device through prompt processing.
 
 **Scope.** This implementation targets Qwen4-35B-A3B and its Qwen3-VL merger
 without DeepStack. It requires the usual first model shard and PLE table, plus
-a separate projector. Other projectors, video and speculative decoding
-are unsupported. The projector handles still images. Audio uses the separate
+a separate projector. Other projectors and video are unsupported.
+The projector handles still images. Audio uses the separate
 [ASR model](../src/qwen-asr/README.md).
 Without `--mmproj`, Zero skips projector weights, kernels and scratch allocations.
+
+**MTP.** Combine `--mmproj FILE` with `--draft` in the CLI or server. The
+built-in MTP block proposes up to three text tokens after the visual prompt.
+Use `--spec-draft-n-max 1` or `2` to lower the limit. The target checks
+each proposal with the image position map and the same attention arithmetic
+as ordinary visual decoding. Visual requests verify individually. The draft
+block does not accelerate the vision tower. Short replies can take longer
+because the first use of each verification width records a GPU graph.
+DFlash2 and n-gram lookup remain unavailable with a projector.
 
 **KV cache.** FP32 is the default. Pass `-ctk nvfp4 -ctv nvfp4` together
 with `--mmproj` in the CLI or server to reduce decoder memory. Each 256-value
@@ -82,7 +91,7 @@ MMPROJ="$MODEL_DIR/mmproj-F16.gguf"
   -p 'Describe the image in one sentence.' -n 64
 
 ./build/zero serve -m "$MODEL" --ple "$PLE" --mmproj "$MMPROJ" \
-  -ctk nvfp4 -ctv nvfp4 --expert-cache-max-slots 0 -c 4096 --port 8080
+  -ctk nvfp4 -ctv nvfp4 --draft --expert-cache-max-slots 0 -c 4096 --port 8080
 ```
 
 Pass `-DZERO_BUILD_WEB_UI=OFF` for CLI and HTTP only. The optional
@@ -1318,6 +1327,16 @@ streaming usage, count endpoint, rendered reply and saved preview. A
 follow-up checks the cached prompt length and answer for each color. The
 desktop case also checks rejection of a corrupt PNG and the order of two
 JPEGs in one request.
+
+For a resident MTP check, compare draft limits one through three with
+ordinary visual decoding and compare the next logit vector bit for bit
+after restoring the visual prompt. Each mode loads the model separately.
+
+```sh
+cmake --build build --parallel 4 --target vision_check
+./build/vision_check "$MODEL" "$PLE" "$MMPROJ" build/ze --mtp-nvfp4 tests/vision/blue.png "$IMAGE"
+./build/vision_check "$MODEL" "$PLE" "$MMPROJ" build/ze --mtp tests/vision/blue.png "$IMAGE"
+```
 
 For a real-model logit comparison that exercises streamed expert ranking,
 run this separately. Its diagnostic kernel

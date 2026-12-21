@@ -1,4 +1,4 @@
-#include "runner/ze.hpp"
+#include "runner/shared.hpp"
 #include "runner/vision_upload.hpp"
 #include "core/memory.hpp"
 #include <algorithm>
@@ -14,9 +14,9 @@ Status Qwen4Ze::set_vision_rows(const VisionPrompt& input,const ZeBuffer& rows,c
 
 Status Qwen4Ze::set_vision_impl(const VisionPrompt& input,const ZeBuffer* device_rows,const ZeContext* owner) {
   static_assert(sizeof(VisionPosition)==16);
-  if (!tokens_.empty() || vision_ || options_.draft || dflash_ || options_.ngram ||
+  if (!tokens_.empty() || vision_ || dflash_ || options_.ngram ||
       chunks_.empty() || options_.trace || layers_!=c_.layers)
-    return failure("image input needs a fresh Qwen4 sequence with no speculation");
+    return failure("image input needs a fresh full Qwen4 sequence with optional MTP");
   if (input.positions.size()!=positions_ || input.tokens.size()>=positions_)
     return failure("invalid Qwen4 image positions");
   size_t rows=0;
@@ -42,7 +42,7 @@ Status Qwen4Ze::set_vision_impl(const VisionPrompt& input,const ZeBuffer* device
   }
   const auto ensure=[&](ZeBuffer& buffer,size_t bytes)->Status {
     if (buffer.size()<bytes) {
-      vision_graphs_={};
+      clear_vision_graphs();
       buffer={};
       ZERO_ASSIGN(storage,ZeBuffer::create(*context_,bytes,ZeMemory::device_unfilled));
       buffer=std::move(storage);
@@ -107,14 +107,43 @@ Status Qwen4Ze::restore_vision(size_t end) {
       return failure("invalid visual prompt backup",ErrorCode::internal);
     ZERO_CHECK(context_->copy(buffer->mapped(),visual_backup_.buffers[i++].data(),buffer->size()));
   }
+  // whole_buffers appends the trunk residual used to predict the next
+  // token. The draft KV contains one fewer row than the visual trunk.
+  if (draft_block_) {
+    const auto bytes=size_t(c_.hidden)*c_.hc_count*4;
+    if (i>=visual_backup_.buffers.size() || visual_backup_.buffers[i].size()!=bytes)
+      return failure("invalid visual MTP residual",ErrorCode::internal);
+    ZERO_CHECK(context_->copy(s_->residual->mapped(),visual_backup_.buffers[i].data(),bytes));
+    draft_position_=uint32_t(end-1);
+    drafted_=false;
+  }
   tokens_.resize(end);
   if (penalty_state_) penalty_state_->rewind(end);
   selected_=false;
   return {};
 }
 
-// Use the same position map for prompt chunks and single-token decoding. The
-// text-only verification and decode graphs use physical slots for RoPE.
+void Qwen4Ze::clear_vision_graphs() {
+  last_verify_=nullptr;
+  vision_verify_={};
+  vision_trunk_.reset();
+  vision_graphs_={};
+}
+
+Result<Qwen4ZeVerify*> Qwen4Ze::vision_verifier(uint32_t width) {
+  // Proposals contain text only. Verification must still use the image
+  // position map, QSA keys and the same arithmetic as visual decode.
+  if (!vision_trunk_) {
+    ZERO_ASSIGN(trunk,Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
+        Qwen4ZeVerify::max_width,chunks_.front().get(),options_.nvfp4_kv,nullptr,options_.qsa_pair,&vision_inputs_));
+    vision_trunk_=std::move(trunk);
+  }
+  return vision_verify_.get(width,[&] {
+    return Qwen4ZeVerify::create(*context_,kernel_directory_,*weights_,c_,engram_,positions_,width,
+        options_.nvfp4_kv,nullptr,{},Qwen4ZeVerify::Mode::verify,vision_trunk_.get());
+  });
+}
+
 Status Qwen4Ze::vision_prefill(std::span<const uint32_t> tokens,bool select_last) {
   selected_=false;
   while (!tokens.empty()) {
@@ -127,7 +156,7 @@ Status Qwen4Ze::vision_prefill(std::span<const uint32_t> tokens,bool select_last
     ZERO_CHECK(chunk(*graph,tokens.first(width)));
     tokens=tokens.subspan(width);
     if (tokens.empty() && select_last) {
-      ZERO_CHECK(adopt(*graph));
+      if (!draft_block_) ZERO_CHECK(adopt(*graph));
       return select();
     }
   }

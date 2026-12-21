@@ -18,14 +18,16 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode,Qwen4ZePrefill* packed,
     ZeArena* joint_scratch) {
   const bool prefix_only=mode==Mode::prefix;
-  if (packed && (prefix_only || !nvfp4 || &packed->w_!=&weights || packed->width!=max_width))
+  const bool visual=packed && packed->vision_;
+  if (packed && (prefix_only || (!nvfp4 && !visual) || &packed->w_!=&weights || packed->width!=max_width ||
+                 (visual && !segments.empty())))
     return failure("Qwen4: incompatible packed verification graph");
   if (prefix_only && !segments.empty()) return failure("Qwen4: a prompt prefix requires one sequence");
   if (joint_scratch && segments.empty()) return failure("Qwen4: joint scratch requires a segmented verifier");
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
   if (joint_scratch) v->scratch_arena_=joint_scratch;
-  else if(!segments.empty() || prefix_only) {
+  else if(!segments.empty() || prefix_only || visual) {
     ZERO_ASSIGN(arena,ZeArena::create(context,(prefix_only || packed)?size_t(8)<<20:size_t(64)<<20));
     v->private_arena_.emplace(std::move(arena));
     v->scratch_arena_=&*v->private_arena_;

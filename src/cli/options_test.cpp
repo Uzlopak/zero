@@ -17,7 +17,14 @@ int main() {
   test_require(!parse({"--model","m","--ple","e","--mmproj","v","-ctk","nvfp4"}),"mixed vision KV");
   test_require(!parse({"--model","m","--ple","e","--image","a","--prompt","hi"}),"missing projector");
   test_require(!parse({"--model","m","--ple","e","--mmproj","a","--mmproj","b"}),"duplicate projector");
-  test_require(!parse({"--model","m","--ple","e","--mmproj","v","--image","i","--draft"}),"vision with draft");
+  const auto visual_mtp=test_value(parse({"--model","m","--ple","e","--mmproj","v","--image","i","--draft"}));
+  test_require(visual_mtp.draft && visual_mtp.drafts==3 && visual_mtp.images.size()==1,"vision with MTP");
+  const auto server_mtp=test_value(parse({"--model","m","--ple","e","--mmproj","v","-ctk","nvfp4","-ctv","nvfp4",
+                                         "--spec-type","draft-mtp","--spec-draft-n-max","2"}));
+  test_require(server_mtp.draft && server_mtp.drafts==2 && server_mtp.kv==KvCacheType::nvfp4,"packed vision with MTP");
+  for (const auto type:{"ngram-mod","ngram-mod,draft-mtp"})
+    test_require(!parse({"--model","m","--ple","e","--mmproj","v","--spec-type",type}),"vision with lookup");
+  test_require(!parse({"--model","m","--ple","e","--mmproj","v","--model-draft","d"}),"vision with DFlash");
   test_require(!parse({"--model","m","--ple","e","--mmproj","v","--image","i","--prompt-cache","c"}),"unsafe image cache");
   // The chat options (llama.cpp's names); --ple is required, so each case carries it.
   for (const char* old:{"--gguf","--max-tokens","--context"})

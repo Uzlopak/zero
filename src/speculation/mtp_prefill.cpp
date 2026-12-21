@@ -34,9 +34,9 @@ Result<std::unique_ptr<Qwen4ZeMtpPrefill>> Qwen4ZeMtpPrefill::create(ZeContext& 
 }
 
 Status Qwen4ZeMtpPrefill::run(std::span<const uint32_t> tokens,uint32_t position,ZeProfile* profile) {
-  if(tokens.size()!=width_ || position>positions_-width_) return failure("Qwen4: invalid MTP prefill run");
-  std::memcpy(ids_.mapped(),tokens.data()+1,size_t(width_-1)*4);
-  for(uint32_t t=0;t<width_-1;t+=tile) steps_.data<uint32_t>()[size_t(t/tile)*4]=position+t;
+  if(tokens.size()!=width || position>positions_-width) return failure("Qwen4: invalid MTP prefill run");
+  std::memcpy(ids_.mapped(),tokens.data()+1,size_t(width-1)*4);
+  for(uint32_t t=0;t<width-1;t+=tile) steps_.data<uint32_t>()[size_t(t/tile)*4]=position+t;
   ZERO_CHECK(batch_->run(profile!=nullptr));
   if(!profile) return {};
   ZERO_ASSIGN(times,batch_->timings());

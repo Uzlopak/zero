@@ -34,14 +34,15 @@ class Qwen4ZeMtpCache {
 // at MTP position start + t. The runner handles the pair spanning two chunks.
 class Qwen4ZeMtpPrefill {
  public:
+  const uint32_t width;
   using Recorder=std::function<Status(ZeBatch&,const ZeBuffer&,const ZeBuffer&,const ZeBuffer&,uint32_t)>;
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeMtpPrefill>> create(ZeContext&,const ZeBuffer& residuals,
       uint32_t width,uint32_t row_floats,uint32_t positions,const Recorder&,float epsilon=0,float rope_base=0);
   [[nodiscard]] Status run(std::span<const uint32_t> tokens,uint32_t position,ZeProfile* profile=nullptr);
  private:
   static constexpr uint32_t tile=Qwen4ZeAttn::cache_tile;
-  Qwen4ZeMtpPrefill(uint32_t width,uint32_t positions):width_(width),positions_(positions){}
-  uint32_t width_,positions_;
+  Qwen4ZeMtpPrefill(uint32_t rows,uint32_t positions):width(rows),positions_(positions){}
+  uint32_t positions_;
   ZeBuffer ids_,steps_;
   std::deque<ZeBuffer> views_;
   std::optional<ZeBatch> batch_;

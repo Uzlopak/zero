@@ -39,7 +39,8 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending,uint32_t maxim
     return std::vector<uint32_t>{uint32_t(token)};
   }
   // The drafts that fit: the pending token and each draft take a position.
-  const uint32_t drafts=uint32_t(std::min<size_t>({options_.drafts,maximum,position+1<positions_?positions_-position-1:0}));
+  uint32_t drafts=uint32_t(std::min<size_t>({options_.drafts,maximum,position+1<positions_?positions_-position-1:0}));
+  if (vision_) drafts=Qwen4ZePrefill::exact_width(uint32_t(position),drafts+1,qsa_blocks())-1;
   // An empty sequence, or no room for a draft: one plain step.
   if (position==0 || drafts==0) {
     ZERO_CHECK(forward(pending));
@@ -82,7 +83,12 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
   const auto failed=[&](Status status) { failed_=!status; return status; };
   const uint32_t kept=uint32_t(row_tokens.size()-1), width=kept+1;
   ZERO_CHECK(weights_->prepare_write(position,position+width));
-  Qwen4ZeVerify& verify=*verify_[width-2];
+  auto* graph=verify_[width-2].get();
+  if (vision_) {
+    ZERO_ASSIGN(visual,vision_verifier(width));
+    graph=visual;
+  }
+  Qwen4ZeVerify& verify=*graph;
   last_verify_=&verify;
   // The draws of the rows, in sequence order.
   std::vector<SampleParams> draws;

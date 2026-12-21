@@ -48,7 +48,9 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
   // A diagnostic caller can disable batching on an individual sibling.
   // Never mix projection arithmetic within one target pass.
   auto* packed=first->packed_trunk();
-  if (std::ranges::any_of(steps,[&](auto s){return bool(s.sequence->packed_trunk())!=bool(packed);})) {
+  if (steps.size()>1 && std::ranges::any_of(steps,[&](auto s){
+        return s.sequence->vision_ || bool(s.sequence->packed_trunk())!=bool(packed);
+      })) {
     std::vector<std::vector<uint32_t>> results;
     for (const auto& step:steps) {
       ZERO_ASSIGN(one,speculate_batch({&step,1}));

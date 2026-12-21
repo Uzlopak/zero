@@ -386,6 +386,7 @@ class Qwen4Ze {
     size_t end=0,bytes=0;
   } visual_backup_;
   PromptGraphs<Qwen4ZePrefill,3> vision_graphs_;
+  void clear_vision_graphs();
   [[nodiscard]] Status set_vision_rows(const VisionPrompt&,const ZeBuffer& rows,const ZeContext& owner);
   [[nodiscard]] Status set_vision_impl(const VisionPrompt&,const ZeBuffer* rows,const ZeContext* owner);
   [[nodiscard]] Status vision_prefill(std::span<const uint32_t>,bool select_last);
@@ -396,6 +397,7 @@ class Qwen4Ze {
   std::optional<ZeBatch> draft_block_;        // one MTP cache update (follow or accepted draft)
   std::unique_ptr<Qwen4ZeMtpCache> draft_cache_;
   std::vector<std::unique_ptr<Qwen4ZeMtpPrefill>> draft_prefill_; // same order as chunks_
+  PromptGraphs<Qwen4ZeMtpPrefill,3> vision_follow_;
   // By count - 2: 2 .. options.drafts chained drafts in one submission, each drafting on the one before's
   // output and choice without the host in between. Each draft past the first runs behind a gate the draft
   // before opens or clears (draft_gate_).
@@ -411,6 +413,9 @@ class Qwen4Ze {
   std::string kernel_directory_;
   bool grammar_select_ = false;
   std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
+  std::unique_ptr<Qwen4ZePrefill> vision_trunk_;
+  PromptGraphs<Qwen4ZeVerify,3> vision_verify_;
+  [[nodiscard]] Result<Qwen4ZeVerify*> vision_verifier(uint32_t width);
   const Qwen4ZeVerify* last_verify_=nullptr;
   uint32_t drafts_=0, hits_=0;
   std::array<uint32_t,7> drafts_at_{}, hits_at_{};

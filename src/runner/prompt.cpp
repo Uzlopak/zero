@@ -23,12 +23,22 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph,std::span<const uint32_t> tokens,con
   // The block follows the chunk: token t + 1 with the residual after token t, then the last residual stays
   // for the next token's turn.
   const size_t bytes=size_t(c_.hidden)*c_.hc_count*4;
-  if(tokens.size()>1 && !draft_prefill_.empty()) {
-    const auto index=std::ranges::find_if(chunks_,[&](const auto& candidate){return candidate.get()==&graph;});
-    if(index==chunks_.end()) return failure("Qwen4: unknown MTP prefill chunk",ErrorCode::internal);
-    const size_t at=size_t(index-chunks_.begin());
-    if(at>=draft_prefill_.size()) return failure("Qwen4: missing MTP prefill graph",ErrorCode::internal);
-    ZERO_CHECK(draft_prefill_[at]->run(tokens,start,profiling_?&profile_:nullptr));
+  if(tokens.size()>2 && !draft_prefill_.empty()) {
+    // Visual tails have arbitrary widths. All visual graphs borrow the
+    // widest graph's residuals, so these recordings survive image changes.
+    const auto index=std::ranges::find(draft_prefill_,graph.width,&Qwen4ZeMtpPrefill::width);
+    Qwen4ZeMtpPrefill* follow_graph=nullptr;
+    if (index!=draft_prefill_.end()) follow_graph=index->get();
+    else if (vision_) {
+      ZERO_ASSIGN(made,vision_follow_.get(graph.width,[&] {
+        return Qwen4ZeMtpPrefill::create(*context_,graph.residuals(),graph.width,c_.hidden*c_.hc_count,positions_,
+            [&](ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer& step,const ZeBuffer& residual,uint32_t count) {
+              return draft_cache_->record(batch,ids,step,residual,count);
+            },c_.epsilon,c_.rope_base);
+      }));
+      follow_graph=made;
+    } else return failure("Qwen4: unknown MTP prefill chunk",ErrorCode::internal);
+    ZERO_CHECK(follow_graph->run(tokens,start,profiling_?&profile_:nullptr));
     draft_position_+=uint32_t(tokens.size())-1;
     return adopt(graph);
   }

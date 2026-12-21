@@ -11,7 +11,10 @@ Options include `--host`, `--port`, `-c`, `--parallel` (`-np`), `--alias`, `--ap
 
 For [still-image input](mmproj.md), start the server with `--mmproj FILE`.
 The default attention cache is FP32. Add `-ctk nvfp4 -ctv nvfp4` to use
-NVFP4 for keys and values. Keep speculation disabled with either format.
+NVFP4 for keys and values. Add `--draft` to enable the built-in MTP block
+for both image and text requests. The server verifies image replies
+against the visual position map. DFlash2 and n-gram lookup are unsupported
+with a projector.
 The native projector shares the decoder’s Level Zero context. User messages on `/v1/chat/completions` can
 include inline `image_url` parts. The embedded UI enables image attachments
 when `/props` advertises vision. The 8 MiB request limit includes base64 and

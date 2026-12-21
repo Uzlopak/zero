@@ -68,21 +68,63 @@ void report(Qwen4Ze& gpu,const char* stage) {
   return {};
 }
 
+[[nodiscard]] Status check_mtp(Qwen4Ze& gpu,const VisionPrompt& plan,std::span<const uint32_t> tokens) {
+  gpu.reset();
+  ZERO_CHECK(gpu.set_vision(plan));
+  ZERO_CHECK(gpu.set_sampling(0,1,42));
+  ZERO_CHECK(gpu.prefill(tokens));
+  ZERO_ASSIGN(first,gpu.selected());
+  ZERO_ASSIGN(saved,gpu.keep_vision());
+  if (!saved) return failure("insufficient space for MTP snapshot");
+  std::vector<uint32_t> expected{uint32_t(first)};
+  while (expected.size()<17) {
+    ZERO_CHECK(gpu.forward(expected.back()));
+    ZERO_ASSIGN(next,gpu.selected());
+    expected.push_back(uint32_t(next));
+  }
+  ZERO_CHECK(gpu.forward(77));
+  ZERO_ASSIGN(reference,bits(gpu));
+  const auto before=gpu.drafted();
+  for (uint32_t cap:{1u,2u,3u}) {
+    ZERO_CHECK(gpu.restore_vision(tokens.size()));
+    size_t i=0;
+    while (i+1<expected.size()) {
+      ZERO_ASSIGN(known,gpu.speculate(expected[i],std::min(cap,uint32_t(expected.size()-i-2))));
+      if (known.empty() || known.size()>expected.size()-i-1 ||
+          !std::equal(known.begin(),known.end(),expected.begin()+i+1))
+        return failure("visual MTP changed the continuation at "+std::to_string(i));
+      i+=known.size();
+    }
+    // A speculative selection need not expose logits. Replay a fixed final token instead.
+    ZERO_CHECK(gpu.forward(77));
+    ZERO_ASSIGN(actual,bits(gpu));
+    if (actual!=reference) return failure("visual MTP changed continuation logits at cap "+std::to_string(cap));
+  }
+  if (gpu.drafted()==before) return failure("no visual MTP proposals");
+  std::cout<<"visual MTP widths 1-3 matched ordinary tokens and continuation logits\n";
+  return {};
+}
+
 [[nodiscard]] Status run(int argc,char** argv) {
-  if (argc<6) return failure("usage: vision_check MODEL PLE MMPROJ KERNEL_DIR IMAGE [IMAGE ...]");
+  if (argc<6) return failure("usage: vision_check MODEL PLE MMPROJ KERNEL_DIR [--mtp|--mtp-nvfp4] IMAGE [IMAGE ...]");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   Qwen4ZeOptions options;
   options.positions=1024;
-  options.max_expert_cache=16;
+  const std::string_view mode=argv[5];
+  options.draft=mode=="--mtp" || mode=="--mtp-nvfp4";
+  if (options.draft) { options.drafts=3; options.adaptive=false; }
+  options.nvfp4_kv=mode=="--mtp-nvfp4";
+  if (options.draft && argc<7) return failure("missing MTP test image");
+  options.max_expert_cache=options.draft?0:16;
   options.model_path=argv[1];
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[4],options));
   ZERO_ASSIGN(projector,Projector::open_device(argv[3],file,config,tokenizer,options.positions,gpu->vision_context(),argv[4]));
   ZERO_ASSIGN(ids,qwen4_prompt(tokenizer,"Describe the image in one sentence.",true,1));
   const std::vector<int32_t> input(ids.begin(),ids.end());
-  for (int i=5;i<argc;++i) {
+  for (int i=options.draft?6:5;i<argc;++i) {
     std::ifstream in(argv[i],std::ios::binary|std::ios::ate);
     const auto size=in.tellg();
     if (size<=0 || size>std::streamoff(max_image_bytes)) return failure("invalid image size");
@@ -93,6 +135,10 @@ void report(Qwen4Ze& gpu,const char* stage) {
       ZERO_ASSIGN(plan,projector->prepare(input,{&image,1},true));
       const std::vector<uint32_t> tokens(plan.tokens.begin(),plan.tokens.end());
       if (tokens.size()<2 || tokens.size()+1>=options.positions) return failure("invalid test prompt length");
+      if (options.draft) {
+        ZERO_CHECK(check_mtp(*gpu,plan,tokens));
+        break;
+      }
       gpu->reset();
       ZERO_CHECK(gpu->set_vision(plan));
       gpu->enable_profile(pass==2);
