@@ -1,6 +1,7 @@
 #include "core/memory.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -10,6 +11,10 @@ namespace zero {
 namespace {
 [[nodiscard]] Result<uint64_t> host_bytes(const std::string& path) {
   std::ifstream info(path);
+  if (!info) {
+    const int error=errno;
+    return failure("cannot open "+path+": "+std::error_code(error,std::generic_category()).message(),ErrorCode::io,error);
+  }
   std::string key,number;
   uint64_t total=0;
   bool found=false;
@@ -21,7 +26,8 @@ namespace {
     found=found || key=="MemAvailable:";
     total+=kib*1024;
   }
-  if (!found) return failure("cannot read MemAvailable",ErrorCode::io);
+  if (info.bad()) return failure("cannot read "+path,ErrorCode::io);
+  if (!found) return failure("cannot read MemAvailable from "+path,ErrorCode::io);
   return total;
 }
 

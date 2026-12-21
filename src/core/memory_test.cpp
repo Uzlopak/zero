@@ -12,6 +12,9 @@ int main() {
   std::error_code ec;
   test_require(std::filesystem::create_directories(child,ec),"create cgroup hierarchy");
   const auto read=[&]{return memory_budget(dir+"/meminfo",dir+"/cgroup",dir+"/mountinfo");};
+  const auto missing=read();
+  test_require(!missing && missing.error().message.find(dir+"/meminfo")!=std::string::npos &&
+               missing.error().native_code.has_value(),"meminfo open failure identifies path and system error");
   std::ofstream(dir+"/meminfo")<<"MemTotal: 100 kB\nMemAvailable: 32 kB\nGPUReclaim: 12 kB\n";
   std::ofstream(dir+"/cgroup")<<"0::/tenant/leaf\n";
   std::ofstream(dir+"/mountinfo")<<"12 11 0:44 /tenant "<<cg<<" rw,nosuid shared:5 - cgroup2 cgroup rw\n";
