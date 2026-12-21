@@ -371,10 +371,21 @@ loss on the normal tool-loop fixtures.
 After compaction the old conversation's checkpoints and KV pages match no
 future request except a retry or a fork.
 
-* When a slot restores at the anchor, the existing restore trims private
-  pages above the new end ([kv-growth](kv-growth.md)). Check this in the
-  model check: committed bytes after the post-compaction request equal those
-  of a cold run of the same prompt.
+* Checked 2026-12-21 (two slots, private KV, a 33,190-token history
+  compacted to 2,597 tokens; all turns bit-exact against cold runs): the
+  slot keeps 414 MB committed after the post-compaction request, against
+  78.6 MB for a cold run of the same prompt. This is by design. A restore
+  trims private pages only when it changes the shared prefix binding
+  ([kv-growth](kv-growth.md)). Otherwise the pages above the live end stay
+  committed: the slot reuses them as it grows, and admission releases them
+  from idle slots (`trim_idle`) when a request does not fit. Releasing them
+  on every restore would add unmap and remap work to retries and forks.
+* Gap, not specific to compaction: `trim_idle` releases nothing with
+  `--draft`, DFlash 2 or n-gram drafting, so in those modes a slot keeps the
+  pages of its longest conversation even under pressure. Fixing it needs its
+  own exactness check of the speculation state.
+* Not yet measured with a shared prefix (`--parallel`, NVFP4 KV, every expert
+  resident). That run needs about 20.2 GiB free.
 * Leave the old checkpoints to the normal eviction order, behind the anchor.
   Revisit only if a pressure fixture shows the anchor being evicted.
 
