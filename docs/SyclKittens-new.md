@@ -443,7 +443,7 @@ down projection's FP16 input. Its [earlier paired screen](../src/qwen-vl/mlp.md)
 matched final outputs exactly and measured separate/fused medians of
 5.604/5.645 ms and 5.595/5.643 ms at 1,200 patches, and 18.862/18.080 ms
 and 18.856/18.229 ms at 4,096 patches. These are historical isolated MLP
-measurements, not a new inference result. A new ASR fusion remains untested.
+measurements, not a new inference result.
 
 A repeat of the vision MLP screen used the existing captured inputs and
 outputs, with the separate `vl_mlp_up` assembled from its hand-kept source.

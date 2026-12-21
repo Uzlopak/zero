@@ -8,7 +8,7 @@
 using namespace zero;
 namespace {
 void check(ZeContext& ze, Qwen4ZeKernel& scalar, Qwen4ZeKernel& pair, Qwen4ZeKernel& select,
-           uint32_t m, uint32_t first, uint32_t stride, uint32_t budget, unsigned mode) {
+           uint32_t m, uint32_t first, uint32_t stride, uint32_t budget, unsigned mode,uint32_t tile) {
   std::mt19937 rng(31);
   const auto code=[&]() { return uint8_t((rng()&128u)|((5u+rng()%4u)<<3)|(rng()%8u)); };
   const auto full=[&]() {
@@ -41,7 +41,7 @@ void check(ZeContext& ze, Qwen4ZeKernel& scalar, Qwen4ZeKernel& pair, Qwen4ZeKer
   auto batch=test_value(ZeBatch::create(ze,4));
   test_ok(batch.add("scalar",scalar.kernel,{qwen4_qsa_groups(stride),1,m},{128,1,1},
       {q,k,a,steps,u(budget),u(stride)}));
-  test_ok(batch.add("pair",pair.kernel,{8,1,(m+1)/2},{128,1,1},
+  test_ok(batch.add("pair",pair.kernel,{8,1,(m+tile-1)/tile},{128,1,1},
       {q,k,b,steps,u(budget),u(stride),u(m)}));
   for (unsigned i=0;i<2;++i)
     test_ok(batch.add("select",select.kernel,{m,1,1},{128,1,1},
@@ -51,7 +51,11 @@ void check(ZeContext& ze, Qwen4ZeKernel& scalar, Qwen4ZeKernel& pair, Qwen4ZeKer
   std::vector<uint32_t> got(initial.size()), want(initial.size());
   test_ok(ze.copy(want.data(),a.mapped(),bytes));
   test_ok(ze.copy(got.data(),b.mapped(),bytes));
-  test_require(got==want,"all score bits and untouched padding: m="+std::to_string(m));
+  const auto mismatch=std::mismatch(got.begin(),got.end(),want.begin());
+  test_require(mismatch.first==got.end(),"all score bits and untouched padding: m="+std::to_string(m)+
+      " mode="+std::to_string(mode)+" first="+std::to_string(first)+
+      " word="+std::to_string(size_t(mismatch.first-got.begin()))+
+      (mismatch.first==got.end()?"":" got="+std::to_string(*mismatch.first)+" want="+std::to_string(*mismatch.second)));
   std::vector<uint32_t> ac(cell_initial.size()), bc(cell_initial.size());
   test_ok(ze.copy(ac.data(),ca.mapped(),cell_bytes));
   test_ok(ze.copy(bc.data(),cb.mapped(),cell_bytes));
@@ -69,21 +73,25 @@ void check(ZeContext& ze, Qwen4ZeKernel& scalar, Qwen4ZeKernel& pair, Qwen4ZeKer
 }
 }
 int main(int argc, char** argv) {
-  test_require(argc==2 || argc==3,"usage: qsa_pair_test KERNEL_DIR [KERNEL]");
+  test_require(argc>=2 && argc<=4,"usage: qsa_pair_test KERNEL_DIR [KERNEL [quad|octa]]");
+  const bool quad=argc==4 && std::string_view(argv[3])=="quad";
+  const bool octa=argc==4 && std::string_view(argv[3])=="octa";
+  test_require(argc!=4 || quad || octa,"expected quad or octa");
+  const uint32_t tile=octa?8:quad?4:2;
   auto ze=test_value(ZeContext::create());
   auto scalar=test_value(Qwen4ZeKernel::load(*ze,argv[1],"qsa_score_nvfp4"));
   auto select=test_value(Qwen4ZeKernel::load(*ze,argv[1],"qsa_select"));
-  auto pair=test_value(Qwen4ZeKernel::load(*ze,argv[1],argc==3 ? argv[2] : "qsa_score_nvfp4_pair"));
+  auto pair=test_value(Qwen4ZeKernel::load(*ze,argv[1],argc>=3 ? argv[2] : "qsa_score_nvfp4_pair"));
   const auto& info=pair.kernel.info();
-  test_require(info.registers==128 && info.spill_bytes==0 && info.private_bytes==0 &&
-      info.required_subgroup_size==8,"SIMD8, 128 GRFs, no scratch");
+  test_require((info.registers==128 || ((quad || octa) && info.registers==256)) && info.spill_bytes==0 && info.private_bytes==0 &&
+      info.required_subgroup_size==8,"SIMD8, supported GRFs, no scratch");
   for (unsigned mode=0;mode<5;++mode) {
-    for (uint32_t m:{1u,2u,3u,7u,8u,31u,32u}) {
-      check(*ze,scalar,pair,select,m,15,64,4,mode);
-      check(*ze,scalar,pair,select,m,2046,1024,512,mode);
+    for (uint32_t m:{1u,2u,3u,4u,5u,6u,7u,8u,31u,32u}) {
+      check(*ze,scalar,pair,select,m,15,64,4,mode,tile);
+      check(*ze,scalar,pair,select,m,2046,1024,512,mode,tile);
     }
-    check(*ze,scalar,pair,select,3,262141,65536,512,mode);
-    check(*ze,scalar,pair,select,3,16382,8192,512,mode);
-    check(*ze,scalar,pair,select,129,2050,1024,512,mode);
+    check(*ze,scalar,pair,select,3,262141,65536,512,mode,tile);
+    check(*ze,scalar,pair,select,3,16382,8192,512,mode,tile);
+    check(*ze,scalar,pair,select,129,2050,1024,512,mode,tile);
   }
 }
