@@ -40,6 +40,21 @@ struct HcPrefill {
     return pack(*weight,true);
   }
 
+  [[nodiscard]] Status finish_experts(Qwen4ZeWeights& weights,const std::string& next,uint32_t live,uint32_t used,bool fuse) const {
+    // Only a following attention can consume the packed residual. PLE and
+    // the final layer need the standalone combination.
+    if (fuse && !next.empty() && kernels.contains("moe_hc_pack")) {
+      ZERO_ASSIGN(weight,weights.plain(next+"_norm.weight",GgufType::F32,1,hidden*streams));
+      return batch.add("moe_hc_pack",kernels.at("moe_hc_pack").kernel,{live,1,1},{128,1,1},
+          {buffer("residual"),*weight,buffer("key_normed"),buffer("norms"),buffer("shared"),buffer("low"),
+           buffer("gate_sum"),buffer("outputs"),buffer("routes"),ZeArg::f32(epsilon)});
+    }
+    ZERO_CHECK(batch.add("moe_sum",kernels.at("moe_sum").kernel,{hidden/128,live,1},{128,1,1},
+        {buffer("shared"),buffer("gate_sum"),buffer("outputs"),buffer("routes"),buffer("block"),
+         ZeArg::u32(hidden),ZeArg::u32(used)}));
+    return combine(weights,live==1?"":next);
+  }
+
  private:
   const ZeBuffer& buffer(const char* name) const { return *buffers.at(name); }
   [[nodiscard]] Status pack(const ZeBuffer& weight,bool combine) const {

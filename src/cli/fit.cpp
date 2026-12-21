@@ -86,7 +86,14 @@ Result<bool> apply_memory_fit(CliOptions& o,uint32_t parallel,std::span<const ch
     report<<"  Disk-backed experts, "<<plan.slots<<" slots per layer, "<<size(plan.expert_bytes)
           <<" mapped when full\n  Expert overflow and staging "<<size(sizes.stream_fixed)
           <<", readers "<<size(sizes.reader)<<", temporary packing "<<size(sizes.stream_loading)<<"\n";
-  } else report<<"  All experts resident\n";
+  } else {
+    report<<"  All experts resident\n";
+    if (sizes.adjacent_prefill) {
+      o.expert_cache_memory_reserve_mib=std::max(o.expert_cache_memory_reserve_mib,o.fit_target_mib);
+      report<<"  Optional adjacent prefill above the base estimate "<<size(sizes.adjacent_prefill)
+            <<" MiB when free memory permits\n";
+    }
+  }
   o.max_expert_cache=plan.slots;
   if (plan.disk_staging) report<<"  Disk prompt cache staging "<<size(plan.disk_staging)<<"\n";
   report<<"  Estimated startup "<<size(plan.startup)<<", peak "<<size(plan.peak)

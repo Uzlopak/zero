@@ -44,6 +44,14 @@ included `--prompt` or `--api-key`. The report hides both values.
 
 ## Reading the estimate
 
+For eligible single-sequence NVFP4 Qwen4 35B-A3B runs, the optional
+[adjacent prefill graph](prefill-investigation.md#routing-adjacent-chunks-in-the-runner)
+appears separately from the required peak. On the tested model the estimate
+is 287.8 MiB, including 199.8 MiB of device scratch, command lists and host
+buffers. The runner checks headroom when a full 2,048-token prefix arrives.
+If the graph would consume the reserve, the two chunks run separately
+with the same resident experts.
+
 All amounts are MiB. On an integrated GPU, available host memory includes
 `MemAvailable` and the driver's `GPUReclaim`. A tighter Linux cgroup memory
 limit reduces that budget. Zero checks the remaining headroom in accessible

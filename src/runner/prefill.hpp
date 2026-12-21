@@ -9,6 +9,7 @@
 #include "model/engram.hpp"
 #include "layers/attn.hpp"
 #include "runner/kernel.hpp"
+#include "runner/prefill_adjacent.hpp"
 #include "speculation/taps.hpp"
 #include "speculation/verify.hpp"
 #include "runner/weights.hpp"
@@ -30,6 +31,7 @@ class Qwen4ZePrefill {
  public:
   // Widest first so narrower graphs can borrow the first graph's scratch buffers.
   static constexpr std::array<uint32_t,8> widths{1024,512,256,128,64,32,16,8};
+  static_assert(widths.front()==adjacent_chunk);
   struct Pair { Qwen4ZeWeights* peer; uint32_t split; };
   // Only projection scratch is padded. Keep each span on one attention path.
   static constexpr uint32_t pair_width(uint32_t start,size_t count,uint32_t blocks) {
@@ -141,7 +143,9 @@ class Qwen4ZePrefill {
       : width(tokens), context_(context), w_(weights), c_(config) {}
   friend class Qwen4ZeVerify;
   // layers: how many the chunk runs (a layer's last combine norms the next one's streams when that is next).
-  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer, uint32_t layers, Qwen4ZeVerify* pending=nullptr);
+  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer, uint32_t layers, Qwen4ZeVerify* pending=nullptr,
+                                    const PrefillHalf* half=nullptr);
+  [[nodiscard]] Status record_adjacent(ZeBatch&,uint32_t layer,uint32_t layers);
   ZeContext& context_;
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;
@@ -152,6 +156,7 @@ class Qwen4ZePrefill {
                                       const ZeBuffer&,const ZeBuffer&);
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
+  std::unique_ptr<AdjacentPrefill> adjacent_;
   std::vector<ZeBatch> batches_;
   uint32_t midpoint_=0;
   std::vector<ZeBuffer> layer_counts_;  // Preserve every layer's counts when profiling a single submission.

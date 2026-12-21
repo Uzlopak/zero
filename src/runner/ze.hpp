@@ -113,6 +113,7 @@ class Qwen4Ze {
   std::shared_ptr<ZeContext> vision_context() const { return context_; }
   std::string device_description() const { return context_->name()+" deviceID="+std::to_string(context_->device_id()); }
   size_t position() const { return tokens_.size(); }
+  bool has_adjacent_prefill() const { return adjacent_!=nullptr; }
   void reset();
   [[nodiscard]] Status set_vision(const VisionPrompt&);
   [[nodiscard]] Result<bool> keep_vision();
@@ -372,6 +373,7 @@ class Qwen4Ze {
   // graphs stay in chunks_ and never displace these dynamically recorded widths.
   PromptGraphs<Qwen4ZeVerify,3> prefixes_;
   PromptGraphs<Qwen4ZePrefill,3> combined_;
+  std::unique_ptr<Qwen4ZePrefill> adjacent_;
   PromptGraphs<Qwen4ZePrefill,4> split_chunks_;
   std::shared_ptr<Segment> bound_prefix_;
   VisionBuffers vision_inputs_;

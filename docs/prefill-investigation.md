@@ -239,15 +239,160 @@ and used shifts for the eight routes and 2,048 channels. It passed 16
 consecutive GPU packing checks and the model comparisons. The packer
 still took 41.30 versus 36.15 ms in a separate matched profile. Unprofiled
 throughput averaged 638.19 versus 646.45 PP1024 and 21.83 versus 21.60
-TG64. This leaves the repeated transformation of each token for multiple
-expert routes as a separate question. A shared conversion would have to
-save enough reads to cover any staging or gather it introduces.
+TG64. The follow-up below tests sharing conversions across routes.
 
 For the scratch comparison use the command below with `-p 1024 -n 64 -r 3`
 as well as the original shorter run. Compare against `63e2b1a` with its
 own kernel directory. To exercise paired sparse continuations, build
 `paired_prefill_bench` and run
 `build/paired_prefill_bench "$MODEL" "$PLE" build/ze --sparse --mtp`.
+
+## Sharing conversion and routed work across rows
+
+The control was `c53d295`, with the 35B-A3B IQ4_XS model, NVFP4 KV and
+resident experts. The experimental runners used separate kernel directories.
+All throughput numbers below come from unprofiled `zero bench` runs. The
+traffic measurements are separate device-wide samples in decimal GB per
+prompt. They include other GPU activity.
+
+### Convert each token once
+
+Layer zero kept the INT16 path. For later layers a SIMD8 gather read
+the FP16 pairs already rounded for each token, repeated the last valid
+route in a partial tile and wrote the original DPAS layout. The extra
+plane reused existing scratch. The second version also produced the
+shared expert's INT16 planes from the original FP32 values in the same
+dispatch. Each comparison used four samples per arm.
+
+| Conversion | Control PP | Trial PP | Control TG | Trial TG |
+|---|---:|---:|---:|---:|
+| Separate dispatch, PP512 / TG128 | 658.57 | 654.37 | 22.55 | 22.15 |
+| Fused with shared packing, PP1024 / TG64 | 643.14 | 653.05 | 21.47 | 22.26 |
+
+At PP1024 the separate conversion averaged 38.99 GB read in both arms
+and raised writes from 18.16 to 18.45 GB. The fused trial reduced reads
+from 38.79 to 38.30 GB and increased writes from 18.05 to 18.23 GB.
+Its median PP1024 fell from 657.75 to 650.65 tokens/s even as its mean
+rose. Treat the read reduction as the useful observation. The timings
+do not establish a consistent throughput gain.
+
+### Route two adjacent chunks together within each layer
+
+An isolated replay captured two real 1,024-row activation and routing
+buffers at layers 1, 3, 18, 27, 38 and 39. The same resident weights
+processed either two separate lists or their ordered concatenation.
+Grouping, packing, gate/up and down were timed together in one recorded
+submission per arm. Every output word for every token and slot matched
+the original layer. With ten alternating samples per arm per layer,
+total elapsed time fell 11.64% and 10.56% in two runs.
+
+The full offline trial kept attention, PLE, GDN, routing and shared
+experts at 1,024 rows, in causal order. It grouped the two sets of
+routes only for the later layers' routed experts. Each half then read
+its own outputs in the original slot order. No request was held waiting
+for another request and no checkpoint boundary was crossed.
+
+| PP2048 / TG64 schedule | Samples per arm | PP control | PP trial | TG control | TG trial |
+|---|---:|---:|---:|---:|---:|
+| Common dense attention grid | 4 | 592.22 | 579.78 | 21.81 | 21.55 |
+| Original grid per chunk | 8 | 601.83 | 633.37 | 21.67 | 21.93 |
+
+Using 32 attention segments for both chunks wasted work on the first.
+Restoring its 16 segments also required binding each merge to the
+matching indirect grid. With this fix PP2048 improved 5.24% by mean and
+4.78% by median. TG64 medians were 21.76 and 21.74. The decode path
+was unchanged. Two PP2048 counter samples per arm averaged 80.98 versus
+75.35 GB read and 39.35 versus 38.85 GB written. The extra scratch
+allocations totalled 258.91 MiB, excluding command lists and host buffers.
+
+State snapshots, all logits and selected IDs over three steps matched
+bitwise at 32, 512, 552, 2,048 and 2,304 tokens. Only the last two
+exercised the paired path. An additional unprofiled run with a repetitive
+token stream also matched at both long lengths. This was an offline
+single-sequence experiment within the dense attention range.
+
+### Giving the expert packer more work per subgroup
+
+The IQ4_XS joint projection and Q4_K down projection already use 256
+GRFs. The packer uses 128. Following the [SIMD8 tuning notes](simd8-performance.md),
+the wider hand-written variants kept eight rows live and increased the
+channels processed per loop. Native SIMD8 stayed fixed. The 256-GRF
+variants used four hardware threads per EU instead of eight.
+
+Xe-Forge ran the native Level Zero harness with alternating eight-dispatch
+replays. These are medians in microseconds per pack at 2,048 rows. Each
+row has its own matched control. The FP16 tests exclude the conversion.
+
+| Input | Channels per iteration | GRFs | Control µs | Trial µs |
+|---|---:|---:|---:|---:|
+| Preconverted FP16 | 32 → 64 | 128 → 128 | 1,652.54 | 1,651.60 |
+| Preconverted FP16 | 32 → 128 | 128 → 256 | 1,651.24 | 1,708.14 |
+| Original FP32 | 32 → 64 | 128 → 256 | 1,896.77 | 1,918.58 |
+
+An initial strided FP32 conversion failed at the first packed word
+and was discarded. Contiguous conversion followed by packing passed.
+All timed kernels had zero spill and private bytes, matched the reference
+tiles and preserved the guard region for 32, 64, 72, 128, 512, 1,024
+and 2,048 rows.
+
+In the full paired graph, the 256-GRF direct packer matched all five
+state and logit checks. Four unprofiled samples per arm gave 658.20
+versus 654.56 PP2048 and 22.64 versus 22.70 TG64 for 128 versus 256 GRFs.
+The separate counters measured 75.35 versus 75.32 GB read and 38.85
+versus 38.99 GB written. Keep the 128-GRF packer for this schedule.
+
+### Routing adjacent chunks in the runner
+
+The [runner](../src/runner/prompt.cpp) now uses the 128-GRF schedule for
+the first two 1,024-token chunks of an eligible NVFP4 35B-A3B prompt.
+The call must start at position zero, contain at least 2,048 tokens
+and have no leading exact remainder. Any later chunks use the existing
+schedule. Separate calls stay separate. Paged sequences, sparse transitions,
+streamed experts, visual prompts, speculation, observation and layer yields
+keep their existing paths.
+
+The [paired graph](../src/runner/prefill_adjacent.cpp) borrows attention
+partials for routed outputs and the expired PLE key for down inputs.
+Only one additional copy of each half's independent normalized state,
+gates and shared output is needed. This reduces extra device scratch
+from the prototype's 258.91 MiB to 199.77 MiB. The graph stays cached
+for the runner's lifetime. Its size is independent of KV context length.
+
+`--fit` reports the optional graph separately from the required base
+estimate. The runtime checks free memory including the cgroup limit before
+recording, allowing for scratch, command lists, engram rows, headers and
+the memory reserve. If memory is tight, the runner processes the original
+chunks independently, keeping all experts resident.
+
+Against `c53d295`, the final runner averaged 597.34 versus 576.89 PP2048
+(+3.54%) and 21.45 versus 21.70 TG64 (−1.13%) over four unprofiled
+samples per arm. The two TG comparisons went in opposite directions.
+One stalled control invocation produced no samples and was rerun.
+Separate counters averaged 76.49 versus 82.02 GB read and 39.64 versus
+39.93 GB written over two samples per arm. A 30,720 MiB reserve exercised
+the fallback with all experts still resident.
+
+Two chunks produce 16,384 routes across 256 experts, averaging 64 per
+expert. In the six-pair overlap capture, the 39 later layers averaged
+397.8 logical gate/up tiles per pair, or 64.4% of their 64-entry capacity.
+Routing is uneven. The saved pair totals cannot predict how many partial
+tiles would combine across four or eight chunks. That calculation requires
+per-expert counts across all of those chunks. Neither larger schedule has
+been benchmarked here.
+
+Use the real-model check to compare one call against separate calls on
+the same runner. It requires the paired graph to have been created and
+compares the saved state, logits and selected IDs at 2,048 and 2,304 tokens.
+
+```bash
+cmake --build build --parallel 4 --target qwen4_ze_prefill_exact_check
+build/qwen4_ze_prefill_exact_check "$MODEL" "$PLE" build/ze --adjacent
+build/zero bench -m "$MODEL" --ple "$PLE" -ctk nvfp4 -ctv nvfp4 \
+  --expert-cache-max-slots 0 -b 2048 -p 2048 -n 64 -r 2 \
+  --repeat-penalty 1.1 --repeat-last-n 64 --seed 42 -o json >build/adjacent.json
+jq -e '.runtime | .adjacent_expert_prefill=="on" and .max_expert_cache_slots_per_layer==0 and
+  .expert_cache_file==null and .profiling==false' build/adjacent.json
+```
 
 ## Reproduction
 

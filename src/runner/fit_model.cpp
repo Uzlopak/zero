@@ -115,6 +115,8 @@ Result<FitSizes> estimate_fit(const CliOptions& o,uint32_t parallel) {
   const auto row=uint64_t(c.ple.heads())*engram.row_bytes();
   const bool grouped=Qwen4ZePrefill::group_layers(parallel>1,false,nv,!o.mmproj.empty());
   s.prefill=parallel*prompt_bytes(c,o.context,row,grouped,false);
+  if (parallel==1 && nv && !o.draft && o.drafter.empty() && !o.ngram && o.mmproj.empty() &&
+      adjacent_supported(c,o.context)) s.adjacent_prefill=adjacent_bytes(c,row);
   const auto streamed=parallel*prompt_bytes(c,o.context,row,grouped,true);
   s.stream_fixed=fixed-3*s.page*c.layers+(streamed-s.prefill);
   const auto packed=ExpertFile::open(file,c,expert_file_path(o.gguf,o.expert_cache_unpacked_path));

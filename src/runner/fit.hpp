@@ -14,6 +14,7 @@ struct FitSizes {
   uint64_t joint=0,prefill=0,stream_loading=0;
   uint64_t startup_guard=0,growth_guard=0;
   uint64_t disk_limit=0;
+  uint64_t adjacent_prefill=0; // optional, allocated only from available headroom
 };
 struct FitRequest {
   uint64_t available=0,reserve=0;

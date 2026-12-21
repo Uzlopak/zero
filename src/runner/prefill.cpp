@@ -33,7 +33,12 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, const Qwen4Engram& engram, uint32_t positions,
     uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair, const VisionBuffers* vision,
     bool vision_server,Pair pair) {
-  const uint32_t tile=(vision || pair.peer) && width>1?projection_width(width):width;
+  const bool adjacent=width==adjacent_width;
+  if (adjacent && (!wider || wider->width!=adjacent_chunk || !adjacent_supported(config,positions) ||
+      layers!=config.layers || !nvfp4 || pair.peer || vision || vision_server || taps || weights.experts() ||
+      weights.captures_experts() || weights.paged_state() || weights.prefix()))
+    return failure("unsupported adjacent expert graph",ErrorCode::unsupported);
+  const uint32_t tile=adjacent?adjacent_chunk:(vision || pair.peer) && width>1?projection_width(width):width;
   ZERO_CHECK(check(config,layers,positions,tile,wider));
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
   p->taps_=taps;
@@ -74,7 +79,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     }
   }
   if (config.key_heads==16 && config.value_heads==32) {
-    const auto name=gdn_dispatch(width).kernel;
+    const auto name=gdn_dispatch(adjacent?adjacent_chunk:width).kernel;
     ZERO_ASSIGN(recurrence,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(recurrence));
   }
@@ -108,11 +113,12 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     return {};
   };
   ZERO_CHECK(host(p->ids_,width*4));
-  ZERO_CHECK(host(p->step_,(width+(pair.peer?4:2))*16));
+  const uint32_t headers=width+(pair.peer || adjacent?4:2);
+  ZERO_CHECK(host(p->step_,headers*16));
   ZERO_CHECK(host(p->rows_,width*p->row_bytes_));
-  ZERO_ASSIGN(dense,ZeGate::create(context));
+  ZERO_ASSIGN(dense,ZeGate::create(context,false,ZeGate::kSlots*(adjacent?2:1)));
   p->dense_gate_.emplace(std::move(dense));
-  ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots));
+  ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots*(adjacent?2:1)));
   p->sparse_gate_.emplace(std::move(sparse));
   p->stride_=std::max(1u,positions/config.pool);
 
@@ -150,6 +156,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     } else p->buffers_[scratch.name]=p->buffers_.at(sizes[scratch.owner].name);
   }
 
+  if (adjacent) {
+    p->adjacent_=std::make_unique<AdjacentPrefill>();
+    ZERO_CHECK(p->adjacent_->bind(context,config,p->buffers_,p->step_,p->rows_));
+  }
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
   // Both lists bind this sequence's existing activations. Submit them
   // together unless the scheduler offers a bounded decode window.
@@ -174,14 +184,18 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       ZERO_CHECK(p->batches_.back().add("vision_embed",p->kernels_.at("vision_embed").kernel,{config.hidden/128,width,1},
           {128,1,1},{*p->buffers_.at("residual"),vision->embeddings,vision->positions,p->step_,
           ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count)}));
-    ZERO_CHECK(p->record_layer(p->batches_.back(),i,layers));
+    if (adjacent) ZERO_CHECK(p->record_adjacent(p->batches_.back(),i,layers));
+    else ZERO_CHECK(p->record_layer(p->batches_.back(),i,layers));
     if (!together || i+1==layers || i+1==p->midpoint_) ZERO_CHECK(p->batches_.back().prepare());
   }
   const float epsilon=config.epsilon, base=config.rope_base;
-  for (uint32_t at=0;at<width+(pair.peer?4:2);++at) {
-    const uint32_t tokens=at==0?width:at<=width?1:at==width+1?projection_width(width):
+  for (uint32_t at=0;at<headers;++at) {
+    const auto local=at%adjacent_steps;
+    const uint32_t tokens=adjacent?(local && local<=adjacent_chunk?1:adjacent_chunk):
+                          at==0?width:at<=width?1:at==width+1?projection_width(width):
                           at==width+2?pair.split:width-pair.split;
-    const uint32_t values[4]{0,tokens,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)};
+    const uint32_t start=adjacent?(at/adjacent_steps)*adjacent_chunk+(local?local-1:0):0;
+    const uint32_t values[4]{start,tokens,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)};
     std::memcpy(p->step_.data<uint8_t>()+at*16,values,sizeof values);
   }
   return p;
@@ -205,8 +219,13 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     return failure("Qwen4: a prompt chunk has a fixed width");
   std::memcpy(ids_.mapped(),tokens.data(),tokens.size_bytes());
   uint32_t* step=step_.data<uint32_t>();
-  step[0]=position;
-  for (uint32_t t=0;t<tokens.size();++t) step[(t+1)*4]=position+t;
+  if (adjacent_) {
+    // Both halves have fixed absolute positions and separate step headers.
+    if (position || observer || yield) return failure("invalid adjacent prompt submission");
+  } else {
+    step[0]=position;
+    for (uint32_t t=0;t<tokens.size();++t) step[(t+1)*4]=position+t;
+  }
   uint32_t end=position+uint32_t(tokens.size());
   if (pair_.peer) {
     std::memcpy(ids_.data<uint32_t>()+pair_.split,peer.data(),peer.size_bytes());
@@ -219,7 +238,7 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   const uint32_t runs=dense_segments(0,end);
   auto* grids=dense_gate_->grids.data<uint32_t>();
   for (uint32_t slot=0;slot<dense_gate_->used;++slot)
-    grids[slot*(ZeGate::kStrideBytes/sizeof(uint32_t))+2]=runs;
+    grids[slot*(ZeGate::kStrideBytes/sizeof(uint32_t))+2]=adjacent_?adjacent_segments(slot):runs;
   ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,end-1,c_.indexer_top_k/c_.pool));
   if (yield) {
     if (!midpoint_ || profile) return failure("invalid prefill layer yield",ErrorCode::internal);

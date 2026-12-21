@@ -42,6 +42,12 @@ attention pack their outputs directly. Dense attention skips empty 64-key
 segments. Rebuild saved prompt states after upgrading.
 Single-token decoding is unchanged.
 
+For a resident NVFP4 Qwen4 35B-A3B run, `-p 2048 -b 2048` exercises
+[adjacent expert prefill](prefill-investigation.md#routing-adjacent-chunks-in-the-runner)
+when memory permits. The two causal chunks still use `-ub 1024`. Check
+`runtime.adjacent_expert_prefill` in JSON to see whether the run used the
+paired graph. Use `-b 1024` to force separate calls as a correctness control.
+
 With only `-m FILE`, defaults are **independent pp512 and tg128** tests,
 logical batch 2048, physical graph capacity 512, five measured repetitions,
 depth zero and seed zero. Generation starts with fresh state. `-p 0` or `-n 0`

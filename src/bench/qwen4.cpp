@@ -53,6 +53,8 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
       "last chunk ending at the batch's last token; the first (length mod 8) tokens use exact decode arithmetic";
   if (o.max_expert_cache) m.synchronization+=". During decode, only expert cache misses require additional host waits";
   InferenceBenchRunnerBackend backend(*model,o);
-  return run_inference_bench(o,policy,backend,{},capture.get());
+  auto results=run_inference_bench(o,policy,backend,{},capture.get());
+  m.settings.emplace_back("adjacent_expert_prefill",model->has_adjacent_prefill()?"on":"off");
+  return results;
 }
 }

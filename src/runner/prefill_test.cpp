@@ -1,6 +1,7 @@
 // What a prompt graph refuses before it loads anything. No GPU and no model needed.
 #include "runner/prefill.hpp"
 #include "runner/prefill_scratch.hpp"
+#include "runner/prefill_adjacent.hpp"
 #include "runner/ze.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
@@ -14,6 +15,25 @@ int main() {
   config.hidden=2048; config.hc_count=4; config.hc_rank=256; config.experts=512; config.experts_used=8;
   config.expert_width=512; config.key_heads=16; config.value_heads=32; config.state_size=128; config.inner=4096;
   config.kv_heads=2; config.indexer_top_k=2048;
+  {
+    auto model=config;
+    model.experts=256;
+    test_require(adjacent_supported(model,2048) && !adjacent_supported(model,2047) &&
+                 !adjacent_supported(config,2048),"restrict the paired expert graph to its tested shape");
+    test_require(adjacent_prompt(0,2048,512) && adjacent_prompt(0,2304,512) &&
+                 !adjacent_prompt(0,2047,512) && !adjacent_prompt(0,2049,512) &&
+                 !adjacent_prompt(0,2048,511) && !adjacent_prompt(1024,2048,512),
+                 "keep short calls, leading remainders and sparse transitions separate");
+    const auto plan=adjacent_scratch(model);
+    test_require(plan.bytes()>0 && plan.bytes()<220u*1024*1024,"bounded extra prompt scratch");
+    test_require(plan.outputs==0 && plan.slots==0,"borrow partials and expired PLE scratch");
+    const auto bytes=adjacent_bytes(model,1024);
+    test_require(bytes>plan.bytes() && adjacent_fits(bytes+4096,4096,bytes) &&
+                 !adjacent_fits(bytes+4095,4096,bytes) && !adjacent_fits(1,4096,bytes),
+                 "preserve headroom without unsigned underflow");
+    test_require(adjacent_segments(3)==16 && adjacent_segments(4)==32 &&
+                 adjacent_segments(8)==16 && adjacent_segments(15)==32,"per-chunk attention grids");
+  }
   for (const size_t rows:{8u,256u,1024u}) for (const size_t stride:{1024u,65536u,1048576u}) {
     const auto layout=prefill_scratch(config,rows,stride,2*config.experts,config.layers);
     const auto owner=[&](std::string_view name) {

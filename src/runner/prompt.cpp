@@ -1,6 +1,7 @@
 // Prompt execution, including the exact leading rows and checkpoint-only feeds.
 #include "runner/shared.hpp"
 #include "model/ple_hash.hpp"
+#include "core/memory.hpp"
 
 #include <algorithm>
 
@@ -139,7 +140,32 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
     ZERO_CHECK(failed(exact_rows(tokens.subspan(i,remainder-i),false)));
     i=remainder;
     Qwen4ZePrefill* last=nullptr;
-    if (plan.combined) {
+    // Both chunks must already be in this call. Never delay a scheduler
+    // yield, cross a saved prefix or change the leading exact rows.
+    if (can_combine && adjacent_prompt(tokens_.size(),tokens.size(),qsa_blocks()) &&
+        options_.nvfp4_kv && adjacent_supported(c_,positions_) && !weights_->paged_state() &&
+        !weights_->experts() && !weights_->captures_experts() && !weights_->prefix() && !bound_prefix_ &&
+        !options_.vision_server && !yield && !taps_ && !dflash_ && !activity_ && !prefill_observer_) {
+      if (!adjacent_) {
+        const auto free=available_memory();
+        const auto reserve=std::max(minimum_sequence_free_bytes,uint64_t(options_.expert_cache_memory_reserve_mib)<<20);
+        const auto bytes=adjacent_bytes(c_,uint64_t(c_.ple.heads())*engram_.row_bytes());
+        if (free && adjacent_fits(*free,reserve,bytes)) {
+          auto graph=Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
+              adjacent_width,chunks_.front().get(),true,nullptr,options_.qsa_pair);
+          if (graph) adjacent_=std::move(*graph);
+          else if (graph.error().native_code!=ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY &&
+                   graph.error().native_code!=ZE_RESULT_ERROR_OUT_OF_HOST_MEMORY)
+            return failed(std::unexpected(graph.error()));
+        }
+      }
+      if (adjacent_) {
+        last=adjacent_.get();
+        ZERO_CHECK(failed(chunk(*last,tokens.first(adjacent_width))));
+        i=adjacent_width;
+      }
+    }
+    if (plan.combined && !last) {
       auto graph=combined_.get(plan.combined,[&] {
         return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
             plan.combined,chunks_.front().get(),options_.nvfp4_kv,taps_?&*taps_:nullptr,options_.qsa_pair);

@@ -37,11 +37,14 @@ struct Snapshot {
   ZERO_CHECK(gpu.set_sampling(0,1,42));
   // End on a complete QSA pool. The cache file also stores unused bytes of a partial pool.
   for (size_t i=0;i<(4-input.size()%4)%4;++i) ZERO_CHECK(gpu.forward(103));
-  if (reference && (tail || nvfp4)) {
-    for (const uint32_t token:input.first(8)) ZERO_CHECK(gpu.forward(token));
-  } else ZERO_CHECK(gpu.prefill(input.first(8)));
-  input=input.subspan(8);
-  const bool select=input.size()==11 || input.size()==14 || (tail && input.size()==40) ||
+  const bool adjacent=input.size()>=adjacent_width;
+  if (!adjacent) {
+    if (reference && (tail || nvfp4)) {
+      for (const uint32_t token:input.first(8)) ZERO_CHECK(gpu.forward(token));
+    } else ZERO_CHECK(gpu.prefill(input.first(8)));
+    input=input.subspan(8);
+  }
+  const bool select=adjacent || input.size()==11 || input.size()==14 || (tail && input.size()==40) ||
                     input.size()==520 || input.size()==1023;
   // Exercise a full exact tail without selection, both within dense attention and across the QSA switch.
   const bool complete_tail=tail && (input.size()==72 || input.size()==264);
@@ -52,6 +55,8 @@ struct Snapshot {
     ZERO_CHECK(gpu.prefill_only(input,following));
     if (gpu.selected() || gpu.logits()) return failure("prefix exposed stale selection");
   }
+  if (adjacent && !reference && !gpu.has_adjacent_prefill())
+    return failure("adjacent graph unavailable, check model shape and memory reserve");
   const int fd=mkstemp(state.path);
   if (fd<0) return failure("cannot create temporary state file");
   state.created=true;
@@ -70,14 +75,14 @@ struct Snapshot {
   }
   return bits;
 }
-[[nodiscard]] Status check_mode(char** argv,const char* drafter,bool nvfp4,bool exact_tail) {
+[[nodiscard]] Status check_mode(char** argv,const char* drafter,bool nvfp4,bool exact_tail,bool adjacent=false) {
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
-  std::vector<uint32_t> tokens(1040);
+  std::vector<uint32_t> tokens(adjacent?2312:1040);
   for (size_t i=0;i<tokens.size();++i) tokens[i]=uint32_t(100+i*31%10000);
   Qwen4ZeOptions options;
-  options.positions=1100; options.nvfp4_kv=nvfp4; options.checkpoints.count=0;
+  options.positions=adjacent?4096:1100; options.nvfp4_kv=nvfp4; options.checkpoints.count=0;
   if (drafter) {
     options.dflash2=drafter;
     if (exact_tail) options.dflash2_exact_tail=32;
@@ -89,8 +94,10 @@ struct Snapshot {
   size_t offset=0;
   constexpr int plain[]{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530};
   constexpr int draft[]{1,8,11,14,31,32,39,40,43,62,70,72,264,520};
-  for (int count:drafter?std::span<const int>(draft):std::span<const int>(plain)) {
-    const auto input=std::span(tokens).subspan(offset%8,size_t(count)+8);
+  constexpr int paired[]{2048,2304};
+  const auto lengths=adjacent?std::span<const int>(paired):drafter?std::span<const int>(draft):std::span<const int>(plain);
+  for (int count:lengths) {
+    const auto input=std::span(tokens).subspan(offset%8,size_t(count)+(adjacent?0:8));
     ++offset;
     Snapshot a,b;
     // Run the candidate first so a missing tap write cannot reuse the reference's rows.
@@ -112,7 +119,8 @@ struct Snapshot {
   return {};
 }
 [[nodiscard]] Status run(int argc,char** argv) {
-  if (argc!=4 && argc!=5) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR [DFLASH2_DIR]");
+  if (argc!=4 && argc!=5) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR [DFLASH2_DIR|--adjacent]");
+  if (argc==5 && std::string_view(argv[4])=="--adjacent") return check_mode(argv,nullptr,true,false,true);
   // Release the driver's allocation pool before loading the next full model.
   for (bool nvfp4:{false,true}) for (bool exact_tail:{false,true}) {
     if (exact_tail && argc!=5) continue;
