@@ -140,6 +140,30 @@ void observe() {
   test_require(cancelled.interrupted && !model.watch,"cancellation detaches observers");
 }
 
+// A compaction's summary request extends its conversation. Another agent with the same system prompt
+// in the other slot, used less recently, must not take it: only the appended instruction is read.
+void summary_returns(ResumePolicy policy) {
+  Recurrent first;
+  std::vector<std::unique_ptr<ServeModel>> peers;
+  peers.push_back(std::make_unique<Recurrent>());
+  SequenceSlots slots(first,peers,6000,[](int32_t){return false;},{},{},0,policy);
+  std::vector<uint32_t> conversation(3000,10),other(3500,10);
+  conversation[2000]=11;
+  other[2000]=12;
+  {
+    auto one=slots.control(0),two=slots.control(1);
+    run(two->session(),other);
+    run(one->session(),conversation);
+  }
+  auto summary=conversation;
+  summary.insert(summary.end(),40,13);
+  SessionTrace trace;
+  SessionTrace::Scope scope(&trace);
+  auto lease=test_value(slots.acquire(summary,"summary",[](size_t){}));
+  test_require(trace.slot==0,"the summary request returns to its conversation's slot");
+  test_require(run(lease.session(),summary).cached_tokens==conversation.size(),"only the instruction is read");
+}
+
 void predicted(double transfer,size_t expected) {
   Recurrent advanced;
   std::vector<std::unique_ptr<ServeModel>> peers;
@@ -275,4 +299,5 @@ int main() {
   single_destination();
   cold_beats_short_live();
   revalidation();
+  for(auto p:{ResumePolicy::token_match,ResumePolicy::longest_usable,ResumePolicy::estimated_time}) summary_returns(p);
 }
