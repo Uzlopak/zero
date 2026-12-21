@@ -389,14 +389,13 @@ future request except a retry or a fork.
 * Test: `kv_growth_test` (`release`) checks the claim horizon, the release
   down to the live rows, preserved rows, a rejected end and regrowth. Both
   rules were mutation-checked.
-* Measured 2026-12-21 (two slots, private KV, a 33,190-token history
-  compacted to 2,597 tokens): before the change, the slot kept 414 MB
-  committed after the post-compaction request, against 78.6 MB for a cold
-  run of the same prompt. That run streamed experts. The figure after the
-  change is still to be measured with every expert resident (about 20.2
-  GiB free), on the padded trace with `--verify` and with `--draft`.
-* Not yet measured with a shared prefix (`--parallel`, NVFP4 KV, every expert
-  resident). That run needs about 20.2 GiB free.
+* Measured 2026-12-21 with every expert resident (two slots, private KV, a
+  33,190-token history compacted to 2,597 tokens): after the post-compaction
+  request the slot holds 78.6 MB, the same as a cold run of that prompt
+  (414 MB before the change), and every turn matched a cold run bit for bit.
+  With `--draft` it dropped from 456 MB to 86.5 MB and the token IDs matched.
+* The measured run used private KV. A shared prefix (`--parallel` with sibling
+  slots on one history) has no GPU measurement yet.
 * Leave the old checkpoints to the normal eviction order, behind the anchor.
   Revisit only if a pressure fixture shows the anchor being evicted.
 
