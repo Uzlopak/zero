@@ -245,6 +245,15 @@ cold first requests are unchanged in `zero bench` and the replay harness
 
 ### 2. Make the summary request a live extension
 
+Status (2026-12-22): checked with OpenCode 2.6.6 (32,768 context, NVFP4, MTP).
+Without a restart the summary request read 664 tokens and reused 9,186, only
+the instruction. The first request after compaction read 640 and resumed at
+4,752 (system prompt and tools). With a restart and `--start-cache-dir` the
+summary request resumed at 4,752 from disk, and the run passed all checks. In
+both runs without a restart the model answered the next turn without calling
+tools and claimed success; a control run without the start cache did the same,
+so it is the model, not the cache.
+
 OpenCode's summary request appends one user message to the conversation. It
 should read only that message:
 

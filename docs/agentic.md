@@ -133,6 +133,10 @@ The example uses [disk-backed experts](expert-streaming.md). Omit
 
 ### Resume after context compaction
 
+Add `--no-restart` to keep the server running, so OpenCode's summary request
+extends the live conversation, and `--start-cache` to serve with the
+conversation-start checkpoint.
+
 Replace `--workflow` with `--compact` and choose a fresh output directory to
 exercise OpenCode's manual compaction. After diagnosis the harness restarts
 Zero, moves the settings file out of the project and queues `session.compact`.

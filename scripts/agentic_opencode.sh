@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/tests/agentic/workflow.sh"
 tasks=(bug feature repair)
 model= ple= out= repetitions=5 context=32768 port=18881 fake=false
-constrain_tools=false draft=false kv=f32 slots=0 compact=false
+constrain_tools=false draft=false kv=f32 slots=0 compact=false restart=true start_cache=false
 zero="$root/build/zero"
 usage() {
   echo 'usage: agentic_opencode.sh --model FILE --ple FILE [--zero EXE] [--out DIR] [--repetitions N] [--context N] [--port N]'
@@ -13,12 +13,16 @@ usage() {
   echo '       optional model flags: --constrain-tools --draft --kv-type f32|nvfp4 --expert-cache-max-slots N'
   echo '       --workflow runs the separate multi-file restart and retry scenario'
   echo '       --compact runs that workflow with OpenCode session compaction after diagnosis'
+  echo '       --no-restart keeps the server running, so the summary request can extend live state'
+  echo '       --start-cache serves with --start-prompt-cache and a --start-cache-dir under the output'
 }
 while (($#)); do
   case "$1" in
     --fake) fake=true; shift;;
     --workflow) tasks=(workflow); shift;;
     --compact) tasks=(workflow); compact=true; shift;;
+    --no-restart) restart=false; shift;;
+    --start-cache) start_cache=true; shift;;
     --constrain-tools) constrain_tools=true; shift;;
     --draft) draft=true; shift;;
     --help) usage; exit 0;;
@@ -74,6 +78,7 @@ $constrain_tools && args+=(--constrain-tools)
 $draft && args+=(--draft)
 if ((slots)); then args+=(--expert-cache-max-slots "$slots"); fi
 if $fake; then args+=(--fake); else args+=(-m "$model" --ple "$ple"); fi
+$start_cache && args+=(--start-prompt-cache --start-cache-dir "$out/start-cache")
 start_server() {
   local waited
   "$zero" "${args[@]}" > "$1" 2>&1 &
@@ -90,8 +95,8 @@ jq -n --arg commit "$(git -C "$root" rev-parse HEAD)" --arg version "$(opencode 
   --arg binary "$zero" --arg hash "$(sha256sum "$zero" | cut -d ' ' -f1)" \
   --arg model "$model" --arg ple "$ple" --argjson context "$context" --argjson fake "$fake" \
   --arg kv "$kv" --argjson draft "$draft" --argjson constrain_tools "$constrain_tools" --argjson slots "$slots" \
-  --argjson compact "$compact" --argjson repetitions "$repetitions" --arg dirty "$(git -C "$root" status --porcelain)" --arg tasks "${tasks[*]}" \
-  '{commit:$commit,dirty:$dirty,opencode:$version,binary:$binary,binary_sha256:$hash,model:$model,ple:$ple,compact:$compact,
+  --argjson compact "$compact" --argjson restart "$restart" --argjson start_cache "$start_cache" --argjson repetitions "$repetitions" --arg dirty "$(git -C "$root" status --porcelain)" --arg tasks "${tasks[*]}" \
+  '{commit:$commit,dirty:$dirty,opencode:$version,binary:$binary,binary_sha256:$hash,model:$model,ple:$ple,compact:$compact,restart:$restart,start_cache:$start_cache,
     context:$context,kv:$kv,draft:$draft,constrain_tools:$constrain_tools,expert_cache_max_slots:$slots,
     output_limit:4096,temperature:0,profile:false,fake:$fake,repetitions:$repetitions,tasks:($tasks|split(" "))}' > "$out/manifest.json"
 curl -fsS "$base/v1/models" > "$out/models.json"
@@ -126,9 +131,11 @@ for ((round=1; round<=repetitions; ++round)); do
     for turn in 1 2 3; do
       if [[ $task == workflow && $turn == 2 ]]; then
         curl -fsS "$base/metrics" > "$artifact/pre-restart.prom"
-        stop_server
-        sha256sum "$zero" > "$artifact/restart.sha256"
-        start_server "$artifact/restart.log"
+        if $restart; then
+          stop_server
+          sha256sum "$zero" > "$artifact/restart.sha256"
+          start_server "$artifact/restart.log"
+        fi
         if $compact; then
           compact_session=$session
           mv "$project/settings.txt" "$artifact/"
