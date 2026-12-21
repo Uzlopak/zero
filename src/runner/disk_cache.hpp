@@ -1,5 +1,6 @@
 #pragma once
 #include "runner/checkpoints.hpp"
+#include "runner/checkpoint_stream.hpp"
 
 namespace zero {
 // One directory and index shared by all sequences of a loaded model. Only immutable, fully materialized host state
@@ -13,6 +14,9 @@ class DiskCache {
   DiskCache(const DiskCache&)=delete;
   DiskCache& operator=(const DiskCache&)=delete;
   [[nodiscard]] Status spill(uint64_t identity, const Checkpoint& entry, uint64_t headroom=UINT64_MAX);
+  // Writes on the calling thread, copying at most 16 MiB at a time, then publishes like spill(). Skipped without an
+  // error when the tokens are held, another write is pending or running, or the entry exceeds the limit.
+  [[nodiscard]] Status store(uint64_t identity, const StreamCheckpoint& entry);
   // True when a file or the pending write already holds exactly these tokens for this layout.
   [[nodiscard]] bool holds(uint64_t identity, std::span<const uint32_t> tokens) const;
   [[nodiscard]] Status flush();

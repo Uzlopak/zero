@@ -77,6 +77,14 @@ GPU during readback. Its timing excludes the scripted delays and cannot
 be compared with concurrent replay. The concurrent diagnostic reports
 IDs and boundaries without reading shared logit scratch.
 
+With `--draft` or `--model-draft DIR` no logits are kept, so the verifier
+compares IDs, finish reasons and prompt sizes only; its `verified` record
+says `"logits":false`. `--start-prompt-cache [--start-cache-dir DIR]` turns
+on the [start cache](disk-cache.md#start-cache); a restore from its
+directory reports `"source":"start"`. When the model does not fit,
+`--expert-cache-max-slots N` streams experts for a `--verify` run only: the
+results stay exact, but no timing from that run is valid.
+
 For an image trace, the verifier also leases each just-used visual slot
 and sends its exact expanded prompt IDs as text, without an image.
 This bypasses the chat template, which escapes literal control tokens.

@@ -1,8 +1,10 @@
 #include "runner/disk_cache.hpp"
+#include "runner/checkpoint_stream.hpp"
 #include "core/test_support.hpp"
 #include "core/cache_trace.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <semaphore>
@@ -252,6 +254,56 @@ void start_cache() {
   test_require(gone && !*gone,"a removed file is a miss");
   test_require(!cache->holds(id,anchor->tokens),"a removed file is forgotten, so the anchor is written again");
 }
+// Anchors are streamed from their buffers on the calling thread: no whole copy, and any failure leaves no file.
+StreamCheckpoint streamed(const Checkpoint& entry, bool* broken=nullptr) {
+  StreamCheckpoint out{entry.tokens,entry.draft_position,entry.end,{},{}};
+  for (const auto& segment:entry.segments) {
+    StreamSegment part{segment->from,segment->to,{}};
+    for (const auto& rows:segment->rows) {
+      const auto source=rows.span();
+      part.rows.push_back({source.size(),{},[=](size_t offset,std::span<uint8_t> chunk)->Status {
+        if (broken && *broken) return failure("injected copy failure");
+        std::memcpy(chunk.data(),source.data()+offset,chunk.size());
+        return {};
+      }});
+    }
+    out.segments.push_back(std::move(part));
+  }
+  for (const auto& buffer:entry.whole) out.whole.push_back({buffer.size(),buffer.span(),{}});
+  return out;
+}
+size_t staged(const std::string& path) {
+  size_t count=0;
+  for (const auto& entry:fs::directory_iterator(path)) count+=entry.path().filename().string().starts_with(".zero-stage");
+  return count;
+}
+void streamed_store() {
+  Scratch root;
+  auto cache=test_value(DiskCache::create(root.path,10000));
+  const auto stages=staged(root.path);
+  bool broken=true;
+  const auto anchor=sample(2);
+  test_require(!cache->store(id,streamed(*anchor,&broken)) && files(root.path).empty() && staged(root.path)<=stages &&
+               !cache->holds(id,anchor->tokens),"a failed copy stores nothing and leaves no stage behind");
+  broken=false;
+  test_ok(cache->store(id,streamed(*anchor,&broken)));
+  test_require(files(root.path).size()==1 && cache->holds(id,anchor->tokens) && staged(root.path)<=stages,"stored once");
+  const auto bytes=fs::file_size(files(root.path).front());
+  test_ok(cache->store(id,streamed(*anchor)));
+  test_require(files(root.path).size()==1,"the same tokens are not stored again");
+  const auto hit=test_value(cache->find(id,Tokens{1,2,3,4},0));
+  test_require(hit && std::ranges::equal(hit->whole[0].span(),anchor->whole[0].span()) &&
+               std::ranges::equal(hit->segments[0]->rows[0].span(),anchor->segments[0]->rows[0].span()),"read back exactly");
+  cache.reset();
+  cache=test_value(DiskCache::create(root.path,bytes));
+  auto large=sample(7);
+  large->whole[0]=test_value(HostBytes::create(4096));
+  test_ok(cache->store(id,streamed(*large)));
+  test_require(files(root.path).size()==1 && !cache->holds(id,large->tokens),"an oversized anchor is skipped");
+  test_ok(cache->spill(id,*sample(3)));
+  test_ok(cache->flush());
+  test_require(files(root.path).size()==1 && cache->holds(id,sample(3)->tokens),"store and spill share the directory limit");
+}
 void disk_only() {
   Scratch root;
   CheckpointStore no_ram({0,0});
@@ -291,5 +343,6 @@ int main() {
   eviction();
   disk_only();
   start_cache();
+  streamed_store();
   return 0;
 }

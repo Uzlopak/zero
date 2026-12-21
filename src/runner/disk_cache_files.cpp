@@ -138,7 +138,7 @@ Status DiskFiles::trim(uint64_t incoming) {
   }
 }
 
-Status DiskFiles::publish(uint64_t identity, const Checkpoint& entry) {
+Status DiskFiles::publish(uint64_t identity, std::span<const uint32_t> tokens) {
   struct stat st{};
   if (stat(staging.c_str(),&st)) return failure("cannot stat disk cache entry",ErrorCode::io,errno);
   const uint64_t size=uint64_t(st.st_size);
@@ -164,7 +164,7 @@ Status DiskFiles::publish(uint64_t identity, const Checkpoint& entry) {
   std::lock_guard lock(mutex);
   bytes+=size;
   if (metrics) metrics->disk_written_bytes+=size;
-  entries.push_back({identity,size,entry.tokens,std::move(path),st.st_mtim});
+  entries.push_back({identity,size,{tokens.begin(),tokens.end()},std::move(path),st.st_mtim});
   return {};
 }
 

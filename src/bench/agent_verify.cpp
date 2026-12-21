@@ -48,7 +48,8 @@ Status check_placeholders(Replay& replay,const CacheInspection& inspection,const
 }
 }
 // Serialize logit readbacks. Joint decoding shares scratch and may release the GPU turn before emission.
-Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trace,const std::string& directory,bool split_seeds,bool pair,bool contended) {
+Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trace,const std::string& directory,bool split_seeds,bool pair,bool contended,bool ids_only) {
+  if (ids_only && (pair || contended)) return failure("ID-only verification runs serial text turns");
   const auto path=directory+"/logits.f32";
   std::ofstream output(path,std::ios::binary|std::ios::noreplace);
   if(!output) return failure("need a fresh writable verification directory");
@@ -77,6 +78,7 @@ Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trac
       return failure("cannot save logit bits");
     return {};
   };
+  if (ids_only) replay.inspect={};
   if (pair) ZERO_CHECK(replay.verify_pair(trace,saved));
   for(size_t i=pair?2:0;i<trace.size();++i) {
     auto& r=saved[i];
@@ -112,6 +114,7 @@ Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trac
                        std::to_string(cold.ids.size()-1)+" vocabulary row "+std::to_string(k));
       return {};
     };
+    if (ids_only) replay.inspect={};
     ZERO_CHECK(replay.request(trace[i],cold,i,true));
     const auto& warm=saved[i];
     if (contended) {
@@ -127,7 +130,7 @@ Status verify(Replay& replay,const CacheInspection& inspection,const Trace& trac
   }
   replay.inspect={};
   if(input.peek()!=std::char_traits<char>::eof()) return failure("extra logit data");
-  std::cout<<"{\"kind\":\"verified\",\"turns\":"<<trace.size()<<"}\n";
+  std::cout<<"{\"kind\":\"verified\",\"turns\":"<<trace.size()<<",\"logits\":"<<(ids_only?"false":"true")<<"}\n";
   return {};
 }
 }

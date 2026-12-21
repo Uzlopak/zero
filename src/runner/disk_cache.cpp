@@ -29,31 +29,22 @@ namespace {
 }
 }
 
-struct DiskCache::State {
-  std::condition_variable changed;
-  pthread_t worker{};
-  bool running=false, closing=false;
-  Entry pending;
-  uint64_t model=0;
-  DiskFiles files;
-  Status last;
-
-  void run() {
-    std::unique_lock lock(files.mutex);
-    for (;;) {
-      changed.wait(lock,[&] { return pending || closing; });
-      if (!pending) return;
-      lock.unlock();
-      auto saved=write_checkpoints(files.staging,model,{&pending,1});
-      if (saved) saved=files.publish(model,*pending);
-      unlink(files.staging.c_str());
-      lock.lock();
-      if (!saved) last=std::move(saved);
-      pending.reset();
-      changed.notify_all();
-    }
+void DiskCache::State::run() {
+  std::unique_lock lock(files.mutex);
+  for (;;) {
+    // A streamed store() owns the staging file while it runs.
+    changed.wait(lock,[&] { return !storing && (pending || closing); });
+    if (!pending) return;
+    lock.unlock();
+    auto saved=write_checkpoints(files.staging,model,{&pending,1});
+    if (saved) saved=files.publish(model,pending->tokens);
+    unlink(files.staging.c_str());
+    lock.lock();
+    if (!saved) last=std::move(saved);
+    pending.reset();
+    changed.notify_all();
   }
-};
+}
 
 DiskCache::DiskCache():state_(std::make_unique<State>()) {}
 Result<std::shared_ptr<DiskCache>> DiskCache::create(const std::string& path, uint64_t max_bytes,
@@ -111,20 +102,21 @@ Status DiskCache::spill(uint64_t identity, const Checkpoint& entry, uint64_t hea
   return {};
 }
 
-bool DiskCache::holds(uint64_t identity, std::span<const uint32_t> tokens) const {
-  auto& state=*state_;
-  std::lock_guard lock(state.files.mutex);
+bool DiskCache::State::held(uint64_t identity, std::span<const uint32_t> tokens) const {
   const auto same=[&](const std::vector<uint32_t>& other) { return std::ranges::equal(other,tokens); };
-  if (state.pending && state.model==identity && same(state.pending->tokens)) return true;
-  return std::ranges::any_of(state.files.entries,[&](const auto& item) {
-    return item.identity==identity && same(item.tokens);
-  });
+  if (pending && model==identity && same(pending->tokens)) return true;
+  return std::ranges::any_of(files.entries,[&](const auto& item) { return item.identity==identity && same(item.tokens); });
+}
+
+bool DiskCache::holds(uint64_t identity, std::span<const uint32_t> tokens) const {
+  std::lock_guard lock(state_->files.mutex);
+  return state_->held(identity,tokens);
 }
 
 Status DiskCache::flush() {
   auto& state=*state_;
   std::unique_lock lock(state.files.mutex);
-  state.changed.wait(lock,[&] { return !state.pending; });
+  state.changed.wait(lock,[&] { return !state.pending && !state.storing; });
   return std::exchange(state.last,Status{});
 }
 

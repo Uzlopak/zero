@@ -1,6 +1,6 @@
-// Checkpoints as sections of a state file: "s<i>" a segment's range and "s<i>.<j>" its rows, then "c<i>" a
-// checkpoint's fields (u32 words) and "c<i>.<j>" its whole buffers.
+// Reading checkpoint files; checkpoint_stream.cpp writes them and describes the sections.
 #include "model/state_file.hpp"
+#include "runner/checkpoint_checksum.hpp"
 #include "runner/checkpoints.hpp"
 
 #include <algorithm>
@@ -10,37 +10,6 @@
 namespace zero {
 namespace {
 constexpr size_t piece=16u<<20;
-
-// A checksum for accidental corruption, including changes to buffer boundaries and segment references.
-// The directory permissions protect against other users. This is not an authentication tag.
-struct Checksum {
-  uint64_t value=14695981039346656037ull;
-  void word(uint64_t n) { value=(value^n)*1099511628211ull; }
-  void bytes(std::span<const uint8_t> data) {
-    word(data.size());
-    while (data.size()>=8) {
-      uint64_t chunk;
-      std::memcpy(&chunk,data.data(),8);
-      word(chunk);
-      data=data.subspan(8);
-    }
-    for (const uint8_t tail:data) word(tail);
-  }
-  void buffers(const std::vector<HostBytes>& blocks) {
-    word(blocks.size());
-    for (const auto& block:blocks) bytes(block.span());
-  }
-};
-
-[[nodiscard]] Status section(Qwen4StateWriter& writer, const std::string& name, std::span<const uint8_t> bytes) {
-  ZERO_CHECK(writer.begin(name,bytes.size()));
-  for (size_t done=0;done<bytes.size();done+=piece)
-    ZERO_CHECK(writer.append(bytes.subspan(done,std::min(piece,bytes.size()-done))));
-  return {};
-}
-[[nodiscard]] Status words(Qwen4StateWriter& writer, const std::string& name, std::span<const uint32_t> values) {
-  return section(writer,name,{reinterpret_cast<const uint8_t*>(values.data()),values.size_bytes()});
-}
 
 // The file's sections by name.
 struct Sections {
@@ -68,50 +37,6 @@ struct Sections {
     return out;
   }
 };
-}
-
-Status write_checkpoints(const std::string& path, uint64_t identity,
-                         std::span<const std::shared_ptr<const Checkpoint>> entries) {
-  std::map<const Segment*,uint32_t> ids;
-  std::vector<const Segment*> segments;
-  uint32_t sections=0;
-  for (const auto& entry:entries) {
-    sections+=1+uint32_t(entry->whole.size());
-    for (const auto& segment:entry->segments)
-      if (ids.emplace(segment.get(),uint32_t(segments.size())).second) {
-        if (segment->device) return failure("device checkpoint needs a host snapshot before serialization");
-        segments.push_back(segment.get());
-        sections+=1+uint32_t(segment->rows.size());
-      }
-  }
-  const auto index=entries.size()==1?std::span<const uint32_t>(entries.front()->tokens):std::span<const uint32_t>{};
-  ZERO_ASSIGN(writer,Qwen4StateWriter::create(path,identity,index,sections+1));
-  Checksum checksum;
-  checksum.word(identity);
-  for (size_t i=0;i<segments.size();++i) {
-    const std::string name="s"+std::to_string(i);
-    const uint32_t range[2]{segments[i]->from,segments[i]->to};
-    checksum.word(range[0]);
-    checksum.word(range[1]);
-    checksum.buffers(segments[i]->rows);
-    ZERO_CHECK(words(writer,name,range));
-    for (size_t j=0;j<segments[i]->rows.size();++j)
-      ZERO_CHECK(section(writer,name+"."+std::to_string(j),segments[i]->rows[j].span()));
-  }
-  for (size_t i=0;i<entries.size();++i) {
-    const Checkpoint& entry=*entries[i];
-    const std::string name="c"+std::to_string(i);
-    std::vector<uint32_t> fields{entry.draft_position,uint32_t(entry.end),uint32_t(entry.tokens.size())};
-    fields.insert(fields.end(),entry.tokens.begin(),entry.tokens.end());
-    for (const auto& segment:entry.segments) fields.push_back(ids.at(segment.get()));
-    for (const auto field:fields) checksum.word(field);
-    checksum.buffers(entry.whole);
-    ZERO_CHECK(words(writer,name,fields));
-    for (size_t j=0;j<entry.whole.size();++j)
-      ZERO_CHECK(section(writer,name+"."+std::to_string(j),entry.whole[j].span()));
-  }
-  ZERO_CHECK(section(writer,"checksum",{reinterpret_cast<const uint8_t*>(&checksum.value),8}));
-  return writer.finish();
 }
 
 Status read_checkpoints(const std::string& path, uint64_t identity, CheckpointStore& store, CheckpointValid valid,

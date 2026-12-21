@@ -1,7 +1,7 @@
 # KV cache compaction
 
 Status: plan, 2026-12-21. Steps 0, 4 and 7 (wave 1) and steps 1 and 3 are
-implemented; none has run with the model yet.
+implemented; steps 1 and 3 are checked on the GPU (see their status lines).
 
 ## What compaction means here
 
@@ -181,8 +181,12 @@ longer ones were not.
 
 ### 1. Keep an anchor checkpoint at the conversation start
 
-Status (2026-12-21): implemented and tested without a device. Not yet run on
-the GPU with the model.
+Status (2026-12-21): implemented and checked on the GPU with the compaction
+fixture (a 2,457-token system prompt). Every turn matched a cold run bit for
+bit; the post-compaction request restored 2,456 tokens and read 141. After a
+restart the first request restored the anchor from `--start-cache-dir` and
+read 27 tokens. With `--draft` and `--model-draft` (32 tokens per turn) the
+token IDs matched cold runs, before and after a restart.
 
 The post-compaction prompt, a new session in the same project and an
 OpenCode subagent all share `[system + tools]` and diverge right after it.
@@ -269,8 +273,10 @@ logits match cold. The same holds for the web UI after its change.
 
 ### 3. `--start-prompt-cache`, `--start-cache-dir DIR`, `--start-cache-max-size MIB`
 
-Status (2026-12-21): implemented and tested without a device; see
-[the start cache](disk-cache.md#start-cache). Not yet run on the GPU with the model.
+Status (2026-12-21): implemented; see [the start cache](disk-cache.md#start-cache).
+Anchors are streamed to the file 16 MiB at a time from the live or
+device-prefix rows (no host copy); restores read and verify the whole file
+before the state changes. Checked on the GPU as in step 1.
 
 Both are options, off by default.
 

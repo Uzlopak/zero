@@ -9,7 +9,8 @@ class Qwen4Ze;
 // These observations require all workers to be idle, or a single serial diagnostic request.
 struct CacheInspection {
   std::vector<Qwen4Ze*> runners;
-  [[nodiscard]] static Result<CacheInspection> bind(serve::ServeEngine& engine);
+  bool streamed=false;  // logit checks only: experts may be read from disk, so no timing is valid
+  [[nodiscard]] static Result<CacheInspection> bind(serve::ServeEngine& engine,bool streamed=false);
   [[nodiscard]] static Status limit_prefill(serve::ServeEngine&,size_t chunk,
       std::span<std::vector<agent::PrefillSpan>> events,bool slices_only=false);
   [[nodiscard]] Status prompt_state(size_t slot,std::iostream& stream,bool compare) const;
@@ -30,6 +31,7 @@ struct CacheInspection {
 };
 namespace agent {
 [[nodiscard]] Status oracle(Replay&,const CacheInspection&,const std::string& path);
-[[nodiscard]] Status verify(Replay&,const CacheInspection&,const Trace&,const std::string& directory,bool split_seeds=false,bool pair=false,bool contended=false);
+// With a drafter no logits are kept: ids_only compares token IDs, finish reasons and prompt sizes with cold runs.
+[[nodiscard]] Status verify(Replay&,const CacheInspection&,const Trace&,const std::string& directory,bool split_seeds=false,bool pair=false,bool contended=false,bool ids_only=false);
 }
 }

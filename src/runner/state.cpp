@@ -396,18 +396,15 @@ Status Qwen4Ze::checkpoint(bool end,CheckpointRetention retention) {
   if (!bound_prefix_ && (*made)->segments.front()->device) live_.clear();
   ZERO_CHECK(keep_checkpoint(*made));
   if (anchor) {
-    // Written once: a file or pending write for these tokens makes the host copy of the rows needless. A failed
-    // write is reported and never fails the request.
+    // Written once, streamed from the live and prefix rows before the sequence moves on: no host copy of the
+    // whole. A failed write is reported and never fails the request; a device failure still does.
     ZERO_ASSIGN(identity,state_identity());
     const auto& start=options_.start_cache;
     if (!start->holds(identity,(*made)->tokens)) {
-      ZERO_CHECK(materialize(**made));
-      if ((*made)->materialized()) {
-        const auto free=available_memory();
-        const auto reserve=checkpoint_reserve();
-        const auto spilled=start->spill(identity,**made,free && *free>reserve?*free-reserve:0);
-        if (!spilled) std::cerr<<"start cache: "<<spilled.error().message<<std::endl;
-      }
+      auto stream=anchor_stream(**made);
+      Status stored=stream?start->store(identity,*stream):Status(std::unexpected(stream.error()));
+      if (!stored && stored.error().code==ErrorCode::level_zero) return stored;
+      if (!stored) std::cerr<<"start cache: "<<stored.error().message<<std::endl;
     }
   }
   if (!bound_prefix_ && (*made)->segments.front()->device && std::ranges::contains(checkpoints_.entries(),*made)) {

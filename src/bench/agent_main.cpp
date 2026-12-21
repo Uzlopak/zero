@@ -22,7 +22,7 @@ Status execute(int argc,char** argv) {
     return {};
   }
   if(argc<6) return failure("expected --fixture NAME PREFIX BRANCHES or MODEL PLE SLOTS CONTEXT TRACE "
-                            "[--eviction lru|saved|recent|rebuild] [--parking off|eager|displace|spare] [--prefill-chunk N] [--adaptive-prefill 0|256|512] [--slices-only] [--growth-window 0|1|32] [--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy|--force-shared-kv] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
+                            "[--eviction lru|saved|recent|rebuild] [--parking off|eager|displace|spare] [--prefill-chunk N] [--adaptive-prefill 0|256|512] [--slices-only] [--growth-window 0|1|32] [--closed] [--prefix-tree] [--share-prefill] [--device-kv-copy|--force-shared-kv] [--placement periodic|observed|turns|tail|space64|space256|cap3] [--longest-usable|--estimated-time] [--ram MIB] [--verify DIR [--split-seeds]] [--disk DIR] [--start-prompt-cache [--start-cache-dir DIR]] [--draft|--model-draft DIR] [--expert-cache-max-slots N] [--mmproj FILE] or MODEL PLE 2 512 --oracle LOGITS");
   ZERO_ASSIGN(slots,parse_number<uint32_t>(argv[3],"slots"));
   ZERO_ASSIGN(context,parse_number<uint32_t>(argv[4],"context"));
   if(!slots || slots>8 || !context) return failure("invalid slots or context");
@@ -32,7 +32,9 @@ Status execute(int argc,char** argv) {
   auto routing=serve::ResumePolicy::token_match;
   uint32_t ram=2048,chunk=0;
   std::optional<size_t> growth_window,adaptive;
-  std::string disk,projector,verify_dir;
+  std::string disk,projector,verify_dir,start_dir,drafter;
+  bool start=false,draft=false;
+  std::string expert_slots="0";  // correctness runs only: timing needs every expert resident
   Trace trace;
   if(check) {
     if(argc!=7 || slots!=2 || context<340 || !diagnostics) return failure("use the diagnostic binary for --oracle LOGITS with 2 slots");
@@ -89,11 +91,17 @@ Status execute(int argc,char** argv) {
       else if(flag=="--ram" && i+1<argc) {
         ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],"RAM MiB"));ram=n;
       } else if(flag=="--disk" && i+1<argc) disk=argv[++i];
+      else if(flag=="--start-prompt-cache") start=true;
+      else if(flag=="--start-cache-dir" && i+1<argc) start_dir=argv[++i];
+      else if(flag=="--draft") draft=true;
+      else if(flag=="--expert-cache-max-slots" && i+1<argc && diagnostics) expert_slots=argv[++i];
+      else if(flag=="--model-draft" && i+1<argc) drafter=argv[++i];
       else if(flag=="--verify" && i+1<argc && diagnostics) verify_dir=argv[++i];
       else if(flag=="--mmproj" && i+1<argc) projector=argv[++i];
       else return failure("invalid replay option "+std::string(flag));
     }
   }
+  if (expert_slots!="0" && verify_dir.empty()) return failure("--expert-cache-max-slots needs --verify: timing needs resident experts");
   if (slices_only && (chunk!=1024 || adaptive!=512)) return failure("--slices-only needs --prefill-chunk 1024 --adaptive-prefill 512");
   if (!eviction.empty() && (!projector.empty() || !disk.empty() || !ram || slots<2))
     return failure("eviction comparisons require parallel RAM-only text replay");
@@ -132,15 +140,19 @@ Status execute(int argc,char** argv) {
   serve::BackendOptions options;
   options.parallel=slots;options.context=context;options.gguf=argv[1];
   const std::string kv=projector.empty()?"nvfp4":"f32";
-  options.qwen4={"--ple",argv[2],"-ctk",kv,"-ctv",kv,"--expert-cache-max-slots","0",
+  options.qwen4={"--ple",argv[2],"-ctk",kv,"-ctv",kv,"--expert-cache-max-slots",expert_slots,
                  "--cache-ram",std::to_string(ram),"--ctx-checkpoints","32"};
   if(!disk.empty()) options.qwen4.insert(options.qwen4.end(),{"--cache-disk",disk});
   if(!projector.empty()) options.qwen4.insert(options.qwen4.end(),{"--mmproj",projector});
+  if(start) options.qwen4.push_back("--start-prompt-cache");
+  if(!start_dir.empty()) options.qwen4.insert(options.qwen4.end(),{"--start-cache-dir",start_dir});
+  if(draft) options.qwen4.push_back("--draft");
+  if(!drafter.empty()) options.qwen4.insert(options.qwen4.end(),{"--model-draft",drafter});
   ZERO_ASSIGN(engine,serve::load_engine(options));
   if(engine.context!=context || engine.sequences.size()+1!=slots) return failure("backend changed workload dimensions");
   std::vector<std::vector<PrefillSpan>> events(diagnostics && chunk?slots:0);
   if (chunk) ZERO_CHECK(CacheInspection::limit_prefill(engine,chunk,events,slices_only));
-  ZERO_ASSIGN(inspection,CacheInspection::bind(engine));
+  ZERO_ASSIGN(inspection,CacheInspection::bind(engine,expert_slots!="0"));
   if (diagnostics) inspection.measure_peak();
   if (!eviction.empty() && eviction!="saved") {
     using enum serve::EvictionPolicy;
@@ -182,7 +194,7 @@ Status execute(int argc,char** argv) {
   if(check) {
     ZERO_CHECK(oracle(replay,inspection,argv[6]));
   } else if(!verify_dir.empty()) {
-    ZERO_CHECK(verify(replay,inspection,trace,verify_dir,split_seeds,pair,adaptive.value_or(0)!=0));
+    ZERO_CHECK(verify(replay,inspection,trace,verify_dir,split_seeds,pair,adaptive.value_or(0)!=0,draft || !drafter.empty()));
   } else {
     ZERO_ASSIGN(rows,replay.run(trace,closed,diagnostics));
     ZERO_CHECK(inspection.resident());

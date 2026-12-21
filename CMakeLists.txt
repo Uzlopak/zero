@@ -582,10 +582,16 @@ add_test(NAME qwen4_state_file COMMAND qwen4_state_file_test)
 add_executable(qwen4_checkpoints_test src/runner/checkpoints_test.cpp src/runner/checkpoints.cpp
     src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
     src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp src/runner/checkpoint_eviction.cpp src/runner/checkpoint_reclaim.cpp src/serve/eviction_policy.cpp
-    src/runner/checkpoint_file.cpp src/model/state_file.cpp)
+    src/runner/checkpoint_file.cpp src/runner/checkpoint_stream.cpp src/model/state_file.cpp)
 target_include_directories(qwen4_checkpoints_test PRIVATE src)
 add_dependencies(qwen4_checkpoints_test no_exceptions_policy)
 add_test(NAME qwen4_checkpoints COMMAND qwen4_checkpoints_test)
+add_executable(checkpoint_stream_test src/runner/checkpoint_stream_test.cpp src/runner/checkpoints.cpp
+    src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
+    src/runner/checkpoint_file.cpp src/runner/checkpoint_stream.cpp src/model/state_file.cpp)
+target_include_directories(checkpoint_stream_test PRIVATE src)
+add_dependencies(checkpoint_stream_test no_exceptions_policy)
+add_test(NAME checkpoint_stream COMMAND checkpoint_stream_test)
 add_executable(qwen4_kv_nvfp4_test src/reference/kv_nvfp4_test.cpp)
 target_link_libraries(qwen4_kv_nvfp4_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_kv_nvfp4 COMMAND qwen4_kv_nvfp4_test)
@@ -1001,7 +1007,7 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
     src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
     src/runner/kv_copy_source.cpp src/runner/kv_copy_range.cpp
   src/runner/grammar.cpp src/runner/filters.cpp src/runner/advanced.cpp src/runner/grammar_runtime.cpp
-    src/runner/checkpoint_file.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
+    src/runner/checkpoint_file.cpp src/runner/checkpoint_stream.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_pair.cpp src/runner/prefill_record.cpp
   src/runner/prefill_adjacent.cpp src/speculation/draft.cpp
@@ -1010,7 +1016,7 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 target_sources(qwen4_ze PRIVATE src/runner/fit.cpp src/runner/fit_model.cpp src/cli/fit.cpp)
-target_sources(qwen4_ze PRIVATE src/runner/identity.cpp src/runner/checkpoint_cache.cpp src/runner/disk_cache.cpp src/runner/disk_cache_files.cpp
+target_sources(qwen4_ze PRIVATE src/runner/identity.cpp src/runner/checkpoint_cache.cpp src/runner/disk_cache.cpp src/runner/disk_cache_files.cpp src/runner/disk_cache_store.cpp src/runner/anchor_stream.cpp
     src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp src/runner/checkpoint_eviction.cpp src/runner/checkpoint_reclaim.cpp src/serve/eviction_policy.cpp
   src/speculation/synthetic.cpp)
 target_link_libraries(qwen4_ze PUBLIC Threads::Threads)

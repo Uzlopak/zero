@@ -6,16 +6,17 @@
 #include <set>
 
 namespace zero {
-Result<CacheInspection> CacheInspection::bind(serve::ServeEngine& engine) {
+Result<CacheInspection> CacheInspection::bind(serve::ServeEngine& engine,bool streamed) {
   CacheInspection out;
+  out.streamed=streamed;
   auto it=engine.info.find("max_expert_cache_slots_per_layer");
-  if(it==engine.info.end() || it->second!="0" || !engine.expert_loads || engine.expert_loads->cache_loads)
+  if(!streamed && (it==engine.info.end() || it->second!="0" || !engine.expert_loads || engine.expert_loads->cache_loads))
     return failure("replay requires resident experts");
   for(size_t i=0;i<=engine.sequences.size();++i) {
     auto* model=dynamic_cast<serve::RunnerModel<Qwen4Ze>*>(i?engine.sequences[i-1].get():engine.model.get());
     if(!model || !model->runner_) return failure("replay requires a Qwen4 runner");
     auto* runner=model->runner_.get();
-    if(engine.expert_loads->loaded!=uint64_t(runner->layers_)*runner->c_.experts)
+    if(!streamed && engine.expert_loads->loaded!=uint64_t(runner->layers_)*runner->c_.experts)
       return failure("some experts are missing");
     out.runners.push_back(runner);
   }
@@ -65,6 +66,8 @@ void CacheInspection::force_shared_kv() const {
   for (auto* runner:runners) runner->options_.share_kv=KvSharing::always;
 }
 Status CacheInspection::resident() const {
+  for(const auto* r:runners) if(r->profiling_) return failure("profiling invalidated the run");
+  if (streamed) return {};
   for(const auto* r:runners) if(r->options_.max_expert_cache || !r->expert_cache_file().empty() ||
       r->profiling_ || r->expert_reads().requests || r->expert_reads().experts)
     return failure("profiling or expert I/O invalidated the run");

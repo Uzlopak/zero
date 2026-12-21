@@ -7,6 +7,7 @@
 #include "model/vision.hpp"
 #include <array>
 #include "runner/checkpoint_pool.hpp"
+#include "runner/checkpoint_stream.hpp"
 #include "runner/kv_copy_source.hpp"
 #include "ze/copy_batch.hpp"
 #include "runner/expert_activity.hpp"
@@ -287,6 +288,8 @@ class Qwen4Ze {
   [[nodiscard]] Status rewind(size_t position);
   [[nodiscard]] Status fetch_rows(Segment&) const;
   [[nodiscard]] Status materialize(const Checkpoint&) const;
+  // The checkpoint as a file stream: host buffers as they are, live and device-prefix rows copied 16 MiB at a time.
+  [[nodiscard]] Result<StreamCheckpoint> anchor_stream(const Checkpoint&) const;
   void clear_sequence_metadata();
   [[nodiscard]] Status apply(const Checkpoint&,size_t* copied=nullptr,size_t* device_bytes=nullptr);
   bool fits_state(const Checkpoint&) const noexcept;
