@@ -1,143 +1,115 @@
 # Zero Calculator
 
-The `calculate` MCP tool evaluates arithmetic locally. It parses numeric literals
-directly into ratios of Node.js `BigInt` values and reduces each intermediate
-fraction. Decimal inputs, division and large integer calculations stay exact.
+This Rust MCP server provides exact arithmetic, selected symbolic operations,
+unit conversion and explicitly approximate scientific calculations. It
+replaces the former TypeScript calculator; its supported symbolic and unit
+coverage differs from Cortex as described below.
 
-## Use it with Zero chat
+The stdio MCP server exposes `calculate` for exact rational arithmetic,
+including roots, rational powers, rounding, integer and bit operations,
+statistics, base conversion and exact unit conversion. Decimal and scientific literals are parsed
+without floating point. Results include a reduced fraction and, for terminating
+fractions, an exact decimal. Requests and arithmetic are bounded. One
+calculation at a time runs on a blocking worker, with at most eight waiting
+requests across the process; additional requests return a busy error.
+Cancellation removes a waiting request, while a calculation already running
+retains its slot until it finishes.
+Errors include structured `code`, `message` and `hint` fields.
+The MCP tool's [input schema](schemas/calculate.schema.json) and
+[success output schema](schemas/calculate.output.schema.json) are embedded in
+the binary and returned by tool discovery. Error responses use the structured
+error fields rather than the success output schema.
+Expression length is additionally limited to 2,048 UTF-16 code units to match
+the existing TypeScript server; JSON Schema's `maxLength` counts Unicode code
+points, so the server can reject an otherwise schema-valid non-BMP string.
 
-Use Node.js 26.13 or later in the 26.x series. Node runs the TypeScript files directly.
+Stdio bounds incoming frames to 1 MiB and active requests and notifications to
+16. It remaps request IDs internally so a cancelled ID can be reused without
+an older response being mistaken for the new one. If admission or stdout stays
+blocked for 30 seconds the session closes. At saturation, a held frame can
+delay later cancellation notifications until capacity is available. Frames
+containing JSON numbers outside the parser's representable range close the
+session without an uncorrelated reply.
 
-```sh
-cd mcps/calculator
-npm ci
-npm start
-```
+`simplify`, `expand`, `differentiate` and `integrate` accept a deliberately restricted
+univariate polynomial grammar with rational coefficients and a maximum degree
+of 64. Division is allowed only by a nonzero constant; negative powers and
+variable-to-zero powers are rejected to avoid dropping domain restrictions.
+Integration returns an antiderivative with `+ C`. The variable defaults to `x`
+and can be a single lowercase letter except `e`. Unsupported expressions
+return errors. This is not a general-purpose computer algebra system.
 
-1. Add `--mcp-origin http://127.0.0.1:3101` to your existing `zero serve` command.
-2. Open Zero chat at `http://127.0.0.1:8080` and turn on **Enable MCP** in **Settings**.
-3. In **MCP → Add New Server**, enter **Calculator** and `http://127.0.0.1:3101/mcp`.
-4. Select `calculate` in **+ → Tools**. Try asking the model to calculate
-   `1/3 + 1/7`. Review the expression and choose **Allow once** to run it.
+`factor` supports common variable powers, differences of rational squares,
+perfect-square trinomials and sums or differences of rational cubes; other forms return an error. Differentiation and
+integration additionally support a single `sin`, `cos` or `exp` of an affine
+rational argument. Other elementary combinations return an error.
+`simplify` also handles a standalone `sqrt` or `root` of an exact rational,
+retaining an irrational result as a symbolic root rather than approximating it.
 
-The HTTP server listens on the browser's computer at `127.0.0.1`. Set
-`CALCULATOR_PORT` to change the port and update both URLs above. If you use
-a different chat origin, set `CALCULATOR_ORIGIN` to its exact origin, such as
-`http://localhost:8080`, without a trailing slash. Set `CALCULATOR_TOKEN`
-to require a bearer token and enter the same token in the chat MCP settings.
+`convert` uses exact rational scales and offsets for supported length, mass,
+time, temperature, volume and selected derived units. Unit products, quotients
+and powers are supported; affine Celsius and Fahrenheit units must stand alone.
+Unknown, incompatible or unsupported units return errors.
 
-For a stdio client, use `node` as the command and pass the absolute path to
-`mcps/calculator/main.ts` followed by `--stdio`. This mode ignores the HTTP
-settings and opens no listening socket. For runtime-only installs use
-`npm ci --omit=dev`.
+`approximate` is opt-in and returns `exact: false`, a requested precision of
+1–100 significant digits, and text prefixed with `≈`. Decimal rounding uses
+nearest, ties to even. Rational-only results are rounded directly from their
+integer numerator and denominator. Other results use arbitrary-precision
+arithmetic, fold rational subexpressions exactly, check results at two working
+precisions, and rejects some numerically unstable cancellations. Agreement is a
+stability check, not a proof of correctly rounded results. Exact and symbolic
+operations never silently fall back to approximate arithmetic.
 
-## Using the calculate tool
+`solve` accepts linear and quadratic equations over the same restricted rational polynomial
+grammar, with an omitted right-hand side treated as zero. It distinguishes a
+set of exact rational solutions, no solutions and identities with infinitely
+many solutions. Each side must independently have degree at most two.
+Irrational real roots are returned as exact `sqrt` expressions. Complex roots
+and domain-restricted expressions are rejected explicitly rather than approximated.
 
-Pass `{"expression":"1+2"}` to get the text `3`. With no `operation`, the tool
-returns exact arithmetic. Structured content contains two strings, `result`
-and `fraction`. They preserve large integers even in JSON clients.
+General symbolic simplification and factoring, higher-degree solving, broader
+nonpolynomial calculus, additional units and full error compatibility remain
+unimplemented. Cancellation cannot forcibly stop a calculation already running
+on the worker.
 
-| Expression | Result | Fraction |
-| --- | --- | --- |
-| `0.1 + 0.2` | `0.3` | `3/10` |
-| `1/3 + 1/7` | `10/21` | `10/21` |
-| `10^900 + 1 - 10^900` | `1` | `1` |
-| `sqrt(4/9)` | `2/3` | `2/3` |
-| `250 * (1 + 7.5%)` | `268.75` | `1075/4` |
-| `round(1/3, 2)` | `0.33` | `33/100` |
-| `variance(1,2,3)` | `2/3` | `2/3` |
-
-### Operations
-
-Use the same tool for every operation. Each row gives a complete set of arguments.
-
-| Arguments | Example result |
-| --- | --- |
-| `{"expression":"sqrt(2)","operation":"approximate","precision":8}` | ≈ 1.4142136 |
-| `{"expression":"sin(30)","operation":"approximate","angleUnit":"degrees"}` | ≈ 0.5 |
-| `{"expression":"72","operation":"convert","fromUnit":"km/h","toUnit":"m/s"}` | 20 m/s |
-| `{"expression":"2^64-1","operation":"base","toBase":16}` | FFFFFFFFFFFFFFFF |
-| `{"expression":"FF","operation":"base","fromBase":16,"toBase":10}` | 255 |
-| `{"expression":"2*x+3*x","operation":"simplify"}` | 5x |
-| `{"expression":"(x+1)^2","operation":"expand"}` | x² + 2x + 1 |
-| `{"expression":"x^2-1","operation":"factor"}` | (x − 1)(x + 1) |
-| `{"expression":"y^2=9","operation":"solve","variable":"y"}` | y = 3 or y = −3 |
-| `{"expression":"x^3","operation":"differentiate"}` | 3x² |
-| `{"expression":"x^2","operation":"integrate"}` | x³/3 |
-
-### Exact operations
-
-- Use explicit multiplication, parentheses, `+`, `-`, `*`, `/` and right-associative
-  powers `^` or `**`. A postfix `%` divides by 100. Scientific notation such as
-  `1.25e-3` is supported. Use `sqrt(x)` or `root(x,n)` for rational roots.
-- Use `abs`, `floor`, `ceil`, `min`, `max`, `sum`, `avg` (or `mean`), `median`
-  and `mod(x,y)` with rational inputs. The remainder takes the dividend's sign.
-  `round(x,places)` accepts 0 to 50 decimal places, defaults to 0 and rounds
-  ties away from zero.
-- `variance` and `stdev` use the population denominator. `sampleVariance` and
-  `sampleStdev` divide by n − 1 and need at least two observations.
-- Integer functions include `gcd`, `lcm`, `factorial(n)`, `choose(n,k)`,
-  `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl` and `shr`. Bitwise operations
-  use signed BigInts with arithmetic right shift. `idiv(x,y)` or `x//y`
-  truncates toward zero.
-- For `base`, specify `toBase` from 2 through 36. Omit `fromBase` to evaluate
-  an integer expression. Supplying `fromBase` selects signed digits in that
-  radix without a prefix. The response includes the output `base`.
-
-### Cortex operations
-
-The first advanced call starts a reusable worker with Cortex Compute Engine.
-The restricted parser builds MathJSON from allowed operations and evaluates
-rational subexpressions with BigInt first. It accepts no JavaScript or assignments.
-
-- An irrational root or standard deviation raises an error in exact mode.
-  Use `simplify` to keep a symbolic result such as `sqrt(2)`, or `approximate`
-  to request a real decimal. The latter always returns `exact: false` and
-  `precision`, with an ≈ prefix in the text response. Precision is 1–100
-  significant digits, default 30. Cortex uses 120 working digits. This is a
-  display target, not a guarantee of accuracy after cancellation.
-- Scientific functions include `sin`, `cos`, `tan`, `asin`, `acos`, `atan`,
-  `ln`, `exp`, `log2`, `log10` and `log(x,base)`. One-argument `log` uses base
-  10. Constants include `pi`, `π` and `e`. Angles default to radians.
-  `angleUnit` applies to trig inputs and inverse trig outputs in `approximate`.
-- Algebra uses single lowercase variables except `e`. For `solve`,
-  `differentiate` and `integrate`, the variable defaults to `x`. Supply a
-  single equation or an expression equal to zero for `solve`. Its response
-  includes `solutions`. A solver error does not prove that no solution exists.
-  `integrate` returns an antiderivative without a constant of integration.
-- For `convert`, use an exact value expression and case-sensitive unit names.
-  Examples include `in`, `cm`, `degF`, `degC`, `m^2` and `km/h`. Cortex can
-  use floating-point conversion factors. Inexact conversions include
-  `exact: false` and an ≈ prefix. No exchange-rate service is contacted.
-
-### Errors and limits
-
-Calculation failures return `isError` with a readable message and structured
-`code`, `message` and recovery `hint`. The MCP SDK handles schema violations.
-
-Limits include 2,048 characters, 256 tokens and 32 parser levels per expression.
-Reduced numerator and denominator magnitudes are capped at 10^1000, literal
-exponents at ±1,000 and power numerators at ±10,000. Factorials and combinations
-accept n from 0 to 10,000 subject to the same result limits. Direct rational
-trig arguments are bounded by 10^12 in magnitude. The worker allows eight
-waiting calls, an eight-second execution timeout and 8,192 output characters.
-Exact calls run independently while the worker is busy.
-
-## Verification
-
-Run the following commands after a full `npm ci`.
+From the repository root, build and test using the native-CPU configuration:
 
 ```sh
-npm run check
-npm test
-ZERO_BROWSER_TEST=1 node --test browser.test.ts
-npm run bench
+cargo --config mcps/.cargo/config.toml test --manifest-path mcps/calculator/Cargo.toml
+cargo --config mcps/.cargo/config.toml test --manifest-path mcps/calculator/Cargo.toml --features http
+cargo --config mcps/.cargo/config.toml build --release --manifest-path mcps/calculator/Cargo.toml
 ```
 
-The optional browser test checks discovery, approvals and exact and approximate
-responses using `build/zero serve --fake`. It needs a build with the chat UI,
-the chat app's Playwright dependency, Chrome and port 18550 available.
+The exact-arithmetic differential tests use checked-in reference fixtures
+captured from the former TypeScript server and do not require Node.js. Run the
+resulting `mcps/calculator/target/release/zero-calculator` binary without
+arguments for stdio. An optional Node MCP SDK compatibility check uses the
+Web Tools test client: run `npm ci --prefix mcps/web-tools` once, then
+`node mcps/calculator/tests/sdk.mjs`.
 
-The separate CPU benchmark reports median microseconds per direct expression
-and per local HTTP tool call on an established session. Use the same Node
-version, CPU affinity and harness when comparing revisions.
+HTTP is an optional Cargo feature, disabled by default. Build it from the
+repository root with:
+
+```sh
+cargo --config mcps/.cargo/config.toml build --release --features http --manifest-path mcps/calculator/Cargo.toml
+```
+
+Start the binary with `--http`. The listener binds
+to `127.0.0.1`; `CALCULATOR_PORT` defaults to `3101`, `CALCULATOR_ORIGIN`
+defaults to `http://127.0.0.1:8080`, and `CALCULATOR_TOKEN` optionally sets a
+bearer token. Requests are limited to 64 KiB, and host and origin are checked.
+HTTP accepts at most 64 initialized sessions, 64 TCP connections, 32 active SSE
+streams, and 32 POST requests being read or processed at a time. First request
+headers and each POST body must arrive within five seconds. An idle keep-alive
+connection occupies one of the connection slots; later request headers do not
+have a separate deadline.
+Stdio remains the default even in a build with HTTP enabled.
+
+For Zero chat, build with `--features http`, run
+`mcps/calculator/target/release/zero-calculator --http`, and start `zero serve`
+with `--mcp-origin http://127.0.0.1:3101`. Enable MCP in chat settings and add
+the server at `http://127.0.0.1:3101/mcp`. Set `CALCULATOR_TOKEN` and supply
+the same bearer token in the chat server settings when authentication is needed.
+
+See [the memory comparison](benchmarks/RESULTS.md) for a limited comparison
+against the TypeScript stdio server.

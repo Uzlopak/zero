@@ -19,6 +19,19 @@ The [matched stdio and extraction measurements](../mcps/web-tools/benchmarks/RES
 compare runtime, RAM and fixture output, including the optional coordinator's
 overhead and the limits of an offline, contended-machine benchmark.
 
+**Calculator implementation update, 21 December 2026:** [`mcps/calculator`](../mcps/calculator/README.md)
+contains a stdio MCP server, bounded exact-rational arithmetic, statistics, base
+conversion, exact supported unit conversion, explicit arbitrary-precision
+approximation, restricted polynomial factoring and calculus, elementary affine
+function calculus, and exact linear and real quadratic solving. The Rust
+server replaces the TypeScript calculator, defaults to stdio and has an
+optional HTTP feature. General symbolic algebra, other advanced operations,
+and broader compatibility tests remain; unsupported inputs return errors.
+The TypeScript implementation remains available in Git history, and its
+exact-arithmetic reference cases are preserved as Rust test fixtures. The
+analysis below describes the earlier assessment and probes. See the
+[preliminary matched-request memory comparison](../mcps/calculator/benchmarks/RESULTS.md).
+
 Opt-in same-host rate limits for multiple stdio processes use a separate
 coordination database, described in the [Web Tools coordination plan](web-tools-coordination-plan.md).
 The job store itself remains process-specific.
