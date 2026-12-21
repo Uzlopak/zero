@@ -6,6 +6,7 @@
 #include "model/tensors.hpp"
 #include "runner/expert_file.hpp"
 #include "runner/prefill.hpp"
+#include "runner/prefill_scratch.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -14,22 +15,16 @@ namespace zero {
 namespace {
 constexpr uint64_t mib=1u<<20;
 
-// Mirror the shared graph in prefill.cpp. Only the widest graph owns these
-// activations. Narrow graphs keep their own engram rows and step descriptors.
-uint64_t prompt_bytes(const Qwen4Config& c,uint32_t positions,uint64_t row) {
+// Only the widest graph owns activations. Narrow graphs keep their own
+// engram rows and step descriptors.
+uint64_t prompt_bytes(const Qwen4Config& c,uint32_t positions,uint64_t row,bool grouped,bool stream) {
   const auto widths=Qwen4ZePrefill::widths_for(positions);
   if (widths.empty()) return 0;
   const uint64_t m=std::max(widths.front(),std::min({positions/8*8,widths.front()+64,Qwen4ZePrefill::widths.front()}));
-  const uint64_t h=c.hidden,wide=h*c.hc_count,d=c.head_dim,channels=2ull*c.key_heads*c.state_size+c.inner;
-  const auto tiles=m*c.experts_used+8ull*c.experts;
-  const uint64_t attention=3*d*c.heads+2*d*c.kv_heads+qwen4_qsa_heads*qwen4_qsa_width+qwen4_qsa_width+
-      std::max(1u,positions/c.pool)+qwen4_qsa_row(c.indexer_top_k/c.pool);
-  const uint64_t recurrent=2*channels+2ull*c.inner+2ull*c.value_heads;
-  const uint64_t moe=c.experts+2*c.experts_used+16+c.experts_used*h+2ull*c.shared_width;
-  const uint64_t body=6*wide+wide/2+6*h+c.hc_count+c.hc_rank+16;
-  const uint64_t partials=std::min<uint64_t>(m,qwen4_attn_slice)*c.heads*qwen4_attn_segments*(d+2);
-  uint64_t bytes=4*(m*(attention+recurrent+moe+body)+partials+tiles*(h/32*17+c.expert_width/2)+
-                    c.experts*(m+2));
+  uint64_t bytes=0;
+  const size_t lists=c.experts*(stream?2u:1u);
+  for (const auto& b:prefill_scratch(c,m,std::max(1u,positions/c.pool),lists,stream||grouped?c.layers:1))
+    bytes+=4*b.capacity;
   for (const auto width:widths) bytes+=width*(row+20)+32;
   return bytes;
 }
@@ -117,7 +112,11 @@ Result<FitSizes> estimate_fit(const CliOptions& o,uint32_t parallel) {
   if (s.experts!=blocks*416*c.experts*c.layers) return failure("fit: unsupported expert tensor layout");
   // Include host staging even for packed experts because direct placement
   // can fall back to staging after Level Zero checks the mapping.
-  s.stream_fixed=fixed-3*s.page*c.layers+parallel*4ull*c.experts*(1024+2*c.layers);
+  const auto row=uint64_t(c.ple.heads())*engram.row_bytes();
+  const bool grouped=Qwen4ZePrefill::group_layers(parallel>1,false,nv,!o.mmproj.empty());
+  s.prefill=parallel*prompt_bytes(c,o.context,row,grouped,false);
+  const auto streamed=parallel*prompt_bytes(c,o.context,row,grouped,true);
+  s.stream_fixed=fixed-3*s.page*c.layers+(streamed-s.prefill);
   const auto packed=ExpertFile::open(file,c,expert_file_path(o.gguf,o.expert_cache_unpacked_path));
   if (!o.expert_cache_unpacked_path.empty() && !packed) {
     if (packed.error().native_code!=ENOENT) return std::unexpected(packed.error());
@@ -136,7 +135,6 @@ Result<FitSizes> estimate_fit(const CliOptions& o,uint32_t parallel) {
   const auto backing=[&](uint64_t bytes){return parallel==1?bytes:(bytes+s.page-1)/s.page*s.page;};
   s.state_full=parallel*(whole+attention*(2*backing(length*kv)+backing(index)+backing(pooled)));
   s.state_start=parallel==1?s.state_full:parallel*(whole+attention*4*s.page);
-  s.prefill=parallel*prompt_bytes(c,o.context,uint64_t(c.ple.heads())*engram.row_bytes());
   // Two 64 MiB upload slots, allowance for arena tails, module recording
   // and decode work. The group caches up to 16 private 64 MiB joint arenas.
   s.workspace=(128+parallel*384ull)*mib;

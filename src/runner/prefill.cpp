@@ -1,5 +1,6 @@
 // Creation and execution of the batched prompt graph.
 #include "runner/prefill.hpp"
+#include "runner/prefill_scratch.hpp"
 #include "layers/ple.hpp"
 
 #include <algorithm>
@@ -117,8 +118,6 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
 
   // Allow a short tail to share the largest graph even in a tight context.
   p->capacity_=wider?wider->capacity():std::max(projection_width(width),std::min({positions/8*8,tile+64,widths.front()}));
-  const size_t m=p->capacity_, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
-  const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner, vh=config.value_heads;
   const bool stream=weights.experts()!=nullptr;
   // A queue per layer and width costs several GiB at four slots. Keep activity
   // capture on its original schedule since it supplies separate count buffers.
@@ -128,42 +127,27 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   const bool together=single_batch(width,stream,grouped);
   const bool per_layer=stream || grouped;
   const size_t lists=config.experts*(stream?2u:1u);
-  const std::pair<const char*,size_t> sizes[]{
-      {"residual",m*wide},{"block",m*hidden},{"norms",m*config.hc_count},{"low",m*(config.hc_rank+16)},
-      {"mixed",m*hidden},{"qkv",m*channels},{"z",m*config.inner},{"beta",m*vh},{"alpha",m*vh},{"conv",m*channels},
-      {"delta",m*config.inner},{"qg",m*2*d*config.heads},{"k",m*d*config.kv_heads},
-      {"v",m*d*config.kv_heads},{"q",m*d*config.heads},{"partials",std::min<size_t>(m,qwen4_attn_slice)*config.heads*qwen4_attn_segments*(d+2)},
-      {"index_q",m*qwen4_qsa_heads*qwen4_qsa_width},{"index_k",m*qwen4_qsa_width},{"scores",m*p->stride_},
-      {"cells",m*qwen4_qsa_row(config.indexer_top_k/config.pool)},
-      {"logits",m*config.experts},{"routes",m*2*config.experts_used},
-      {"gate_sum",m*16},{"counts",lists*(per_layer?layers:1)},{"order",lists*m},
-      {"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},{"s_up",m*config.shared_width},
-      {"shared",m*hidden},{"embedding",m*hidden},{"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},
-      {"query",m*wide},{"ple_gated",m*wide},{"ple_normed",m*wide},
-      // The first expert layer needs 16 dwords of INT16 values and one FP32 scale per 32
-      // channels. Later layers reuse this space for FP16. Each list pads to a multiple of eight entries.
-      {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"starts",lists},
-      {"x16_tiles",(m*config.experts_used+8*config.experts)*hidden/32*17},
-      {"slot_tiles",(m*config.experts_used+8*config.experts)*config.expert_width/2},
-      // INT16 tiles used by attention and the dense projections.
-      {"wide16",m*wide/2}};
+  const auto sizes=prefill_scratch(config,p->capacity_,p->stride_,lists,per_layer?layers:1);
   // Kernels that address a buffer with 32-bit offsets (stateful addressing): the attention kernels, the batched
   // expert kernels (tiles and outputs), hyper-connection buffers, and f16_pack.
-  for (const auto& [name,count]:sizes) {
+  for (const auto& scratch:sizes) {
+    const auto name=scratch.name;
     const std::string_view buffer=name;
     const bool stateful=buffer=="q" || buffer=="partials" || buffer=="cells"
         || buffer=="x16_tiles" || buffer=="slot_tiles" || buffer=="outputs"
         || buffer=="mixed" || buffer=="x16" || buffer=="x16lo" || buffer=="wide16"
         || buffer=="shared" || buffer=="gate_sum" || buffer=="routes"
         || buffer=="key_normed" || buffer=="residual" || buffer=="norms" || buffer=="block" || buffer=="low";
-    if (stateful && count*4>UINT32_MAX)
+    if (stateful && scratch.words>UINT32_MAX/4)
       return failure("Qwen4: prefill buffer "+std::string(name)+" must stay under 4 GB for the stateful kernels");
   }
   // Activations are scratch within a chunk, and chunks run one at a time: all widths share them.
   if (wider) p->buffers_=wider->buffers_;
-  else for (const auto& [name,count]:sizes) {
-    ZERO_ASSIGN(buffer,weights.zeros(count*4));
-    p->buffers_[name]=buffer;
+  else for (const auto& scratch:sizes) {
+    if (scratch.capacity) {
+      ZERO_ASSIGN(buffer,weights.zeros(scratch.capacity*4));
+      p->buffers_[scratch.name]=buffer;
+    } else p->buffers_[scratch.name]=p->buffers_.at(sizes[scratch.owner].name);
   }
 
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));

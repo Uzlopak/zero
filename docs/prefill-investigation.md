@@ -122,6 +122,133 @@ and the unfinished four-key tail from selection overlap.
   643.31 tokens/s by mean and 644.17 vs 642.83 by median (control vs
   trial). Retain both production schedules.
 
+## Scratch reuse and compact expert grids
+
+The next comparison used `63e2b1a` as its control on the same Arc 140T,
+35B-A3B model, BF16 engram and resident experts. All candidates ran
+separately. The production change is the
+[scratch layout](../src/runner/prefill_scratch.hpp), also used by the
+memory fit estimator.
+
+The widest prompt graph allocates one buffer per group of disjoint
+lifetimes. Each group needs only its largest member. PLE finishes before
+the recurrent or attention stage, and the FFN starts after that stage.
+QSA selection finishes before attention writes partial sums. The PLE
+acceptance input shares only with the earlier raw key. Per-layer verifier
+inputs, diagnostic cells and route counts retain their lifetimes.
+
+At 1,024 rows with 4,096 positions, requested scratch fell from 704,088,064
+to 379,029,504 bytes, saving 310 MiB. Instrumenting arena growth during
+model creation and replay showed 320 MiB less device memory reserved,
+including page and arena rounding. At 262,144 positions the layout saves
+435 MiB per full-width workspace by calculation. This is a capacity saving.
+Sampled device reads stayed near 39.3 GB per PP1024 prompt.
+
+Serialized state, selected tokens and all logits across three continuations
+matched bitwise at 32, 512, 552, 2,048 and 2,304 prompt tokens. The paired
+sparse prompt check also matched independent trunk and MTP draft logits.
+Unprofiled means below are tokens/s. PP1024 and TG64 used two blocks in
+opposite ABBA orders with three repetitions per run, 12 samples per arm.
+PP512 and TG128 used four samples per arm.
+
+| Workload | Control | Scratch reuse |
+| --- | ---: | ---: |
+| PP512 | 612.97 | 650.21 |
+| TG128 | 22.216 | 22.145 |
+| PP1024 | 641.36 | 638.59 |
+| TG64 | 21.635 | 21.783 |
+
+One PP512 control run averaged 577.26 tokens/s. The two PP1024 blocks
+changed direction, with medians of 648.83 and 630.36 across all control
+and candidate samples respectively. There is no consistent speedup.
+
+### Trials kept out of production
+
+* **IQ4_XS compact grids.** Two or four workgroups per expert and output
+  strip walked successive 64-entry tiles. The four-group version averaged
+  650.56 versus 648.77 PP512 and read slightly more data. Both handled
+  synthetic lists up to 1,025 entries. The old kernel needs one group per
+  tile, so reducing the grid alone leaves entry 129 unwritten with two groups.
+* **Explicit GPU tile list.** A GPU pass reused the dead router logits
+  for expert ID, count and padded origin. This kept independent tiles
+  parallel and removed a starts load from the consumer. The compiler-built
+  helper and compact consumer gave 682.32 versus 682.37 PP1024. In the
+  hand-tuned version each lane handled two experts, issued independent
+  loads early and cleared unused descriptors in parallel. Disjoint output
+  ranges eliminated both barriers and 1,664 bytes of SLM. The SIMD8
+  consumer used 256 GRFs and scheduled codebook setup during the descriptor
+  load. Both kernels had zero spills. The full trial averaged 614.32 versus
+  622.96 PP1024 and 21.412 versus 21.291 TG64. Separate device-wide
+  samples measured 39.19 versus 39.24 GB read per prompt, a difference
+  of just 0.14%.
+* **Dense attention.** Per-slice grids reduced segment counts from
+  16/16/16/16 to 4/8/12/16 for the first 1,024 rows. The old kernel
+  already exits early on empty segments. Throughput averaged 652.67
+  versus 668.37 PP1024 and the ordering reversed between runs.
+* **Shared expert.** The fused Q8 up projection, SiLU and Q16 pack failed
+  the direct bitwise check at 16 tokens, 256 inputs and 512 outputs. The
+  gate read matched, but the up value differed before quantization.
+  No throughput result was accepted.
+
+The tile-list microbenchmark alternated 31 measured pairs of 256 dependent
+dispatches after warm-up, checking the result against a CPU descriptor
+oracle. Xe-Forge recorded host submit-to-completion time per dispatch.
+The 256-GRF trial took 2.04 µs against 2.22 µs for the compiler helper.
+In a separate direct comparison at two experts per lane, 128 and 256
+GRFs took 1.322 and 1.318 µs. A rebuild gave 1.311 and 1.312 µs in the
+same comparison. Increasing the register budget alone gave no repeatable
+advantage.
+
+### Sharing the tile list across neighboring kernels
+
+The compact projection consumes the same FP16 tiles and writes the same
+packed down-projection input as the original. To test whether neighboring
+dispatches were limiting it, the next trial built the descriptor list
+alongside the shared activation pack, then used it for FP16 packing as
+well as gate/up. A third trial made the Q4_K down projection consume the
+same list. In each case the order lookup uses an expert-local entry,
+while the packed tile address uses the absolute offset including padding.
+Layer zero retained its INT16 path.
+
+The profile columns are mean GPU milliseconds per 1,024-token prompt
+across two runs in reverse order, discarding the first of four samples
+in each run. The sum includes grouping, map creation, FP16 packing,
+gate/up and down. Overlapping GPU durations can differ from wall time.
+The throughput columns are separate unprofiled means in tokens/s, four
+samples per arm with the order reversed for the second half.
+
+| Tile-list consumers | FP16 pack | Gate/up | Down | Sum | PP1024 | TG64 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original grids | 36.64 | 249.44 | 148.44 | 438.55 | 660.60 | 22.20 |
+| Gate/up | 36.53 | 249.06 | 147.02 | 436.82 | 643.79 | 21.04 |
+| Pack and gate/up | 41.31 | 254.32 | 150.53 | 450.51 | 648.30 | 21.87 |
+| Pack, gate/up and down | 41.90 | 264.38 | 151.50 | 462.25 | 639.67 | 21.86 |
+
+The pack grid fell from 32,768 groups to 3,296. The old packer can reject
+an empty tile with a single count read. The new packer also has to decode
+the descriptor and translate the origin for the order lookup. The down
+kernel already used two groups per expert and advanced by 64 entries.
+Assigning those two groups to each possible descriptor instead increased
+that grid from 4,096 to 6,592. All variants passed the five state and
+logit checks. The experiment found no consistent benefit from extending
+the list to adjacent stages. TG64 varied even though its dispatch path
+was unchanged.
+
+A final packer specialization gathered eight clamped order IDs together
+and used shifts for the eight routes and 2,048 channels. It passed 16
+consecutive GPU packing checks and the model comparisons. The packer
+still took 41.30 versus 36.15 ms in a separate matched profile. Unprofiled
+throughput averaged 638.19 versus 646.45 PP1024 and 21.83 versus 21.60
+TG64. This leaves the repeated transformation of each token for multiple
+expert routes as a separate question. A shared conversion would have to
+save enough reads to cover any staging or gather it introduces.
+
+For the scratch comparison use the command below with `-p 1024 -n 64 -r 3`
+as well as the original shorter run. Compare against `63e2b1a` with its
+own kernel directory. To exercise paired sparse continuations, build
+`paired_prefill_bench` and run
+`build/paired_prefill_bench "$MODEL" "$PLE" build/ze --sparse --mtp`.
+
 ## Reproduction
 
 Set `MODEL` and `PLE` to the GGUF and engram paths. Save the original binary

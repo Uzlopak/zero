@@ -1,5 +1,6 @@
 // What a prompt graph refuses before it loads anything. No GPU and no model needed.
 #include "runner/prefill.hpp"
+#include "runner/prefill_scratch.hpp"
 #include "runner/ze.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
@@ -12,6 +13,38 @@ int main() {
   config.pool=4; config.heads=16; config.head_dim=256; config.shared_width=512;
   config.hidden=2048; config.hc_count=4; config.hc_rank=256; config.experts=512; config.experts_used=8;
   config.expert_width=512; config.key_heads=16; config.value_heads=32; config.state_size=128; config.inner=4096;
+  config.kv_heads=2; config.indexer_top_k=2048;
+  for (const size_t rows:{8u,256u,1024u}) for (const size_t stride:{1024u,65536u,1048576u}) {
+    const auto layout=prefill_scratch(config,rows,stride,2*config.experts,config.layers);
+    const auto owner=[&](std::string_view name) {
+      const auto it=std::ranges::find(layout,name,&PrefillBuffer::name);
+      test_require(it!=layout.end(),"missing graph buffer");
+      return it->owner;
+    };
+    size_t original=0,allocated=0;
+    for (const auto& b:layout) {
+      original+=b.words;
+      allocated+=b.capacity;
+      test_require(b.owner<layout.size() && &layout[b.owner]<=&b,"owner must be allocated first");
+      test_require(layout[b.owner].capacity>=b.words,"undersized shared buffer");
+      test_require((b.capacity!=0)==(&b==&layout[b.owner]),"only the owner allocates");
+    }
+    if (rows==1024) test_require(original>=allocated+300u*1024*1024/4,"lost scratch savings");
+    const auto separate=[&](std::initializer_list<std::string_view> names) {
+      for (auto a:names) for (auto b:names) if (a!=b)
+        test_require(owner(a)!=owner(b),"overlapping live scratch");
+    };
+    separate({"qkv","z","conv","delta","alpha","beta","ple_normed"});
+    separate({"qg","q","k","v","partials","cells","ple_normed"});
+    separate({"qg","q","scores","cells","ple_normed"});
+    if (rows*stride>UINT32_MAX/4)
+      test_require(owner("scores")!=owner("partials"),"a 4 GiB score buffer cannot back stateful partials");
+    else test_require(owner("scores")==owner("partials"),"reuse scores after selection");
+    separate({"shared","outputs","slot_tiles","x16_tiles","counts","cells","ple_normed"});
+    separate({"key","embedding","value","query","key_normed","ple_gated"});
+    separate({"ple_gated","ple_normed","residual"});
+    test_require(layout[owner("counts")].capacity==2*config.experts*config.layers,"per-layer count views");
+  }
   const auto accepted=[&](uint32_t layers, uint32_t positions, uint32_t width) {
     return bool(Qwen4ZePrefill::check(config,layers,positions,width,nullptr));
   };
