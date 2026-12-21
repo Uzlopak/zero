@@ -9,6 +9,20 @@
 
 namespace {
 using namespace zero;
+void check_sibling_scratch(const Qwen4Config& model) {
+  for (const auto stride:{1024u,65536u}) {
+    const auto layout=prefill_scratch(model,1024,stride,model.experts,model.layers);
+    auto shared=[&](std::string_view name) {
+      const auto it=std::ranges::find(layout,name,&PrefillBuffer::name);
+      test_require(it!=layout.end(),"unknown sibling view");
+      return shared_prefill_owner(layout[it->owner].name);
+    };
+    for (const auto name:{"residual","key_normed","norms","ple_normed","counts","cells"})
+      test_require(!shared(name),"state survives a layer pause, acceptance or observation");
+    for (const auto name:{"partials","scores","outputs","qkv","x16_tiles","slot_tiles","shared"})
+      test_require(shared(name),"reuse temporary allocations across serialized slots");
+  }
+}
 void check_adjacent_scratch(const Qwen4Config& model) {
   const auto original=prefill_scratch(model,adjacent_chunk,1024,model.experts,1);
   const auto base=prefill_scratch(model,adjacent_chunk,1024,model.experts,1,true);
@@ -95,6 +109,7 @@ int main() {
                  !adjacent_prompt(0,2048,511) && !adjacent_prompt(1024,2048,512),
                  "keep short calls, leading remainders and sparse transitions separate");
     check_adjacent_scratch(model);
+    check_sibling_scratch(model);
     model.recurrent[0]=false;
     test_require(!adjacent_supported(model,2048),"keep the paired schedule restricted to the tested layer order");
     model.recurrent[0]=true;

@@ -106,8 +106,16 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
     auto found=std::ranges::find(group.entries,key,&Group::Entry::key);
     if(found==group.entries.end()) {
       if(group.entries.size()>=16)group.entries.erase(std::ranges::min_element(group.entries,{},&Group::Entry::used));
+      // A joint call completes acceptance and the MTP follow before another
+      // entry can run. Cached lists keep their addresses across layout changes.
+      if (!group.joint_scratch) {
+        ZERO_ASSIGN(arena,ZeArena::create(*first->context_,size_t(8)<<20));
+        group.joint_scratch.emplace(std::move(arena));
+      }
+      group.joint_scratch->rewind_scratch();
       ZERO_ASSIGN(verify,Qwen4ZeVerify::create(*first->context_,first->kernel_directory_,*first->weights_,first->c_,
-        first->engram_,first->positions_,width,first->options_.nvfp4_kv,nullptr,specs,Qwen4ZeVerify::Mode::verify,packed));
+        first->engram_,first->positions_,width,first->options_.nvfp4_kv,nullptr,specs,Qwen4ZeVerify::Mode::verify,
+        packed,&*group.joint_scratch));
       group.entries.push_back({std::move(key),std::move(verify),0});found=group.entries.end()-1;
     }
     found->used=++group.clock;auto& verify=*found->verify;

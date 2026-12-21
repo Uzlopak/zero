@@ -146,6 +146,26 @@ void first_fit(ZeContext& context) {
   const auto small=test_value(arena.take(mib));
   test_require(address(small)==address(a)+3*mib && arena.reserved()==12*mib,"first-fit order changed");
 }
+void scratch_layouts(ZeContext& context) {
+  auto arena=test_value(ZeArena::create(context,2*mib));
+  const auto a=test_value(arena.take(mib));
+  const auto b=test_value(arena.take(3*mib));
+  const auto initial=arena.reserved();
+  arena.rewind_scratch();
+  const auto narrow=test_value(arena.take(1));
+  const auto rest=test_value(arena.take(2*mib));
+  test_require(address(a)==address(narrow) && address(b)==address(rest) && arena.reserved()==initial,
+               "a second recording must reuse every block");
+  const auto growth=test_value(arena.take(5*mib));
+  arena.rewind_scratch();
+  const auto replay=test_value(arena.take(mib));
+  test_require(address(replay)==address(a) && address(growth)!=address(b),"growth moved a recorded binding");
+  const uint32_t word=0x12345678;
+  test_ok(context.copy(replay.mapped(),&word,sizeof(word)));
+  uint32_t observed=0;
+  test_ok(context.copy(&observed,a.mapped(),sizeof(observed)));
+  test_require(observed==word,"old recordings must still reference the shared scratch");
+}
 void moving(ZeContext& context) {
   auto odd=test_value(ZeArena::create(context,3*mib));
   const auto kept=test_value(odd.take(sizeof(uint32_t)));
@@ -170,4 +190,5 @@ void moving(ZeContext& context) {
 int main() {
   auto context=test_value(ZeContext::create());
   configuration(*context);failures(*context);basics(*context);boundaries(*context);first_fit(*context);moving(*context);
+  scratch_layouts(*context);
 }

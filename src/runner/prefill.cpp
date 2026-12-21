@@ -153,7 +153,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   if (wider) p->buffers_=wider->buffers_;
   else for (const auto& scratch:sizes) {
     if (scratch.capacity) {
-      ZERO_ASSIGN(buffer,weights.zeros(scratch.capacity*4));
+      ZERO_ASSIGN(buffer,weights.prefill_buffer(scratch.name,scratch.capacity*4));
       p->buffers_[scratch.name]=buffer;
     } else if (scratch.offset) {
       const auto& owner=*p->buffers_.at(sizes[scratch.owner].name);

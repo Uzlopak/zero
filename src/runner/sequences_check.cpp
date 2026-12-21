@@ -60,6 +60,34 @@ Status same(const Run& got,const Run& want,bool varying=false) {
       return failure("interleaved logits are not bit-identical",ErrorCode::validation);
   return {};
 }
+Status interrupted(Qwen4Ze& a) {
+  ZERO_ASSIGN(b,a.new_sequence());
+  std::vector<uint32_t> prompt(Qwen4Ze::prefill_piece),other(prompt.size());
+  for (size_t i=0;i<prompt.size();++i) {
+    prompt[i]=uint32_t(50+i*7%2000);
+    other[i]=uint32_t(70+i*11%2000);
+  }
+  a.reset();
+  ZERO_CHECK(a.prefill_only(prompt,1));
+  ZERO_CHECK(a.forward(77));
+  ZERO_ASSIGN(reference,a.logits());
+  const std::vector<float> expected(reference.begin(),reference.end());
+  a.reset();
+  Status status;
+  unsigned calls=0;
+  ZERO_ASSIGN(ran,a.prefill_layers(prompt,1,[&] {
+    ++calls;
+    status=b->prefill_only(other,1);
+  }));
+  ZERO_CHECK(status);
+  if (!ran || calls!=1) return failure("missing prefill interruption",ErrorCode::validation);
+  ZERO_CHECK(a.forward(77));
+  ZERO_ASSIGN(actual,a.logits());
+  if (actual.size()!=expected.size() || std::memcmp(expected.data(),actual.data(),actual.size_bytes()))
+    return failure("sibling overwrote paused prefill state",ErrorCode::validation);
+  std::cout<<"interrupted prefill logits bit-identical\n";
+  return {};
+}
 Status check(int argc,char** argv) {
   if(argc<4)return failure("usage: qwen4_sequences_check MODEL PLE KERNEL_DIR [--nvfp4] [--draft|--dflash2 DIR] [--positions N]");
   Qwen4ZeOptions options;options.positions=16384;
@@ -109,6 +137,10 @@ Status check(int argc,char** argv) {
     std::cout<<"checking second sequence, temperature "<<temperature<<std::endl;
     ZERO_CHECK(same(right,alone_b,varying));
     std::cout<<"temperature "<<temperature<<": both sequences' "<<(varying?"first 32 tokens and prefill logits":"tokens, logits and draft counts")<<" bit-identical\n";
+  }
+  if (options.nvfp4_kv && !options.draft && options.dflash2.empty()) {
+    solo.reset();
+    ZERO_CHECK(interrupted(*b));
   }
   return {};
 }

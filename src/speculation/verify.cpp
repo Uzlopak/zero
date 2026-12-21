@@ -15,20 +15,22 @@
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
-    bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode,Qwen4ZePrefill* packed) {
+    bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode,Qwen4ZePrefill* packed,
+    ZeArena* joint_scratch) {
   const bool prefix_only=mode==Mode::prefix;
   if (packed && (prefix_only || !nvfp4 || &packed->w_!=&weights || packed->width!=max_width))
     return failure("Qwen4: incompatible packed verification graph");
   if (prefix_only && !segments.empty()) return failure("Qwen4: a prompt prefix requires one sequence");
+  if (joint_scratch && segments.empty()) return failure("Qwen4: joint scratch requires a segmented verifier");
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
-  if(!segments.empty() || prefix_only) {
-    // Packed joint graphs borrow the prompt activations. Grow their remaining
-    // scratch in smaller blocks, since up to 16 graphs can be cached.
+  if (joint_scratch) v->scratch_arena_=joint_scratch;
+  else if(!segments.empty() || prefix_only) {
     ZERO_ASSIGN(arena,ZeArena::create(context,(prefix_only || packed)?size_t(8)<<20:size_t(64)<<20));
     v->private_arena_.emplace(std::move(arena));
-    if(!segments.empty()) ZERO_CHECK(v->initialize_segments(segments));
+    v->scratch_arena_=&*v->private_arena_;
   }
+  if(!segments.empty()) ZERO_CHECK(v->initialize_segments(segments));
   v->taps_=taps;
   v->ple_decoder_=qwen4_ple_decoder(engram.type());
   const bool exact=prefix_only && taps;
@@ -142,8 +144,8 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
 }
 
 Result<const ZeBuffer*> Qwen4ZeVerify::scratch(const std::string& name, size_t floats) {
-  if(private_arena_) {
-    ZERO_ASSIGN(buffer,private_arena_->take(floats*4));owned_.push_back(std::move(buffer));
+  if(scratch_arena_) {
+    ZERO_ASSIGN(buffer,scratch_arena_->take(floats*4));owned_.push_back(std::move(buffer));
     buffers_[name]=&owned_.back();return &owned_.back();
   }
   ZERO_ASSIGN(buffer,w_.zeros(floats*4));

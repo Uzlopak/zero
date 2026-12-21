@@ -23,8 +23,11 @@ class ZeArena {
   ZeArena(ZeArena&& other) noexcept
       : context_(other.context_), block_(other.block_), memory_(other.memory_), reserved_(std::exchange(other.reserved_,0)),
         blocks_(std::move(other.blocks_)) { other.blocks_.clear(); }
-  // A 256-byte aligned view (zero-filled from a device arena) of `bytes`, first fit. Valid while the arena lives.
+  // A 256-byte aligned view of `bytes`, first fit. Fresh device blocks start zeroed.
   [[nodiscard]] Result<ZeBuffer> take(size_t bytes);
+  // Start an overlapping layout for mutually exclusive recordings. Old
+  // bindings stay valid. Each recording must overwrite scratch before use.
+  void rewind_scratch() { for (auto& block:blocks_) block.used=0; }
   // Bytes allocated from the driver.
   size_t reserved() const { return reserved_; }
 

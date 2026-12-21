@@ -5,8 +5,17 @@
 
 #include <algorithm>
 #include <array>
+#include <string_view>
 
 namespace zero {
+// Paged slots submit serially and may switch after a complete layer. Only
+// lend owners whose every view is dead there and after verification. Keep
+// residuals, HC inputs, pending PLE history and observations per sequence.
+constexpr bool shared_prefill_owner(std::string_view name) {
+  return name=="query" || name=="ple_gated" || name=="value" || name=="embedding" ||
+         name=="block" || name=="mixed" || name=="x16" || name=="x16lo" || name=="wide16";
+}
+
 struct PrefillBuffer {
   const char* name;
   size_t words;

@@ -523,6 +523,95 @@ residency fields and profiling stay unchanged. Run the separate, paired,
 paired and separate cases in that order. The high reserve prevents the
 optional graph from being recorded after model loading.
 
+### Sharing scratch across serving slots
+
+The paged resident runner serializes sibling submissions. The scheduler
+can switch slots halfway through a 1,024-token prefill, after a complete
+layer. A sibling may then run an eight-row verification graph that uses
+its prompt buffers. The [owner list](../src/runner/prefill_scratch.hpp)
+therefore shares only allocations whose views are dead at that boundary.
+Residuals, prepared HC rows and norms stay private, as do the PLE rows
+needed at acceptance and the observable counts and selected cells.
+The inherited weight owner keeps the backing memory alive when the
+original runner goes away. Streaming and expert capture keep separate
+allocations.
+
+The joint verifier also reuses one arena across cached combinations of
+slots and proposal widths. A cache miss rewinds allocation cursors while
+existing command lists keep their device addresses. Every call consumes
+its scratch through commit and the MTP follow before the next call.
+Sampling controls and persistent sequence state have separate storage.
+
+With three slots on the Arc 140T, the resident prefill estimate dropped
+from 1,108.6 to 621.6 MiB at 4,096 positions, and from 1,489.6 to 748.6 MiB
+at 262,144 positions. Those are logical sizes. Arena rounding and the
+number of cached joint graphs affect device allocations. The context
+setting sizes the workspace even when the prompt is short.
+
+On the NVFP4 arrival replay below, two agents generated 48 tokens each
+while a third submitted 2,096 prompt tokens and generated four. Both
+1,024-row feeds paused for decode. The same 100 token IDs came back in
+all diagnostic runs. Peak Level Zero allocations include device and
+host-visible buffers. The values exclude driver-internal memory.
+
+| Configured positions per slot | Original peak MiB | Shared prefill only MiB | Both changes MiB | Total saved MiB |
+|---|---:|---:|---:|---:|
+| 4,096 | 20,839.6 | 20,275.4 | 20,203.4 | 636.2 |
+| 262,144 | 21,278.2 | 20,486.1 | 20,438.2 | 840.0 |
+
+Across two unprofiled runs per version in opposite orders at 4,096
+positions, elapsed time averaged 8.615 s on `1da4226` and 8.365 s with
+both changes. The incoming prompt's mean time to first token rose from
+5.276 to 5.388 s. Scheduling varied between runs. The sample supports
+the allocation saving more strongly than a throughput improvement.
+Cold verification matched logit bits and committed state after two
+pauses. The sequence check also ran an entire sibling prompt inside a
+pause and compared the resumed logits.
+
+To reproduce the three-slot comparison, use the same kernel directory,
+model and engram for each binary. Save the original executables before
+rebuilding. Alternate the original and candidate in both orders with
+`qwen4_agent_replay`. Measure memory separately with
+`qwen4_agent_diagnostics` and compare the emitted token IDs.
+
+```bash
+cmake --build build --parallel 4 --target qwen4_agent_replay qwen4_agent_diagnostics \
+  qwen4_sequences_check qwen4_joint_check
+export ZERO_KERNELS="$PWD/build/ze"
+out=$(mktemp -d build/sibling-check.XXXXXXXX)
+build/qwen4_agent_replay --fixture admission 2096 3 |
+  jq '.turns=.turns[:3] | .turns[0,1].max_tokens=48 | .turns[2].arrival_ms=900' >"$out/arrival.json"
+args=(--prefill-chunk 1024 --adaptive-prefill 512 --share-prefill)
+for ctx in 4096 262144; do
+  build/qwen4_agent_diagnostics "$MODEL" "$PLE" 3 "$ctx" "$out/arrival.json" "${args[@]}" >"$out/mem-$ctx.jsonl"
+  jq -c 'select(.kind=="level_zero" or .kind=="prefill_feed")' "$out/mem-$ctx.jsonl"
+done
+build/qwen4_agent_replay "$MODEL" "$PLE" 3 4096 "$out/arrival.json" "${args[@]}" >"$out/time.jsonl"
+jq -e 'select(.kind=="runtime") | .runtime | .max_expert_cache_slots_per_layer==0 and
+  has("expert_cache_file") and .expert_cache_file==null and .profiling==false' "$out/time.jsonl"
+jq -c 'select(.kind=="summary")' "$out/time.jsonl"
+jq '.turns=[.turns[2] | del(.arrival_ms)]' "$out/arrival.json" >"$out/one.json"
+mkdir "$out/check"
+build/qwen4_agent_diagnostics "$MODEL" "$PLE" 3 4096 "$out/one.json" "${args[@]}" --verify "$out/check"
+build/qwen4_sequences_check "$MODEL" "$PLE" build/ze --nvfp4 --positions 4096
+build/qwen4_joint_check "$MODEL" "$PLE" build/ze --short --penalties --nvfp4 --mtp
+build/qwen4_joint_check "$MODEL" "$PLE" build/ze --short --penalties --grammar
+```
+
+For a changing decode group, run the same replay and diagnostics with
+`--closed` using this fixture. All prompts have 32 tokens, and the group
+shrinks as each agent finishes. With prefill sharing already enabled,
+sharing joint scratch lowered peak allocations by a further 168 MiB
+in the diagnostic run. All 94 generated tokens matched. The two
+unprofiled runs per variant averaged 4.856 s before and 4.911 s after.
+The first pair favored sharing and the second favored private scratch.
+
+```bash
+jq '.turns[2].tokens=.turns[2].tokens[:32] | del(.turns[2].arrival_ms) |
+  .turns[2].max_tokens=14 | .turns[1].max_tokens=32' "$out/arrival.json" >"$out/joint.json"
+build/qwen4_agent_replay "$MODEL" "$PLE" 3 4096 "$out/joint.json" "${args[@]}" --closed >"$out/joint.jsonl"
+```
+
 ## Reproduction
 
 Set `MODEL` and `PLE` to the GGUF and engram paths. Save the original binary

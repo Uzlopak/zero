@@ -95,7 +95,7 @@ class Qwen4Ze {
   // before loading if the weights would not fit in available memory.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4Ze>> create(const GgufFile&, const Qwen4Engram&,
       const std::string& kernel_directory, const Qwen4ZeOptions& = {});
-  // Siblings share the context, immutable weights, expert cache and optional activity totals. Serialize their calls.
+  // Siblings share the context, weights, stage scratch, expert cache and optional activity totals. Serialize calls.
   [[nodiscard]] Result<std::unique_ptr<Qwen4Ze>> new_sequence();
   std::shared_ptr<const ExpertActivity> expert_activity() const { return activity_; }
   std::shared_ptr<const ExpertLoadMetrics> expert_load_metrics() const {

@@ -41,7 +41,7 @@ class Qwen4ZeVerify {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,std::span<const SegmentSpec> segments={},
-      Mode mode=Mode::verify,Qwen4ZePrefill* packed=nullptr);
+      Mode mode=Mode::verify,Qwen4ZePrefill* packed=nullptr,ZeArena* joint_scratch=nullptr);
   [[nodiscard]] Status run_joint(std::span<const SegmentRun>,const std::function<Status()>& read_rows,ZeProfile* profile=nullptr);
   [[nodiscard]] Status commit_joint(std::span<const uint32_t> accepted,ZeProfile* profile=nullptr);
   // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
@@ -101,6 +101,7 @@ class Qwen4ZeVerify {
     std::array<const ZeBuffer*,7> selection{};
   };
   std::optional<ZeArena> private_arena_;
+  ZeArena* scratch_arena_=nullptr;
   std::deque<ZeBuffer> owned_,views_;
   std::vector<Segment> segments_;
   std::optional<ZeBuffer> route_log_;

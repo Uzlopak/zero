@@ -4,6 +4,7 @@
 namespace zero {
 struct Qwen4Ze::Group {
   struct Entry { std::vector<std::pair<uintptr_t,uint32_t>> key;std::unique_ptr<Qwen4ZeVerify> verify;uint64_t used; };
+  std::optional<ZeArena> joint_scratch;
   std::vector<Entry> entries;
   uint64_t clock=0;
   struct DraftPair {

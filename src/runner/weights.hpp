@@ -71,6 +71,7 @@ class Qwen4ZeWeights {
   const std::vector<std::pair<std::string,const ZeBuffer*>>& states() const noexcept { return states_; }
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
+  [[nodiscard]] Result<const ZeBuffer*> prefill_buffer(const std::string& name,size_t bytes);
   ExpertCache* experts() const { return inherited_ ? inherited_->experts() : experts_.get(); }
   [[nodiscard]] Result<ExpertPlanes> expert_planes(const Qwen4Config&,uint32_t layer,bool scalar);
   size_t device_bytes() const noexcept;
@@ -108,6 +109,7 @@ class Qwen4ZeWeights {
   std::unordered_map<std::string,const GgufTensor*> tensors_;
   std::deque<ZeBuffer> buffers_;  // views into the arenas, so declared after them: destroyed first
   std::unordered_map<std::string,const ZeBuffer*> named_;
+  std::unordered_map<std::string,const ZeBuffer*> prefill_owners_;
   std::vector<std::pair<std::string,const ZeBuffer*>> states_;
   size_t staging_;
   ZeCopier copier_;  // made at the first upload; after the buffers, so copies end before their targets go

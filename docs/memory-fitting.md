@@ -29,8 +29,12 @@ budget, it tries [disk-backed experts](expert-streaming.md), largest slot count
 first. An explicit `--expert-cache-max-slots N` fixes placement, including zero
 for all resident. Specifying `--expert-cache-unpacked-path DIR` requests disk
 placement. With multiple sequences, the planner counts expert storage,
-overflow and readers once. It budgets state, prompt scratch and routing
-lists per sequence, plus a shared allowance for joint graphs.
+overflow and readers once. With resident experts, paged slots also share
+[temporary prompt buffers](prefill-investigation.md#sharing-scratch-across-serving-slots).
+Each slot still needs its own state, routing lists, prompt inputs and
+intermediates that survive a scheduler pause. Streaming budgets every
+slot's full prompt workspace. The joint graph allowance remains conservative
+because command lists and sampling controls are private to each recording.
 
 The fit target also becomes the expert cache's memory pressure target unless
 `--expert-cache-memory-reserve-mib` is set explicitly. A higher explicit pressure
