@@ -111,8 +111,8 @@ the original two-slot resident build before the memory changes.
 ### Fitting four slots on Arc 140T
 
 The original four-slot launch hit the memory guard during setup. Paged
-NVFP4 prefill now records all layers together when expert activity capture
-is off, keeping separate expert counts for profiling. Packed joint graphs
+NVFP4 prefill groups layers into command lists and keeps separate
+expert counts for profiling and activity reporting. Packed joint graphs
 grow private scratch in 8 MiB blocks because they already borrow prefill
 activations. The two-slot output IDs were unchanged. The final benchmark
 executable's SHA-256 prefix was `ffce7df354f2`.

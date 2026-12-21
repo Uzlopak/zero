@@ -3,7 +3,7 @@
 
 namespace zero {
 Result<const ZeBuffer*> Qwen4ZeWeights::prefill_buffer(const std::string& name,size_t bytes) {
-  if (!paged_state() || experts() || captures_experts() || !shared_prefill_owner(name)) return zeros(bytes);
+  if (!paged_state() || experts() || !shared_prefill_owner(name)) return zeros(bytes);
   // inherited_ pins the original arena even if the lender's runner is destroyed.
   if (inherited_) {
     const auto& owners=inherited_->prefill_owners_;

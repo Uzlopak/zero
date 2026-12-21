@@ -45,6 +45,24 @@ Status ExpertActivity::groups(std::span<const uint32_t> data,size_t stride,uint3
   return {};
 }
 
+// expert_lists leaves overflow at its logical ID and moves hits to one-based
+// slots in the second half. Reuse the read-back plan as histogram scratch.
+Status ExpertActivity::streamed(std::span<uint32_t> slots,size_t stride,
+                                std::span<const uint32_t> split,uint32_t rows) {
+  const size_t n=data_.experts;
+  if (stride<n || slots.size()/stride<data_.layers || split.size()/(2*n)<data_.layers)
+    return failure("invalid streamed expert buffers");
+  for (size_t layer=0;layer<data_.layers;++layer) {
+    const auto counts=split.subspan(layer*2*n,2*n);
+    for (size_t e=0;e<n;++e) {
+      auto& slot=slots[layer*stride+e];
+      if (slot>n) return failure("invalid expert slot",ErrorCode::validation);
+      slot=counts[slot?n+slot-1:e];
+    }
+  }
+  return groups(slots,stride,rows);
+}
+
 // Scalar, prefix and verifier graphs produce k IDs followed by k weight words per row.
 // Count every evaluated draft, even when it is later rejected.
 Status ExpertActivity::routes(std::span<const uint32_t> data,size_t stride,uint32_t rows,uint32_t prompt_mask) {

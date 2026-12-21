@@ -72,7 +72,6 @@ independent tests too. Both values in `-pg` must be positive.
 | `--expert-cache-memory-reserve-mib N` | Target available system memory in MiB. Set to 0 to disable pressure eviction. | 2048 |
 | `--expert-cache-read-threads N` | Number of workers for expert reads and packing, from 1 to 768. | 16 |
 | `--draft` | maintain MTP caches during prefill and fixed-input decode; no speculative generation | off |
-| `--expert-activity` | include the server's target-model routing collection in both timed phases | off |
 | `--temp` | GPU sampling temperature; zero selects greedy | 0 |
 | `--top-p` | nucleus cutoff; one samples without truncation | 0.9 |
 | `--repeat-penalty R` | positive factor applied once per seen token ID, above 1 discourages repeats | 1 |
@@ -81,20 +80,29 @@ independent tests too. Both values in `-pg` must be positive.
 | `--frequency-penalty F` | subtract F per occurrence, range −2 to 2 | 0 |
 | `-o`, `--output` | `markdown` or `json`, written to stdout | markdown |
 
-## Expert activity overhead
+## Expert activity
 
-Use the same model, seed, prompt and generation lengths and repetition count
-with and without `--expert-activity`. Alternate the run order. The enabled run
-includes a single bulk readback per target pass and the aggregation of the
-per-layer counts. It excludes HTTP polling. JSON records the enabled setting
-in `runtime.expert_activity`. The optional model check below compares the
-logits and selected tokens bit for bit with collection off and on, including
-prompt remainders, MTP verification and a mixed two-slot pass.
+Qwen4 serving and inference benchmarks collect routing statistics automatically.
+JSON reports `runtime.expert_activity` as `"on"`. Both timed phases include
+reading and aggregating the counters. HTTP polling is outside the benchmark.
+
+The decoder and verifier expose the expert IDs produced by routing. Prompt
+graphs retain per-layer histograms, including the combined counts for paired
+prompts. The 2,048-token graph sums the two layer-zero histograms on the host.
+Streamed prompts use the planner's saved slot map to recover logical expert
+IDs from the cached and overflow lists. Collection adds no routing dispatch
+or per-layer synchronization.
+
+The model check compares logits and selected tokens bit for bit with collection
+off and on. It covers FP32 and NVFP4 KV, prompt tails, MTP, visual verification,
+adjacent chunks and a mixed two-slot pass. The paired benchmark also compares
+each expert count with the totals from two separate prompts.
 
 ```sh
+cmake --build build --parallel 4 --target qwen4_expert_activity_check paired_prefill_bench
 build/qwen4_expert_activity_check MODEL.gguf ENGRAM build/ze
-build/zero bench -m MODEL.gguf --ple ENGRAM -p 512 -n 64 -r 3 --seed 42 -o json
-build/zero bench -m MODEL.gguf --ple ENGRAM -p 512 -n 64 -r 3 --seed 42 -o json --expert-activity
+build/paired_prefill_bench MODEL.gguf ENGRAM build/ze --mtp --edges
+build/zero bench -m MODEL.gguf --ple ENGRAM -ctk nvfp4 -ctv nvfp4 --expert-cache-max-slots 0 -p 2048 -n 64 -r 3 --seed 42 -o json
 ```
 
 ## Default output

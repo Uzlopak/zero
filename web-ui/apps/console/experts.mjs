@@ -115,7 +115,7 @@ function display() {
   set('expert-shape',data ? data.layers+' layers · '+data.experts+' experts per layer · Top '+data.used+' per row' : '');
   set('expert-note',data ? 'Target model across all slots. Prefill excludes reused tokens. Decode includes rejected drafts evaluated by the verifier.' : '');
   if (!data?.rows) {
-    set('expert-message',!enabled ? 'Collection is off. Start zero serve with --expert-activity to record expert routing on Qwen4.' :
+    set('expert-message',!enabled ? 'Expert activity is unavailable on this backend.' :
       data ? 'Waiting for '+phase.value+' rows' : 'Expert counters unavailable');
     return;
   }

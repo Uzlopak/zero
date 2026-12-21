@@ -236,8 +236,7 @@ class Qwen4Ze {
   // Expert placement changes weight lookup, not the projection arithmetic.
   // Verification borrows the eight-row graph's kernels and scratch in both modes.
   Qwen4ZePrefill* packed_trunk() const {
-    return options_.nvfp4_kv && options_.batched && layers_==c_.layers && !chunks_.empty() &&
-        !options_.expert_activity ? chunks_.back().get() : nullptr;
+    return options_.nvfp4_kv && options_.batched && layers_==c_.layers && !chunks_.empty() ? chunks_.back().get() : nullptr;
   }
   struct Layer;
   Qwen4Ze(const GgufFile&, const Qwen4Engram&, Qwen4Config, const Qwen4ZeOptions&);
@@ -318,7 +317,8 @@ class Qwen4Ze {
                                     const std::function<void()>& yield={});
   [[nodiscard]] Status exact_prefix(std::span<const uint32_t>,bool select_last=false);
   [[nodiscard]] Status step(uint32_t token, bool last, bool decode=false);
-  [[nodiscard]] Status chunk(Qwen4ZePrefill&,std::span<const uint32_t> tokens,const std::function<void()>& yield={});
+  [[nodiscard]] Status chunk(Qwen4ZePrefill&,std::span<const uint32_t> tokens,
+                             const std::function<void()>& yield={},bool decode=false);
   // Copies a chunk's last residual into the one-token path's, for the head.
   [[nodiscard]] Status adopt(const void* last);
   [[nodiscard]] Status adopt(const Qwen4ZePrefill& graph) { return adopt(graph.residual(graph.width-1)); }
@@ -347,7 +347,8 @@ class Qwen4Ze {
   std::shared_ptr<ExpertActivity> activity_;
   ZeBuffer expert_host_;
   [[nodiscard]] Status prepare_experts();
-  [[nodiscard]] Status collect_experts(uint32_t rows,uint32_t prompt_mask,bool grouped=false);
+  [[nodiscard]] Status collect_experts(uint32_t rows,uint32_t prompt_mask);
+  [[nodiscard]] Status collect_prompt(const Qwen4ZePrefill& graph);
   PenaltyParams penalties_;
   std::unique_ptr<Qwen4Penalties> penalty_state_;
   std::optional<ZeBatch> penalty_batch_;
@@ -389,7 +390,7 @@ class Qwen4Ze {
   void clear_vision_graphs();
   [[nodiscard]] Status set_vision_rows(const VisionPrompt&,const ZeBuffer& rows,const ZeContext& owner);
   [[nodiscard]] Status set_vision_impl(const VisionPrompt&,const ZeBuffer* rows,const ZeContext* owner);
-  [[nodiscard]] Status vision_prefill(std::span<const uint32_t>,bool select_last);
+  [[nodiscard]] Status vision_prefill(std::span<const uint32_t>,bool select_last,bool decode);
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;
   std::optional<ZeBatch> sample_nucleus_,sample_categorical_;

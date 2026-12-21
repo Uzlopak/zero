@@ -115,6 +115,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
   // Only recurrent attention can consume both FP16 planes without a separate
   // FP32 reader. Verification can borrow this graph for a different row count.
   const bool fuse_pack=!pending && c_.recurrent[i] && kernels_.contains("hc_up_mix_pack16");
+  // The verifier and single-row path need logical IDs and weights, even when
+  // the grouped projections later rewrite their histograms in cache-slot order.
+  const bool capture_routes=(pending || live==1) && w_.captures_experts();
+  const auto& routes=capture_routes?w_.expert_buffer(i,buffer("routes")):buffer("routes");
   const HcPrefill hc{batch,kernels_,activations,live==1?1u:m,c_.epsilon,layers,c_.ple.layer};
   const auto connect=[&](const std::string& prefix, bool prepared, const std::string& next, auto&& block)->Status {
     ZERO_ASSIGN(norm,w_.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
@@ -150,7 +154,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_CHECK(block());
     if (!attention_block) {
       if (defer_experts) return {};
-      return hc.finish_experts(w_,next,live,c_.experts_used,!pending);
+      return hc.finish_experts(w_,next,live,c_.experts_used,!pending,routes);
     }
     return hc.combine(w_,live==1?"":next);
   };
@@ -352,14 +356,15 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
   };
 
   const auto experts=[&]()->Status {
-    const auto& logical=w_.expert_buffer(i,buffer("counts"));
+    const auto index=half && !i && half==&adjacent_->halves[1]?layers:i;
+    const auto& logical=capture_routes?buffer("counts"):w_.expert_buffer(index,buffer("counts"));
     const uint32_t n=c_.experts, used=c_.experts_used, w=c_.expert_width, shared=c_.shared_width;
     ZERO_ASSIGN(router,w_.router(p+"ffn_gate_inp.weight",n,hidden));
     ZERO_ASSIGN(shared_row,w_.router(p+"ffn_gate_inp_shexp.weight",1,hidden));
     ZERO_ASSIGN(router_rows,qwen4_router_rows(*router,n,hidden));
     ZERO_ASSIGN(shared_rows,qwen4_router_rows(*shared_row,1,hidden));
     auto* cache=w_.experts();
-    const bool direct=live==1 && i!=0 && w==512 && !w_.captures_experts();
+    const bool direct=live==1 && i!=0 && w==512;
     ZERO_ASSIGN(planes,w_.expert_planes(c_,i,direct));
     const auto [gate,up,down]=planes;
     // Both joint gate/up variants and the down kernel use 32-bit surface offsets.
@@ -379,15 +384,15 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
           {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(shared_rows),u(16)}));
     }
-    ZERO_CHECK(add("moe_top",{live,1,1},16,{buffer("logits"),buffer("routes"),u(n),u(used)},!direct || cache));
+    ZERO_CHECK(add("moe_top",{live,1,1},16,{buffer("logits"),routes,u(n),u(used)},!direct || cache));
     if (pending && pending->route_log_)
       ZERO_CHECK(batch.add("route_log",pending->kernels_.at("route_log").kernel,
-          {(live*2*used+127)/128,1,1},{128,1,1},{buffer("routes"),*pending->route_log_,u(live*2*used),u(i*live*2*used)},false));
+          {(live*2*used+127)/128,1,1},{128,1,1},{routes,*pending->route_log_,u(live*2*used),u(i*live*2*used)},false));
     if (direct) {
       // One row always fits in the cache. Use its physical slots for weight
       // lookup and leave the logical routes and weights intact for moe_sum.
-      if (cache) ZERO_CHECK(cache->record(batch,i,buffer("routes"),1));
-      const auto& ids=cache?cache->slots():buffer("routes");
+      if (cache) ZERO_CHECK(cache->record(batch,i,routes,1));
+      const auto& ids=cache?cache->slots():routes;
       ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5,false));
       ZERO_CHECK(add("f16_pack",{hidden/256,1,1},128,
           {buffer("mixed"),buffer("mixed"),buffer("x16_tiles"),buffer("x16lo"),u(0)}));
@@ -402,12 +407,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       const auto& counts=layer_counts_.empty()?logical:layer_counts_[i];
       // One work-group, a work-item per expert: the lists and where each begins in the tiles; its SLM slot
       // words hold choices 0..15.
-      ZERO_CHECK(add("moe_group",{1,1,1},n,{buffer("routes"),counts,buffer("order"),buffer("starts"),u(live),u(used),
+      ZERO_CHECK(add("moe_group",{1,1,1},n,{routes,counts,buffer("order"),buffer("starts"),u(live),u(used),
           u(m)}));
-      // Preserve logical IDs for activity reporting before expert_lists
-      // moves cached counts into physical slot order.
-      if (cache && w_.captures_experts())
-        ZERO_CHECK(add("route_log",{(n+127)/128,1,1},128,{counts,logical,u(n),u(0)}));
+      const auto* plan=cache && w_.captures_experts() && !capture_routes?&logical:nullptr;
       if (cache) {
         // The last text rows predict the next experts better than frequency
         // across image patches. Only the planner sees scores. Reuse the dead
@@ -415,7 +417,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
         const bool recent=vision_ && kernels_.contains("vision_expert_rank");
         if (recent) ZERO_CHECK(add("vision_expert_rank",{n,1,1},8,
             {counts,buffer("order"),buffer("logits"),u(m),u(uint32_t(std::countr_zero(used)))}));
-        ZERO_CHECK(cache->record(batch,i,recent?buffer("logits"):counts,0));
+        ZERO_CHECK(cache->record(batch,i,recent?buffer("logits"):counts,0,plan));
       }
       // Reuse the shared expert pack for layer zero. Rounding this input to FP16 can
       // change the top-eight cutoff in later layers. Both paths write the same down tiles.
@@ -437,7 +439,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
         // processes the entire eight-entry tile, including any repeated routes.
         if (pending && i!=0 && used==8 && !w_.experts()) {
           ZERO_CHECK(add("moe_iq4xs_verify",{1,w/32,live*used},32,
-              {buffer("x16_tiles"),*weights.gate,buffer("routes"),*weights.up,starts,buffer("slot_tiles"),
+              {buffer("x16_tiles"),*weights.gate,routes,*weights.up,starts,buffer("slot_tiles"),
                u(hidden),u(w),u(m),order}));
         } else {
           ZERO_CHECK(add(i==0?"moe_iq4xs_a16":"moe_iq4xs_joint",{(m+entries-1)/entries,w/rows,bound},rows,
@@ -446,7 +448,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
         return add("moe_q4k_f16",{qwen4_q4k_f16_groups(live),hidden/256,bound},64,
             {buffer("slot_tiles"),*weights.down,lengths,order,starts,buffer("outputs"),u(w),u(hidden),u(m)});
       };
-      if (cache) ZERO_CHECK(cache->split(batch,counts,buffer("starts"),buffer("order"),m));
+      if (cache) ZERO_CHECK(cache->split(batch,counts,buffer("starts"),buffer("order"),m,plan));
       // Reclaim keeps at least 'used' slots per layer. For one live row all
       // selected experts fit, so split leaves every overflow list empty.
       if (!cache || live>1) ZERO_CHECK(project_lists(planes,n,0));

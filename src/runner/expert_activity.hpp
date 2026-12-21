@@ -23,6 +23,7 @@ class ExpertActivity {
   };
   [[nodiscard]] static Result<std::shared_ptr<ExpertActivity>> create(uint32_t layers,uint32_t experts,uint32_t used);
   [[nodiscard]] Status groups(std::span<const uint32_t> data,size_t stride,uint32_t rows);
+  [[nodiscard]] Status streamed(std::span<uint32_t> slots,size_t stride,std::span<const uint32_t> split,uint32_t rows);
   [[nodiscard]] Status routes(std::span<const uint32_t> data,size_t stride,uint32_t rows,uint32_t prompt_mask);
   [[nodiscard]] Snapshot snapshot() const;
  private:

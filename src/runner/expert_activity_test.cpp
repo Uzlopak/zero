@@ -24,4 +24,14 @@ int main() {
   test_require(!activity->routes(routes,8,3,0) && !activity->routes(grouped,8,2,0) &&
       !activity->groups(grouped,8,3), "refuse short strides, invalid IDs and incorrect totals");
   test_require(activity->snapshot().decode.counts==next.decode.counts,"invalid measurements are atomic");
+  // A cache hit lives in a physical slot. Overflow stays in expert order.
+  uint32_t slots[]{2,0,1,0,99, 0,1,0,0,99};
+  const uint32_t split[]{0,1,0,0, 1,2,0,0, 0,0,1,2, 1,0,0,0};
+  test_ok(activity->streamed(slots,5,split,2));
+  const auto mapped=activity->snapshot().prefill;
+  test_require(mapped.latest==std::vector<uint32_t>{2,1,1,0,0,1,1,2},"restore logical IDs after slot remap");
+  slots[0]=5;
+  test_require(!activity->streamed(slots,5,split,2) && !activity->streamed(slots,3,split,2) &&
+               !activity->streamed(slots,5,{},2) && activity->snapshot().prefill.counts==mapped.counts,
+               "invalid streamed activity cannot publish a partial pass");
 }

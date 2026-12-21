@@ -144,7 +144,7 @@ Result<Qwen4ZeVerify*> Qwen4Ze::vision_verifier(uint32_t width) {
   });
 }
 
-Status Qwen4Ze::vision_prefill(std::span<const uint32_t> tokens,bool select_last) {
+Status Qwen4Ze::vision_prefill(std::span<const uint32_t> tokens,bool select_last,bool decode) {
   selected_=false;
   while (!tokens.empty()) {
     const auto n=uint32_t(std::min<size_t>(tokens.size(),chunks_.front()->capacity()));
@@ -153,7 +153,7 @@ Status Qwen4Ze::vision_prefill(std::span<const uint32_t> tokens,bool select_last
       return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
           width,chunks_.front().get(),options_.nvfp4_kv,nullptr,options_.qsa_pair,&vision_inputs_);
     }));
-    ZERO_CHECK(chunk(*graph,tokens.first(width)));
+    ZERO_CHECK(chunk(*graph,tokens.first(width),{},decode));
     tokens=tokens.subspan(width);
     if (tokens.empty() && select_last) {
       if (!draft_block_) ZERO_CHECK(adopt(*graph));

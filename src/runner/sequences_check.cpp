@@ -69,6 +69,7 @@ Status interrupted(Qwen4Ze& a) {
   }
   a.reset();
   ZERO_CHECK(a.prefill_only(prompt,1));
+  const auto original=a.expert_activity()->snapshot().prefill.latest;
   ZERO_CHECK(a.forward(77));
   ZERO_ASSIGN(reference,a.logits());
   const std::vector<float> expected(reference.begin(),reference.end());
@@ -81,6 +82,8 @@ Status interrupted(Qwen4Ze& a) {
   }));
   ZERO_CHECK(status);
   if (!ran || calls!=1) return failure("missing prefill interruption",ErrorCode::validation);
+  if (a.expert_activity()->snapshot().prefill.latest!=original)
+    return failure("sibling overwrote paused expert counts",ErrorCode::validation);
   ZERO_CHECK(a.forward(77));
   ZERO_ASSIGN(actual,a.logits());
   if (actual.size()!=expected.size() || std::memcmp(expected.data(),actual.data(),actual.size_bytes()))
@@ -90,7 +93,7 @@ Status interrupted(Qwen4Ze& a) {
 }
 Status check(int argc,char** argv) {
   if(argc<4)return failure("usage: qwen4_sequences_check MODEL PLE KERNEL_DIR [--nvfp4] [--draft|--dflash2 DIR] [--positions N]");
-  Qwen4ZeOptions options;options.positions=16384;
+  Qwen4ZeOptions options;options.positions=16384;options.expert_activity=true;
   bool varying=false;
   for(int i=4;i<argc;++i) {
     const std::string_view flag=argv[i];

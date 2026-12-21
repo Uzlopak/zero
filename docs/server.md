@@ -413,7 +413,7 @@ until the page closes or reloads.
 - When Qwen4 reports expert cache metrics, both Statistics tabs show the
   number of experts currently loaded across all layers and cumulative cache
   loads since startup, including reloads. Eviction can reduce the first
-  number while the second stays unchanged. These work without `--expert-activity`.
+  number while the second stays unchanged.
 
 ### Request inspector
 
@@ -442,9 +442,9 @@ Only metadata appears in the log. Prompt and reply text stay out of it.
 
 ### Expert activity
 
-Start a Qwen4 server with `--expert-activity` and open **Statistics → Expert
-activity** or `/console#experts`. Collection is off by default. When enabled it
-runs even when the page is closed. Only the expert tab polls the routing data.
+Open **Statistics → Expert activity** or `/console#experts` on a Qwen4 server.
+Zero records routing counts from startup, even when the page is closed.
+Only the expert tab polls the routing data.
 
 Each hexagon represents one layer and expert. Use 1×, 2× or 3× zoom and scroll horizontally to inspect nearby experts.
 
@@ -471,7 +471,7 @@ Neither view measures expert weight residency or execution time.
 - `GET /v1/models` lists one text model and its context limit. `GET /health` is public.
 - `GET /tools` returns an empty list. The server does not execute tools.
 - `GET /experts` uses the same authentication as `/metrics`. It returns
-  `{"enabled":false}` when disabled. An enabled snapshot contains `layers`,
+  `{"enabled":false}` on the fake backend. A Qwen4 snapshot contains `layers`,
   `experts`, `used` (choices per row), `prefill` and `decode`. Each phase has
   `rows` and `counts` for the process lifetime, plus `latest_rows` and
   `latest` for the last pass. Both arrays use index `layer * experts + expert`.
@@ -511,7 +511,7 @@ Neither view measures expert weight residency or execution time.
   `zero_prefix_cache_query_tokens_total`), `zero_requests_finished_total{finish_reason}` (stop, length, abort,
   error), histograms of the time to the first token (queue included), the request and the time per output token,
   the last request's prompt and decode tokens per second, and `zero_max_context_tokens`.
-  Qwen4 exposes two expert metrics even when `--expert-activity` is off.
+  Qwen4 exposes two expert residency metrics.
   `zero_experts_loaded` counts routed experts currently resident across all
   trunk layers. Shared weights count once across sequences. With dynamic
   loading, the gauge starts at zero, excludes temporary prompt overflow and

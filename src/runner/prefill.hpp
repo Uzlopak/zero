@@ -73,8 +73,8 @@ class Qwen4ZePrefill {
   }
   uint32_t capacity() const { return capacity_; }
   const uint32_t width;  // live rows, including short visual tails
-  static constexpr bool group_layers(bool paged,bool capture,bool nvfp4,bool vision_server) {
-    return paged && !capture && (nvfp4 || vision_server);
+  static constexpr bool group_layers(bool paged,bool nvfp4,bool vision_server) {
+    return paged && (nvfp4 || vision_server);
   }
   static constexpr bool single_batch(uint32_t tokens,bool streaming,bool grouped) {
     return tokens==1 || streaming || grouped;
@@ -86,6 +86,10 @@ class Qwen4ZePrefill {
     return layers==40?19:layers/2;
   }
   bool can_yield() const { return midpoint_!=0; }
+  // Grouped submissions retain every histogram. Streamed lists include a second half for hits.
+  const ZeBuffer* layer_histograms() const {
+    return layer_counts_.empty()?nullptr:buffers_.at("counts");
+  }
   // The fixed 16-key/32-value-head kernels advance two or eight state
   // rows per SIMD8 subgroup, with 16 subgroups in each workgroup.
   struct GdnDispatch { const char* kernel; uint32_t groups_per_head; };

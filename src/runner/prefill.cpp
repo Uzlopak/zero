@@ -36,7 +36,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   const bool adjacent=width==adjacent_width;
   if (adjacent && (!wider || wider->width!=adjacent_chunk || !adjacent_supported(config,positions) ||
       layers!=config.layers || !nvfp4 || pair.peer || vision || vision_server || taps || weights.experts() ||
-      weights.captures_experts() || weights.paged_state() || weights.prefix()))
+      weights.paged_state() || weights.prefix()))
     return failure("unsupported adjacent expert graph",ErrorCode::unsupported);
   const uint32_t tile=adjacent?adjacent_chunk:(vision || pair.peer) && width>1?projection_width(width):width;
   ZERO_CHECK(check(config,layers,positions,tile,wider));
@@ -103,10 +103,6 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     p->kernels_.emplace("moe_hc_pack",std::move(fused));
   }
   p->row_bytes_=size_t(config.ple.heads())*engram.row_bytes();
-  if (weights.experts() && weights.captures_experts()) {
-    ZERO_ASSIGN(log,Qwen4ZeKernel::load(context,directory,"route_log"));
-    p->kernels_.emplace("route_log",std::move(log));
-  }
   const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
     ZERO_ASSIGN(made,ZeBuffer::create(context,bytes));
     buffer=std::move(made);
@@ -125,10 +121,9 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   // Allow a short tail to share the largest graph even in a tight context.
   p->capacity_=wider?wider->capacity():std::max(projection_width(width),std::min({positions/8*8,tile+64,widths.front()}));
   const bool stream=weights.experts()!=nullptr;
-  // A queue per layer and width costs several GiB at four slots. Keep activity
-  // capture on its original schedule since it supplies separate count buffers.
+  // A queue per layer and width costs several GiB at four slots.
   // Dynamic visual widths borrow their lender's per-layer counts layout.
-  const bool grouped=group_layers(weights.paged_state(),weights.captures_experts(),nvfp4,
+  const bool grouped=group_layers(weights.paged_state(),nvfp4,
                                   wider ? !wider->layer_counts_.empty() : vision_server);
   const bool together=single_batch(width,stream,grouped);
   const bool per_layer=stream || grouped;
@@ -285,7 +280,12 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     if (!single) {
       const auto& scratch=*buffers_.at("counts");
       const auto& source=layer_counts_.empty()?w_.expert_buffer(layer,scratch):scratch;
-      ZERO_CHECK(context_.copy(counts_.mapped(),source.mapped(),counts_.size()));
+      if (adjacent_ && w_.captures_experts()) {
+        const size_t bytes=c_.experts*sizeof(uint32_t);
+        ZERO_CHECK(context_.copy(counts_.mapped(),source.mapped(),bytes));
+        if (!layer) ZERO_CHECK(context_.copy(counts_.data<uint32_t>()+c_.experts,
+            w_.expert_buffer(c_.layers,scratch).mapped(),bytes));
+      } else ZERO_CHECK(context_.copy(counts_.mapped(),source.mapped(),counts_.size()));
       counts=counts_.data<uint32_t>();
       if (observer) {
         // The next layer reuses both scratch buffers. Copy only live sparse rows before it runs.

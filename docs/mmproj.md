@@ -209,7 +209,7 @@ on the command line.
    of the first token of its four-token block. The ordinary text graphs
    retain their original kernels. Multi-slot vision servers group prefill
    layers into one command list per width to reduce GPU queue memory.
-   Expert activity capture retains the original schedule.
+   Expert activity reads the counts already produced by these command lists.
 5. [Session isolation](../src/serve/generate.cpp) keeps the live KV and
    recurrent state for a strict extension of the consumed tokens. The same
    slot must have exactly the same ordered compressed image bytes and grid
@@ -738,7 +738,7 @@ Two independent changes address that transition.
   minimum cache size. For 512-wide experts the [visual graph](../src/runner/prefill_record.cpp)
   passes physical slot IDs directly to `moe_iq4xs_row` and `moe_q4k_row`
   in layers 1–39. The weighted sum still uses logical route order. Layer
-  zero retains its A16 input and activity capture keeps the list path.
+  zero retains its A16 input. Activity tracking now reads the same logical routes on both paths.
   Separate GPU profiles averaged 15.67 → 13.25 ms for gate/up in those
   39 layers and 4.80 → 3.23 ms for down across all layers over four steps.
 
@@ -1311,7 +1311,7 @@ two PNGs in `tests/vision` and the local newspaper fixture (`test-1.jpeg`).
 It checks ordered colors, the newspaper headline,
 and bitwise equality of logits and selections between resident experts and
 8, 16 and 32 slots per layer. These slot limits exercise correctness only.
-The 8-slot run enables expert activity to exercise the grouped path.
+Each run collects expert activity, including the 8-slot minimum cache.
 Projector counters track pixel decodes and encoder calls. A test-only linker
 wrapper counts Level Zero module loads. The resident test checks graph reuse with reordered images and
 repeats the small input after a larger grid forces buffer growth.

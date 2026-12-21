@@ -114,7 +114,7 @@ Result<FitSizes> estimate_fit(const CliOptions& o,uint32_t parallel) {
   // Include host staging even for packed experts because direct placement
   // can fall back to staging after Level Zero checks the mapping.
   const auto row=uint64_t(c.ple.heads())*engram.row_bytes();
-  const bool grouped=Qwen4ZePrefill::group_layers(parallel>1,false,nv,!o.mmproj.empty());
+  const bool grouped=Qwen4ZePrefill::group_layers(parallel>1,nv,!o.mmproj.empty());
   const bool adjacent=parallel==1 && nv && !o.draft && o.drafter.empty() && !o.ngram && o.mmproj.empty() &&
                       adjacent_supported(c,o.context);
   s.prefill=prompt_bytes(c,o.context,row,grouped,false,parallel,adjacent);

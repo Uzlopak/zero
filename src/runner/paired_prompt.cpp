@@ -14,7 +14,7 @@ Result<bool> Qwen4Ze::prefill_pair(Qwen4Ze& peer,std::span<const uint32_t> left,
   Qwen4ZeWeights::StateWrite writes[2];
   for (unsigned i:{0u,1u}) {
     auto& s=*slots[i];
-    if (!s.packed_trunk() || s.weights_->experts() || s.activity_ || s.taps_ || s.dflash_ || s.options_.ngram ||
+    if (!s.packed_trunk() || s.weights_->experts() || s.taps_ || s.dflash_ || s.options_.ngram ||
         s.bound_prefix_ || s.weights_->prefix() || (s.draft_block_ && !s.draft_cache_)) return false;
     const auto pos=s.tokens_.size();
     if (s.failed_ || ids[i].size()>s.positions_-pos ||
@@ -60,6 +60,7 @@ Result<bool> Qwen4Ze::prefill_pair(Qwen4Ze& peer,std::span<const uint32_t> left,
         ZERO_CHECK(s.engram_.read(std::span(rows).subspan(t*heads,heads),graph.rows(i*widths[0]+t)));
     }
     ZERO_CHECK(graph.run(ids[0],starts[0],profiling_?&profile_:nullptr,{},ids[1],starts[1]));
+    if (activity_) ZERO_CHECK(collect_prompt(graph));
     for (unsigned i:{0u,1u}) if (cache.mtp[i]) {
       auto& s=*slots[i];
       ZERO_CHECK(cache.mtp[i]->run(ids[i],starts[i],profiling_?&s.profile_:nullptr));

@@ -389,8 +389,8 @@ startup and prefill. The latest plain-decode run did not remeasure DFlash2.
 
 - [`packed_trunk()`](../src/runner/ze.hpp) selects the packed path for a
   full, batched NVFP4 model with prompt graphs available, whether experts
-  are resident or streamed. Expert activity capture uses the diagnostic
-  path. Check which path a new feature exercises before comparing performance.
+  are resident or streamed. Expert activity uses the same packed
+  path and reads routing results after the target pass completes.
 - [Prompt execution](../src/runner/prompt.cpp) uses the one-row graph for
   decode and exact remainders. [Layer recording](../src/runner/prefill_record.cpp)
   keeps the first expert layer on the higher-precision input path. Later

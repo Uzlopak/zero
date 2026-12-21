@@ -185,7 +185,7 @@ test('speculation shows verified prefixes, request history, adaptive thresholds 
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
-test('expert activity is opt-in and fetched only on its tab', async ({ page }) => {
+test('expert activity is unavailable on the fake backend and fetched only on its tab', async ({ page }) => {
 	let requests = 0;
 	page.on('request', (request) => {
 		if (request.url().endsWith('/experts')) requests++;
@@ -194,7 +194,7 @@ test('expert activity is opt-in and fetched only on its tab', async ({ page }) =
 	await expect(page.getByRole('status')).toHaveText('Live');
 	expect(requests).toBe(0);
 	await page.getByRole('link', { name: 'Expert activity' }).click();
-	await expect(page.locator('#expert-message')).toContainText('--expert-activity');
+	await expect(page.locator('#expert-message')).toContainText('Expert activity is unavailable');
 	await expect(page.locator('#expert-map')).toBeHidden();
 	await page.getByRole('link', { name: 'Overview' }).click();
 	await expect(page.getByText('Recent requests', { exact: true })).toBeVisible();

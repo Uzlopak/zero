@@ -60,10 +60,6 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
       ZERO_CHECK(penalties.set(o.penalties,flag,args[i]));
       continue;
     }
-    if (flag=="--expert-activity") {
-      if(!seen.insert("expert-activity").second) return failure("duplicate --expert-activity");
-      o.expert_activity=true; continue;
-    }
     if (flag=="--draft") {
       if(!seen.insert("draft").second) return failure("duplicate --draft");
       o.draft=true; continue;

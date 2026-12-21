@@ -111,7 +111,7 @@ int main(int argc,char** argv) {
     if(resident && slots) break;
     Qwen4ZeOptions opt;
     opt.nvfp4_kv=resident;
-    opt.positions=1024;opt.max_expert_cache=slots;opt.model_path=argv[1];opt.expert_activity=slots==8;
+    opt.positions=1024;opt.max_expert_cache=slots;opt.model_path=argv[1];opt.expert_activity=true;
     auto gpu=test_value(Qwen4Ze::create(file,ple,argv[4],opt));
     std::cout<<"slots="<<slots<<" capture="<<opt.expert_activity<<std::endl;
     const auto initial=vision_module_loads();

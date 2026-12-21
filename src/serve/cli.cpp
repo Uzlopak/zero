@@ -35,7 +35,7 @@ volatile std::sig_atomic_t stop_requested = 0;
 void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
-    "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--parallel N] [--draft-budget N] [--expert-activity] [--alias NAME]\n"
+    "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--parallel N] [--draft-budget N] [--alias NAME]\n"
     "       [--api-key KEY] [--temp T] [--top-p P] [--top-k N] [--min-p P] [-n N] [--think] [--ignore-unsupported] [--constrain-tools] [--draft [--spec-draft-n-max N]]\n"
     "       --ple FILE [--expert-cache-max-slots N] [--expert-cache-idle-timeout SEC]\n"
     "       [--expert-cache-memory-reserve-mib N] [--expert-cache-read-threads N]\n"
@@ -93,7 +93,6 @@ Result<Options> parse(int argc, char** argv) {
       }
       continue;
     }
-    if (flag == "--expert-activity") { options.backend.expert_activity = true; continue; }
     if (flag == "--ignore-unsupported") { options.api.ignore_unsupported = true; continue; }
     if (flag == "--constrain-tools") { options.api.constrain_tools = true; continue; }
     if (flag == "--think") { options.api.thinking = true; continue; }
@@ -188,7 +187,6 @@ Result<Options> parse(int argc, char** argv) {
   if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage) + penalty_help);
   if (options.fake && std::ranges::find(options.backend.qwen4,"--mmproj")!=options.backend.qwen4.end())
     return failure("--mmproj requires a Qwen4 model");
-  if (options.fake && options.backend.expert_activity) return failure("--expert-activity requires a Qwen4 model");
   if (options.fake && options.fit) return failure("--fit requires a Qwen4 model");
   if (!options.trace_graph.empty() && !options.trace_startup) return failure("--trace-graph needs --trace startup");
   if (options.backend.prompt_cache_all && options.backend.prompt_cache.empty())

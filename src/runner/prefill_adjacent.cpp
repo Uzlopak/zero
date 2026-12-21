@@ -83,21 +83,22 @@ Status Qwen4ZePrefill::record_adjacent(ZeBatch& batch,uint32_t layer,uint32_t la
 
   const auto u=ZeArg::u32;
   const auto b=[&](const char* key)->const ZeBuffer& { return *buffers_.at(key); };
+  const auto& counts=w_.expert_buffer(layer,b("counts"));
   ZERO_ASSIGN(ex,w_.expert_planes(c_,layer,false));
   const uint32_t m=adjacent_width,n=c_.experts,used=c_.experts_used,k=c_.hidden,w=c_.expert_width;
   // Group by expert in token order. Down scatters to the original token and
   // route slot, so each half still sums exactly its own eight contributions.
   ZERO_CHECK(batch.add("moe_group",kernels_.at("moe_group").kernel,{1,1,1},{n,1,1},
-      {b("routes"),b("counts"),b("order"),b("starts"),u(m),u(used),u(m)}));
+      {b("routes"),counts,b("order"),b("starts"),u(m),u(used),u(m)}));
   ZERO_CHECK(batch.add("moe_tile_f16",kernels_.at("moe_tile_f16").kernel,{n,m/8,1},{64,1,1},
-      {b("mixed"),b("mixed"),b("counts"),b("order"),b("starts"),b("x16_tiles"),u(k),u(m),u(used),u(0)}));
+      {b("mixed"),b("mixed"),counts,b("order"),b("starts"),b("x16_tiles"),u(k),u(m),u(used),u(0)}));
   ZERO_CHECK(batch.add("moe_iq4xs_joint",kernels_.at("moe_iq4xs_joint").kernel,{m/64,w/32,n},{32,1,1},
-      {b("x16_tiles"),*ex.gate,b("counts"),*ex.up,b("starts"),b("slot_tiles"),u(k),u(w),u(m)}));
+      {b("x16_tiles"),*ex.gate,counts,*ex.up,b("starts"),b("slot_tiles"),u(k),u(w),u(m)}));
   ZERO_CHECK(batch.add("moe_q4k_f16",kernels_.at("moe_q4k_f16").kernel,{qwen4_q4k_f16_groups(m),k/256,n},{64,1,1},
-      {b("slot_tiles"),*ex.down,b("counts"),b("order"),b("starts"),b("outputs"),u(w),u(k),u(m)}));
+      {b("slot_tiles"),*ex.down,counts,b("order"),b("starts"),b("outputs"),u(w),u(k),u(m)}));
   for (const auto& half:adjacent_->halves) {
     const HcPrefill hc{batch,kernels_,half.buffers,adjacent_chunk,c_.epsilon,layers,c_.ple.layer};
-    ZERO_CHECK(hc.finish_experts(w_,hc.next_attention(layer),adjacent_chunk,used,true));
+    ZERO_CHECK(hc.finish_experts(w_,hc.next_attention(layer),adjacent_chunk,used,true,*half.buffers.at("routes")));
   }
   return {};
 }

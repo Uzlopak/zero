@@ -30,8 +30,8 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   gpu.expert_cache_read_threads=o.expert_cache_read_threads;
   gpu.draft=o.draft;
   m.settings.emplace_back("q8_prefill_activations","int16");
-  gpu.expert_activity=o.expert_activity;
-  if (o.expert_activity) m.settings.emplace_back("expert_activity","on");
+  gpu.expert_activity=true;
+  m.settings.emplace_back("expert_activity","on");
   ZERO_ASSIGN(capture,inference_bench_metric_stream(m));
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
   if (o.filters.enabled()) {

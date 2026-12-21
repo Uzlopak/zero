@@ -533,7 +533,7 @@ therefore shares only allocations whose views are dead at that boundary.
 Residuals, prepared HC rows and norms stay private, as do the PLE rows
 needed at acceptance and the observable counts and selected cells.
 The inherited weight owner keeps the backing memory alive when the
-original runner goes away. Streaming and expert capture keep separate
+original runner goes away. Streaming keeps separate
 allocations.
 
 The joint verifier also reuses one arena across cached combinations of

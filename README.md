@@ -194,7 +194,7 @@ listener behind a TLS reverse proxy.
 | `POST /infill` | [Fill a gap in code](docs/continuations.md#fill-a-gap-in-code) |
 | `POST /slots/ID?action=save`, `restore` or `erase` | [Manage saved conversation state](docs/slot-control.md) with an API key |
 | `GET /metrics` | Scrape Prometheus metrics, including `zero_experts_loaded` and `zero_expert_cache_loads_total` |
-| `GET /experts` | Inspect per-layer routing counts when started with `--expert-activity` |
+| `GET /experts` | Inspect per-layer Qwen4 routing counts across requests and slots |
 
 ### Optional browser UI
 

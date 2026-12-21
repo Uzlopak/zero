@@ -5,7 +5,7 @@ namespace zero {
 namespace {
 // One-based owners + last-use stamps and clock. The plan holds slots, staging
 // offsets, the compact miss list and its length (see expert_plan).
-constexpr size_t state_bytes=513*4,plan_bytes=769*4,mail_bytes=258*4;
+constexpr size_t state_bytes=513*4,mail_bytes=258*4;
 }
 Result<uint64_t> ExpertCache::startup_bytes(const Qwen4Config& c,uint32_t layers,uint32_t capacity,bool direct) {
   if (!layers || !c.experts_used || c.experts_used>16 || c.experts>256 ||
@@ -138,21 +138,23 @@ ExpertPlanes ExpertCache::planes(uint32_t layer,bool scalar) const {
 }
 
 Status ExpertCache::split(ZeBatch& batch,const ZeBuffer& counts,const ZeBuffer& starts,
-                          const ZeBuffer& order,uint32_t rows) {
-  if (!rows || counts.size()<n_*8 || starts.size()<n_*8 || order.size()<size_t(n_)*8*rows)
+                          const ZeBuffer& order,uint32_t rows,const ZeBuffer* saved_plan) {
+  const auto& plan=saved_plan?*saved_plan:plan_;
+  if (!rows || plan.size()<plan_bytes || counts.size()<n_*8 || starts.size()<n_*8 || order.size()<size_t(n_)*8*rows)
     return failure("Qwen4: undersized expert list buffers");
   return batch.add("expert_lists",lists_.kernel,{1,1,1},{256,1,1},
-                   {plan_,counts,starts,order,ZeArg::u32(n_),ZeArg::u32(rows)});
+                   {plan,counts,starts,order,ZeArg::u32(n_),ZeArg::u32(rows)});
 }
 
-Status ExpertCache::record(ZeBatch& batch,uint32_t i,const ZeBuffer& input,uint32_t rows) {
-  if (i>=layers_.size() || input.size()<(rows?size_t(rows)*used_*8:n_*4))
+Status ExpertCache::record(ZeBatch& batch,uint32_t i,const ZeBuffer& input,uint32_t rows,const ZeBuffer* saved_plan) {
+  const auto& plan=saved_plan?*saved_plan:plan_;
+  if (i>=layers_.size() || plan.size()<plan_bytes || input.size()<(rows?size_t(rows)*used_*8:n_*4))
     return failure("Qwen4: invalid expert route buffer or layer");
   const auto& l=layers_[i];
   ZERO_CHECK(batch.use(*this));
   const auto u=[](uint32_t x){return ZeArg::u32(x);};
   ZERO_CHECK(batch.add("expert_plan",lookup_.kernel,{1,1,1},{256,1,1},
-      {input,l.state,plan_,slots_,hit_,mail_,u(i),u(n_),u(used_),u(capacity_),u(rows)}));
+      {input,l.state,plan,slots_,hit_,mail_,u(i),u(n_),u(used_),u(capacity_),u(rows)}));
   ZERO_CHECK(batch.on_miss(hit_,[this,i]{return service(i);},[this,i]{return needs_growth(i);}));
   // With direct writes, decode and packed prefill only publish owners.
   // Verification must additionally gather active slots into logical scratch.
@@ -160,6 +162,6 @@ Status ExpertCache::record(ZeBatch& batch,uint32_t i,const ZeBuffer& input,uint3
   return batch.add("expert_fill",copy_.kernel,{publish?1u:32u,rows==1?used_:n_,1},{128,1,1},
       {direct()?l.gate:staging_,ZeArg(l.gate).reads(0),ZeArg(l.up).reads(0),ZeArg(l.down).reads(0),
        ZeArg(scratch_.gate).reads(0),ZeArg(scratch_.up).reads(0),ZeArg(scratch_.down).reads(0),
-       plan_,l.state,u(publish?0:gu_/16),u(publish?0:dn_/16),u(rows<=1?1u:direct()?2u:0u)});
+       plan,l.state,u(publish?0:gu_/16),u(publish?0:dn_/16),u(rows<=1?1u:direct()?2u:0u)});
 }
 }

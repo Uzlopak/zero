@@ -21,7 +21,7 @@ using Clock=std::chrono::steady_clock;
   Qwen4ZeOptions options;
   options.positions=4096; options.nvfp4_kv=true; options.paged_state=true;
   if (sparse) options.qsa=64;
-  options.max_expert_cache=0; options.draft=mtp; options.drafts=3;
+  options.expert_activity=true; options.max_expert_cache=0; options.draft=mtp; options.drafts=3;
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
@@ -46,6 +46,7 @@ using Clock=std::chrono::steady_clock;
     for (unsigned i=0;i<left;++i) x[i]=(97*i+13)%30000;
     for (unsigned i=0;i<right;++i) y[i]=(313*i+101)%30000;
     std::vector<float> expected[2],drafts[2];
+    std::vector<uint64_t> expected_counts;
     for (unsigned rep=0;rep<(edges?2u:4u);++rep) for (unsigned pair:{rep%2,1-rep%2}) {
       a->reset(); b->reset();
       const size_t start_a=edges?96:0,start_b=edges?152:0;
@@ -53,6 +54,7 @@ using Clock=std::chrono::steady_clock;
         ZERO_CHECK(a->prefill_only(std::vector<uint32_t>(start_a,31),left+1));
         ZERO_CHECK(b->prefill_only(std::vector<uint32_t>(start_b,91),right+1));
       }
+      const auto before=a->expert_activity()->snapshot().prefill;
       const auto start=Clock::now();
       if (pair) {
         ZERO_ASSIGN(done,rep%2?b->prefill_pair(*a,y,x):a->prefill_pair(*b,x,y));
@@ -62,6 +64,12 @@ using Clock=std::chrono::steady_clock;
         ZERO_CHECK(b->prefill_only(y,1));
       }
       const double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+      auto after=a->expert_activity()->snapshot().prefill;
+      if (after.rows-before.rows!=left+right || (pair && after.latest_rows!=left+right))
+        return failure("wrong paired prefill activity rows");
+      for (size_t j=0;j<after.counts.size();++j) after.counts[j]-=before.counts[j];
+      if (!rep && !pair) expected_counts=after.counts;
+      if (after.counts!=expected_counts) return failure("paired expert counts differ from separate prompts");
       if (a->position()!=start_a+left || b->position()!=start_b+right || a->expert_reads().experts || b->expert_reads().experts)
         return failure("invalid paired prompt progress or expert reads");
       for (unsigned i:{0u,1u}) {

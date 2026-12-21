@@ -43,7 +43,7 @@ this model.
 The NVFP4 check compares each FP32 logit and selected token against
 resident execution at 64 slots and at the model's minimum slot count.
 It covers the 321-token [RAM benchmark](ram-ttft.md) regression and a
-short prompt without enabling diagnostic expert activity capture.
+short prompt with routing counters enabled.
 
 ## Optional packed experts
 

@@ -39,7 +39,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.positions = engine.context;
   gpu.adaptive=options.synthetic_rates.empty();
   gpu.draft = parsed.draft;
-  gpu.expert_activity = options.expert_activity;
+  gpu.expert_activity = true;
   gpu.dflash2 = parsed.drafter;
   gpu.drafts = parsed.drafts;
   gpu.ngram = parsed.ngram;

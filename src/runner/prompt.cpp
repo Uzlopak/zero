@@ -6,7 +6,7 @@
 #include <algorithm>
 
 namespace zero {
-Status Qwen4Ze::chunk(Qwen4ZePrefill& graph,std::span<const uint32_t> tokens,const std::function<void()>& yield) {
+Status Qwen4Ze::chunk(Qwen4ZePrefill& graph,std::span<const uint32_t> tokens,const std::function<void()>& yield,bool decode) {
   const uint32_t start=uint32_t(tokens_.size());
   ZERO_CHECK(follow(tokens[0],start));
   std::vector<uint32_t> rows;
@@ -18,7 +18,10 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph,std::span<const uint32_t> tokens,con
   }
   ZERO_CHECK(graph.run(tokens,start,profiling_?&profile_:nullptr,yield,{},0,
                        profiling_ && prefill_observer_?&prefill_observer_:nullptr));
-  if (activity_) ZERO_CHECK(collect_experts(uint32_t(tokens.size()),0,true));
+  if (activity_) {
+    if (tokens.size()==1) ZERO_CHECK(collect_experts(1,decode?0u:1u));
+    else ZERO_CHECK(collect_prompt(graph));
+  }
   if (!draft_block_) return {};
   // The block follows the chunk: token t + 1 with the residual after token t, then the last residual stays
   // for the next token's turn.
@@ -86,7 +89,7 @@ Result<bool> Qwen4Ze::prefill_layers(std::span<const uint32_t> tokens,size_t fol
                                      const std::function<void()>& yield) {
   if (!yield || !following || !options_.batched || tokens.size()!=prefill_piece || chunks_.empty() ||
       !chunks_.front()->can_yield() || profiling_ || vision_ || draft_block_ || dflash_ || options_.ngram ||
-      activity_ || bound_prefix_ || !sequence_group()) return false;
+      bound_prefix_ || !sequence_group()) return false;
   ZERO_CHECK(prefill_impl(tokens,following,false,false,yield));
   return true;
 }
@@ -101,7 +104,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
   ZERO_CHECK(ensure_private_layout());
   ZERO_CHECK(weights_->prepare_write(tokens_.size(),tokens_.size()+tokens.size()));
   const auto failed=[&](Status status) { failed_=!status; return status; };
-  if (vision_) return failed(vision_prefill(tokens,select_last));
+  if (vision_) return failed(vision_prefill(tokens,select_last,decode));
   const bool packed=packed_trunk()!=nullptr;
   // Leading remainders and optional exact tails commit every row and select only at the call boundary.
   const auto exact_rows=[&](std::span<const uint32_t> rows,bool select_end)->Status {
@@ -110,7 +113,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
         return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
             1,chunks_.front().get(),true,taps_?&*taps_:nullptr,options_.qsa_pair);
       }));
-      for (const auto& id:rows) ZERO_CHECK(chunk(*graph,{&id,1}));
+      for (const auto& id:rows) ZERO_CHECK(chunk(*graph,{&id,1},{},decode));
       if (!draft_block_ && select_end) ZERO_CHECK(adopt(*graph));
       return select_end?select():Status{};
     }
@@ -154,8 +157,8 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
     // yield, cross a saved prefix or change the leading exact rows.
     if (can_combine && adjacent_prompt(tokens_.size(),tokens.size(),qsa_blocks()) &&
         options_.nvfp4_kv && adjacent_supported(c_,positions_) && !weights_->paged_state() &&
-        !weights_->experts() && !weights_->captures_experts() && !weights_->prefix() && !bound_prefix_ &&
-        !options_.vision_server && !yield && !taps_ && !dflash_ && !activity_ && !prefill_observer_) {
+        !weights_->experts() && !weights_->prefix() && !bound_prefix_ &&
+        !options_.vision_server && !yield && !taps_ && !dflash_ && !prefill_observer_) {
       if (!adjacent_) {
         const auto free=available_memory();
         const auto reserve=std::max(minimum_sequence_free_bytes,uint64_t(options_.expert_cache_memory_reserve_mib)<<20);

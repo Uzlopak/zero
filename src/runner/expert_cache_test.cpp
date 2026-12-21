@@ -196,8 +196,9 @@ int main(int argc,char** argv) {
     if (direct) run(7,11,{7,11,23,27});
     run(2,11,{2,18});
     auto prompt=test_value(ZeBatch::create(*ctx,4,true));
-    test_ok(cache->record(prompt,0,counts,0));
-    test_ok(cache->split(prompt,counts,starts,order,8));
+    auto saved_plan=test_value(ZeBuffer::create(*ctx,ExpertCache::plan_bytes));
+    test_ok(cache->record(prompt,0,counts,0,&saved_plan));
+    test_ok(cache->split(prompt,counts,starts,order,8,&saved_plan));
     test_ok(prompt.prepare());
     std::fill_n(counts.data<uint32_t>(),16,1);
     counts.data<uint32_t>()[15]=8;
@@ -214,6 +215,7 @@ int main(int argc,char** argv) {
       auto e=order.data<uint32_t>()[8*(16+s)];
       test_require(e<16 && !counts.data<uint32_t>()[e] && starts.data<uint32_t>()[16+s]==8*e &&
                    counts.data<uint32_t>()[16+s]==(e==15?8u:1u),"wrong remapped list");
+      test_require(saved_plan.data<uint32_t>()[e]==s+1,"missing slot mapping for activity");
       check(0,e,s,true);
     }
     auto verify=test_value(ZeBatch::create(*ctx,4,true));

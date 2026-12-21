@@ -23,7 +23,7 @@ test('inspect a real completion by keyboard without logging content', async ({ p
 	await expect(page.getByRole('searchbox')).toHaveValue(id);
 });
 
-test('expert counters remain visible with routing disabled and reflect eviction', async ({
+test('expert counters remain visible when routing is unavailable and reflect eviction', async ({
 	page
 }) => {
 	let resident = 246;
@@ -43,7 +43,7 @@ test('expert counters remain visible with routing disabled and reflect eviction'
 	await expect(page.locator('#cache-loads')).toHaveText('7,210');
 	resident = 0;
 	await page.getByRole('link', { name: 'Expert activity' }).click();
-	await expect(page.locator('#expert-message')).toContainText('--expert-activity');
+	await expect(page.locator('#expert-message')).toContainText('Expert activity is unavailable');
 	await expect(page.locator('#experts-loaded')).toHaveText('0');
 	await expect(page.locator('#cache-loads')).toHaveText('7,210');
 });

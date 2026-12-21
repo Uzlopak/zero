@@ -27,6 +27,7 @@ struct ExpertCachePolicy {
 class ExpertCache final : private ZeBatchResource {
  public:
   ~ExpertCache();
+  static constexpr size_t plan_bytes=769*sizeof(uint32_t);
   using Place=std::function<Status(uint32_t,std::span<const uint32_t>,std::span<ExpertTarget>)>;
   using Fill=std::function<Status(uint32_t,std::span<const uint32_t>,std::span<uint8_t>)>;
   [[nodiscard]] static Result<uint64_t> startup_bytes(const Qwen4Config&,uint32_t layers,uint32_t capacity,bool direct=false);
@@ -35,11 +36,12 @@ class ExpertCache final : private ZeBatchResource {
   bool direct() const { return bool(place_); }
   // With rows=0 each expert has a priority (normally its count), zero if idle.
   // Otherwise input contains rows of [ids, weights].
-  [[nodiscard]] Status record(ZeBatch&,uint32_t layer,const ZeBuffer& input,uint32_t rows);
+  [[nodiscard]] Status record(ZeBatch&,uint32_t layer,const ZeBuffer& input,uint32_t rows,
+                              const ZeBuffer* saved_plan=nullptr);
   // After tiling, put cached lists in the second half of these buffers, in
   // slot order. Leave only overflow in the first half, in logical order.
   [[nodiscard]] Status split(ZeBatch&,const ZeBuffer& counts,const ZeBuffer& starts,
-                             const ZeBuffer& order,uint32_t rows);
+                             const ZeBuffer& order,uint32_t rows,const ZeBuffer* saved_plan=nullptr);
   ExpertPlanes planes(uint32_t layer,bool scalar) const;
   const ZeBuffer& slots() const { return slots_; }
   uint32_t capacity() const { return capacity_; }

@@ -47,12 +47,12 @@ struct Observed {
   std::cout<<slots<<" slots checked"<<std::endl;
   return Observed{std::move(bits),gpu->expert_activity()->snapshot()};
 }
-// Use normal serving arithmetic. Expert activity capture selects a diagnostic
-// path, so the activity comparison above cannot detect a placement mismatch.
+// Compare packed NVFP4 across resident and cached expert placement.
 [[nodiscard]] Result<std::vector<uint32_t>> nvfp4_rows(const GgufFile& file,const Qwen4Engram& engram,
                                                        const char* dir,uint32_t slots,const char* path) {
   Qwen4ZeOptions options;
   options.nvfp4_kv=true;
+  options.expert_activity=true;
   options.positions=512;
   options.paged_state=true;
   options.max_expert_cache=slots;

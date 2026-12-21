@@ -15,7 +15,7 @@ std::string_view trim(std::string_view s) {
 }
 }
 bool cli_toggle(std::string_view flag) {
-  constexpr std::string_view flags[]{"--generate","--draft","--fit","--fit-dry-run","--conversation","--expert-activity",
+  constexpr std::string_view flags[]{"--generate","--draft","--fit","--fit-dry-run","--conversation",
       "--prompt-cache-ro","--prompt-cache-all","--fake","--think","--ignore-unsupported","--constrain-tools",
       "--verify","--help","-h","--inspect-model"};
   return std::ranges::contains(flags,flag);
