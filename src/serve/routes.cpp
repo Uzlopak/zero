@@ -13,7 +13,8 @@ void checkpoint_metrics(std::string& out,const CheckpointMetrics& stats) {
   const auto family=[&](std::string_view name,std::string_view help,auto value) {
     out+=std::format("# HELP zero_checkpoint_{} {}\n# TYPE zero_checkpoint_{} counter\n",name,help,name);
     for (const auto& [source,totals]:{std::pair{"local_ram",&stats.local},{"shared_ram",&stats.shared},
-                                      {"pending",&stats.pending},{"disk",&stats.disk}})
+                                      {"pending",&stats.pending},{"disk",&stats.disk},
+                                      {"start_cache",&stats.start}})
       out+=std::format("zero_checkpoint_{}{{source=\"{}\"}} {}\n",name,source,value(*totals));
   };
   family("restores_total","Successful automatic checkpoint restores.",[](const auto& v){return v.count.load();});

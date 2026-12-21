@@ -138,10 +138,11 @@ accidental corruption and provides no authentication.
 ## Verify reuse
 
 The server exposes cumulative checkpoint counters at `GET /metrics`.
-Automatic restores use four source labels. `local_ram` means the requesting
+Automatic restores use five source labels. `local_ram` means the requesting
 slot already retained the checkpoint. `shared_ram` means a sibling retained
 it. `pending` comes from a snapshot queued for writing. `disk` comes from
-a published checkpoint file. Live prefix extensions and explicit slot or
+a published checkpoint file and `start_cache` from a `--start-cache-dir` file.
+Live prefix extensions and explicit slot or
 prompt files are tracked separately by `zero_prefix_starts_total`.
 
 | Metric | What it counts |

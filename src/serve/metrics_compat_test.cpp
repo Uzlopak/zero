@@ -119,6 +119,7 @@ void expert_loads() {
       "expert metrics start empty");
   loads->loaded=12;
   checkpoints->shared.record(120,2500000);
+  checkpoints->start.record(64,1000000);
   checkpoints->ram_evictions=3;
   loads->cache_loads=21;
   const auto active=metrics(api);
@@ -127,6 +128,8 @@ void expert_loads() {
       metric(active,R"(zero_checkpoint_restore_bytes_total{source="shared_ram"})")==120 &&
       metric(active,R"(zero_checkpoint_restores_total{source="local_ram"})")==0 &&
       metric(active,R"(zero_checkpoint_restores_total{source="disk"})")==0 &&
+      metric(active,R"(zero_checkpoint_restores_total{source="start_cache"})")==1 &&
+      metric(active,R"(zero_checkpoint_restore_bytes_total{source="start_cache"})")==64 &&
       metric(active,R"(zero_checkpoint_evictions_total{tier="ram"})")==3,"checkpoint sources and costs");
   test_require(metric(active,"zero_experts_loaded")==12 && metric(active,"zero_expert_cache_loads_total")==21,
       "live expert metrics without activity tracing");
