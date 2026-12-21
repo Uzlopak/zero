@@ -1,7 +1,10 @@
 # KV cache compaction
 
-Status: plan, 2026-12-21. Steps 0, 4 and 7 (wave 1) and steps 1 and 3 are
-implemented; steps 1 and 3 are checked on the GPU (see their status lines).
+Status (2026-12-22): implemented. Checked on the GPU and with real Codex,
+OpenCode and Claude Code runs (see each step's status). Still open: the timing
+benchmarks (anchor capture, time to first reply after compaction, unchanged
+cold reads, and step 5's drafter comparison), recordings of pi, omp and Hermes
+(not installed), and a GPU memory measurement with a shared KV prefix.
 
 ## What compaction means here
 
@@ -425,6 +428,10 @@ future request except a retry or a fork.
   Revisit only if a pressure fixture shows the anchor being evicted.
 
 ### 7. Web UI: make compaction visible and cheap
+
+Status (2026-12-22): implemented. The summary request names where the summary
+stops by the first kept step's opening words or tool call; a step count alone
+was ignored by Qwen4. Checked against the model, not in a browser.
 
 Our vendored llama.cpp UI already compacts, but hides it: the "Compact
 conversation" button sits in the context gauge's panel and appears only with
