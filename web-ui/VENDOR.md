@@ -52,8 +52,9 @@ Run the upstream npm build and the CMake frontend build one at a time.
 - The summary request of a compaction continues the live context. It sends the
   messages a normal next turn sends, the steps the compaction keeps included,
   then the summarize instruction as the last user message. For kept steps the
-  instruction says that the last N steps stay in the conversation word for
-  word and that the summary leaves them out. The server holds that
+  instruction says to summarize only what comes before the first of them, named
+  by its opening words or, for a tool step, by its call. A bare step count was
+  not followed by Qwen4. The server holds that
   conversation and reads only the instruction. The compaction node still
   records the kept steps, and the request after it is unchanged (`compaction.ts`,
   `summarizeIntoNode`).

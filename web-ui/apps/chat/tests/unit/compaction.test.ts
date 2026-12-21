@@ -544,13 +544,45 @@ describe('summary request', () => {
 		expect(request.map((m) => m.content)).toContain(view[cut as number].content);
 	});
 
+	const scopeOf = (messages: Array<Record<string, unknown>>, kept: number) =>
+		String(
+			(withCompactionInstruction(messages as never, 'PROMPT', kept).at(-1) as { content: unknown })
+				.content
+		);
+
+	it('quotes the first kept message, so the model knows where the summary stops', () => {
+		const messages = [
+			{ content: 'sys', role: 'system' },
+			{ content: 'old question', role: 'user' },
+			{ content: 'old answer', role: 'assistant' },
+			{ content: [{ text: 'kept\n  question', type: 'text' }], role: 'user' },
+			{ content: 'kept answer', role: 'assistant' }
+		];
+
+		expect(scopeOf(messages, 2)).toContain('the user message that begins "kept question"');
+	});
+
+	it('names a kept tool step by its call and cuts a long quote', () => {
+		const call = { function: { arguments: `{"path":"${'a'.repeat(300)}"}`, name: 'read' } };
+		const messages = [
+			{ content: 'go', role: 'user' },
+			{ content: '', role: 'assistant', tool_calls: [call] },
+			{ content: 'data', role: 'tool' }
+		];
+		const text = scopeOf(messages, 1);
+
+		expect(text).toContain('BEFORE your read call with path aaaa');
+		expect(text).not.toContain('a'.repeat(120));
+		expect(text).toContain('last step');
+	});
+
 	it('names what to leave out and keeps the prompt sections', () => {
 		const text = String(
 			withCompactionInstruction(asApi(view), COMPACTION.DEFAULT_PROMPT, 3).at(-1)?.content
 		);
 
 		expect(text).toContain('last 3 steps');
-		expect(text).toContain('leave them out of the summary');
+		expect(text).toContain('must not appear in your summary');
 		expect(text).toContain(COMPACTION.DEFAULT_PROMPT);
 		expect(text).not.toContain('{{');
 	});
@@ -558,7 +590,7 @@ describe('summary request', () => {
 	it('uses the singular for one kept step and the bare prompt for none', () => {
 		const one = String(withCompactionInstruction([], 'P', 1).at(-1)?.content);
 
-		expect(one).toContain('its last step word for word');
+		expect(one).toContain('the last step, is kept word for word');
 		expect(withCompactionInstruction([], 'P', 0)).toEqual([
 			{ content: 'P', role: MessageRole.USER }
 		]);

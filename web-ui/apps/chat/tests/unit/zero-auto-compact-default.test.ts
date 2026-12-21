@@ -13,8 +13,8 @@ async function autoCompactDefault(zero?: string): Promise<unknown> {
 	return SETTING_CONFIG_DEFAULT[SETTINGS_KEYS.AGENTIC_AUTO_COMPACT];
 }
 
-// each case loads the modules again, which takes a while
-vi.setConfig({ testTimeout: 30_000 });
+// each case loads the modules again: about 20 s alone, longer beside the rest of the suite
+vi.setConfig({ testTimeout: 90_000 });
 
 afterEach(() => {
 	vi.unstubAllEnvs();

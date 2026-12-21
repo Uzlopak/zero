@@ -3,8 +3,12 @@ import { CONVERSATION_ID_SEPARATOR } from './stream.constants';
 
 const SUMMARY_PLACEHOLDER = '{{SUMMARY}}';
 const KEPT_PLACEHOLDER = '{{KEPT}}';
+const BOUNDARY_PLACEHOLDER = '{{BOUNDARY}}';
 
 export const COMPACTION = {
+	BOUNDARY_PLACEHOLDER,
+	// Characters of the first kept message quoted to show where the summary stops.
+	BOUNDARY_QUOTE_CHARS: 100,
 	// Characters a token takes on average, to size text no request has measured yet.
 	CHARS_PER_TOKEN: 4,
 	// What a run reports when a response ran into the end of the model's context.
@@ -36,7 +40,7 @@ The files read and modified, the searches and the commands run are listed after 
 	KEPT_PLACEHOLDER,
 	// The summary request carries the whole conversation, the kept steps too, so the server reads
 	// only the instruction. The summary must leave out what stays in the conversation verbatim.
-	KEPT_STEPS_SCOPE: `After your summary the conversation continues with its last ${KEPT_PLACEHOLDER} word for word (a step is a user message, or an assistant message with its tool results). Summarize only what comes before them and leave them out of the summary.`,
+	KEPT_STEPS_SCOPE: `Summarize ONLY the part of the conversation BEFORE ${BOUNDARY_PLACEHOLDER}. Everything from there on, the last ${KEPT_PLACEHOLDER}, is kept word for word, so it must not appear in your summary.`,
 	MAX_BUDGET_PERCENT: 100,
 	MIN_BUDGET_PERCENT: 1,
 	// Steps a compaction keeps as written after the context overflowed a run: their sizes were

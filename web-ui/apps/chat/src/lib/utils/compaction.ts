@@ -105,6 +105,60 @@ export function compactionCut(view: DatabaseMessage[], preserve: number): number
 	return preserve > 0 ? starts[folded] : view.length;
 }
 
+// The opening words of a message, on one line.
+function opening(text: string): string {
+	return text.replace(/\s+/g, ' ').trim().slice(0, COMPACTION.BOUNDARY_QUOTE_CHARS);
+}
+
+// How the instruction points at a step: by its opening words, or, for an assistant step
+// without text, by its first tool call in plain words, which models follow better than JSON.
+function describeStep(message: { content: unknown; role: unknown; tool_calls?: unknown }): string {
+	const parts = Array.isArray(message.content) ? message.content : [];
+	const text = opening(
+		typeof message.content === 'string'
+			? message.content
+			: parts.map((part) => (part as { text?: string }).text ?? '').join(' ')
+	);
+	const own = message.role === MessageRole.ASSISTANT;
+	const calls = message.tool_calls as
+		| Array<{ function?: { name?: string; arguments?: string } }>
+		| undefined;
+	const call = calls?.[0]?.function;
+
+	if (!text && call) {
+		let args: unknown = null;
+
+		try {
+			args = JSON.parse(call.arguments ?? '');
+		} catch {
+			// A call cut off mid-arguments is named without them.
+		}
+		const given =
+			args && typeof args === 'object'
+				? Object.entries(args)
+						.map(
+							([key, value]) =>
+								`${key} ${typeof value === 'string' ? value : JSON.stringify(value)}`
+						)
+						.join(', ')
+				: '';
+
+		return `your ${call.name} call${given ? ` with ${opening(given)}` : ''}`;
+	}
+
+	return `${own ? 'your reply' : 'the user message'} that begins ${JSON.stringify(text)}`;
+}
+
+// The first of the last `kept` steps of the request.
+function keptBoundary(messages: Array<{ content: unknown; role: unknown }>, kept: number): string {
+	const steps = messages.filter(
+		(m) => m.role === MessageRole.USER || m.role === MessageRole.ASSISTANT
+	);
+	const first = steps[Math.max(steps.length - kept, 0)];
+
+	return first ? describeStep(first) : 'the last steps';
+}
+
 /**
  * The summary request: the messages a normal next turn sends, the kept steps included, then the
  * instruction as the last user message. The server holds that very conversation, so it reads only
@@ -118,7 +172,9 @@ export function withCompactionInstruction<T extends { content: unknown; role: un
 ): Array<T | { content: string; role: MessageRole.USER }> {
 	const scope =
 		kept > 0
-			? `${COMPACTION.KEPT_STEPS_SCOPE.replace(COMPACTION.KEPT_PLACEHOLDER, kept === 1 ? 'step' : `${kept} steps`)}\n\n`
+			? `${COMPACTION.KEPT_STEPS_SCOPE.replace(COMPACTION.BOUNDARY_PLACEHOLDER, () =>
+					keptBoundary(messages, kept)
+				).replace(COMPACTION.KEPT_PLACEHOLDER, kept === 1 ? 'step' : `${kept} steps`)}\n\n`
 			: '';
 
 	return [...messages, { content: scope + prompt, role: MessageRole.USER }];
