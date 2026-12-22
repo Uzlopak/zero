@@ -84,6 +84,7 @@ estimate() { # extra arguments
     /Checkpoint budget/ { cache = after("Checkpoint budget"); work += after("joint graphs") }
     /Disk-backed experts/ { match($0, /[0-9.]+ mapped/); mapped = substr($0, RSTART, RLENGTH) + 0 }
     /Expert overflow/ { overflow = after("staging") }
+    /streaming reserve/ { extra = after("streaming reserve") }
     /peak [0-9]/ { peak = after("peak"); left = after("remaining at peak") }
     /short by [0-9]/ { short = after("short by") }
     /^zero serve:/ { error = $0 }
@@ -94,7 +95,7 @@ estimate() { # extra arguments
       row("model weights", weights)
       row(slots ? "experts in RAM" : "experts in RAM (all)", experts + overflow)
       row("KV cache and slot state", state)
-      row("work buffers", work)
+      row("work buffers", work + extra)
       row("prompt cache limit", cache)
       if (short) { row("total needed", available - reserve + short)
         printf "\n  DOES NOT FIT: short by %.1f GiB (keeping %.1f GiB free)\n", short / 1024, reserve / 1024

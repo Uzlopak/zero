@@ -30,7 +30,8 @@ constexpr uint64_t mib=1u<<20;
     full=layer*s.layers;
     start=s.layers*3ull*s.page;
   }
-  ZERO_ASSIGN(fixed,sum({s.weights,s.workspace,s.prefill,s.draft,slots?s.stream_fixed:0,slots?s.reader:0}));
+  ZERO_ASSIGN(fixed,sum({s.weights,s.workspace,s.prefill,s.draft,slots?s.stream_fixed:0,slots?s.reader:0,
+                         slots?s.stream_reserve:0}));
   ZERO_ASSIGN(startup,sum({fixed,start,s.state_start,s.loading,slots?s.stream_loading:0}));
   // Capture can coexist with a full RAM store and one background heap copy. The disk writer is shared by slots.
   const uint64_t incoming=s.disk_limit?s.state_full/r.parallel:0;

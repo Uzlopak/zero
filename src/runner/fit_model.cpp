@@ -157,6 +157,13 @@ Result<FitSizes> estimate_fit(const CliOptions& o,uint32_t parallel) {
   s.startup_guard=1536*mib+(parallel==1?s.state_full-whole:0)+(o.draft?Qwen4ZeScreen::device_bytes(c.vocab,c.hidden):0);
   s.growth_guard=1024*mib;
   ZERO_CHECK(draft_bytes(s,o,c,parallel));
+  // Disk-backed experts record more command lists and were not measured: they keep the allowances above.
+  if (nv && o.drafter.empty() && !o.ngram && o.mmproj.empty()) {
+    const auto measured=fit_measured_overhead(parallel);
+    s.stream_reserve=s.workspace-measured.workspace+s.joint-measured.joint;
+    s.workspace=measured.workspace;
+    s.joint=measured.joint;
+  }
   return s;
 }
 }

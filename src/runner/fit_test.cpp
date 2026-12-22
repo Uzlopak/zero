@@ -87,4 +87,22 @@ int main() {
   test_require(!fit_memory(sizes,r),"transient loading peak must fit");
   sizes.weights=UINT64_MAX;
   test_require(!fit_memory(sizes,r),"byte sum overflow");
+
+  // Measured on the model with MTP at 32k, all experts resident (MiB): what was held beyond weights, experts, state,
+  // prefill and draft buffers was about 550 with one slot and 730 with four. The allowance keeps a margin over that.
+  test_require(fit_measured_overhead(1).workspace==768*mib && !fit_measured_overhead(1).joint,"one slot");
+  test_require(fit_measured_overhead(4).workspace==1536*mib && fit_measured_overhead(4).joint==256*mib,"four slots");
+  test_require(fit_measured_overhead(8).workspace==2560*mib && fit_measured_overhead(8).joint==256*mib,"eight slots");
+
+  // What a resident plan no longer counts stays counted for disk-backed experts, which were not measured.
+  FitSizes before=sizes,after=sizes;
+  before.weights=after.weights=100*mib;
+  before.workspace=1000*mib;
+  after.workspace=400*mib;
+  after.stream_reserve=600*mib;
+  FitRequest streamed;
+  streamed.available=UINT64_MAX;
+  streamed.slots=9;
+  const auto old=test_value(fit_memory(before,streamed)),kept=test_value(fit_memory(after,streamed));
+  test_require(old.startup==kept.startup && old.peak==kept.peak && old.required==kept.required,"streaming totals keep");
 }
