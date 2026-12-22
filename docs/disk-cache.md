@@ -13,6 +13,11 @@ RAM checkpoint from a busy sibling. This works with disk caching disabled.
 The [two- and four-request benchmark](ram-ttft.md) measures the time to
 the first token on each path.
 
+With one slot and no disk cache, a checkpoint's KV rows stay in the active
+context and count against the limit only once they are copied out, before being
+overwritten. A limit of a few hundred MiB then keeps checkpoints at any length.
+With several slots or a disk cache, rows are copied at once.
+
 Use `--cache-ram 0` to disable these in-memory checkpoints. The active
 sequence still needs its own state. The cache for expert weights has a
 separate budget.
@@ -73,6 +78,16 @@ build/zero serve -m "$MODEL" --ple "$PLE" \
 
 ## Choosing limits
 
+- `--cache-disk-max-age DAYS` deletes checkpoints not used for that long. The
+  default is 30; `0` keeps them until the size limit needs the room. A restore
+  from disk or RAM counts as use. It is checked at startup, at each write and
+  lookup, and hourly. `--start-cache-max-age` does the same for conversation
+  starts, also 30 days.
+- `--cache-disk-min-tokens N` leaves shorter conversations unwritten: reading
+  them again is quick, and each would cost a state file of about 66 MB. The
+  default is 1000, about 2 s of reading. Saved conversation starts are exempt.
+- A write that would leave less than 1 GiB free on the filesystem is skipped and
+  said once on stderr. Nothing is deleted to make room for it.
 - `--cache-disk-max-size MIB` limits the total published checkpoint files
   across slots and models in this directory. The default is 8192 MiB.
   The size must be positive and requires `--cache-disk`. Leave space for
@@ -122,12 +137,39 @@ Sleep and clean shutdown drain pending writes and save eligible remaining
 entries. Zero skips snapshots that exceed the cap or available memory
 reserve. An abrupt stop can lose pending writes.
 
-Each entry contains a complete checkpoint. The writer stages it privately
-and renames it atomically before removing older files and adding the new
-entry to the index. This preserves the previous entry if the rename fails.
-The directory may temporarily need one extra checkpoint's worth of space.
-Readers copy the selected file description before releasing the index
-lock. Reads, writes, renames and unlinks run outside that lock.
+A checkpoint is stored as a state file and segment files. A segment
+(`zero-seg-*.qzr`) holds the KV rows of a range of positions. A state
+(`*.qzc`, about 66 MB) holds the tokens and the recurrent memory and names its
+segments, so checkpoints of one conversation share their rows and a segment
+already stored is not written again. Segments are renamed into place first and
+the state last, and older states are removed only after that. A damaged segment
+takes every state that names it. A state with a missing segment and a segment no
+state names are removed at startup, as are files from the older one-file format.
+Readers open all their files before releasing the index lock. Reads, writes and
+renames run outside it.
+
+## Written after each reply
+
+Under `zero serve`, once a reply has been sent the slot's newest checkpoint is
+handed to the writer, unless the conversation grew by less than 1024 tokens
+since its last such write. It never waits: while another write runs, it is
+skipped and the next reply tries again. The state written two writes earlier in
+that conversation is then removed. After a crash, a conversation therefore reads
+again at most its last reply, its new message and about 1024 tokens. A power loss
+can damage files, since they are not synced; the checksums make those misses.
+`zero_checkpoint_write_through_total{result}` and
+`zero_checkpoint_write_through_seconds_total` in `/metrics` count these writes
+and the time slots spend preparing them.
+
+## Listing and deleting
+
+The Cache tab of `zero serve`'s [terminal view](server.md#terminal-overview)
+lists both disk caches, one row per conversation, with the size that deleting it
+frees. `Enter` shows the start of its last message, `d` deletes it and `D` all of
+them. A running server holds the directory lock, so delete there rather than by
+hand. A deleted conversation is dropped from RAM when its slot next looks at its
+checkpoints, and nothing that holds its rows is written again. A conversation
+still live in a slot keeps its GPU state until the slot moves to another one.
 A successful disk lookup updates recency across restarts. On startup Zero
 cleans up abandoned temporary files and applies any smaller limit.
 [Model and layout checks](cache-identity.md) prevent reuse after incompatible

@@ -26,8 +26,16 @@ void checkpoint_metrics(std::string& out,const CheckpointMetrics& stats) {
                    "zero_checkpoint_evictions_total{{tier=\"disk\"}} {}\n"
                    "# HELP zero_checkpoint_disk_bytes_total Bytes in successfully loaded or published files.\n"
                    "# TYPE zero_checkpoint_disk_bytes_total counter\nzero_checkpoint_disk_bytes_total{{operation=\"read\"}} {}\n"
-                   "zero_checkpoint_disk_bytes_total{{operation=\"write\"}} {}\n",
-                   stats.ram_evictions.load(),stats.disk_evictions.load(),stats.disk_read_bytes.load(),stats.disk_written_bytes.load());
+                   "zero_checkpoint_disk_bytes_total{{operation=\"write\"}} {}\n"
+                   "# HELP zero_checkpoint_write_through_total Writes queued or skipped after a reply.\n"
+                   "# TYPE zero_checkpoint_write_through_total counter\n"
+                   "zero_checkpoint_write_through_total{{result=\"queued\"}} {}\n"
+                   "zero_checkpoint_write_through_total{{result=\"skipped\"}} {}\n"
+                   "# HELP zero_checkpoint_write_through_seconds_total Time slots spent preparing those writes.\n"
+                   "# TYPE zero_checkpoint_write_through_seconds_total counter\n"
+                   "zero_checkpoint_write_through_seconds_total {}\n",
+                   stats.ram_evictions.load(),stats.disk_evictions.load(),stats.disk_read_bytes.load(),stats.disk_written_bytes.load(),
+                   stats.write_throughs.load(),stats.write_throughs_skipped.load(),double(stats.write_through_nanoseconds.load())/1e9);
 }
 
 bool loopback_host(std::string_view host) {

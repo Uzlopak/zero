@@ -59,6 +59,7 @@ struct Checkpoint {
   CheckpointRetention retention;
   std::weak_ptr<KvCopySource> device_rows;  // Optional runtime hint, never serialized.
   size_t bytes() const;  // whole and every segment, shared or not
+  size_t held_bytes() const;  // without the rows that are still only in the GPU state
   bool materialized() const;
 };
 
@@ -107,12 +108,17 @@ class CheckpointStore {
   // The longest checkpoint whose tokens are a proper prefix of `input` and more than `beyond`; nullptr for none.
   // Every one on the input's path counts as used, the longest last.
   [[nodiscard]] std::shared_ptr<const Checkpoint> find(std::span<const uint32_t> input, size_t beyond=0, size_t* touched=nullptr);
+  // Frees every checkpoint the predicate picks.
+  void forget(const std::function<bool(const Checkpoint&)>&);
   // Frees the least recently used one; false when there is none.
   bool evict();
+  // Before this segment's rows are copied out: evicts until they fit. False, evicting nothing that could not help,
+  // if no kept checkpoint shares them or one that does could never hold them within the limit.
+  [[nodiscard]] bool make_room(const Segment&);
   // Frees every checkpoint that shares these rows.
   void drop(const Segment*);
   const std::vector<std::shared_ptr<const Checkpoint>>& entries() const { return entries_; }  // least recently used first
-  size_t bytes() const;  // a shared segment counted once
+  size_t bytes() const;  // host memory held: a shared segment once, rows still in the GPU state not at all
   [[nodiscard]] bool accepts_tail(std::span<const uint32_t> tokens) const;
   const CheckpointLimits& limits() const { return limits_; }
 

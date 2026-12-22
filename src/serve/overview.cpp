@@ -29,7 +29,8 @@ std::vector<std::string> wrapped(const std::deque<std::string>& log, size_t colu
 Row tab_bar(const Canvas& canvas) {
   auto out = canvas.row();
   constexpr std::array<std::string_view, tab_count> names{"Overview", "Requests", "Timing", "Speculation", "Hardware",
-                                                          "Experts", "Log"};
+                                                          "Experts", "Log",
+                                                          "Cache"};
   for (size_t i = 0; i < names.size(); ++i) {
     const bool here = i == size_t(canvas.view.tab);
     const size_t begin = out.width();
@@ -76,6 +77,7 @@ std::vector<std::string> overview_lines(const Overview& now, const History& hist
     case Tab::hardware: sections = hardware_tab(canvas, room); break;
     case Tab::experts: sections = experts_tab(canvas, room); break;
     case Tab::log: sections = log_tab(canvas, room); break;
+    case Tab::cache: sections = cache_tab(canvas, room); break;
   }
   const auto up = uint64_t(uptime);
   std::vector<std::string> lines{
@@ -103,7 +105,7 @@ std::vector<std::string> overview_lines(const Overview& now, const History& hist
     }
   }
   while (lines.size() + 1 < view.height) add(canvas.row());
-  lines.push_back(frame_bottom(view.keys ? "1-7 Tab ←→ tabs · ↑↓ move · m mouse · Ctrl+C stop" : "keys unavailable · Ctrl+C stop",
+  lines.push_back(frame_bottom(view.keys ? "1-8 Tab ←→ tabs · ↑↓ move · m mouse · Ctrl+C stop" : "keys unavailable · Ctrl+C stop",
                                view.width, view.color));
   return lines;
 }

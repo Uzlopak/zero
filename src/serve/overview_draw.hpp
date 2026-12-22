@@ -52,5 +52,8 @@ constexpr size_t graph_margin = 14;  // columns of the labels left of a graph
 [[nodiscard]] std::vector<Section> hardware_tab(const Canvas&, size_t room);
 [[nodiscard]] std::vector<Section> experts_tab(const Canvas&, size_t room);
 [[nodiscard]] std::vector<Section> log_tab(const Canvas&, size_t room);
+// The row of the listing named `selected`, the first when it is gone.
+[[nodiscard]] size_t cached_cursor(const Overview&, uint64_t selected);
+[[nodiscard]] std::vector<Section> cache_tab(const Canvas&, size_t room);
 [[nodiscard]] Section log_section(const Canvas&, size_t limit, size_t skip);
 }

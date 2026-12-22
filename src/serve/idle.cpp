@@ -41,6 +41,32 @@ IdleServer::Use::~Use() {
   owner.changed_.notify_all();
 }
 
+bool IdleServer::with_live(const std::function<void(ServeApi&)>& work) {
+  std::unique_lock lock(mutex_);
+  if (!live_ || releasing_) return false;
+  ++users_;
+  Use use{*this};
+  auto* api=live_.get();
+  lock.unlock();
+  work(*api);
+  return true;
+}
+CacheListing IdleServer::cache_listing() {
+  CacheListing out;
+  with_live([&](ServeApi& api) {out=api.cache_listing();});
+  return out;
+}
+Status IdleServer::cache_remove(const CachedConversation& row) {
+  Status out=failure("the model is released");
+  with_live([&](ServeApi& api) {out=api.cache_remove(row);});
+  return out;
+}
+std::string IdleServer::cache_preview(const CachedConversation& row) {
+  std::string out="the model is released";
+  with_live([&](ServeApi& api) {out=api.cache_preview(row);});
+  return out;
+}
+
 Status IdleServer::save_cache() {
   std::unique_lock lock(mutex_);
   changed_.wait(lock,[&] {return !releasing_ && !users_;});

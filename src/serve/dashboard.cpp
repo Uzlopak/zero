@@ -34,6 +34,20 @@ class Dashboard::Screen : public std::streambuf {
     uptime_ = uptime;
     draw();
   }
+  Tab tab() {
+    const std::lock_guard lock(mutex_);
+    return view_.tab;
+  }
+  std::optional<CacheAction> take_action() {
+    const std::lock_guard lock(mutex_);
+    if (view_.action.kind == CacheAction::Kind::none) return {};
+    return std::exchange(view_.action, {});
+  }
+  void answer(std::string View::*field, std::string text) {
+    const std::lock_guard lock(mutex_);
+    view_.*field = std::move(text);
+    draw();
+  }
   void input(std::string_view bytes) {
     const std::lock_guard lock(mutex_);
     input_ += bytes;
@@ -119,6 +133,10 @@ Dashboard::~Dashboard() {
 }
 
 void Dashboard::input(std::string_view bytes) { screen_->input(bytes); }
+Tab Dashboard::tab() const { return screen_->tab(); }
+std::optional<CacheAction> Dashboard::take_action() { return screen_->take_action(); }
+void Dashboard::preview(std::string text) { screen_->answer(&View::preview, std::move(text)); }
+void Dashboard::message(std::string text) { screen_->answer(&View::message, std::move(text)); }
 
 void Dashboard::show(Overview sample, std::chrono::steady_clock::time_point now) {
   screen_->sample(std::move(sample), std::chrono::duration<double>(now - sampled_).count(),

@@ -38,6 +38,15 @@ void CheckpointPool::remove(size_t slot,const Checkpoint* victim,bool eviction,b
   if (spill && binding.spill) binding.spill(*old);
 }
 
+void CheckpointPool::forget(size_t slot,const std::function<bool(const Checkpoint&)>& picked) {
+  if (slot>=slots_.size() || !slots_[slot].store) return;
+  std::vector<const Checkpoint*> victims;
+  for (const auto& entry:slots_[slot].store->entries_)
+    if (picked(*entry)) victims.push_back(entry.get());
+  for (const auto* victim:victims) remove(slot,victim,false,false);
+  budget_.reconcile();
+}
+
 bool CheckpointPool::evict(bool optional_only) {
   return budget_.evict_one([this,optional_only](size_t slot,const Checkpoint* victim){
     remove(slot,victim,true,!optional_only);

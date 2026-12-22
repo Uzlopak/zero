@@ -1,4 +1,5 @@
 #include "serve/overview_keys.hpp"
+#include "serve/overview_draw.hpp"
 #include "serve/overview_stats.hpp"
 
 #include <algorithm>
@@ -17,13 +18,22 @@ void open(View& view, size_t tab) {
   view.inspecting = view.typing = false;
   view.moment.reset();
   view.cell.reset();
+  view.confirm = CacheAction::Kind::none;
+  view.preview.clear();
+  view.message.clear();
 }
 // `steps` towards the top of the screen (negative) or the bottom.
 void move(View& view, std::ptrdiff_t steps, const Overview& now, const History& history) {
   const auto shift = [](size_t value, std::ptrdiff_t by, size_t limit) {
     return size_t(std::clamp<std::ptrdiff_t>(std::ptrdiff_t(value) + by, 0, std::ptrdiff_t(limit)));
   };
-  if (view.tab == Tab::requests) {
+  if (view.tab == Tab::cache) {
+    const auto& rows = now.cache.rows;
+    if (rows.empty()) return;
+    view.cached = rows[shift(cached_cursor(now, view.cached), steps, rows.size() - 1)].key();
+    view.preview.clear();
+    view.message.clear();
+  } else if (view.tab == Tab::requests) {
     const auto rows = request_list(now, view.outcome, view.search);
     if (rows.empty()) return;
     const auto at = std::ranges::find(rows, view.selected, &ListRow::id);
@@ -68,6 +78,8 @@ void mouse(View& view, std::string_view report, const Overview& now, const Histo
   for (const auto& spot : spots) {
     if (spot.y != y || x < spot.x || x >= spot.x + spot.width) continue;
     if (spot.kind == Spot::Kind::tab && press) open(view, spot.index);
+    else if (spot.kind == Spot::Kind::cached && press && spot.index < now.cache.rows.size())
+      view.cached = now.cache.rows[spot.index].key(), view.preview.clear(), view.confirm = CacheAction::Kind::none;
     else if (spot.kind == Spot::Kind::moment) view.moment = x - spot.x;
     else if (spot.kind == Spot::Kind::expert) view.layer = spot.index, view.cell = (x - spot.x) / spot.step;
     return;
@@ -82,6 +94,12 @@ void key(View& view, std::string_view& bytes, const Overview& now, const History
     return true;
   };
   const auto at = size_t(view.tab);
+  if (view.confirm != CacheAction::Kind::none) {  // only y deletes; anything else keeps
+    if (bytes.front() == 'y') view.action = {view.confirm, view.cached};
+    view.confirm = CacheAction::Kind::none;
+    bytes.remove_prefix(1);
+    return;
+  }
   if (bytes.starts_with("\x1b[<")) {
     const auto end = bytes.find_first_of("Mm");
     const auto report = bytes.substr(0, end == std::string_view::npos ? bytes.size() : end + 1);
@@ -105,7 +123,15 @@ void key(View& view, std::string_view& bytes, const Overview& now, const History
   }
   if (c == '\t') return open(view, at + 1);
   if (c >= '1' && c < char('1' + tab_count)) return open(view, size_t(c - '1'));
-  if (c == '\x1b' || c == '\x7f') view.inspecting = false, view.moment.reset(), view.cell.reset();
+  if (c == '\x1b' || c == '\x7f') view.inspecting = false, view.moment.reset(), view.cell.reset(), view.preview.clear();
+  else if (view.tab == Tab::cache && (c == '\r' || c == '\n' || c == 'd' || c == 'D')) {
+    if (now.cache.rows.empty()) return;
+    view.cached = now.cache.rows[cached_cursor(now, view.cached)].key();  // the row the cursor is drawn on
+    view.message.clear();
+    if (c == 'd') view.confirm = CacheAction::Kind::remove;
+    else if (c == 'D') view.confirm = CacheAction::Kind::remove_all;
+    else view.action = {CacheAction::Kind::preview, view.cached};
+  }
   else if (c == 'h') slide(view, -1, now);
   else if (c == 'l') slide(view, 1, now);
   else if (c == 'm') view.mouse = !view.mouse;
@@ -127,7 +153,7 @@ bool apply_keys(View& view, std::string& input, const Overview& now, const Histo
   const auto before = [&] {
     return std::tuple(view.tab, view.scroll, view.selected, view.inspecting, view.outcome, view.search, view.typing,
                       view.point, view.range, view.stall_ms, view.minutes, view.layer, view.decode_phase, view.latest_pass,
-                      view.moment, view.cell, view.mouse);
+                      view.moment, view.cell, view.mouse, view.cached, view.confirm, view.action.kind, view.preview);
   };
   const auto old = before();
   std::string_view bytes = input;

@@ -70,7 +70,7 @@ Status generate(const CliOptions& o) {
   gpu.expert_cache_memory_reserve_mib=o.expert_cache_memory_reserve_mib;
   gpu.expert_cache_read_threads=o.expert_cache_read_threads;
   if (!o.cache_disk.empty()) {
-    ZERO_ASSIGN(cache,DiskCache::create(o.cache_disk,uint64_t(o.cache_disk_mib)<<20));
+    ZERO_ASSIGN(cache,DiskCache::create(o.cache_disk,uint64_t(o.cache_disk_mib)<<20,{},{.max_age=int64_t(o.cache_disk_days)*86400,.min_tokens=o.cache_disk_min_tokens}));
     gpu.disk_cache=std::move(cache);
   }
   gpu.checkpoints={o.checkpoints,size_t(o.cache_ram_mib)<<20};

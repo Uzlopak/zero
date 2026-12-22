@@ -163,6 +163,10 @@ class RunnerModel : public ServeModel {
       return size_t(0);
     }
   }
+  Status write_through() override {
+    if constexpr (requires { runner_->write_through(); }) return runner_->write_through();
+    else return {};
+  }
   Status checkpoint(bool end) override {
     if constexpr (requires { runner_->checkpoint(end); }) return runner_->checkpoint(end);
     else return {};

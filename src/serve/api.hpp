@@ -1,4 +1,5 @@
 #pragma once
+#include "serve/cache_browser.hpp"
 #include "core/checkpoint_metrics.hpp"
 #include "text/jinja.hpp"
 #include "serve/generate.hpp"
@@ -51,6 +52,7 @@ struct ServeEngine {
   std::shared_ptr<const ExpertLoadMetrics> expert_loads;
   std::string expert_cache_file;
   std::shared_ptr<const CheckpointMetrics> checkpoint_metrics;
+  CacheBrowser cache_browser{};
 };
 struct HttpCall {
   std::string method, path, authorization, content_type, host, body;
@@ -92,6 +94,10 @@ class ServeApi {
  public:
   ServeApi(ServeEngine engine, ApiOptions options);
   Overview overview();
+  // The disk caches, for the terminal view; never over HTTP.
+  CacheListing cache_listing() const;
+  [[nodiscard]] Status cache_remove(const CachedConversation&);
+  std::string cache_preview(const CachedConversation&) const;
   void handle(const HttpCall&, Responder&);
   void cancel() { cancelled_ = true; }  // ends replies in progress
   size_t sequence_count() const { return slots_.size(); }

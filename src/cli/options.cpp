@@ -74,7 +74,7 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   KvCacheTypes kv;
   bool given=false;  // --spec-draft-n-max was passed
   std::string_view spec_types;  // --spec-type LIST
-  bool disk_size=false,start_size=false;
+  bool disk_size=false,start_size=false,disk_age=false,start_age=false,disk_min=false;
   bool lookup_off=false;  // --spec-ngram-size-n 0 was passed
   for (int i=0;i<argc;++i) {
     const std::string_view flag=argv[i];
@@ -132,6 +132,21 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
       if (!n) return failure("--cache-disk-max-size must be positive");
       o.cache_disk_mib=n;
       disk_size=true;
+      continue;
+    }
+    if (flag=="--cache-disk-max-age" || flag=="--start-cache-max-age") {
+      if (i+1==argc) return failure(std::string(flag)+" needs a number of days");
+      ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],flag));
+      const bool start=flag=="--start-cache-max-age";
+      (start?o.start_cache_days:o.cache_disk_days)=n;
+      (start?start_age:disk_age)=true;
+      continue;
+    }
+    if (flag=="--cache-disk-min-tokens") {
+      if (i+1==argc) return failure("--cache-disk-min-tokens needs a number of tokens");
+      ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],flag));
+      o.cache_disk_min_tokens=n;
+      disk_min=true;
       continue;
     }
     if (flag=="--start-cache-dir") {
@@ -222,6 +237,9 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   if (o.grammar_depth && o.grammar_file.empty()) return failure("--grammar-depth needs --grammar-file FILE");
   if (!o.json_schema_file.empty() && !o.grammar_file.empty()) return failure("--grammar-file and --json-schema-file are exclusive");
   if (disk_size && o.cache_disk.empty()) return failure("--cache-disk-max-size requires --cache-disk DIR");
+  if (disk_min && o.cache_disk.empty()) return failure("--cache-disk-min-tokens requires --cache-disk DIR");
+  if (disk_age && o.cache_disk.empty()) return failure("--cache-disk-max-age requires --cache-disk DIR");
+  if (start_age && o.start_cache_dir.empty()) return failure("--start-cache-max-age requires --start-cache-dir DIR");
   if (!o.start_cache_dir.empty() && !o.start_prompt_cache) return failure("--start-cache-dir requires --start-prompt-cache");
   if (start_size && o.start_cache_dir.empty()) return failure("--start-cache-max-size requires --start-cache-dir DIR");
   if (!o.start_cache_dir.empty() && o.start_cache_dir==o.cache_disk) return failure("--start-cache-dir and --cache-disk need different directories");

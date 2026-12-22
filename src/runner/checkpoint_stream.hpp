@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -15,9 +16,11 @@ struct StreamBuffer {
   std::span<const uint8_t> host;
   std::function<Status(size_t offset,std::span<uint8_t> chunk)> fill;
 };
+struct Segment;
 struct StreamSegment {
   uint32_t from=0, to=0;
   std::vector<StreamBuffer> rows;
+  std::shared_ptr<const Segment> origin{};  // the segment in memory, when the rows are one's
 };
 // A single checkpoint as write_checkpoints() would store it, buffer by buffer.
 struct StreamCheckpoint {
@@ -26,6 +29,7 @@ struct StreamCheckpoint {
   bool end=false;
   std::vector<StreamSegment> segments;  // ascending, each used once
   std::vector<StreamBuffer> whole;
+  std::shared_ptr<const void> keep{};  // whatever the spans point into
   [[nodiscard]] uint64_t bytes() const;
 };
 

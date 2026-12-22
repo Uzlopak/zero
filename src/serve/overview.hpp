@@ -2,6 +2,7 @@
 // What `zero serve` shows in its terminal: one sample of the server, what the view has sampled before,
 // what the viewer has chosen, and the text drawn from them.
 #include "runner/expert_activity.hpp"
+#include "serve/cache_browser.hpp"
 #include "serve/panel_text.hpp"
 #include "serve/device.hpp"
 #include "serve/request_row.hpp"
@@ -42,6 +43,7 @@ struct Overview {
   std::vector<QueueEntry> queue{};
   std::vector<RequestRow> recent{};  // newest first, at most 100
   DeviceStats device{};
+  CacheListing cache{};  // read only while its tab is shown
 };
 // What the view reads once a second. NaN where a value is not there.
 struct Sample {
@@ -59,8 +61,14 @@ struct History {
   std::deque<Sample> samples{};   // oldest first
   std::deque<std::string> log{};  // lines written to the terminal
 };
-enum class Tab { overview, requests, timing, speculation, hardware, experts, log };
-constexpr size_t tab_count = 7;
+enum class Tab { overview, requests, timing, speculation, hardware, experts, log, cache };
+constexpr size_t tab_count = 8;
+// What the cache tab asks of the server.
+struct CacheAction {
+  enum class Kind { none, preview, remove, remove_all };
+  Kind kind = Kind::none;
+  uint64_t row = 0;  // CachedConversation::key()
+};
 struct View {
   size_t width = 80, height = 24;
   bool color = false;
@@ -81,6 +89,10 @@ struct View {
   bool keys = true;                // false: stdin cannot deliver single keys or mouse reports
   std::string links{};             // where the server's pages are, shown under the tabs
   bool decode_phase = true, latest_pass = false;  // which expert counts
+  uint64_t cached = 0;                            // the selected row of the cache tab
+  CacheAction::Kind confirm = CacheAction::Kind::none;  // a deletion waiting for y
+  CacheAction action{};                           // for the server, taken once
+  std::string preview{}, message{};               // the selected row's text; the last failure
 };
 // The expert map draws each cell two columns wide, with every other layer shifted by one.
 constexpr size_t expert_margin = 7;

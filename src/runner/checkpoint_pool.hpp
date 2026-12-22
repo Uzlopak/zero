@@ -26,6 +26,8 @@ class CheckpointPool {
   [[nodiscard]] bool add(size_t slot,Entry entry);
   [[nodiscard]] Entry find(size_t slot,std::span<const uint32_t> input,size_t beyond);
   [[nodiscard]] bool evict(bool optional_only=false);
+  // Removes the slot's checkpoints the predicate picks, without writing them anywhere.
+  void forget(size_t slot,const std::function<bool(const Checkpoint&)>& picked);
   [[nodiscard]] auto usage() const { return budget_.usage(); }
   void measure_peak() { peak_=usage().realized; budget_.measure_eviction(); }
   void rank(serve::EvictionPolicy policy,double ms_per_token) { budget_.rank(policy,ms_per_token); }

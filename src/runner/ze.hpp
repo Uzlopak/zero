@@ -8,6 +8,7 @@
 #include <array>
 #include "runner/checkpoint_pool.hpp"
 #include "runner/checkpoint_stream.hpp"
+#include "runner/write_through.hpp"
 #include "runner/kv_copy_source.hpp"
 #include "ze/copy_batch.hpp"
 #include "runner/expert_activity.hpp"
@@ -173,6 +174,8 @@ class Qwen4Ze {
   // number (0: none, the sequence untouched).
   [[nodiscard]] Status checkpoint(bool end=false,CheckpointRetention retention={});
   [[nodiscard]] Status flush_disk_cache();
+  // After a reply: queues the sequence's newest checkpoint for the disk cache. Never waits for a write.
+  [[nodiscard]] Status write_through();
   // Host memory checkpoints leave free for everything else: the oldest go, or none is kept, rather than take it.
   void set_checkpoint_reserve(uint64_t bytes) { reserve_=bytes; }
   // Siblings receive this registry only after their shared layout is verified.
@@ -283,6 +286,10 @@ class Qwen4Ze {
   void keep_checkpoints_in_host_memory();
   void join_checkpoint_pool(std::shared_ptr<CheckpointPool> pool);
   [[nodiscard]] Status keep_checkpoint(std::shared_ptr<const Checkpoint> entry);
+  // Drops the copies in memory of what was removed from the disk caches.
+  void forget_removed();
+  WriteThrough write_through_;
+  uint64_t removed_seen_=0,removed_starts_seen_=0;
   // KV rows stay in the state until something would overwrite them. rewind() is that moment for the positions from
   // `position` on: it copies out what checkpoints still share there and takes those segments off live_.
   [[nodiscard]] Status rewind(size_t position);

@@ -50,6 +50,8 @@ struct CliOptions {
   std::string cache_disk, json_schema_file, grammar_file;
   uint32_t grammar_depth=0;
   uint32_t cache_disk_mib=8192;
+  uint32_t cache_disk_min_tokens=1000;  // shorter conversations are not written
+  uint32_t cache_disk_days=30;  // unused this long, a stored checkpoint is deleted; 0: never
   uint32_t cache_ram_mib=2048;  // --cache-ram N: the most host memory checkpoints take, MiB (0: none)
   uint32_t checkpoints=32;      // --ctx-checkpoints N: the most kept (0: none)
   bool prompt_cache_ro=false, prompt_cache_all=false;  // llama.cpp's --prompt-cache-ro and --prompt-cache-all
@@ -58,6 +60,7 @@ struct CliOptions {
   bool start_prompt_cache=false;
   std::string start_cache_dir;
   uint32_t start_cache_mib=2048;
+  uint32_t start_cache_days=30;
   TracePhases trace;
 };
 // The most drafts one speculative step returns (0: no speculation). ngram-mod follows a repeat past the model

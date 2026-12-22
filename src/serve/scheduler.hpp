@@ -122,6 +122,7 @@ class ScheduledModel final:public ServeModel {
     return model_.draft(p,t.draft_limit(std::min(maximum,model_.draft_width())));
   }
   [[nodiscard]] Status checkpoint(bool end) override { auto t=scheduler_.turn();return model_.checkpoint(end); }
+  [[nodiscard]] Status write_through() override { auto t=scheduler_.turn();return model_.write_through(); }
   [[nodiscard]] Status checkpoint_at(bool end,CheckpointRetention policy) override {
     auto t=scheduler_.turn();
     return model_.checkpoint_at(end,policy);

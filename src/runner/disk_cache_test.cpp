@@ -60,6 +60,13 @@ std::vector<fs::path> files(const std::string& path) {
     if (entry.path().extension()==".qzc") result.push_back(entry.path());
   return result;
 }
+// What the directory's limit counts: states and segments.
+uint64_t total(const std::string& path) {
+  uint64_t bytes=0;
+  for (const auto& entry:fs::directory_iterator(path))
+    if (entry.path().extension()==".qzc" || entry.path().extension()==".qzr") bytes+=fs::file_size(entry.path());
+  return bytes;
+}
 void private_directory() {
   Scratch root;
   const auto path=root.path+"/disk";
@@ -131,7 +138,7 @@ void eviction() {
   auto cache=test_value(DiskCache::create(path,10000));
   test_ok(cache->spill(id,*sample(2)));
   test_ok(cache->flush());
-  const auto bytes=fs::file_size(files(path).front());
+  const auto bytes=total(path);
   cache.reset();
   auto counters=std::make_shared<CheckpointMetrics>();
   cache=test_value(DiskCache::create(path,2*bytes,counters));
@@ -173,7 +180,7 @@ void in_flight() {
   resume_writer.release();
   test_ok(cache->flush());
   const auto saved=files(root.path);
-  test_require(saved.size()==1 && counters->disk_written_bytes==fs::file_size(saved.front()),
+  test_require(saved.size()==1 && counters->disk_written_bytes==total(root.path),
                "one publication for both siblings");
 
   const HostAlloc read=[&](size_t n)->Result<std::shared_ptr<uint8_t>> {
@@ -181,7 +188,7 @@ void in_flight() {
     return std::shared_ptr<uint8_t>(new uint8_t[n],std::default_delete<uint8_t[]>());
   };
   test_require(bool(test_value(cache->find(id,input,0,read))),"file remains readable after an abandoned restore");
-  const auto capacity=fs::file_size(saved.front());
+  const auto capacity=total(root.path);
   cache.reset();
   cache=test_value(DiskCache::create(root.path,capacity));
   fail_publish=true;
@@ -241,7 +248,7 @@ void start_cache() {
   test_require(!test_value(cache->find(id+1,Tokens{1,2,3,4},0)),"wrong identity is a miss");
   test_require(!test_value(cache->find(id,Tokens{1,9,3,4},0)),"other tokens are a miss");
   // An anchor larger than the whole limit is not written and displaces nothing.
-  const auto bytes=fs::file_size(files(root.path).front());
+  const auto bytes=total(root.path);
   cache.reset();
   cache=test_value(DiskCache::create(root.path,bytes));
   auto large=sample(7);
@@ -310,7 +317,7 @@ void streamed_store() {
   broken=false;
   test_ok(cache->store(id,streamed(*anchor,&broken)));
   test_require(files(root.path).size()==1 && cache->holds(id,anchor->tokens) && staged(root.path)<=stages,"stored once");
-  const auto bytes=fs::file_size(files(root.path).front());
+  const auto bytes=total(root.path);
   test_ok(cache->store(id,streamed(*anchor)));
   test_require(files(root.path).size()==1,"the same tokens are not stored again");
   const auto hit=test_value(cache->find(id,Tokens{1,2,3,4},0));

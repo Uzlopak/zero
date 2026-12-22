@@ -3,16 +3,13 @@
 // streamed buffers go through the same writer, so both make the same file.
 #include "runner/checkpoint_stream.hpp"
 #include "model/state_file.hpp"
-#include "runner/checkpoint_checksum.hpp"
+#include "runner/checkpoint_sections.hpp"
 #include "runner/checkpoints.hpp"
 
-#include <algorithm>
 #include <map>
 
 namespace zero {
 namespace {
-constexpr size_t piece=16u<<20;
-
 struct FileEntry {
   std::vector<uint32_t> fields;  // draft position, end, token count, tokens, segment ids
   std::vector<StreamBuffer> whole;
@@ -21,51 +18,6 @@ struct FilePlan {
   std::vector<StreamSegment> segments;
   std::vector<FileEntry> entries;
   std::span<const uint32_t> index;  // the tokens of a single-entry file, for lookups by header
-};
-
-class Emitter {
- public:
-  Emitter(Qwen4StateWriter& writer, std::span<uint8_t> staging):writer_(writer),staging_(staging) {}
-  [[nodiscard]] Status words(const std::string& name, std::span<const uint32_t> values) {
-    for (const auto value:values) checksum.word(value);
-    return raw(name,{reinterpret_cast<const uint8_t*>(values.data()),values.size_bytes()});
-  }
-  [[nodiscard]] Status buffers(const std::string& name, std::span<const StreamBuffer> list) {
-    checksum.word(list.size());
-    for (size_t j=0;j<list.size();++j) ZERO_CHECK(buffer(name+"."+std::to_string(j),list[j]));
-    return {};
-  }
-  [[nodiscard]] Status finish() {
-    ZERO_CHECK(raw("checksum",{reinterpret_cast<const uint8_t*>(&checksum.value),8}));
-    return writer_.finish();
-  }
-  Checksum checksum;
-
- private:
-  [[nodiscard]] Status raw(const std::string& name, std::span<const uint8_t> bytes) {
-    ZERO_CHECK(writer_.begin(name,bytes.size()));
-    for (size_t done=0;done<bytes.size();done+=piece)
-      ZERO_CHECK(writer_.append(bytes.subspan(done,std::min(piece,bytes.size()-done))));
-    return {};
-  }
-  // Pieces are multiples of 8 bytes except the last, so the checksum matches Checksum::bytes() of the whole.
-  [[nodiscard]] Status buffer(const std::string& name, const StreamBuffer& source) {
-    checksum.word(source.size);
-    ZERO_CHECK(writer_.begin(name,source.size));
-    const size_t step=source.fill?staging_.size()&~size_t(7):piece;
-    if (source.size && !step) return failure("a streamed checkpoint needs a staging buffer of at least 8 bytes");
-    if (!source.fill && source.host.size()!=source.size) return failure("checkpoint buffer size mismatch",ErrorCode::internal);
-    for (size_t done=0;done<source.size;done+=step) {
-      const size_t count=std::min(step,source.size-done);
-      std::span<const uint8_t> bytes=source.fill?staging_.first(count):source.host.subspan(done,count);
-      if (source.fill) ZERO_CHECK(source.fill(done,staging_.first(count)));
-      checksum.feed(bytes);
-      ZERO_CHECK(writer_.append(bytes));
-    }
-    return {};
-  }
-  Qwen4StateWriter& writer_;
-  std::span<uint8_t> staging_;
 };
 
 [[nodiscard]] Status emit(const std::string& path, uint64_t identity, const FilePlan& plan, std::span<uint8_t> staging) {

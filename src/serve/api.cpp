@@ -324,11 +324,13 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   const std::string_view finish = generation->finish == Finish::length && !stops.stopped() ? "length"
       : !whole.calls.empty() ? "tool_calls" : "stop";
   const auto delivered=[&] {
-    if (session_id.empty()) return;
     // The response is already on the wire. A failed capture invalidates
     // this live slot and the next request can rebuild from its transcript.
-    if (auto saved=lease.session().complete_turn(session_id,*generation);!saved)
-      std::cerr<<"conversation parking failed: "<<saved.error().message<<'\n';
+    if (!session_id.empty())
+      if (auto saved=lease.session().complete_turn(session_id,*generation);!saved)
+        std::cerr<<"conversation parking failed: "<<saved.error().message<<'\n';
+    if (auto written=lease.session().write_through();!written)
+      std::cerr<<"disk cache: "<<written.error().message<<'\n';
   };
   if (request->stream) {
     chunk({}, finish, request->include_usage ? "" : ",\"timings\":" + timings(*generation));

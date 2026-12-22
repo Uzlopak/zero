@@ -77,8 +77,54 @@ Status Qwen4Ze::keep_checkpoint(std::shared_ptr<const Checkpoint> entry) {
   return {};
 }
 
+void Qwen4Ze::forget_removed() {
+  const auto take=[&](const std::shared_ptr<DiskCache>& disk,uint64_t& seen) {
+    if (!disk) return;
+    for (const auto& gone:disk->removed_since(seen)) {
+      if (gone.identity!=checkpoint_layout_) continue;
+      // Of the same conversation: either begins the other.
+      const auto same=[&](const Checkpoint& entry) {
+        const auto n=std::min(entry.tokens.size(),gone.tokens.size());
+        return std::ranges::equal(std::span(entry.tokens).first(n),std::span(gone.tokens).first(n));
+      };
+      if (pool_) pool_->forget(pool_slot_,same);
+      else checkpoints_.forget(same);
+    }
+  };
+  take(options_.disk_cache,removed_seen_);
+  take(options_.start_cache,removed_starts_seen_);
+}
+
+Status Qwen4Ze::write_through() {
+  const auto& disk=options_.disk_cache;
+  if (!disk || failed_ || vision_ || tokens_.empty()) return {};
+  forget_removed();
+  const auto started=std::chrono::steady_clock::now();
+  WriteThrough::Choice choice;
+  {
+    auto lock=pool_?pool_->guard():std::unique_lock<std::mutex>{};
+    choice=write_through_.choose(checkpoints_.entries(),tokens_);
+  }
+  // Too short is not a write skipped for being busy: nothing is recorded or counted.
+  if (!choice.entry || choice.entry->tokens.size()<disk->min_tokens()) return {};
+  ZERO_ASSIGN(identity,state_identity());
+  const auto queued=disk->offer(identity,*choice.entry,cache_headroom(checkpoint_reserve()),choice.replaces);
+  if (!queued) {
+    report(std::unexpected(queued.error()));
+    return {};
+  }
+  if (*queued) write_through_.wrote(choice.entry->tokens);
+  if (auto* metrics=options_.checkpoint_metrics.get()) {
+    ++(*queued?metrics->write_throughs:metrics->write_throughs_skipped);
+    metrics->write_through_nanoseconds+=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now()-started).count());
+  }
+  return {};
+}
+
 Status Qwen4Ze::flush_disk_cache() {
   const auto& disk=options_.disk_cache;
+  forget_removed();
   // Anchors are written as they are captured; this waits for the last write.
   Status started=options_.start_cache?options_.start_cache->flush():Status{};
   if (!disk) return started;
@@ -119,6 +165,7 @@ std::optional<size_t> Qwen4Ze::local_checkpoint(std::span<const uint32_t> input)
 
 Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size_t beyond,
                                                const RestoreSelector& choose) {
+  forget_removed();
   const auto start=std::chrono::steady_clock::now();
   auto source=&CheckpointMetrics::local;
   auto found=pool_?pool_->find(pool_slot_,input,beyond):checkpoints_.find(input,beyond);
@@ -171,6 +218,12 @@ Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size
       source=&CheckpointMetrics::shared;
       ZERO_CHECK(keep_checkpoint(found));
     }
+  }
+  if (found && (source==&CheckpointMetrics::local || source==&CheckpointMetrics::shared) &&
+      (options_.disk_cache || options_.start_cache)) {
+    ZERO_ASSIGN(identity,state_identity());
+    for (const auto& disk:{options_.disk_cache,options_.start_cache})
+      if (disk) disk->touch(identity,found->tokens);
   }
   auto* trace=CacheTrace::current;
   if(trace) trace->lookup_ms=CacheTrace::elapsed(start);

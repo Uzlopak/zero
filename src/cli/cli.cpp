@@ -18,7 +18,7 @@ constexpr Alias aliases[]{{"-m","--model"},{"-p","--prompt"},{"-n","--predict"},
 constexpr std::string_view valued[]{
     "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--mmproj","--asr-model","--image","--host",
     "--port","--api-key","--api-key-file","--slot-save-path","--fit-target","--reasoning-budget","--top-k","--min-p","--mcp-origin","--alias","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
-    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-disk","--cache-disk-max-size","--start-cache-dir","--start-cache-max-size","--json-schema-file","--grammar-file","--grammar-depth","--cache-ram","--ctx-checkpoints","--parallel","--draft-budget"};
+    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-disk","--cache-disk-max-size","--cache-disk-max-age","--cache-disk-min-tokens","--start-cache-dir","--start-cache-max-size","--start-cache-max-age","--json-schema-file","--grammar-file","--grammar-depth","--cache-ram","--ctx-checkpoints","--parallel","--draft-budget"};
 }
 std::vector<std::string> cli_llama_aliases(std::span<const char* const> arguments) {
   std::vector<std::string> out(arguments.begin(),arguments.end());
@@ -31,7 +31,9 @@ std::vector<std::string> cli_llama_aliases(std::span<const char* const> argument
 }
 std::string_view cli_help() {
   static const std::string help=std::string(
-         "usage: zero -m FILE [-p TEXT | -cnv] [options]   answer one prompt, or chat (the default without -p)\n"
+         "usage: zero                                       menu for the server's settings, then serve\n"
+         "         [--model-dir DIR] [--dflash2-dir DIR]     where the menu looks for the models\n"
+         "       zero -m FILE [-p TEXT | -cnv] [options]   answer one prompt, or chat (the default without -p)\n"
          "       zero asr --model DIR --audio FILE       transcribe 16 kHz PCM16 WAV audio\n"
          "       zero serve -m FILE [options]              OpenAI-compatible server\n"
          "       zero bench -m FILE [options]              prompt and generation speed, as llama-bench\n"
@@ -77,6 +79,8 @@ std::string_view cli_help() {
          "        --prompt-cache-ro   use the cache file but never write it\n"
          "        --prompt-cache-all  save again after the answer (the next prompt must continue the conversation)\n"
          "  --cache-disk DIR        persist evicted checkpoints (--cache-disk-max-size MiB, default 8192)\n"
+         "  --cache-disk-max-age N  delete those unused for N days (default 30; 0: keep)\n"
+         "  --cache-disk-min-tokens N  do not write conversations shorter than this (default 1000)\n"
          "  --grammar-file FILE     constrain output to a GBNF grammar\n"
          "  --grammar-depth N       optionally bound byte grammars to N active rules (1 to 64)\n"
          "  --json-schema-file FILE constrain generated JSON to a schema\n"

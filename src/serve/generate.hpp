@@ -150,6 +150,8 @@ class ServeModel {
   // of `input` (the number restored, 0 for none). Models that cannot do either keep these.
   [[nodiscard]] virtual Result<size_t> load_state(const std::string&, std::span<const uint32_t>) { return size_t(0); }
   [[nodiscard]] virtual Status save_state(const std::string&) { return {}; }
+  // After a reply: starts writing the sequence's newest checkpoint to the disk cache, if it has one.
+  [[nodiscard]] virtual Status write_through() { return {}; }
 };
 
 enum class TurnParking { off, eager, displace, spare };
@@ -202,6 +204,7 @@ class Session {
   [[nodiscard]] Result<size_t> save_slot(const std::string& path);
   [[nodiscard]] Result<size_t> erase_slot();
   [[nodiscard]] Status complete_turn(std::string_view session_id,const Generation& result);
+  [[nodiscard]] Status write_through() { return model_.write_through(); }
   bool continues(std::string_view session_id,size_t matched,size_t prompt) const {
     return !session_id.empty() && matched && matched==consumed_.size() && matched<prompt &&
            session_id==session_id_;

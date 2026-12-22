@@ -2,6 +2,8 @@
 #include "cli/cli.hpp"
 #include "cli/asr.hpp"
 #include "cli/connect.hpp"
+#include "cli/launch.hpp"
+#include "core/terminal.hpp"
 #include "cli/download.hpp"
 #include "cli/preset.hpp"
 #include "cli/split_experts.hpp"
@@ -54,9 +56,16 @@ static int dispatch(int argc, char** argv) {
     std::cout << zero::cli_help();
     return 0;
   }
-  if (command.empty()) {
-    std::cerr << zero::cli_help();
-    return 1;
+  // Bare `zero` on a terminal is the menu for the server's settings.
+  if (command.empty() || command == "--model-dir" || command == "--dflash2-dir") {
+    if (!zero::is_terminal(stdin) || !zero::is_terminal(stdout)) {
+      std::cerr << zero::cli_help();
+      return 1;
+    }
+    auto result = zero::run_launch({argv + 1, argv + argc}, argv[0]);
+    if (result) return *result;
+    std::cerr << "zero: " << result.error().message << '\n';
+    return 2;
   }
   // `serve` translates its own arguments.
   if (command == "serve") return zero::run_serve_cli(argc - 1, argv + 1, argv[0]);

@@ -142,7 +142,8 @@ Status Qwen4Ze::rewind(size_t position) {
       else if (*free>=segment.pending+checkpoint_reserve()) break;
       else if (!checkpoints_.evict()) status=failure("Qwen4: not enough memory",ErrorCode::internal);
     }
-    if (status && live_[i].use_count()>1) status=fetch_rows(segment);
+    // Without a pool, rows left in the state were not charged to the RAM cache until now.
+    if (status && live_[i].use_count()>1 && (pool_ || checkpoints_.make_room(segment))) status=fetch_rows(segment);
     if (segment.rows.empty()) checkpoints_.drop(&segment);
     if (!status && status.error().code==ErrorCode::level_zero) out=status;
   }
@@ -354,12 +355,16 @@ Status Qwen4Ze::checkpoint(bool end,CheckpointRetention retention) {
   if (failed_ || tokens_.empty()) return {};
   if (!options_.disk_cache && (!checkpoints_.limits().bytes || !checkpoints_.limits().count)) return {};
   // One that alone exceeds the limit would not be kept: its rows are not copied, or held, either.
-  size_t bytes=0;
+  size_t bytes=0,kept_whole=0;
   for (const auto& [name,buffer]:weights_->states()) {
     const StateRows rows=state_rows(name,buffer->size());
     bytes+=rows.row?qwen4_state_range(rows,0,tokens_.size(),buffer->size()).bytes:buffer->size();
+    if (!rows.row) kept_whole+=buffer->size();
   }
-  if (!options_.disk_cache && bytes>checkpoints_.limits().bytes) {
+  // One slot without a disk cache leaves the rows in the state until something overwrites them: they take no
+  // host memory yet. A pool or a disk cache copies them at once.
+  const size_t charged=pool_ || options_.disk_cache?bytes:kept_whole;
+  if (!options_.disk_cache && charged>checkpoints_.limits().bytes) {
     if(trace) {trace->miss="size_limit";trace->capture_ms+=CacheTrace::elapsed(started);}
     live_.clear();
     return {};
@@ -369,7 +374,7 @@ Status Qwen4Ze::checkpoint(bool end,CheckpointRetention retention) {
     // displace a required entry, even when the host headroom guard fires.
     const auto limit=checkpoints_.limits();
     const auto used=pooled_checkpoint_bytes().value_or(checkpoints_.bytes());
-    if (limit.count<=1 || used>limit.bytes || bytes>(limit.bytes-used)/2 ||
+    if (limit.count<=1 || used>limit.bytes || charged>(limit.bytes-used)/2 ||
         !checkpoints_.accepts_tail(tokens_)) return {};
   }
   // Under memory pressure the anchor is an ordinary checkpoint: not protected and not written.

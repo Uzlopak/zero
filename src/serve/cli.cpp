@@ -48,8 +48,8 @@ constexpr std::string_view usage =
     "       [--api-key-file FILE] [--sleep-idle-seconds N]\n"
     "       [--reasoning-budget N]  limit thinking tokens when enabled (-1 unrestricted, 0 closes immediately)\n"
     "       [--mcp-origin ORIGIN]  allow a browser MCP destination such as https://tools.example (repeatable)\n"
-    "       [--cache-disk DIR [--cache-disk-max-size MIB]]  private cache, default limit 8192 MiB\n"
-    "       [--start-prompt-cache [--start-cache-dir DIR [--start-cache-max-size MIB]]]  keep conversation starts, default 2048 MiB\n"
+    "       [--cache-disk DIR [--cache-disk-max-size MIB] [--cache-disk-max-age DAYS] [--cache-disk-min-tokens N]]  private cache, 8192 MiB, 30 days, 1000 tokens\n"
+    "       [--start-prompt-cache [--start-cache-dir DIR [--start-cache-max-size MIB] [--start-cache-max-age DAYS]]]  keep conversation starts, 2048 MiB, 30 days\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
     "  --no-stats                      keep plain log lines instead of the full-screen statistics view\n"
     "  --ple FILE                      Qwen4 engram table in Q8_0 or BF16 format\n"
@@ -65,6 +65,7 @@ constexpr std::string_view usage =
 bool qwen4_flag(std::string_view flag) {
   return flag == "--ple" || flag == "--mmproj" || flag == "--model-draft" || flag == "--spec-type" || flag == "--spec-ngram-size-n" ||
          is_expert_cache_flag(flag) || flag == "--cache-ram" || flag == "--cache-disk" || flag == "--cache-disk-max-size" ||
+         flag == "--cache-disk-max-age" || flag == "--cache-disk-min-tokens" || flag == "--start-cache-max-age" ||
          flag == "--start-cache-dir" || flag == "--start-cache-max-size" ||
          flag == "--ctx-checkpoints" || is_kv_cache_type_flag(flag);
 }
@@ -246,6 +247,21 @@ Result<Options> parse(int argc, char** argv) {
   return engine;
 }
 
+// What the cache tab asked for, on the row as the server lists it now.
+template<class Api>
+void perform(Api& api,Dashboard& dashboard,const CacheAction& action) {
+  const auto listing=api.cache_listing();
+  std::string failed;
+  bool found=false;
+  for (const auto& row:listing.rows) {
+    if (action.kind!=CacheAction::Kind::remove_all && row.key()!=action.row) continue;
+    found=true;
+    if (action.kind==CacheAction::Kind::preview) return dashboard.preview(api.cache_preview(row));
+    if (auto removed=api.cache_remove(row);!removed) failed=removed.error().message;
+  }
+  dashboard.message(!found?"that conversation is no longer in the cache":failed);
+}
+
 template<class Api>
 [[nodiscard]] Status serve(Api& api,const Options& options,std::string_view model,uint32_t context,
                            const std::string& loaded) {
@@ -296,10 +312,19 @@ template<class Api>
         continue;
       }
       if (std::chrono::steady_clock::now() >= next && in_foreground(stderr)) {
-        dashboard->show(api.overview());
+        auto sample = api.overview();
+        if (dashboard->tab() == Tab::cache) sample.cache = api.cache_listing();
+        dashboard->show(std::move(sample));
         next = std::chrono::steady_clock::now() + std::chrono::seconds(1);
       }
+      const Tab before = dashboard->tab();
       dashboard->input(keys->read(100));
+      if (const auto action = dashboard->take_action()) {
+        perform(api, *dashboard, *action);
+        next = std::chrono::steady_clock::now();
+      }
+      // The listing is read at once when its tab opens.
+      if (dashboard->tab() == Tab::cache && before != Tab::cache) next = std::chrono::steady_clock::now();
     }
   }
   begin_shutdown();

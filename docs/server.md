@@ -362,7 +362,7 @@ control their own tool loops.
 ## Terminal overview
 
 When `zero serve` runs in the foreground of a terminal, it opens a full-screen
-view of the running server, with the figures of the web console. `1` to `7`,
+view of the running server, with the figures of the web console. `1` to `8`,
 `Tab` or the left and right arrows pick a tab; up, down and page up/down move.
 
 Point with the mouse at a hardware graph to read every graph at that moment, or
@@ -379,6 +379,7 @@ mouse is reported, hold `Shift` to select text, or press `m` to turn it off.
 | Hardware | GPU and package readings and their graphs over time | `r` 1, 5 or 15 minutes |
 | Experts | Layer by expert map, loaded experts and cache loads | `p` phase, `w` window |
 | Log | The last 1,000 lines written to stderr | |
+| Cache | The disk caches, one row per conversation | `↑`/`↓` select, `Enter` show its text, `d` delete, `D` delete all |
 
 The statistics mean what [the web console's](#statistics-overview) mean. Hardware
 history starts when the view opens. The log is printed to the ordinary screen
@@ -696,3 +697,13 @@ exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
 - Listening beyond this computer requires `--api-key` or `--api-key-file`. There are no CORS headers, `POST` requires
   `Content-Type: application/json`, and a loopback server refuses other `Host` names.
 - The HTTP layer is civetweb. The engine itself still builds only on Linux.
+
+## Menu launcher
+
+`zero` on its own (or `scripts/run.sh`) shows the main settings of `zero serve`
+with a memory estimate, then starts it. The choices are kept in
+`~/.config/zero/run.conf`.
+Models are looked for in `~/models/Qwen4-35B-A3B-GGUF` and
+`~/models/Qwen4-35B-A3B-DFlash2`; `--model-dir` and `--dflash2-dir` change that.
+It takes no other flags: it prints the `zero serve` command it runs, to copy
+and extend. Without a terminal, bare `zero` prints the help.

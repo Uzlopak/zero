@@ -126,7 +126,11 @@ target_sources(zero_serve PRIVATE src/serve/advanced_request.cpp src/serve/prefi
     src/serve/slot_control.cpp src/serve/slot_directory.cpp src/serve/logprobs.cpp src/serve/idle.cpp src/serve/api_keys.cpp
     src/serve/overview.cpp src/serve/overview_collect.cpp src/serve/overview_stats.cpp src/serve/overview_widgets.cpp src/serve/overview_keys.cpp
     src/serve/tab_overview.cpp src/serve/tab_requests.cpp src/serve/tab_inspector.cpp src/serve/tab_timing.cpp src/serve/tab_speculation.cpp
-    src/serve/tab_hardware.cpp src/serve/tab_experts.cpp src/serve/dashboard.cpp src/serve/panel_text.cpp src/serve/request_log.cpp)
+    src/serve/tab_hardware.cpp src/serve/tab_experts.cpp src/serve/dashboard.cpp src/serve/panel_text.cpp src/serve/request_log.cpp
+    src/serve/tab_cache.cpp src/serve/cache_browser.cpp)
+add_executable(serve_cache_browser_test src/serve/cache_browser_test.cpp)
+target_link_libraries(serve_cache_browser_test PRIVATE structured_test_fixtures)
+add_test(NAME serve_cache_browser COMMAND serve_cache_browser_test)
 add_executable(serve_request_log_test src/serve/request_log_test.cpp)
 target_link_libraries(serve_request_log_test PRIVATE structured_test_fixtures)
 add_test(NAME serve_request_log COMMAND serve_request_log_test)
@@ -551,6 +555,8 @@ add_executable(kv_cache_type_test src/core/kv_cache_type_test.cpp)
 target_link_libraries(kv_cache_type_test PRIVATE zero_core)
 add_test(NAME kv_cache_type COMMAND kv_cache_type_test)
 
+# The menu of bare `zero`, in front of `zero serve`.
+target_sources(zero PRIVATE src/cli/launch.cpp src/cli/launch_menu.cpp src/cli/launch_settings.cpp)
 # `zero serve` and `zero bench`.
 target_sources(zero PRIVATE src/serve/cli.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp src/bench/cli.cpp
   src/bench/qwen4.cpp src/bench/metric_stream.cpp)
@@ -607,6 +613,17 @@ add_executable(checkpoint_stream_test src/runner/checkpoint_stream_test.cpp src/
 target_include_directories(checkpoint_stream_test PRIVATE src)
 add_dependencies(checkpoint_stream_test no_exceptions_policy)
 add_test(NAME checkpoint_stream COMMAND checkpoint_stream_test)
+add_executable(write_through_test src/runner/write_through_test.cpp src/runner/write_through.cpp src/runner/checkpoints.cpp
+    src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
+    src/runner/checkpoint_file.cpp src/runner/checkpoint_stream.cpp src/model/state_file.cpp)
+target_include_directories(write_through_test PRIVATE src)
+add_test(NAME write_through COMMAND write_through_test)
+add_executable(disk_cache_format_test src/runner/disk_cache_format_test.cpp src/runner/disk_cache_format.cpp
+    src/runner/checkpoints.cpp src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp
+    src/runner/checkpoint_file.cpp src/runner/checkpoint_stream.cpp src/model/state_file.cpp)
+target_include_directories(disk_cache_format_test PRIVATE src)
+add_dependencies(disk_cache_format_test no_exceptions_policy)
+add_test(NAME disk_cache_format COMMAND disk_cache_format_test)
 add_executable(qwen4_kv_nvfp4_test src/reference/kv_nvfp4_test.cpp)
 target_link_libraries(qwen4_kv_nvfp4_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_kv_nvfp4 COMMAND qwen4_kv_nvfp4_test)
@@ -690,6 +707,9 @@ target_link_libraries(qwen4_kv_kl PRIVATE qwen4_reference)
 add_executable(options_test src/cli/options_test.cpp)
 target_link_libraries(options_test PRIVATE zero_core)
 add_test(NAME options COMMAND options_test)
+add_executable(launch_test src/cli/launch_test.cpp src/cli/launch_menu.cpp src/cli/launch_settings.cpp)
+target_link_libraries(launch_test PRIVATE zero_core)
+add_test(NAME launch COMMAND launch_test)
 add_executable(chat_session_test src/cli/chat_session_test.cpp src/cli/chat_session.cpp)
 target_link_libraries(chat_session_test PRIVATE zero_core)
 add_test(NAME chat_session COMMAND chat_session_test)
@@ -1031,7 +1051,9 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 target_sources(qwen4_ze PRIVATE src/runner/fit.cpp src/runner/fit_model.cpp src/cli/fit.cpp)
-target_sources(qwen4_ze PRIVATE src/runner/identity.cpp src/runner/checkpoint_cache.cpp src/runner/disk_cache.cpp src/runner/disk_cache_files.cpp src/runner/disk_cache_store.cpp src/runner/anchor_stream.cpp
+target_sources(qwen4_ze PRIVATE src/runner/identity.cpp src/runner/checkpoint_cache.cpp src/runner/disk_cache.cpp src/runner/disk_cache_files.cpp src/runner/disk_cache_store.cpp src/runner/disk_cache_scan.cpp src/runner/disk_cache_write.cpp
+    src/runner/disk_cache_load.cpp src/runner/disk_cache_rows.cpp src/runner/disk_cache_format.cpp src/serve/disk_browser.cpp
+    src/runner/write_through.cpp src/runner/anchor_stream.cpp
     src/runner/checkpoint_budget.cpp src/runner/checkpoint_pool.cpp src/runner/checkpoint_eviction.cpp src/runner/checkpoint_reclaim.cpp src/serve/eviction_policy.cpp
   src/speculation/synthetic.cpp)
 target_link_libraries(qwen4_ze PUBLIC Threads::Threads)
@@ -1058,6 +1080,10 @@ target_link_options(disk_cache_test PRIVATE LINKER:--wrap=renameat2)
 target_link_libraries(disk_cache_test PRIVATE qwen4_ze Threads::Threads)
 add_test(NAME disk_cache COMMAND disk_cache_test)
 set_tests_properties(disk_cache PROPERTIES TIMEOUT 20)
+add_executable(disk_cache_chain_test src/runner/disk_cache_chain_test.cpp)
+target_link_libraries(disk_cache_chain_test PRIVATE qwen4_ze Threads::Threads)
+add_test(NAME disk_cache_chain COMMAND disk_cache_chain_test)
+set_tests_properties(disk_cache_chain PROPERTIES TIMEOUT 20)
 add_executable(synthetic_test src/speculation/synthetic_test.cpp)
 target_link_libraries(synthetic_test PRIVATE qwen4_ze)
 add_dependencies(synthetic_test ze_kernel_synthetic_accept)

@@ -148,8 +148,9 @@ void keys() {
     std::string bytes(typed);
     return apply_keys(view, bytes, now, past);
   };
-  test_require(press("7") && view.tab == Tab::log && press("\t") && view.tab == Tab::overview &&
-               press("\x1b[D") && view.tab == Tab::log && !press("z"), "tabs");
+  test_require(press("8") && view.tab == Tab::cache && press("\t") && view.tab == Tab::overview && press("\x1b[D") && view.tab == Tab::cache && press("7") && view.tab == Tab::log &&
+               press("\t") && view.tab == Tab::cache && press("1") &&
+               press("7") && view.tab == Tab::log && !press("z"), "tabs");
   test_require(press("\x1b[A") && view.scroll == 1, "the log scrolls up");
   test_require(press("2") && press("\x1b[B\x1b[B") && view.selected == "req-0" && press("\r") && view.inspecting &&
                press("\x1b") && !view.inspecting, "cursor and inspector: " + view.selected);

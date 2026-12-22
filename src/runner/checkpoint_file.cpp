@@ -1,6 +1,5 @@
 // Reading checkpoint files; checkpoint_stream.cpp writes them and describes the sections.
-#include "model/state_file.hpp"
-#include "runner/checkpoint_checksum.hpp"
+#include "runner/checkpoint_sections.hpp"
 #include "runner/checkpoints.hpp"
 
 #include <algorithm>
@@ -8,37 +7,6 @@
 #include <map>
 
 namespace zero {
-namespace {
-constexpr size_t piece=16u<<20;
-
-// The file's sections by name.
-struct Sections {
-  Qwen4StateReader& reader;
-  std::map<std::string,const Qwen4StateSection*> named;
-  [[nodiscard]] Result<std::vector<uint32_t>> words(const std::string& name) {
-    const auto found=named.find(name);
-    if (found==named.end() || found->second->size%4 || found->second->size>(128u<<20)) return std::vector<uint32_t>{};
-    std::vector<uint32_t> out(size_t(found->second->size/4));
-    ZERO_CHECK(reader.read(*found->second,0,{reinterpret_cast<uint8_t*>(out.data()),out.size()*4}));
-    return out;
-  }
-  // "name.0", "name.1", ... as long as they go, in one allocation.
-  [[nodiscard]] Result<std::vector<HostBytes>> numbered(const std::string& name, const HostAlloc& memory) {
-    std::vector<const Qwen4StateSection*> found;
-    std::vector<size_t> sizes;
-    for (size_t j=0;named.contains(name+"."+std::to_string(j));++j) {
-      found.push_back(named.at(name+"."+std::to_string(j)));
-      sizes.push_back(size_t(found.back()->size));
-    }
-    ZERO_ASSIGN(out,host_block(sizes,memory));
-    for (size_t j=0;j<out.size();++j)
-      for (size_t done=0;done<out[j].size();done+=piece)
-        ZERO_CHECK(reader.read(*found[j],done,out[j].span().subspan(done,std::min(piece,out[j].size()-done))));
-    return out;
-  }
-};
-}
-
 Status read_checkpoints(const std::string& path, uint64_t identity, CheckpointStore& store, CheckpointValid valid,
                         const void* context) {
   ZERO_ASSIGN(found,Qwen4StateReader::open(path,identity));

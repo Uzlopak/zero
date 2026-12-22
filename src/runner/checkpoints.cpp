@@ -56,6 +56,12 @@ size_t Checkpoint::bytes() const {
   return total;
 }
 
+size_t Checkpoint::held_bytes() const {
+  size_t total=bytes();
+  for (const auto& segment:segments) if (segment->rows.empty()) total-=segment->pending;
+  return total;
+}
+
 bool Checkpoint::materialized() const {
   size_t covered=0;
   for (const auto& segment:segments) {
@@ -77,7 +83,7 @@ size_t CheckpointStore::bytes() const {
     for (const auto& buffer:entry->whole) total+=buffer.size();
     for (const auto& segment:entry->segments) {
       if (!seen.insert(segment.get()).second) continue;
-      if (!segment->device) {total+=segment->bytes(); continue;}
+      if (!segment->device) {if (!segment->rows.empty()) total+=segment->bytes(); continue;}
       // Shorter branches can reference distinct slices of one publication.
       if (devices.insert(segment->device.get()).second) total+=segment->device_bytes;
       for (const auto& row:segment->rows)
@@ -145,6 +151,10 @@ std::vector<const Checkpoint*> CheckpointStore::redundant(const Checkpoint& inco
   return remove;
 }
 
+void CheckpointStore::forget(const std::function<bool(const Checkpoint&)>& picked) {
+  std::erase_if(entries_,[&](const auto& item){return picked(*item);});
+}
+
 bool CheckpointStore::evict() {
   if (entries_.empty()) return false;
   const auto* oldest=victim();
@@ -159,9 +169,24 @@ void CheckpointStore::drop(const Segment* lost) {
   });
 }
 
+bool CheckpointStore::make_room(const Segment& rows) {
+  const auto shares=[&](const auto& entry) {
+    return std::ranges::any_of(entry->segments,[&](const auto& segment) { return segment.get()==&rows; });
+  };
+  bool shared=false;
+  for (const auto& entry:entries_) {
+    if (!shares(entry)) continue;
+    if (rows.pending>limits_.bytes || entry->held_bytes()>limits_.bytes-rows.pending) return false;
+    shared=true;
+  }
+  while (shared && bytes()+rows.pending>limits_.bytes && evict()) shared=std::ranges::any_of(entries_,shares);
+  return shared;
+}
+
 void CheckpointStore::add(std::shared_ptr<const Checkpoint> added) {
-  if (!limits_.bytes || !limits_.count || added->bytes()>limits_.bytes) return;
-  if (added->retention.optional && (!accepts_tail(added->tokens) || bytes()>limits_.bytes-added->bytes())) return;
+  const size_t held=added->held_bytes();
+  if (!limits_.bytes || !limits_.count || held>limits_.bytes) return;
+  if (added->retention.optional && (!accepts_tail(added->tokens) || bytes()>limits_.bytes-held)) return;
   const auto remove=redundant(*added);
   std::erase_if(entries_,[&](const auto& entry) {
     if (std::ranges::contains(remove,entry.get())) return true;

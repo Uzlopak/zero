@@ -216,6 +216,16 @@ int main() {
       "--grammar-depth",limit}),"invalid grammar depth");
   const auto disk=test_value(parse({"--model","m","--ple","e","--cache-disk","dir","--cache-disk-max-size","100","--json-schema-file","s"}));
   test_require(disk.cache_disk=="dir" && disk.cache_disk_mib==100 && disk.json_schema_file=="s","cache and schema options");
+  const auto aged=test_value(parse({"--model","m","--ple","e","--cache-disk","d","--cache-disk-max-age","0",
+      "--start-prompt-cache","--start-cache-dir","s","--start-cache-max-age","7"}));
+  test_require(disk.cache_disk_min_tokens==1000 &&
+               test_value(parse({"--model","m","--ple","e","--cache-disk","d","--cache-disk-min-tokens","0"})).cache_disk_min_tokens==0 &&
+               !parse({"--model","m","--ple","e","--cache-disk-min-tokens","5"}),"a minimum of 1000 tokens unless said");
+  test_require(aged.cache_disk_days==0 && aged.start_cache_days==7 && disk.cache_disk_days==30 && disk.start_cache_days==30,
+               "age limits, 30 days unless said");
+  test_require(!parse({"--model","m","--ple","e","--cache-disk-max-age","5"}) &&
+               !parse({"--model","m","--ple","e","--start-prompt-cache","--start-cache-max-age","5"}) &&
+               !parse({"--model","m","--ple","e","--cache-disk","d","--cache-disk-max-age","x"}),"age needs a directory and a number");
   test_require(!parse({"--model","m","--ple","e","--cache-disk-max-size","5"}),"disk size without directory");
   test_require(test_value(parse({"--model","m","--ple","e","--cache-disk","c","--cache-ram","0"})).cache_ram_mib==0,"disk without RAM");
   const auto flags=test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state","--prompt-cache-ro","--prompt-cache-all"}));

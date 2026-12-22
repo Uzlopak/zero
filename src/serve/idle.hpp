@@ -16,6 +16,10 @@ class IdleServer {
   IdleServer& operator=(const IdleServer&)=delete;
   void handle(const HttpCall&,Responder&);
   Overview overview();
+  // Empty while the model is released: looking does not wake it.
+  CacheListing cache_listing();
+  [[nodiscard]] Status cache_remove(const CachedConversation&);
+  std::string cache_preview(const CachedConversation&);
   size_t sequence_count() const { return metadata_.idle_slots_; }
   void cancel();
   [[nodiscard]] Status save_cache();
@@ -30,6 +34,8 @@ class IdleServer {
     ~Use();
   };
   void monitor();
+  // Runs `work` on the loaded model, without counting as activity. False when it is released.
+  bool with_live(const std::function<void(ServeApi&)>& work);
   [[nodiscard]] ServeApi* wake();
   ServeApi metadata_;
   std::unique_ptr<ServeApi> live_;

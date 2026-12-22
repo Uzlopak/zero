@@ -21,6 +21,11 @@ class Dashboard {
   void show(Overview sample, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
   // Bytes typed at the terminal, see overview_keys.hpp.
   void input(std::string_view bytes);
+  Tab tab() const;
+  // What the cache tab asked for since the last call.
+  [[nodiscard]] std::optional<CacheAction> take_action();
+  void preview(std::string text);  // the answer to a preview
+  void message(std::string text);  // why an action failed
 
  private:
   class Screen;

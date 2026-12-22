@@ -12,7 +12,7 @@ enum class Ink { plain, dim, bold, red, green, yellow, blue, magenta, cyan, heat
 
 // A stretch of the screen that the mouse can point at.
 struct Spot {
-  enum class Kind { tab, moment, expert };
+  enum class Kind { tab, moment, expert, cached };
   Kind kind = Kind::tab;
   size_t x = 0, width = 0, y = 0;
   size_t index = 0;  // the tab, or the layer

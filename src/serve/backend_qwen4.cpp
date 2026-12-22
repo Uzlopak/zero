@@ -1,4 +1,5 @@
 #include "runner/disk_cache.hpp"
+#include "serve/disk_browser.hpp"
 #include "serve/backend_qwen4.hpp"
 
 #include "ze/kernels.hpp"
@@ -60,11 +61,14 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.checkpoint_metrics=std::make_shared<CheckpointMetrics>();
   engine.checkpoint_metrics=gpu.checkpoint_metrics;
   if (!parsed.cache_disk.empty()) {
-    ZERO_ASSIGN(cache,DiskCache::create(parsed.cache_disk,uint64_t(parsed.cache_disk_mib)<<20,gpu.checkpoint_metrics));
+    ZERO_ASSIGN(cache,DiskCache::create(parsed.cache_disk,uint64_t(parsed.cache_disk_mib)<<20,gpu.checkpoint_metrics,
+                                        {.max_age=int64_t(parsed.cache_disk_days)*86400,
+                                         .min_tokens=parsed.cache_disk_min_tokens}));
     gpu.disk_cache=std::move(cache);
   }
   if (!parsed.start_cache_dir.empty()) {
-    ZERO_ASSIGN(cache,DiskCache::create(parsed.start_cache_dir,uint64_t(parsed.start_cache_mib)<<20));
+    ZERO_ASSIGN(cache,DiskCache::create(parsed.start_cache_dir,uint64_t(parsed.start_cache_mib)<<20,{},
+                                        {int64_t(parsed.start_cache_days)*86400}));
     gpu.start_cache=std::move(cache);
   }
   gpu.checkpoints = {parsed.checkpoints, size_t(parsed.cache_ram_mib) << 20};
@@ -79,6 +83,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
     // Arc 140T batched prefill calibration. Restore cost is measured per checkpoint.
     if (gpu.nvfp4_kv && !gpu.max_expert_cache) gpu.checkpoint_replay_ms=1000/653.63;
   }
+  if (gpu.disk_cache || gpu.start_cache) engine.cache_browser=disk_browser(gpu.disk_cache,gpu.start_cache);
   ZERO_ASSIGN(runner, Qwen4Ze::create(files->file, keep->engram, ze_kernel_directory(), gpu));
   if (engine.vision) {
     ZERO_ASSIGN(projector,Projector::open_device(parsed.mmproj,files->file,config,*files->tokenizer,

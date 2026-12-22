@@ -12,8 +12,9 @@
 namespace zero {
 namespace {
 constexpr uint64_t mib=1u<<20;
+}
 
-std::string quote(std::string_view text) {
+std::string shell_quote(std::string_view text) {
   if (!text.empty() && text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./,:+-")==text.npos)
     return std::string(text);
   std::string quoted="'";
@@ -24,6 +25,8 @@ std::string quote(std::string_view text) {
   return quoted+"'";
 }
 
+namespace {
+
 [[nodiscard]] Status check_stream_driver() {
   ZERO_ASSIGN(context,ZeContext::create(false));
   ZERO_CHECK(ZeConditional::create(*context));
@@ -32,19 +35,19 @@ std::string quote(std::string_view text) {
 }
 
 std::string fit_command(std::span<const char* const> args,const CliOptions& o) {
-  std::string line=args.empty()?"zero":quote(args.front());
+  std::string line=args.empty()?"zero":shell_quote(args.front());
   // Preserve a value that looks like a fit flag, e.g. --alias --fit.
   for (size_t i=1;i<args.size();++i) {
     const std::string_view flag=args[i];
     if (flag=="--fit" || flag=="--fit-dry-run") continue;
     if (flag=="--fit-target" || expert_cache_flag(flag)=="--expert-cache-max-slots" ||
         flag=="--expert-cache-memory-reserve-mib") { ++i; continue; }
-    line+=" "+quote(flag);
+    line+=" "+shell_quote(flag);
     if ((i==1 && flag=="serve") || cli_toggle(flag) || i+1>=args.size()) continue;
     ++i;
     if (flag=="--api-key") line+=" \"${ZERO_API_KEY}\"";
     else if (flag=="--prompt" || flag=="-p") line+=" \"${ZERO_PROMPT}\"";
-    else line+=" "+quote(args[i]);
+    else line+=" "+shell_quote(args[i]);
   }
   line+=" --expert-cache-max-slots "+std::to_string(o.max_expert_cache);
   if (o.max_expert_cache || o.explicit_reserve_mib)

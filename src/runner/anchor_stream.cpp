@@ -16,7 +16,7 @@ Result<StreamCheckpoint> Qwen4Ze::anchor_stream(const Checkpoint& saved) const {
     }};
   };
   for (const auto& segment:saved.segments) {
-    StreamSegment part{segment->from,segment->to,{}};
+    StreamSegment part{segment->from,segment->to,{},segment};
     size_t j=0;
     for (const auto& [name,buffer]:weights_->states()) {
       const StateRows rows=state_rows(name,buffer->size());

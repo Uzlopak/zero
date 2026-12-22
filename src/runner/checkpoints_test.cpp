@@ -374,8 +374,7 @@ void limits_and_sharing() {
   none.add(checkpoint(run(2),{},0));
   test_require(none.entries().empty(),"no bytes: nothing is kept");
   test_require(two.evict() && two.evict() && !two.evict(),"evict until empty");
-  // Rows still only in the GPU state count against the limit as if they were here; a checkpoint whose rows are lost
-  // goes, with every other that shares them.
+  // Rows still only in the GPU state take no host memory: they count once they are copied out.
   CheckpointStore lazy({8,1000});
   const auto held=std::make_shared<Segment>();
   held->to=4;
@@ -383,15 +382,31 @@ void limits_and_sharing() {
   const auto early=std::make_shared<Checkpoint>(), later=std::make_shared<Checkpoint>(), other=std::make_shared<Checkpoint>();
   early->tokens={1,2,3,4};
   early->segments={held};
+  early->whole.push_back(bytes(100,1));
   later->tokens={1,2,3,4,5};
   later->segments={held};
+  later->whole.push_back(bytes(100,1));
   other->tokens={9};
+  other->whole.push_back(bytes(350,1));
+  lazy.add(other);  // the least recently used
   lazy.add(early);
   lazy.add(later);
-  lazy.add(other);
-  test_require(early->bytes()==600 && lazy.bytes()==600 && lazy.entries().size()==3,"pending rows count, once");
+  test_require(early->bytes()==700 && lazy.bytes()==550 && lazy.entries().size()==3,"pending rows take nothing yet");
+  // Before the rows are copied out, the least recently used make room for them.
+  test_require(lazy.make_room(*held) && lazy.entries().size()==2 && lazy.bytes()==200,"room is made");
+  held->rows.push_back(bytes(600,2));
+  test_require(lazy.bytes()==800,"copied rows count, once");
   lazy.drop(held.get());
-  test_require(lazy.entries().size()==1 && lazy.bytes()==0,"dropped with every checkpoint that shares them");
+  test_require(lazy.entries().empty() && lazy.bytes()==0,"dropped with every checkpoint that shares them");
+  // Rows that could never fit evict nothing; nor are rows copied that no kept checkpoint shares.
+  const auto huge=std::make_shared<Segment>();
+  huge->to=4;
+  huge->pending=950;
+  early->segments={huge};
+  lazy.add(other);
+  lazy.add(early);
+  test_require(!lazy.make_room(*huge) && lazy.entries().size()==2,"too large to copy: nothing else goes");
+  test_require(!lazy.make_room(*held),"nothing shares them");
 }
 void file() {
   const auto directory=std::filesystem::temp_directory_path()/"zero_checkpoints_test";
