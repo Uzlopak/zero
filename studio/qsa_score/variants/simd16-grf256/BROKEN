@@ -1,0 +1,4 @@
+SIMD16 two-block variant (ocloc compiled, not hand-edited): wrong output in the test case.
+With three visible blocks, block 2 (subgroup 1, lane 0) is 6.5e-08 off the shipped and reference bits; blocks 0 and 1 are exact,
+and one or two visible blocks are exact. Summation order as read from the asm: lane sums by an xor butterfly 4, 2, 1 match
+the reference order; the cause of the one-ulp difference is not identified.

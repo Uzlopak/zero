@@ -1,0 +1,17 @@
+# hc_combine with stride 0, the mix path's form (one inject row for every token), small, for ctest.
+name: hc_combine-shared-test
+reference: hc_combine
+elements: 12288
+buffers:
+  residual: {bytes: 65536, fill: noise}
+  block: {bytes: 16384, fill: noise}
+  inject: {bytes: 64, fill: noise}
+stages:
+  - kernel: hc_combine
+    grid: [8, 12, 1]
+    group: [128, 1, 1]
+    args: [residual, block, inject, 1024, 4, 0]
+    variants:
+      simd16:  {grid: [8, 12, 1], group: [128, 1, 1]}
+      weight4: {grid: [2, 12, 1], group: [128, 1, 1]}
+outputs: [residual]

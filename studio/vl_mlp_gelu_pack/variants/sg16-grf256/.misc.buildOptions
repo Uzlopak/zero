@@ -1,0 +1,1 @@
+-cl-mad-enable -cl-intel-256-GRF-per-thread

@@ -1,0 +1,17 @@
+# vl_merger_input_pack_init over 89128960 words: input is 680 MiB, output 340 MiB, about 1 GB in all.
+name: vl_merger_input_pack_init-1g
+reference: vl_merger_input_pack_init
+elements: 89128960
+buffers:
+  input: {bytes: 713031680, fill: noise}
+  output: {bytes: 356515840}
+  flag: {bytes: 4}
+stages:
+  - kernel: vl_merger_input_pack_init
+    grid: [348160, 1, 1]
+    group: [256, 1, 1]
+    args: [input, output, 89128960, flag]
+    variants:
+      sg16: {grid: [348160, 1, 1], group: [256, 1, 1]}
+      x2:   {grid: [174080, 1, 1], group: [256, 1, 1]}
+outputs: [output, flag]

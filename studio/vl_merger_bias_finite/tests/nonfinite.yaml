@@ -1,0 +1,19 @@
+# vl_merger_bias_finite, nonfinite: +inf and -inf in output, so the flag must come back 0; the count ends inside a
+# work-group. Only the first three words are set, the rest of output is zero.
+name: vl_merger_bias_finite-nonfinite
+reference: vl_merger_bias_finite
+elements: 1000
+buffers:
+  output: {bytes: 8192, words: [2139095040, 4286578688, 1065353216]}
+  bias: {bytes: 8192, fill: noise}
+  flag: {bytes: 4, words: [1]}
+stages:
+  - kernel: vl_merger_bias_finite
+    grid: [4, 1, 1]
+    group: [256, 1, 1]
+    args: [output, bias, 1000, flag]
+    variants:
+      sg16: {grid: [4, 1, 1], group: [256, 1, 1]}
+      grf256: {grid: [4, 1, 1], group: [256, 1, 1]}
+      vec4: {grid: [1, 1, 1], group: [256, 1, 1]}
+outputs: [output, flag]

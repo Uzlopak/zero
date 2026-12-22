@@ -1,0 +1,8 @@
+Id, Name, Section, Value, Type, Visibility, Binding
+0, UNDEF, UNDEF, 0, 0, 0, 0
+1, _entry, .text.gdn_proj, 64, 0, 0, 0
+2, gdn_proj, .text.gdn_proj, 0, 2, 0, 0
+3, _entry, .text.Intel_Symbol_Table_Void_Program, 48, 0, 0, 0
+4, Intel_Symbol_Table_Void_Program, .text.Intel_Symbol_Table_Void_Program, 0, 2, 0, 0
+5, __INTEL_PATCH_CROSS_THREAD_OFFSET_OFF_R0, UNDEF, 0, 0, 0, 1
+6, __const.gdn_proj.order, .data.const, 0, 1, 0, 1

@@ -1,0 +1,18 @@
+# gdn_out_sigmoid over 20480 tokens of 32 heads: x, z and y are 320 MiB each, far past any cache.
+name: gdn_out_sigmoid-1g
+reference: gdn_out_sigmoid
+elements: 83886080
+buffers:
+  x: {bytes: 335544320, fill: noise}
+  w: {bytes: 512, fill: noise}
+  z: {bytes: 335544320, fill: noise}
+  y: {bytes: 335544320}
+  step: {bytes: 16, words: [0, 20480, 897988541, 0]}
+stages:
+  - kernel: gdn_out_sigmoid
+    grid: [2, 20480, 1]
+    group: [128, 1, 1]
+    args: [x, w, z, y, step, 32]
+    variants:
+      thread: {grid: [5120, 1, 1], group: [128, 1, 1]}
+outputs: [y]

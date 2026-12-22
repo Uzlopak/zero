@@ -1,0 +1,17 @@
+# vl_mlp_gelu_pack over about 1 GiB of buffers: input is 8 bytes per word (~683 MiB), output 4 bytes per word (~341 MiB),
+# 89478144 words in 349524 groups of 256, the engine's dispatch of a 1024-patch MLP layer.
+name: vl_mlp_gelu_pack-1g
+reference: vl_mlp_gelu_pack
+elements: 89478144
+buffers:
+  input: {bytes: 715825152, fill: noise}
+  output: {bytes: 357912576, as: fp16}
+stages:
+  - kernel: vl_mlp_gelu_pack
+    grid: [349524, 1, 1]
+    group: [256, 1, 1]
+    args: [input, output, 89478144]
+    variants:
+      sg16:        {grid: [349524, 1, 1], group: [256, 1, 1]}
+      sg16-grf256: {grid: [349524, 1, 1], group: [256, 1, 1]}
+outputs: [output]

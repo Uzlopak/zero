@@ -1,0 +1,21 @@
+# gdn_decode, one token: the shape is fixed (2 MiB state, 32 KB x), so this is the same case as tests/gdn_decode.yaml, not 1 GB.
+name: gdn_decode-1g
+reference: gdn_decode
+elements: 4096
+buffers:
+  x: {bytes: 32768, fill: noise}
+  dt: {bytes: 128, fill: noise}
+  a: {bytes: 128, fill: noise}
+  y: {bytes: 16640}
+  state: {bytes: 2097152, fill: noise}
+  alpha: {bytes: 128, fill: noise}
+  beta: {bytes: 128, fill: noise}
+  step: {bytes: 16, words: [0, 1]}
+stages:
+  - kernel: gdn_decode
+    grid: [4, 32, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, step]
+    variants:
+      grf256:     {grid: [4, 32, 1], group: [128, 1, 1]}
+outputs: [y, state]

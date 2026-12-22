@@ -1,0 +1,20 @@
+# greedy over 1024 rows of 262144 logits: 1 GiB of logits, one dispatch per pass with rows on grid Y as in verification.
+name: greedy-1g
+reference: greedy
+elements: 268435456
+buffers:
+  logits: {bytes: 1073741824, fill: edges}
+  partials: {bytes: 2097152}
+  result: {bytes: 65536}
+stages:
+  - kernel: greedy
+    grid: [256, 1024, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, result, 262144, 0, 256]
+    variants: {simd16: {grid: [256, 1024, 1], group: [128, 1, 1]}, vec4: {grid: [256, 1024, 1], group: [128, 1, 1]}}
+  - kernel: greedy
+    grid: [1, 1024, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, result, 262144, 1, 256]
+    variants: {simd16: {grid: [1, 1024, 1], group: [128, 1, 1]}, vec4: {grid: [1, 1024, 1], group: [128, 1, 1]}}
+outputs: [partials, result]

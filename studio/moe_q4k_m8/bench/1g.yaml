@@ -1,0 +1,18 @@
+# moe_q4k_m8 over about 1 GB: 896 experts of 2048 rows and 1024 inputs (4 blocks) in Q4_K, 8 tokens of 8 slots. Tokens share
+# experts (expert 13 * (t + s) for slot s of token t), so the leader path runs. Correctness only, not timing.
+name: moe_q4k_m8-1g
+reference: moe_q4k_m8
+elements: 131072
+buffers:
+  x: {bytes: 262144, fill: noise}
+  weights: {bytes: 1056964608, fill: fp16}
+  routes: {bytes: 512, words: [0, 13, 26, 39, 52, 65, 78, 91, 0, 0, 0, 0, 0, 0, 0, 0, 13, 26, 39, 52, 65, 78, 91, 104, 0, 0, 0, 0, 0, 0, 0, 0, 26, 39, 52, 65, 78, 91, 104, 117, 0, 0, 0, 0, 0, 0, 0, 0, 39, 52, 65, 78, 91, 104, 117, 130, 0, 0, 0, 0, 0, 0, 0, 0, 52, 65, 78, 91, 104, 117, 130, 143, 0, 0, 0, 0, 0, 0, 0, 0, 65, 78, 91, 104, 117, 130, 143, 156, 0, 0, 0, 0, 0, 0, 0, 0, 78, 91, 104, 117, 130, 143, 156, 169, 0, 0, 0, 0, 0, 0, 0, 0, 91, 104, 117, 130, 143, 156, 169, 182, 0, 0, 0, 0, 0, 0, 0, 0]}
+  y: {bytes: 524800}
+stages:
+  - kernel: moe_q4k_m8
+    grid: [16, 64, 1]
+    group: [128, 1, 1]
+    args: [x, weights, routes, y, 1024, 2048, 1024, 8, 8]
+    variants:
+      cl-grf256: {grid: [16, 64, 1], group: [128, 1, 1]}
+outputs: [y]

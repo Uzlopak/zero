@@ -1,0 +1,17 @@
+# moe_router_m8 over 1 GiB of FP32 router rows: 256 rows of k = 2^20, 8 tokens. Correctness only.
+name: moe_router_m8-1g
+reference: moe_router_m8
+elements: 2048
+buffers:
+  x: {bytes: 33554432, fill: noise}
+  w: {bytes: 1073741824, fill: noise}
+  y: {bytes: 8192}
+stages:
+  - kernel: moe_router_m8
+    grid: [16, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 8, 1048576, 256, 256]
+    variants:
+      rows4: {grid: [8, 1, 1], group: [128, 1, 1]}
+      rows1: {grid: [32, 1, 1], group: [128, 1, 1]}
+outputs: [y]

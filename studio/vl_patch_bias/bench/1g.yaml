@@ -1,0 +1,17 @@
+# vl_patch_bias over 124416000 values (108000 patches of 1152 channels): input and output are 498 MB each, far past any cache.
+name: vl_patch_bias-1g
+reference: vl_patch_bias
+elements: 124416000
+buffers:
+  input: {bytes: 497664000, fill: noise}
+  bias: {bytes: 4608, fill: noise}
+  output: {bytes: 497664000}
+stages:
+  - kernel: vl_patch_bias
+    grid: [972000, 1, 1]
+    group: [128, 1, 1]
+    args: [input, bias, output, 124416000]
+    variants:
+      group256: {grid: [486000, 1, 1], group: [256, 1, 1]}
+      group64:  {grid: [1944000, 1, 1], group: [64, 1, 1]}
+outputs: [output]

@@ -1,0 +1,18 @@
+# attn_merge_q16_compact, small, for ctest: m = 16, 3 rows at token 6 fill the middle of the 8-token tile and cross into the next;
+# tokens 0-5 and 9-15 of the output and the guard tail stay zero. Dense gate closed (Z = 0): 32 segments.
+name: attn_merge_q16_compact-test
+reference: attn_merge_q16_compact
+elements: 3
+buffers:
+  partials: {bytes: 1585152, fill: noise}
+  qg: {bytes: 98304, fill: noise}
+  words: {bytes: 147456}
+  dense: {bytes: 16, words: [0, 0, 0, 0]}
+stages:
+  - kernel: attn_merge_q16_compact
+    grid: [16, 3, 1]
+    group: [64, 1, 1]
+    args: [partials, qg, words, 16, 16, 6, dense]
+    variants:
+      stateless: {grid: [16, 3, 1], group: [64, 1, 1]}
+outputs: [words]

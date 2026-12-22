@@ -1,0 +1,16 @@
+# route_log over 128 Mi words: routes and log are 512 MiB each, far past any cache.
+name: route_log-1g
+reference: route_log
+elements: 134217728
+buffers:
+  routes: {bytes: 536870912, fill: bits}
+  log: {bytes: 536870912}
+stages:
+  - kernel: route_log
+    grid: [1048576, 1, 1]
+    group: [128, 1, 1]
+    args: [routes, log, 134217728, 0]
+    variants:
+      simd16: {grid: [1048576, 1, 1], group: [128, 1, 1]}
+      vec4:   {grid: [262144, 1, 1], group: [128, 1, 1]}
+outputs: [log]

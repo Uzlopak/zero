@@ -1,0 +1,15 @@
+# moe_top over 917504 tokens of 256 experts, top 8: logits is 896 MiB, routes 56 MiB, far past any cache.
+name: moe_top-1g
+reference: moe_top
+elements: 917504
+buffers:
+  logits: {bytes: 939524096, fill: noise}
+  routes: {bytes: 58720256}
+stages:
+  - kernel: moe_top
+    grid: [917504, 1, 1]
+    group: [16, 1, 1]
+    args: [logits, routes, 256, 8]
+    variants:
+      simd8: {grid: [917504, 1, 1], group: [8, 1, 1]}
+outputs: [routes]

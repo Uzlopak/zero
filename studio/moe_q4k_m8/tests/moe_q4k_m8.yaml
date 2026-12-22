@@ -1,0 +1,18 @@
+# moe_q4k_m8, small: three tokens of two slots routing over three experts, so experts are shared between tokens.
+# n = 200 ends a work-group in its second group, and the output has 80 floats past the rows, which must stay zero.
+name: moe_q4k_m8-test
+reference: moe_q4k_m8
+elements: 1200
+buffers:
+  x: {bytes: 12288, fill: noise}
+  weights: {bytes: 172800, fill: fp16}
+  routes: {bytes: 48, words: [0, 1, 0, 0, 1, 2, 0, 0, 2, 0, 0, 0]}
+  y: {bytes: 5120}
+stages:
+  - kernel: moe_q4k_m8
+    grid: [2, 6, 1]
+    group: [128, 1, 1]
+    args: [x, weights, routes, y, 512, 200, 512, 2, 3]
+    variants:
+      cl-grf256: {grid: [2, 6, 1], group: [128, 1, 1]}
+outputs: [y]

@@ -1,0 +1,20 @@
+# moe_router_decode, small, for ctest: 3 tokens, so the 17th group is partial (one shared-gate row of 16), and the
+# outputs are longer than the written part: logits (3 KiB written of 4 KiB) and gate_sum (one word of 16 written per token).
+name: moe_router_decode-test
+reference: moe_router_decode
+elements: 3
+buffers:
+  x: {bytes: 32768, fill: noise}
+  router: {bytes: 1048576, fill: bf16}
+  gate: {bytes: 4096, fill: bf16}
+  logits: {bytes: 4096}
+  gate_sum: {bytes: 256}
+stages:
+  - kernel: moe_router_decode
+    grid: [17, 3, 1]
+    group: [128, 1, 1]
+    args: [x, router, gate, logits, gate_sum]
+    variants:
+      sg16:   {grid: [33, 3, 1], group: [128, 1, 1]}   # logical subgroup 16, one row a subgroup
+      rows2:  {grid: [9, 3, 1], group: [128, 1, 1]}    # two rows a subgroup, x loaded once for both
+outputs: [logits, gate_sum]

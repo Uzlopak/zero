@@ -1,0 +1,18 @@
+# dense_iq4xs, small, for ctest: k = 768 (three blocks a row), n = 20 ends in a partial group of 8 rows (rows 20..23
+# do not exist), and y is 64 floats long, so its tail must stay zero. Weights are fp16 words: d is finite, and the
+# scale and index bytes are random.
+name: dense_iq4xs-test
+reference: dense_iq4xs
+elements: 20
+buffers:
+  x: {bytes: 3072, fill: noise}
+  weights: {bytes: 8160, fill: fp16}
+  y: {bytes: 256}
+stages:
+  - kernel: dense_iq4xs
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, 768, 20]
+    variants:
+      grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y]

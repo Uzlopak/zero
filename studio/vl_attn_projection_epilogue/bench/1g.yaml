@@ -1,0 +1,17 @@
+# vl_attn_projection_epilogue over 88.7 Mi values (mode 2): values and residual are 340 MiB each, far past any cache.
+name: vl_attn_projection_epilogue-1g
+reference: vl_attn_projection_epilogue
+elements: 88704000
+buffers:
+  values: {bytes: 354820096, fill: noise}
+  bias: {bytes: 4608, fill: noise}
+  residual: {bytes: 354820096, fill: noise}
+stages:
+  - kernel: vl_attn_projection_epilogue
+    grid: [693000, 1, 1]
+    group: [128, 1, 1]
+    args: [values, bias, residual, 88704000, 2]
+    variants:
+      vec2: {grid: [693000, 1, 1], group: [128, 1, 1]}
+      vec4: {grid: [693000, 1, 1], group: [128, 1, 1]}
+outputs: [values]

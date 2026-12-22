@@ -1,0 +1,20 @@
+# hc_up_mix_batch, small, for ctest: 20 tokens end in a partial tile of 4, width 64 is two channel groups,
+# xstride is 288 (not 256), and mixed is 1 KiB longer than the written part, which must stay zero.
+name: hc_up_mix_batch-test
+reference: hc_up_mix_batch
+elements: 1280
+buffers:
+  x: {bytes: 23040, fill: small}
+  weights: {bytes: 54272, fill: fp16}
+  residual: {bytes: 20480, fill: noise}
+  w: {bytes: 1024, fill: noise}
+  norms: {bytes: 320, fill: noise}
+  mixed: {bytes: 6144}
+stages:
+  - kernel: hc_up_mix_batch
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [x, weights, residual, w, norms, mixed, 20, 64, 288]
+    variants:
+      grf256: {grid: [3, 2, 1], group: [128, 1, 1]}
+outputs: [mixed]

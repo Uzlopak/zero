@@ -1,0 +1,17 @@
+# attn_merge_q16_compact over 1800 tokens of 16 heads and 32 segments: partials is 951 MB, qg 59 MB, words 16 MB.
+name: attn_merge_q16_compact-1g
+reference: attn_merge_q16_compact
+elements: 1800
+buffers:
+  partials: {bytes: 951091200, fill: noise}
+  qg: {bytes: 58982400, fill: noise}
+  words: {bytes: 15667200}
+  dense: {bytes: 16, words: [0, 0, 0, 0]}
+stages:
+  - kernel: attn_merge_q16_compact
+    grid: [16, 1800, 1]
+    group: [64, 1, 1]
+    args: [partials, qg, words, 1800, 16, 0, dense]
+    variants:
+      stateless: {grid: [16, 1800, 1], group: [64, 1, 1]}
+outputs: [words]

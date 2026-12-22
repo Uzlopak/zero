@@ -1,0 +1,18 @@
+# dense_q6k_m8 with all eight token rows and whole groups: m = 8 over k = 768 (three blocks a row), n = 32 rows
+# (two full groups of 16, one full pair of groups of 32). y is 512 floats long, its tail must stay zero.
+name: dense_q6k_m8-full-test
+reference: dense_q6k_m8
+elements: 32
+buffers:
+  x: {bytes: 24576, fill: noise}
+  weights: {bytes: 20352, fill: fp16}
+  y: {bytes: 2048}
+stages:
+  - kernel: dense_q6k_m8
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, 768, 32, 8]
+    variants:
+      rows2:  {grid: [1, 1, 1], group: [128, 1, 1]}
+      block4: {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [y]

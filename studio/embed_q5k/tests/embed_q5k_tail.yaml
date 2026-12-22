@@ -1,0 +1,16 @@
+# embed_q5k with one extra work-group in x: the groups past hidden must write nothing.
+name: embed_q5k-tail
+reference: embed_q5k
+elements: 9216
+buffers:
+  ids: {bytes: 16, words: [5, 0, 63]}
+  table: {bytes: 33792, fill: fp16}
+  y: {bytes: 40960}
+stages:
+  - kernel: embed_q5k
+    grid: [7, 3, 1]
+    group: [128, 1, 1]
+    args: [ids, table, y, 768, 4, 64]
+    variants:
+      simd16: {grid: [7, 3, 1], group: [128, 1, 1]}
+outputs: [y]

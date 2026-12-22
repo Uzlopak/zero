@@ -1,0 +1,19 @@
+# vl_resize, vertical pass, small: out 9 x 5 from 9 x 13, rows padded to 32 bytes. The last run is cut at the source
+# bottom (y4), and the saturating rows test the clamp of the sum. Partial second group as in the horizontal case.
+name: vl_resize-vertical-test
+reference: vl_resize
+elements: 135
+buffers:
+  src: {bytes: 416, fill: bits}
+  bounds: {bytes: 48, words: [0, 4, 2, 4, 5, 4, 9, 4, 10, 4]}
+  weights: {bytes: 80, words: [4294705152, 2359296, 2359296, 4294705152, 1048576, 1048576, 1048576, 1048576, 3000000, 3000000, 3000000, 3000000, 4292967296, 4292967296, 0, 0, 1000000, 3194304, 0, 0]}
+  dst: {bytes: 256}
+stages:
+  - kernel: vl_resize
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [src, dst, bounds, weights, 9, 13, 9, 5, 32, 3, 4, 1]
+    variants:
+      simd16:  {grid: [2, 1, 1], group: [128, 1, 1]}
+      grf256:  {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [dst]

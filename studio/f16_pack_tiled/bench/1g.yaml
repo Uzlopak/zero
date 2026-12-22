@@ -1,0 +1,18 @@
+# f16_pack_tiled over about 1 GB of buffers: x is 480 MiB (61440 tokens of 2048 channels as float pairs),
+# words and low 240 MiB each, far past any cache. Grid covers every eight-token tile (no partial group).
+name: f16_pack_tiled-1g
+reference: f16_pack_tiled
+elements: 62914560
+buffers:
+  x: {bytes: 503316480, fill: noise}
+  words: {bytes: 251658240}
+  low: {bytes: 251658240}
+stages:
+  - kernel: f16_pack_tiled
+    grid: [491520, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, low, 61440, 2048]
+    variants:
+      tile8: {grid: [61440, 1, 1], group: [128, 1, 1]}
+      tile8-grf256: {grid: [61440, 1, 1], group: [128, 1, 1]}
+outputs: [words, low]

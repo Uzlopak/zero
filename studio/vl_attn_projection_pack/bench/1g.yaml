@@ -1,0 +1,16 @@
+# vl_attn_projection_pack over 89128960 words: input is 713 MB, output 357 MB, far past any cache.
+name: vl_attn_projection_pack-1g
+reference: vl_attn_projection_pack
+elements: 89128960
+buffers:
+  input: {bytes: 713031680, fill: noise}
+  output: {bytes: 356519936}
+stages:
+  - kernel: vl_attn_projection_pack
+    grid: [696320, 1, 1]
+    group: [128, 1, 1]
+    args: [input, output, 89128960]
+    variants:
+      load256:      {grid: [174080, 1, 1], group: [128, 1, 1]}
+      load256-hand: {grid: [174080, 1, 1], group: [128, 1, 1]}
+outputs: [output]

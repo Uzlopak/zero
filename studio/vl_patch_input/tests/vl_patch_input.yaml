@@ -1,0 +1,17 @@
+# vl_patch_input, small, for ctest: a 3 x 2 grid of 32x32 tiles (96 x 64 pixels, 6 tiles, 24 patches). The packed buffer is
+# 4 KiB longer than the 36864 bytes written, and that tail must stay zero. Every group writes its patch, so there is no partial group.
+name: vl_patch_input-test
+reference: vl_patch_input
+elements: 6
+buffers:
+  rgb: {bytes: 18432, fill: bits}
+  packed: {bytes: 40960}
+stages:
+  - kernel: vl_patch_input
+    grid: [2, 12, 2]
+    group: [128, 1, 1]
+    args: [rgb, packed, 3]
+    variants:
+      sg16:      {grid: [2, 12, 2], group: [128, 1, 1]}
+      grf256:    {grid: [2, 12, 2], group: [128, 1, 1]}
+outputs: [packed]

@@ -1,0 +1,17 @@
+# moe_iq4xs with n = 512: the shipped kernel maps its four work-groups to rows in a rotated order.
+# Two routed experts of 512 rows, one block of 256 values per row.
+name: moe_iq4xs-n512
+reference: moe_iq4xs
+elements: 1024
+buffers:
+  x: {bytes: 1024, fill: noise}
+  gate: {bytes: 139264, fill: fp16}
+  up: {bytes: 139264, fill: fp16}
+  routes: {bytes: 8, words: [1, 0]}
+  act: {bytes: 8192}
+stages:
+  - kernel: moe_iq4xs
+    grid: [2, 4, 1]
+    group: [128, 1, 1]
+    args: [x, gate, up, routes, act, 256, 512]
+outputs: [act]

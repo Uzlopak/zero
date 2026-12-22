@@ -1,0 +1,17 @@
+# hc_combine over 12288 tokens x 4 streams x 4096 channels: residual is 768 MiB, block 192 MiB, far past any cache.
+name: hc_combine-1g
+reference: hc_combine
+elements: 201326592
+buffers:
+  residual: {bytes: 805306368, fill: noise}
+  block: {bytes: 201326592, fill: noise}
+  inject: {bytes: 1048576, fill: noise}
+stages:
+  - kernel: hc_combine
+    grid: [32, 49152, 1]
+    group: [128, 1, 1]
+    args: [residual, block, inject, 4096, 4, 6]
+    variants:
+      simd16:  {grid: [32, 49152, 1], group: [128, 1, 1]}
+      weight4: {grid: [8, 49152, 1], group: [128, 1, 1]}
+outputs: [residual]

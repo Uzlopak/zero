@@ -1,0 +1,18 @@
+# attn_merge, small: for ctest. Grid covers 4 tokens, step says 3: the fourth token's rows and the tail of y stay zero.
+name: attn_merge-test
+reference: attn_merge
+elements: 6144
+buffers:
+  partials: {bytes: 1056768, fill: noise}
+  qg: {bytes: 65536, fill: noise}
+  y: {bytes: 32768}
+  step: {bytes: 16, words: [0, 3]}
+stages:
+  - kernel: attn_merge
+    grid: [8, 4, 1]
+    group: [128, 1, 1]
+    args: [partials, qg, y, step, 8, 256, 32]
+    variants:
+      simd8:           {grid: [8, 4, 1], group: [128, 1, 1]}
+      simd8-grf256:    {grid: [8, 4, 1], group: [128, 1, 1]}
+outputs: [y]

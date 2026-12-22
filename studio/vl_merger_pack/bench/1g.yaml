@@ -1,0 +1,17 @@
+# vl_merger_pack over 82944000 words (36000 rows of 2304): input 663 MB, output 332 MB, both far past any cache.
+name: vl_merger_pack-1g
+reference: vl_merger_pack
+elements: 82944000
+buffers:
+  input: {bytes: 663552000, fill: noise}
+  bias: {bytes: 18432, fill: noise}
+  output: {bytes: 331776000, as: fp16}
+stages:
+  - kernel: vl_merger_pack
+    grid: [324000, 1, 1]
+    group: [256, 1, 1]
+    args: [input, bias, output, 82944000]
+    variants:
+      simd16: {grid: [324000, 1, 1], group: [256, 1, 1]}
+      pair4:  {grid: [162000, 1, 1], group: [256, 1, 1]}
+outputs: [output]

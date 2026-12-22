@@ -1,0 +1,18 @@
+# dflash2_conv_ze over 54272 rows of hidden 2048 (engine shape, side 0): x and out are 424 MiB each, dynamic 106 MiB.
+name: dflash2_conv_ze-1g
+reference: dflash2_conv_ze
+elements: 111149056
+buffers:
+  x: {bytes: 444596224, fill: noise}
+  dynamic: {bytes: 111149056, fill: noise}
+  base: {bytes: 32768, fill: noise}
+  out: {bytes: 444596224}
+stages:
+  - kernel: dflash2_conv_ze
+    grid: [16, 54272, 1]
+    group: [128, 1, 1]
+    args: [x, dynamic, base, out, 2048, 2, 16, 0]
+    variants:
+      simd16:        {grid: [16, 54272, 1], group: [128, 1, 1]}
+      simd16-grf256: {grid: [16, 54272, 1], group: [128, 1, 1]}
+outputs: [out]

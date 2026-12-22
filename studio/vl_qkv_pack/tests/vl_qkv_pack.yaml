@@ -1,0 +1,16 @@
+# vl_qkv_pack, small, for ctest: 1189 words, so the last work-group is 37 threads, and the output holds 4 bytes more than written (must stay zero).
+name: vl_qkv_pack-test
+reference: vl_qkv_pack
+elements: 1189
+buffers:
+  input: {bytes: 16384, fill: edges}
+  output: {bytes: 4760}
+stages:
+  - kernel: vl_qkv_pack
+    grid: [10, 1, 1]
+    group: [128, 1, 1]
+    args: [input, output, 1189]
+    variants:
+      simd16:   {grid: [10, 1, 1], group: [128, 1, 1]}
+      vec4:     {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [output]

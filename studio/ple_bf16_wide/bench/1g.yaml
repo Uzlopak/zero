@@ -1,0 +1,14 @@
+# ple_bf16_wide over 64 tokens of 2048: w is 1 GiB of bf16 (262144 rows), far past any cache; y is 64 MiB.
+name: ple_bf16_wide-1g
+reference: ple_bf16_wide
+elements: 16777216
+buffers:
+  x: {bytes: 524288, fill: noise}
+  w: {bytes: 1073741824, fill: bf16}
+  y: {bytes: 67108864}
+stages:
+  - kernel: ple_bf16_wide
+    grid: [4, 16384, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 64, 2048, 262144]
+outputs: [y]

@@ -1,0 +1,18 @@
+# q16_pack over 8192 token rows of 12288 channels (100 Mi values): x and up are 400 MiB each, words 204 MiB.
+name: q16_pack-1g
+reference: q16_pack
+elements: 100663296
+buffers:
+  x: {bytes: 402653184, fill: noise}
+  up: {bytes: 402653184, fill: noise}
+  words: {bytes: 213917696, as: i8}
+  step: {bytes: 16, words: [0, 8192]}
+stages:
+  - kernel: q16_pack
+    grid: [196608, 1, 1]
+    group: [128, 1, 1]
+    args: [x, up, words, step, 8192, 12288, 5]
+    variants:
+      grf256: {grid: [196608, 1, 1], group: [128, 1, 1]}
+      pair:   {grid: [98304, 1, 1], group: [128, 1, 1]}
+outputs: [words]

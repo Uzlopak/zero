@@ -1,0 +1,17 @@
+# vl_patch_input over about 1 GB of buffers: rgb is 342 MiB and packed 684 MiB, far past any cache.
+# 1024 x 114 tiles, the same dispatch as the engine: grid {2, 4 * grid_width, grid_height}.
+name: vl_patch_input-1g
+reference: vl_patch_input
+elements: 116736
+buffers:
+  rgb: {bytes: 358612992, fill: bits}
+  packed: {bytes: 717225984}
+stages:
+  - kernel: vl_patch_input
+    grid: [2, 4096, 114]
+    group: [128, 1, 1]
+    args: [rgb, packed, 1024]
+    variants:
+      sg16:      {grid: [2, 4096, 114], group: [128, 1, 1]}
+      grf256:    {grid: [2, 4096, 114], group: [128, 1, 1]}
+outputs: [packed]

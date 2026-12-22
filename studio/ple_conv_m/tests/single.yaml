@@ -1,0 +1,19 @@
+# ple_conv_m with taps 1 (no history rows, the loop over older taps is empty), one token, 130 channels.
+name: ple_conv_m-single
+reference: ple_conv_m
+elements: 130
+buffers:
+  normed: {bytes: 1024, fill: noise}
+  gated: {bytes: 1024, fill: noise}
+  weights: {bytes: 520, fill: noise}
+  history: {bytes: 4, fill: noise}
+  residual: {bytes: 1024, fill: noise}
+stages:
+  - kernel: ple_conv_m
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, gated, weights, history, residual, 130, 1, 1, 1]
+    variants:
+      simd16: {grid: [2, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [residual]

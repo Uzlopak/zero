@@ -1,0 +1,18 @@
+# dense_q6k_head, small, for ctest: k = 2048 (eight blocks a row), n = 40 rows: five whole groups of eight, since the
+# shipped kernel has no row guard and n must be a multiple of eight. y is 64 floats long, so its tail must stay zero.
+# Weights are fp16 words: d is finite, and the scale and nibble bytes are random.
+name: dense_q6k_head-test
+reference: dense_q6k_head
+elements: 40
+buffers:
+  x: {bytes: 8192, fill: noise}
+  weights: {bytes: 67840, fill: fp16}
+  y: {bytes: 256}
+stages:
+  - kernel: dense_q6k_head
+    grid: [5, 1, 1]
+    group: [64, 1, 1]
+    args: [x, weights, y, 2048, 40]
+    variants:
+      ocloc-grf128: {grid: [5, 1, 1], group: [64, 1, 1]}
+outputs: [y]

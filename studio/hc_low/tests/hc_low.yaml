@@ -1,0 +1,16 @@
+# hc_low, small, for ctest: 1000 rows (a partial work-group of 104), rank 600, so the values below rank go through
+# SiLU and the rest only scale. The kernel works in place: low past rows must keep what it held.
+name: hc_low-test
+reference: hc_low
+elements: 1000
+buffers:
+  low: {bytes: 8192, fill: noise}
+stages:
+  - kernel: hc_low
+    grid: [8, 1, 1]
+    group: [128, 1, 1]
+    args: [low, 1000, 600, 0.25]
+    variants:
+      sg16: {grid: [8, 1, 1], group: [128, 1, 1]}
+      v4:   {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [low]

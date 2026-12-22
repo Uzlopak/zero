@@ -1,0 +1,24 @@
+# hc_mix, small, for ctest: 20 tokens of 512 channels over 4 streams, so the grid covers exactly the mixed values.
+# The GPU exp is approximate, and signed sums come out near zero: hence a small absolute allowance.
+# mixed is longer than the written part, and that tail must stay zero. (hc_mix has no tail guard, so its grid
+# always covers whole tokens of whole 128-value groups: a partial work-group cannot be expressed.)
+name: hc_mix-test
+reference: hc_mix
+elements: 10240
+tolerance: 1e-5
+absolute: 2e-6
+loose: "sigmoid uses the GPU's approximate exp; signed sums come out near zero"
+buffers:
+  normed: {bytes: 163840, fill: noise}
+  gate: {bytes: 163840, fill: noise}
+  mixed: {bytes: 81920}
+stages:
+  - kernel: hc_mix
+    grid: [80, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, gate, mixed, 512, 4]
+    variants:
+      sg16: {grid: [80, 1, 1], group: [128, 1, 1]}
+      vec4: {grid: [20, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [80, 1, 1], group: [128, 1, 1]}
+outputs: [mixed]

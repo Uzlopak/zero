@@ -1,0 +1,20 @@
+# q8_xmx_a16, live tokens and edge rows, for ctest: 24 packed tokens of 256 channels with 13 live, so the first token
+# tile is partial and the second is not computed. 40 rows: the second subgroup of the group has 8 live rows, and its
+# other 24 lanes run past n. y holds 1024 floats, of which 504 are guard words that must stay zero.
+name: q8_xmx_a16-live
+reference: q8_xmx
+elements: 520
+buffers:
+  packed: {bytes: 14080, fill: small}
+  weights: {bytes: 10240, fill: bits}
+  scales: {bytes: 640, fill: fp16}
+  y: {bytes: 4096}
+  step: {bytes: 16, words: [0, 13]}
+stages:
+  - kernel: q8_xmx_a16
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [packed, weights, scales, y, step, 24, 256, 40]
+    variants:
+      as-shipped: {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [y]

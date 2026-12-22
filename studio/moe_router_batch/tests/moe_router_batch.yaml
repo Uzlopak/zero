@@ -1,0 +1,19 @@
+# moe_router_batch, small, for ctest: the router of a prefill (bf16 weights, bit 31 of n set). Thirteen tokens and
+# 40 rows: the token tile and the row group are both partly filled, and the stride leaves 8 unwritten columns a token.
+name: moe_router_batch-test
+reference: moe_router_batch
+elements: 520
+buffers:
+  x: {bytes: 13312, fill: noise}
+  w: {bytes: 20480, fill: bf16}
+  y: {bytes: 3072}
+stages:
+  - kernel: moe_router_batch
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 13, 256, 2147483688, 48]
+    variants:
+      rows4:                {grid: [2, 2, 1], group: [128, 1, 1]}
+      tok16:                {grid: [3, 1, 1], group: [128, 1, 1]}
+      rows4-tok16-grf256:   {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [y]

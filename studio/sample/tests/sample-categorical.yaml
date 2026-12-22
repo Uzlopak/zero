@@ -1,0 +1,37 @@
+# sample with top-p 1 (the engine's categorical path): mode 0, then 3, 4 and 5, with the nucleus being every id.
+name: sample-categorical-test
+reference: sample
+elements: 20002
+buffers:
+  logits: {bytes: 80008, fill: noise}
+  partials: {bytes: 256}
+  picks: {bytes: 128}
+  partial: {bytes: 2048}
+  params: {bytes: 32, words: [1060559726, 1065353216, 1052602532, 1, 1061481551, 1065353216, 1062165545, 0]}
+  sampled: {bytes: 64}
+stages:
+  - kernel: greedy
+    grid: [10, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, picks, 10001, 0, 10]
+  - kernel: greedy
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, picks, 10001, 1, 10]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 0]
+  - kernel: sample
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 3]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 4]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 5]
+outputs: [sampled]

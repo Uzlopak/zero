@@ -1,0 +1,116 @@
+---
+version:         '1.73'
+kernels:
+  - name:            dflash2_bf16
+    user_attributes:
+      intel_reqd_sub_group_size: 16
+      intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
+      reqd_work_group_size: [ 128, 1, 1 ]
+    execution_env:
+      grf_count:       128
+      has_no_stateless_write: true
+      inline_data_payload_size: 32
+      required_work_group_size: [ 128, 1, 1 ]
+      simd_size:       16
+      subgroup_independent_forward_progress: true
+      eu_thread_count: 8
+    payload_arguments:
+      - arg_type:        arg_bypointer
+        offset:          0
+        size:            8
+        arg_index:       0
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          8
+        size:            8
+        arg_index:       1
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          16
+        size:            8
+        arg_index:       2
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_byvalue
+        offset:          24
+        size:            4
+        arg_index:       3
+      - arg_type:        arg_byvalue
+        offset:          28
+        size:            4
+        arg_index:       4
+      - arg_type:        arg_byvalue
+        offset:          32
+        size:            4
+        arg_index:       5
+      - arg_type:        buffer_offset
+        offset:          36
+        size:            4
+        arg_index:       1
+      - arg_type:        arg_bypointer
+        offset:          40
+        size:            4
+        arg_index:       0
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          44
+        size:            4
+        arg_index:       1
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          48
+        size:            4
+        arg_index:       2
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+kernels_misc_info:
+  - name:            dflash2_bf16
+    args_info:
+      - index:           0
+        name:            x
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'uint*;8'
+        type_qualifiers: restrict const
+      - index:           1
+        name:            w
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'ushort*;8'
+        type_qualifiers: restrict const
+      - index:           2
+        name:            y
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float*;8'
+        type_qualifiers: restrict
+      - index:           3
+        name:            m
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+      - index:           4
+        name:            k
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+      - index:           5
+        name:            n
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+l1_cache_policy: wbp
+...

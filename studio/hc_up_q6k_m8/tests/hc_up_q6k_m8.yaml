@@ -1,0 +1,22 @@
+# hc_up_q6k_m8, small, for ctest: width 96 (12 groups of 8 columns, 6 of 16, 24 of 4), m = 3 tokens, so the last pair
+# has a missing second token and the mix runs 3 of 16 token slots. xstride 260 as the engine uses. mixed is 512 floats
+# long, so its tail must stay zero. Weights are fp16 words: every block's d is finite, and every other byte is random.
+name: hc_up_q6k_m8-test
+reference: hc_up_q6k_m8
+elements: 288
+buffers:
+  x: {bytes: 4096, fill: small}
+  weights: {bytes: 81408, fill: fp16}
+  residual: {bytes: 4608, fill: noise}
+  w: {bytes: 1536, fill: noise}
+  norms: {bytes: 64, fill: noise}
+  mixed: {bytes: 2048}
+stages:
+  - kernel: hc_up_q6k_m8
+    grid: [12, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, residual, w, norms, mixed, 96, 260, 3]
+    variants:
+      r4: {grid: [6, 1, 1], group: [128, 1, 1]}
+      r1: {grid: [24, 1, 1], group: [128, 1, 1]}
+outputs: [mixed]

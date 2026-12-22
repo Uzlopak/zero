@@ -1,0 +1,17 @@
+# moe_q5k, small, for ctest: the down mode, every slot reads its own input (xstride k = 768), as the expert product
+# after SiLU does. Same weights and routes as moe_q5k.yaml; y is 1024 bytes, its tail must stay zero.
+name: moe_q5k-slots-test
+reference: moe_q5k
+elements: 160
+buffers:
+  x: {bytes: 12288, fill: noise}
+  weights: {bytes: 126720, fill: fp16}
+  routes: {bytes: 64, words: [5, 0, 3, 1]}
+  y: {bytes: 1024}
+stages:
+  - kernel: moe_q5k
+    grid: [3, 4, 1]
+    group: [128, 1, 1]
+    args: [x, weights, routes, y, 768, 40, 768]
+    variants: {}
+outputs: [y]

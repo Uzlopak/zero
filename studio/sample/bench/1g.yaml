@@ -1,0 +1,85 @@
+# sample over 8 rows of 33554432 logits: 1 GiB of logits, the rest of the case small, far past any cache.
+name: sample-1g
+reference: sample
+elements: 268435456
+buffers:
+  logits: {bytes: 1073741824, fill: noise}
+  partials: {bytes: 2097152}
+  picks: {bytes: 512}
+  partial: {bytes: 16777216}
+  params: {bytes: 128, words: [1059061760, 1063675494, 1056964608, 1, 1059061760, 1063675494, 1056964608, 1, 1059061760, 1063675494, 1056964608, 1, 1059061760, 1063675494, 1056964608, 1, 1059061760, 1063675494, 1056964608, 1, 1059061760, 1063675494, 1056964608, 1, 1059061760, 1063675494, 1056964608, 1, 1059061760, 1063675494, 1056964608, 1]}
+  sampled: {bytes: 128}
+stages:
+  - kernel: greedy
+    grid: [32768, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, picks, 33554432, 0, 32768]
+  - kernel: greedy
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, picks, 33554432, 1, 32768]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 0]
+  - kernel: sample
+    grid: [8192, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 2]
+  - kernel: sample
+    grid: [8192, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 2]
+  - kernel: sample
+    grid: [8192, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 2]
+  - kernel: sample
+    grid: [8192, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 2]
+  - kernel: sample
+    grid: [8192, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 2]
+  - kernel: sample
+    grid: [8192, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 2]
+  - kernel: sample
+    grid: [8192, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 3]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 4]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 33554432, 5]
+outputs: [sampled]

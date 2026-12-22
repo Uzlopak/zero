@@ -1,0 +1,17 @@
+# embed_q5k, small, for ctest: 3 tokens of a 64-row table, 768 channels (3 Q5_K blocks each) into 4 streams.
+# y has room for 4 extra tokens: that tail must stay zero.
+name: embed_q5k-test
+reference: embed_q5k
+elements: 9216
+buffers:
+  ids: {bytes: 16, words: [5, 0, 63]}
+  table: {bytes: 33792, fill: fp16}
+  y: {bytes: 40960}
+stages:
+  - kernel: embed_q5k
+    grid: [6, 3, 1]
+    group: [128, 1, 1]
+    args: [ids, table, y, 768, 4, 64]
+    variants:
+      simd16: {grid: [6, 3, 1], group: [128, 1, 1]}
+outputs: [y]

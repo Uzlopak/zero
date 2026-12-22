@@ -1,0 +1,5 @@
+Id, Name, Section, Value, Type, Visibility, Binding
+0, UNDEF, UNDEF, 0, 0, 0, 0
+1, _entry, .text.ple_bf16_m, 64, 0, 0, 0
+2, ple_bf16_m, .text.ple_bf16_m, 0, 2, 0, 0
+3, __INTEL_PATCH_CROSS_THREAD_OFFSET_OFF_R0, UNDEF, 0, 0, 0, 1

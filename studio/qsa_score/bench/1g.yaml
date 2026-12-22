@@ -1,0 +1,18 @@
+# qsa_score over about 1 GB: 1.8 M pooled blocks (922 MB), two tokens seeing 1.7 M and 0.8 M of them, scores of 1.8 M
+# floats a row. Grid 64 groups (the stride is past 8192 floats), as the prefill dispatches it.
+name: qsa_score-1g
+reference: qsa_score
+elements: 2
+buffers:
+  q: {bytes: 4096, fill: noise}
+  pooled: {bytes: 921600000, fill: noise}
+  scores: {bytes: 14400000}
+  steps: {bytes: 32, words: [6800003, 0, 0, 0, 3200003, 0, 0, 0]}
+stages:
+  - kernel: qsa_score
+    grid: [64, 1, 2]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 1000, 1800000]
+    variants:
+      simd8-pair: {grid: [64, 1, 2], group: [128, 1, 1]}
+outputs: [scores]

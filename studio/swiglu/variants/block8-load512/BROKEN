@@ -1,0 +1,2 @@
+Wrong output. Narrowed to the gate loads: merging up's four loads alone is correct (block8-up512), merging gate's
+into one 512-byte or two 256-byte loads is not. Cause not found. 2026-12-22.

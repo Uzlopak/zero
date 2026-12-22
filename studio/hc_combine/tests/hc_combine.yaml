@@ -1,0 +1,18 @@
+# hc_combine, small, for ctest: 3 tokens x 4 streams x 1024 channels, inject read at stride 6 (not 4), and the
+# residual buffer is 16 KiB longer than the rows written, whose tail must come back unchanged.
+name: hc_combine-test
+reference: hc_combine
+elements: 12288
+buffers:
+  residual: {bytes: 65536, fill: noise}
+  block: {bytes: 16384, fill: noise}
+  inject: {bytes: 128, fill: noise}
+stages:
+  - kernel: hc_combine
+    grid: [8, 12, 1]
+    group: [128, 1, 1]
+    args: [residual, block, inject, 1024, 4, 6]
+    variants:
+      simd16:  {grid: [8, 12, 1], group: [128, 1, 1]}
+      weight4: {grid: [2, 12, 1], group: [128, 1, 1]}
+outputs: [residual]

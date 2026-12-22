@@ -1,0 +1,3 @@
+tt8-grf256 and tt4-grf256 are ocloc compiles of the shipped .cl (stride corrected 192 -> 256, TT 8 or 4, 256 GRF, no spills).
+Both give different FP16 values from the shipped assembly and the CPU reference on moe_iq4xs_joint.yaml and moe_iq4xs_joint_groups.yaml (first mismatch: entry 0, channel 0 gives -0 where the reference gives 0; the same pattern at TT 4 and TT 8, so the difference is in the per-tile arithmetic, not the tiling).
+The shipped .asm matches the reference bit for bit. The cause in the .cl baseline was not isolated.

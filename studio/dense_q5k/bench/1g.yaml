@@ -1,0 +1,16 @@
+# dense_q5k over about 1 GB of Q5_K weights: n = 355312 rows of k = 4096 (16 blocks, 2816 bytes a row).
+name: dense_q5k-1g
+reference: dense_q5k
+elements: 355312
+buffers:
+  x: {bytes: 16384, fill: noise}
+  weights: {bytes: 1000558592, fill: fp16}
+  y: {bytes: 1421248}
+stages:
+  - kernel: dense_q5k
+    grid: [22207, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, 4096, 355312]
+    variants:
+      grf256: {grid: [22207, 1, 1], group: [128, 1, 1]}
+outputs: [y]

@@ -1,0 +1,17 @@
+# dense_q4k, small, for ctest: 203 rows end in a partial group of 8 (the last three rows), k spans four blocks,
+# and y is 53 floats longer than the rows, whose tail must stay zero.
+name: dense_q4k-test
+reference: dense_q4k
+elements: 203
+buffers:
+  x: {bytes: 4096, fill: noise}
+  weights: {bytes: 116928, fill: fp16}
+  y: {bytes: 1024}
+stages:
+  - kernel: dense_q4k
+    grid: [26, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, 1024, 203]
+    variants:
+      merged-head: {grid: [26, 1, 1], group: [128, 1, 1]}
+outputs: [y]

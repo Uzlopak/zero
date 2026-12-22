@@ -1,0 +1,21 @@
+# qsa_select, small, for ctest: six tokens of one run, each with its own position. Tokens 0 and 1 see at most 64 blocks
+# (the list is their positions); 2 is the first with a 65th block; 3 ends a block with the tail of one position; 4 is
+# 300 visible blocks (the last 128-block chunk is partial); 5 ends with a three-position tail. The scores hold ties
+# (edges fill: 0, -0, 1 and -1 share keys), and cells has guard dwords past every row.
+name: qsa_select-test
+reference: qsa_select
+elements: 6
+buffers:
+  scores: {bytes: 9216, fill: edges}
+  steps: {bytes: 96, words: [5,0,0,0, 255,0,0,0, 256,0,0,0, 260,0,0,0, 1199,0,0,0, 1202,0,0,0]}
+  cells: {bytes: 8192}
+stages:
+  - kernel: qsa_select
+    grid: [6, 1, 1]
+    group: [128, 1, 1]
+    args: [scores, cells, steps, 64, 384, 260]
+    variants:
+      replicate: {grid: [6, 1, 1], group: [128, 1, 1]}
+      rank:      {grid: [6, 1, 1], group: [128, 1, 1]}
+      both:      {grid: [6, 1, 1], group: [128, 1, 1]}
+outputs: [cells]

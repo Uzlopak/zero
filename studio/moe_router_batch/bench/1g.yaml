@@ -1,0 +1,18 @@
+# moe_router_batch over 120832 tokens of k = 2048 with 32 compact rows: x is 944 MiB, y 15 MiB, about 1 GB in all.
+name: moe_router_batch-1g
+reference: moe_router_batch
+elements: 3866624
+buffers:
+  x: {bytes: 989855744, fill: noise}
+  w: {bytes: 131072, fill: bf16}
+  y: {bytes: 15466496}
+stages:
+  - kernel: moe_router_batch
+    grid: [2, 15104, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 120832, 2048, 2147483680, 32]
+    variants:
+      rows4:                {grid: [1, 15104, 1], group: [128, 1, 1]}
+      tok16:                {grid: [2, 7552, 1], group: [128, 1, 1]}
+      rows4-tok16-grf256:   {grid: [1, 7552, 1], group: [128, 1, 1]}
+outputs: [y]

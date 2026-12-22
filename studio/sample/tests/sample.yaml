@@ -1,0 +1,86 @@
+# sample, small, for ctest: two rows with different temperature, top-p and draw; 10001 ids end inside a chunk and a tile.
+# The stages are the engine's whole sampler: greedy writes the argmax state, then sample runs modes 0 to 5.
+name: sample-test
+reference: sample
+elements: 20002
+buffers:
+  logits: {bytes: 80008, fill: noise}
+  partials: {bytes: 256}
+  picks: {bytes: 128}
+  partial: {bytes: 2048}
+  params: {bytes: 32, words: [1060559726, 1063675494, 1052602532, 1, 1061481551, 1056964608, 1062165545, 0]}
+  sampled: {bytes: 64}
+stages:
+  - kernel: greedy
+    grid: [10, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, picks, 10001, 0, 10]
+  - kernel: greedy
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, picks, 10001, 1, 10]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 0]
+  - kernel: sample
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 1]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 2]
+  - kernel: sample
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 1]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 2]
+  - kernel: sample
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 1]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 2]
+  - kernel: sample
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 1]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 2]
+  - kernel: sample
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 1]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 2]
+  - kernel: sample
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 1]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 2]
+  - kernel: sample
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 3]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 4]
+  - kernel: sample
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 10001, 5]
+outputs: [sampled]

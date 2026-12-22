@@ -1,0 +1,17 @@
+# moe_q4k_row, small: three experts of Q4_K down projections (2048 rows, 512 channels), four routes to
+# experts 2, 0, 1, 2. Every weight field is finite fp16, so d and dmin are normal values and the scale and
+# q bytes are arbitrary bit patterns. The output has a guard tail of one slot that must stay zero.
+name: moe_q4k_row-test
+reference: moe_q4k_row
+elements: 8192
+buffers:
+  tiles: {bytes: 4096, fill: fp16}
+  weights: {bytes: 1769472, fill: fp16}
+  routes: {bytes: 16, words: [2, 0, 1, 2]}
+  y: {bytes: 40960}
+stages:
+  - kernel: moe_q4k_row
+    grid: [64, 1, 4]
+    group: [32, 1, 1]
+    args: [tiles, weights, routes, y]
+outputs: [y]

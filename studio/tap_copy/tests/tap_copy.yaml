@@ -1,0 +1,18 @@
+# tap_copy, small, for ctest: 5 tokens at position 6 wrap the 8-row ring (rows 6, 7, 0, 1, 2) into slot 1 of 3.
+# The ring has a tail past its rows that must stay zero, and the other slots of each row stay zero too.
+name: tap_copy-test
+reference: tap_copy
+elements: 2560
+buffers:
+  src: {bytes: 16384, fill: noise}
+  dst: {bytes: 65536}
+  position: {bytes: 16, words: [6]}
+stages:
+  - kernel: tap_copy
+    grid: [4, 5, 1]
+    group: [128, 1, 1]
+    args: [src, dst, position, 512, 8, 3, 1]
+    variants:
+      sg16: {grid: [4, 5, 1], group: [128, 1, 1]}
+      vec4: {grid: [1, 5, 1], group: [128, 1, 1]}
+outputs: [dst]

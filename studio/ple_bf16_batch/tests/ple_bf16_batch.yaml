@@ -1,0 +1,18 @@
+# ple_bf16_batch, small, for ctest: 13 tokens end inside a group of 8, and 40 rows end inside a group of 16. The
+# 8 rows past n in the last group and the rest of y past m * n must stay zero. k = 128.
+name: ple_bf16_batch-test
+reference: ple_bf16_batch
+elements: 520
+buffers:
+  x: {bytes: 8192, fill: noise}
+  w: {bytes: 10240, fill: bf16}
+  y: {bytes: 4096}
+stages:
+  - kernel: ple_bf16_batch
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 13, 128, 40]
+    variants:
+      tok16: {grid: [3, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [3, 2, 1], group: [128, 1, 1]}
+outputs: [y]

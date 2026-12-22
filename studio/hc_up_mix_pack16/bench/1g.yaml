@@ -1,0 +1,19 @@
+# hc_up_mix_pack16 over about 1 GB: 24576 tokens at hidden 2048 (four streams, 260-float rows).
+name: hc_up_mix_pack16-1g
+reference: hc_up_mix_pack16
+elements: 50331648
+buffers:
+  low: {bytes: 25559040, fill: small}
+  up: {bytes: 1736704, fill: fp16}
+  residual: {bytes: 805306368, fill: noise}
+  norm: {bytes: 32768, fill: noise}
+  norms: {bytes: 393216, fill: noise}
+  x16: {bytes: 100663296}
+  x16lo: {bytes: 100663296}
+stages:
+  - kernel: hc_up_mix_pack16
+    grid: [768, 32, 1]
+    group: [64, 1, 1]
+    args: [low, up, residual, norm, norms, x16, x16lo, 24576, 2048, 260]
+    variants: {}
+outputs: [x16, x16lo]

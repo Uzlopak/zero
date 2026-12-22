@@ -1,0 +1,17 @@
+# vl_merger_bias, the other engine width: 57000 = 222 full groups and 168 lanes, bias wraps about 12 times.
+name: vl_merger_bias-width4608
+reference: vl_merger_bias
+elements: 57000
+buffers:
+  input: {bytes: 262144, fill: noise}
+  bias: {bytes: 18432, fill: noise}
+  output: {bytes: 266240}
+stages:
+  - kernel: vl_merger_bias
+    grid: [223, 1, 1]
+    group: [256, 1, 1]
+    args: [input, bias, output, 57000, 4608]
+    variants:
+      block8:        {grid: [28, 1, 1], group: [256, 1, 1]}
+      block8-simd16: {grid: [28, 1, 1], group: [256, 1, 1]}
+outputs: [output]

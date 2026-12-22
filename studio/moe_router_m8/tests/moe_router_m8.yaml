@@ -1,0 +1,18 @@
+# moe_router_m8, small, for ctest: FP32 router, 5 tokens, k = 2 * 128 + 16 (the tail loop runs), 21 rows (the
+# last subgroup pair is half outside n), stride 32: rows past n and tokens past m must stay zero.
+name: moe_router_m8-test
+reference: moe_router_m8
+elements: 105
+buffers:
+  x: {bytes: 8704, fill: noise}
+  w: {bytes: 22848, fill: noise}
+  y: {bytes: 1024}
+stages:
+  - kernel: moe_router_m8
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 5, 272, 21, 32]
+    variants:
+      rows4: {grid: [1, 1, 1], group: [128, 1, 1]}
+      rows1: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y]

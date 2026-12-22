@@ -1,0 +1,25 @@
+# hc_pack_f32 over 54000 streams (13500 tokens), about 1 GB over all buffers, far past any cache. Without combine:
+# x is read, packed and norms are written, so the variants can be checked here (combine is in the small case only).
+# block and low are allocated at full size as the engine lays them out; this form does not read them.
+name: hc_pack_f32-1g
+reference: hc_pack_f32
+elements: 110592000
+buffers:
+  x: {bytes: 442368000, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  packed: {bytes: 442368000}
+  norms: {bytes: 216000}
+  block: {bytes: 110592000, fill: noise}
+  low: {bytes: 14040000, fill: noise}
+stages:
+  - kernel: hc_pack_f32
+    grid: [54000, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 0]
+    variants:
+      grf256:          {grid: [54000, 1, 1], group: [128, 1, 1]}
+      grf256-stateful: {grid: [54000, 1, 1], group: [128, 1, 1]}
+      sq-first:        {grid: [54000, 1, 1], group: [128, 1, 1]}
+      sq-interleave:   {grid: [54000, 1, 1], group: [128, 1, 1]}
+      sq-mid:          {grid: [54000, 1, 1], group: [128, 1, 1]}
+outputs: [packed, norms]

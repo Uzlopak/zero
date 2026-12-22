@@ -1,0 +1,17 @@
+# moe_iq4xs_m8, small, for ctest: 3 tokens route to 2 experts each, with two experts shared between tokens. n = 40
+# ends a work-group partway (the last subgroups of group 1 do nothing), and act is longer than the 240 values written.
+name: moe_iq4xs_m8-test
+reference: moe_iq4xs_m8
+elements: 240
+buffers:
+  x: {bytes: 6144, fill: small}
+  gate: {bytes: 87040, fill: fp16}
+  up: {bytes: 87040, fill: fp16}
+  routes: {bytes: 48, words: [1, 4, 1056964608, 1056964608, 4, 6, 1056964608, 1056964608, 0, 6, 1056964608, 1056964608]}
+  act: {bytes: 1024}
+stages:
+  - kernel: moe_iq4xs_m8
+    grid: [2, 6, 1]
+    group: [32, 1, 1]
+    args: [x, gate, up, routes, act, 512, 40, 2, 3]
+outputs: [act]

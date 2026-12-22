@@ -1,5 +1,6 @@
 #pragma once
 #include "core/dispatch_trace.hpp"
+#include "studio/accuracy.hpp"
 #include "studio/code.hpp"
 #include "studio/spec.hpp"
 #include <cstdint>
@@ -15,10 +16,14 @@ struct StudioOptions {
 };
 struct StudioResult {
   std::string kernel, variant;
-  bool identical=false;
+  bool passed=false;
+  bool exact=false;            // the reference's bits (without a reference: the shipped ones)
+  bool same_as_shipped=false;
+  double error=0;              // studio_error against the reference
   uint32_t registers=0, spill_bytes=0, subgroup=0;
   uint64_t bytes=0;        // the distinct buffers the stage names
   std::optional<StudioCode> code;  // empty when the assembled kernel's .asm is not beside it
+  std::optional<StudioAccuracy> accuracy, cpu_accuracy;  // cases with truth: cpu_accuracy on the shipped row only
   std::vector<double> ms;  // one per round, in round order
   std::vector<DispatchCounters> counters;  // likewise; empty without ZET_ENABLE_METRICS
 };

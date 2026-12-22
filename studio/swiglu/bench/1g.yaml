@@ -1,0 +1,21 @@
+# swiglu over 85 Mi values: gate, up and y are 340 MiB each, far past any cache.
+name: swiglu-1g
+reference: swiglu
+elements: 89128960
+tolerance: 1e-5
+loose: "SiLU uses the GPU's approximate exp and reciprocal"
+buffers:
+  gate: {bytes: 356515840, fill: noise}
+  up: {bytes: 356515840, fill: noise}
+  y: {bytes: 356515840}
+  step: {bytes: 16, words: [0, 43520]}
+stages:
+  - kernel: swiglu
+    grid: [174080, 1, 1]
+    group: [128, 1, 1]
+    args: [gate, up, y, step, 2048]
+    variants:
+      block8:          {grid: [174080, 1, 1], group: [64, 1, 1]}
+      block8-up512:    {grid: [174080, 1, 1], group: [64, 1, 1]}
+      block8x4-grf256: {grid: [43520, 1, 1], group: [64, 1, 1]}
+outputs: [y]

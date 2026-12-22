@@ -1,0 +1,17 @@
+# vl_merger_input_pack, small, for ctest: 65532 words end inside a work-group, and the output tail must stay zero.
+name: vl_merger_input_pack-test
+reference: vl_merger_input_pack
+elements: 65532
+buffers:
+  input: {bytes: 524288, fill: noise}
+  output: {bytes: 266240}
+stages:
+  - kernel: vl_merger_input_pack
+    grid: [256, 1, 1]
+    group: [256, 1, 1]
+    args: [input, output, 65532]
+    variants:
+      x4-compiled:    {grid: [256, 1, 1], group: [64, 1, 1]}   # four words a lane, as ocloc compiles it
+      x4-hf-direct:   {grid: [256, 1, 1], group: [64, 1, 1]}   # four words a lane, halves written in place
+      x1-hf-direct:   {grid: [256, 1, 1], group: [256, 1, 1]}  # as shipped, halves written in place
+outputs: [output]

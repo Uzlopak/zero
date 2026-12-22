@@ -1,0 +1,17 @@
+# ple_bf16_batch as the engine's prompt tail calls it: one group row, m = 8, n = 40 (rows 40..47 of the grid stay unwritten).
+name: ple_bf16_batch-tail8
+reference: ple_bf16_batch
+elements: 320
+buffers:
+  x: {bytes: 4096, fill: noise}
+  w: {bytes: 10240, fill: bf16}
+  y: {bytes: 4096}
+stages:
+  - kernel: ple_bf16_batch
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 8, 128, 40]
+    variants:
+      tok16: {grid: [3, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y]

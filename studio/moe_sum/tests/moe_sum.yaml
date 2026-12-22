@@ -1,0 +1,20 @@
+# moe_sum, small, for ctest: 3 tokens of 1000 columns, so each row ends in a partial group of 128;
+# y is longer than the written 3000 values, and that tail must stay zero.
+name: moe_sum-test
+reference: moe_sum
+elements: 3000
+buffers:
+  shared: {bytes: 12000, fill: noise}
+  gate: {bytes: 192, fill: noise}
+  experts: {bytes: 48000, fill: noise}
+  routes: {bytes: 96, fill: noise}
+  y: {bytes: 16384}
+stages:
+  - kernel: moe_sum
+    grid: [8, 3, 1]
+    group: [128, 1, 1]
+    args: [shared, gate, experts, routes, y, 1000, 4]
+    variants:
+      sg16:    {grid: [8, 3, 1], group: [128, 1, 1]}
+      grf256:  {grid: [8, 3, 1], group: [128, 1, 1]}
+outputs: [y]

@@ -1,0 +1,21 @@
+# greedy, small, for ctest: 5000 logits in 5 tiles, the last one partial. Edge values make ties (±0, repeated
+# extremes) that must go to the lowest id; partials and result have room past what the kernel writes.
+name: greedy-test
+reference: greedy
+elements: 5000
+buffers:
+  logits: {bytes: 20000, fill: edges}
+  partials: {bytes: 256}
+  result: {bytes: 64}
+stages:
+  - kernel: greedy
+    grid: [5, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, result, 5000, 0, 5]
+    variants: {simd16: {grid: [5, 1, 1], group: [128, 1, 1]}, vec4: {grid: [5, 1, 1], group: [128, 1, 1]}}
+  - kernel: greedy
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, partials, result, 5000, 1, 5]
+    variants: {simd16: {grid: [1, 1, 1], group: [128, 1, 1]}, vec4: {grid: [1, 1, 1], group: [128, 1, 1]}}
+outputs: [partials, result]

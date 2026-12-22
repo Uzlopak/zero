@@ -1,0 +1,16 @@
+# dense_q5k_row, small: 96 rows (three work-groups of 32) for one token; y is 128 bytes longer than the rows
+# written, and that tail must stay zero.
+name: dense_q5k_row-test
+reference: dense_q5k_row
+elements: 96
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16}
+  weights: {bytes: 135168, fill: fp16}
+  y: {bytes: 512}
+stages:
+  - kernel: dense_q5k_row
+    grid: [3, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y]
+outputs: [y]

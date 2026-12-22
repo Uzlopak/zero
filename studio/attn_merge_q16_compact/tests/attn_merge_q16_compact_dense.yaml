@@ -1,0 +1,18 @@
+# attn_merge_q16_compact with the dense gate open: Z = 8 segments per query, so the partial rows are 8 long, not 32.
+# Eight rows from token 2 cover two 8-token tiles; tokens 0-1 and 10-15 and the guard tail stay zero.
+name: attn_merge_q16_compact-dense-test
+reference: attn_merge_q16_compact
+elements: 8
+buffers:
+  partials: {bytes: 1056768, fill: noise}
+  qg: {bytes: 262144, fill: noise}
+  words: {bytes: 147456}
+  dense: {bytes: 16, words: [0, 0, 8, 0]}
+stages:
+  - kernel: attn_merge_q16_compact
+    grid: [16, 8, 1]
+    group: [64, 1, 1]
+    args: [partials, qg, words, 16, 16, 2, dense]
+    variants:
+      stateless: {grid: [16, 8, 1], group: [64, 1, 1]}
+outputs: [words]

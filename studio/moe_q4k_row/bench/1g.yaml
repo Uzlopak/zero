@@ -1,0 +1,15 @@
+# moe_q4k_row over 1700 experts: the weights are about 1 GB, far past any cache, with eight routes spread over them.
+name: moe_q4k_row-1g
+reference: moe_q4k_row
+elements: 16384
+buffers:
+  tiles: {bytes: 8192, fill: fp16}
+  weights: {bytes: 1002700800, fill: fp16}
+  routes: {bytes: 32, words: [1699, 3, 1000, 17, 800, 1234, 5, 1500]}
+  y: {bytes: 73728}
+stages:
+  - kernel: moe_q4k_row
+    grid: [64, 1, 8]
+    group: [32, 1, 1]
+    args: [tiles, weights, routes, y]
+outputs: [y]

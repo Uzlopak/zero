@@ -23,9 +23,20 @@ Only `add` has a case so far. A folder with a `BROKEN` file is kept but not buil
 `block8x4-grf256`, `block8x4-load512` are correct; `load512-store512` gives wrong output.
 None has been timed.
 
-Not built yet: the HTML page, layouts and the path graph, real model data, instruction and
-send counts, and the GPU clock. Cases take 3 or 4 kernel arguments.
-`studio/screen/variants/` holds four rescued dumps that no case runs or tests.
+`ze_studio_report [STUDIO_DIR] [OUT.html]` writes the kept results as one HTML page
+(`build/studio/report.html`). Not built yet: layouts and the path graph, and real model data.
+Related shipped kernels share one folder (`studio/q8_xmx/`): a stage names one and lists the others under
+`siblings:`, each with its grid and group, and its own `args` where it reads them differently. Variant folders
+stay under the kernel's entry name (`studio/<kernel>/variants/`).
+Cases take 2 to 16 kernel arguments. Buffers fill with `noise`, `edges`, `bits`, `bf16`, `fp16`, `small`, `iq4xs`
+or `words`; an input that is also an output is restored before every run. A packed output says what
+it holds (`as: fp16`, `bf16`, `i16` or `i8`), so the error figure compares its elements.
+
+Bit-exact is the rule. A kernel is loose only where its case says so: `tolerance` (and `absolute`,
+for results near zero) with `loose:` giving the reason, which the run prints. Outputs are marked
+`exact` (the reference's bits), `loose` or `WRONG`, with the largest error and whether the bits are
+the shipped ones. A variant keeps the shipped bits or hits the reference exactly; one whose numbers
+differ on purpose, such as a more precise one, says `numerics: own` and is held to the case's limits.
 
 ## Design
 

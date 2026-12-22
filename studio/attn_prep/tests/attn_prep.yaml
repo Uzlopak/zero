@@ -1,0 +1,23 @@
+# attn_prep, small, for ctest: 2 query heads and 1 key head over 5 tokens at position 5. The grid has 6 token rows, so the
+# last group is past the live count and must write nothing; the q, keys and values buffers are longer than the written rows.
+name: attn_prep-test
+reference: attn_prep
+elements: 5
+buffers:
+  qg: {bytes: 20480, fill: noise}
+  q_w: {bytes: 1024, fill: noise}
+  k_w: {bytes: 1024, fill: noise}
+  q: {bytes: 12288}
+  k: {bytes: 5120, fill: noise}
+  v: {bytes: 5120, fill: noise}
+  keys: {bytes: 12288}
+  values: {bytes: 12288}
+  step: {bytes: 16, words: [5, 5, 897988541, 1176256512]}
+stages:
+  - kernel: attn_prep
+    grid: [3, 6, 1]
+    group: [128, 1, 1]
+    args: [qg, q_w, k_w, q, k, v, keys, values, step, 2, 1, 256, 64]
+    variants:
+      grf256: {grid: [3, 6, 1], group: [128, 1, 1]}
+outputs: [q, keys, values]

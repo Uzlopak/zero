@@ -1,0 +1,20 @@
+# moe_q4k_decode, small, for ctest: 3 experts (words fit in 2 MB), 40 of 64 row groups live,
+# so rows 1280..2047 of outputs and y must stay zero. The shared term uses the GPU's reciprocal and exp2
+# split, so y is expected to differ from the plain division; the no-shared case checks the summation order.
+name: moe_q4k_decode-test
+reference: moe_q4k_decode
+elements: 1280
+buffers:
+  x0: {bytes: 16384, fill: noise}
+  words: {bytes: 1769472, fill: fp16}
+  routes: {bytes: 64, words: [0, 1, 2, 0, 1, 2, 1, 0, 1056964608, 3196059648, 1040187392, 1065353216, 1052770304, 3206545408, 1061158912, 1031798784]}
+  outputs: {bytes: 65536}
+  shared: {bytes: 8192, fill: noise}
+  gate: {bytes: 4, words: [1059061760]}
+  y: {bytes: 8192}
+stages:
+  - kernel: moe_q4k_decode
+    grid: [40, 1, 1]
+    group: [256, 1, 1]
+    args: [x0, words, routes, outputs, shared, gate, routes, y]
+outputs: [outputs, y]

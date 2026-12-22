@@ -1,0 +1,16 @@
+# vl_merger_finite: raw random 32-bit words, so about one in 256 is non-finite and the flag is 0.
+name: vl_merger_finite-bits
+reference: vl_merger_finite
+elements: 516
+buffers:
+  rows: {bytes: 2064, fill: bits}
+  flag: {bytes: 64}
+stages:
+  - kernel: vl_merger_finite
+    grid: [1, 1, 1]
+    group: [256, 1, 1]
+    args: [rows, flag, 516]
+    variants:
+      vec4:    {grid: [1, 1, 1], group: [256, 1, 1]}
+      unroll4: {grid: [1, 1, 1], group: [256, 1, 1]}
+outputs: [flag]

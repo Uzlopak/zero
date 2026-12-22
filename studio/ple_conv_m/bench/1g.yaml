@@ -1,0 +1,19 @@
+# ple_conv_m over 8192 tokens of 8192 channels: normed, gated and residual are 256 MiB each, past any cache.
+name: ple_conv_m-1g
+reference: ple_conv_m
+elements: 67108864
+buffers:
+  normed: {bytes: 268435456, fill: noise}
+  gated: {bytes: 268435456, fill: noise}
+  weights: {bytes: 131072, fill: noise}
+  history: {bytes: 294912, fill: noise}
+  residual: {bytes: 268439552, fill: noise}
+stages:
+  - kernel: ple_conv_m
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, gated, weights, history, residual, 8192, 4, 3, 8192]
+    variants:
+      simd16: {grid: [64, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [64, 1, 1], group: [128, 1, 1]}
+outputs: [residual]

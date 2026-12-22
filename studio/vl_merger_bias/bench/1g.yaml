@@ -1,0 +1,17 @@
+# vl_merger_bias over 89 Mi floats: input and output are 340 MiB each, far past any cache. Count is 43520 rows of 2048.
+name: vl_merger_bias-1g
+reference: vl_merger_bias
+elements: 89128960
+buffers:
+  input: {bytes: 356515840, fill: noise}
+  bias: {bytes: 8192, fill: noise}
+  output: {bytes: 356515840}
+stages:
+  - kernel: vl_merger_bias
+    grid: [348160, 1, 1]
+    group: [256, 1, 1]
+    args: [input, bias, output, 89128960, 2048]
+    variants:
+      block8:        {grid: [43520, 1, 1], group: [256, 1, 1]}
+      block8-simd16: {grid: [43520, 1, 1], group: [256, 1, 1]}
+outputs: [output]

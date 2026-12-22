@@ -1,0 +1,18 @@
+# gdn_accept over 61000 deferred tokens, all accepted, key heads 8 and value heads 8: about 1 GB over all buffers.
+name: gdn_accept-1g
+reference: gdn_accept
+elements: 131072
+buffers:
+  mixed: {bytes: 749568000, fill: noise}
+  dt: {bytes: 32, fill: noise}
+  a: {bytes: 32, fill: noise}
+  memory: {bytes: 524800, fill: noise}
+  alpha: {bytes: 1952000, fill: noise}
+  deltas: {bytes: 249856000, fill: noise}
+  step: {bytes: 16, words: [0, 61000, 897988541, 0]}
+stages:
+  - kernel: gdn_accept
+    grid: [8, 8, 1]
+    group: [128, 1, 1]
+    args: [mixed, dt, a, memory, alpha, deltas, step, 8, 8]
+outputs: [memory]

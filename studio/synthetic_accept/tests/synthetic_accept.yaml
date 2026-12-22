@@ -1,0 +1,17 @@
+# synthetic_accept, small, for ctest: 1003 positions end in a partial group, and the output holds
+# 1056 rows, so the last 53 rows must stay zero. Thresholds are non-increasing, as the host supplies them.
+name: synthetic_accept-test
+reference: synthetic_accept
+elements: 1003
+buffers:
+  thresholds: {bytes: 32, words: [16777216, 12000000, 5000000, 1, 0, 0, 0]}
+  out: {bytes: 8448}
+stages:
+  - kernel: synthetic_accept
+    grid: [126, 1, 1]
+    group: [8, 1, 1]
+    args: [thresholds, out, 1003, 305419896, 2271560481]
+    variants:
+      simd16: {grid: [63, 1, 1], group: [16, 1, 1]}   # 16 positions a lane group, logical subgroup 16
+      pair:   {grid: [63, 1, 1], group: [8, 1, 1]}    # two positions a lane, one 16-byte store
+outputs: [out]

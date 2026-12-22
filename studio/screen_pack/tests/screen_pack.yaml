@@ -1,0 +1,16 @@
+# screen_pack, small, for ctest: 2052 blocks end inside a work-group of 128, and words has room past the 9 written per block.
+name: screen_pack-test
+reference: screen_pack
+elements: 2052
+buffers:
+  x: {bytes: 262656, fill: noise}
+  words: {bytes: 80000, as: i8}
+stages:
+  - kernel: screen_pack
+    grid: [17, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, 2052]
+    variants:
+      simd16:      {grid: [17, 1, 1], group: [128, 1, 1]}
+      load-d32x8:  {grid: [17, 1, 1], group: [128, 1, 1]}
+outputs: [words]

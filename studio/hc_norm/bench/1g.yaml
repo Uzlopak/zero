@@ -1,0 +1,18 @@
+# hc_norm over about 1 GB: x and y are 512 MiB each (58880 rows of 2176), w is 64 streams of 2176, far past any cache.
+name: hc_norm-1g
+reference: hc_norm
+elements: 128122880
+buffers:
+  x: {bytes: 512491520, fill: noise}
+  w: {bytes: 557056, fill: noise}
+  y: {bytes: 512491520}
+stages:
+  - kernel: hc_norm
+    grid: [58880, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 2176, 0.000001, 64]
+    variants:
+      grf256:       {grid: [58880, 1, 1], group: [128, 1, 1]}
+      block:        {grid: [58880, 1, 1], group: [128, 1, 1]}
+      block-grf256: {grid: [58880, 1, 1], group: [128, 1, 1]}
+outputs: [y]

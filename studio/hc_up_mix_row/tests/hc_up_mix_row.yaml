@@ -1,0 +1,20 @@
+# hc_up_mix_row, small, for ctest: one token over 2048 channels (128 groups of 16), mixed has a 32-byte guard.
+# The row kernel has no partial group: hidden is a multiple of 16, so the tail is the guard after the written part.
+name: hc_up_mix_row-test
+reference: hc_up_mix_row
+elements: 2048
+buffers:
+  low: {bytes: 1040, fill: small}
+  up: {bytes: 1736704, fill: fp16}
+  residual: {bytes: 32768, fill: noise}
+  norm: {bytes: 32768, fill: noise}
+  norms: {bytes: 16, fill: noise}
+  mixed: {bytes: 8224}
+stages:
+  - kernel: hc_up_mix_row
+    grid: [1, 128, 1]
+    group: [64, 1, 1]
+    args: [low, up, residual, norm, norms, mixed, 1, 2048, 260]
+    variants:
+      scalar8: {grid: [32, 1, 1], group: [64, 1, 1]}
+outputs: [mixed]

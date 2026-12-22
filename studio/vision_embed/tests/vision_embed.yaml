@@ -1,0 +1,21 @@
+# vision_embed, small, for ctest: 5 tokens of 2 streams, hidden 2048 (16 groups a token).
+# Token 0 reads position entry 1 (step[0] = 1), token 1 has row 0 and keeps zero, entries 0, 6 and 7 are never read.
+# The residual holds 7 tokens, so tokens 5 and 6 (never dispatched) must stay zero.
+# Elements = grid y * hidden; hidden is a whole number of 128-lane groups, so no partial group exists to test.
+name: vision_embed-test
+reference: vision_embed
+elements: 10240
+buffers:
+  residual: {bytes: 114688}
+  image: {bytes: 81920, fill: edges}
+  positions: {bytes: 128, words: [0,0,0,4, 0,0,0,3, 0,0,0,0, 0,0,0,1, 0,0,0,7, 0,0,0,2, 0,0,0,9, 0,0,0,5]}
+  step: {bytes: 16, words: [1]}
+stages:
+  - kernel: vision_embed
+    grid: [16, 5, 1]
+    group: [128, 1, 1]
+    args: [residual, image, positions, step, 2048, 2]
+    variants:
+      simd16: {grid: [16, 5, 1], group: [128, 1, 1]}
+      vec4:   {grid: [4, 5, 1], group: [128, 1, 1]}
+outputs: [residual]

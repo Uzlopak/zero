@@ -1,0 +1,22 @@
+# moe_iq4xs_verify, small, for ctest: two tokens route to eight experts each, so experts 2..7 are chosen twice and
+# only their first route owns a tile. Ten experts hold one or two entries each in a tile of eight, so every tile is
+# partly filled. The out buffer runs past the ten tiles written, and that tail must stay zero.
+# gate and up are FP16 noise (finite), x is FP16 noise; routes, starts and order hold explicit indices.
+name: moe_iq4xs_verify-test
+reference: moe_iq4xs_verify
+elements: 5120
+buffers:
+  x: {bytes: 81920, fill: fp16}
+  gate: {bytes: 174080, fill: fp16}
+  routes: {bytes: 128, words: [0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0, 0, 0, 0, 0]}
+  up: {bytes: 174080, fill: fp16}
+  starts: {bytes: 40, words: [0, 8, 16, 24, 32, 40, 48, 56, 64, 72]}
+  out: {bytes: 16384}
+  order: {bytes: 320, words: [0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,2,8,0,0,0,0,0,0,3,9,0,0,0,0,0,0,4,10,0,0,0,0,0,0,5,11,0,0,0,0,0,0,6,12,0,0,0,0,0,0,7,13,0,0,0,0,0,0,14,0,0,0,0,0,0,0,15,0,0,0,0,0,0,0]}
+stages:
+  - kernel: moe_iq4xs_verify
+    grid: [1, 2, 16]
+    group: [32, 1, 1]
+    args: [x, gate, routes, up, starts, out, 512, 64, 8, order]
+    variants: {}
+outputs: [out]

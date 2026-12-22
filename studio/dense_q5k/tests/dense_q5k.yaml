@@ -1,0 +1,18 @@
+# dense_q5k, small, for ctest: k = 768 (three blocks a row), n = 40 ends in a partial group of 16 rows (rows 40..47
+# do not exist), and y is 64 floats long, so its tail must stay zero. Weights are fp16 words: d and dmin are finite,
+# and every other byte is random.
+name: dense_q5k-test
+reference: dense_q5k
+elements: 40
+buffers:
+  x: {bytes: 3072, fill: noise}
+  weights: {bytes: 21120, fill: fp16}
+  y: {bytes: 256}
+stages:
+  - kernel: dense_q5k
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, 768, 40]
+    variants:
+      grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y]

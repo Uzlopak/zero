@@ -1,0 +1,17 @@
+# moe_iq4xs, small, for ctest: 3 routed experts of 160 rows (the last work-group is partial), 512 values
+# per row, and an act buffer longer than the 480 values written, whose tail must stay zero.
+name: moe_iq4xs-test
+reference: moe_iq4xs
+elements: 480
+buffers:
+  x: {bytes: 2048, fill: noise}
+  gate: {bytes: 174080, fill: fp16}
+  up: {bytes: 174080, fill: fp16}
+  routes: {bytes: 16, words: [3, 0, 2]}
+  act: {bytes: 4096}
+stages:
+  - kernel: moe_iq4xs
+    grid: [3, 2, 1]
+    group: [128, 1, 1]
+    args: [x, gate, up, routes, act, 512, 160]
+outputs: [act]

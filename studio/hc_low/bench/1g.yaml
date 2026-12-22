@@ -1,0 +1,15 @@
+# hc_low over 128 Mi values: src and low are 512 MiB each, far past any cache. rows ends in a partial work-group.
+name: hc_low-1g
+reference: hc_low
+elements: 134217700
+buffers:
+  low: {bytes: 536870912, fill: noise}
+stages:
+  - kernel: hc_low
+    grid: [1048576, 1, 1]
+    group: [128, 1, 1]
+    args: [low, 134217700, 67108864, 0.25]
+    variants:
+      sg16: {grid: [1048576, 1, 1], group: [128, 1, 1]}
+      v4:   {grid: [262144, 1, 1], group: [128, 1, 1]}
+outputs: [low]

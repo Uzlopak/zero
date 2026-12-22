@@ -1,0 +1,18 @@
+# vl_merger_input_pack_init, small, for ctest: 1000 words end inside a work-group of 256, and the output is
+# 96 bytes longer than they cover, which must stay zero. Edge values include overflow to infinity.
+name: vl_merger_input_pack_init-test
+reference: vl_merger_input_pack_init
+elements: 1000
+buffers:
+  input: {bytes: 8192, fill: edges}
+  output: {bytes: 4096}
+  flag: {bytes: 4}
+stages:
+  - kernel: vl_merger_input_pack_init
+    grid: [4, 1, 1]
+    group: [256, 1, 1]
+    args: [input, output, 1000, flag]
+    variants:
+      sg16: {grid: [4, 1, 1], group: [256, 1, 1]}
+      x2:   {grid: [2, 1, 1], group: [256, 1, 1]}
+outputs: [output, flag]

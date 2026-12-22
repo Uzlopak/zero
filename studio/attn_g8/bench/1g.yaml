@@ -1,0 +1,20 @@
+# attn_g8 at decode over 234000 positions of 2 KV heads: keys and values are 479 MB each, far past any cache.
+# One token sees every position, split over 32 runs of 115 chunks each.
+name: attn_g8-1g
+reference: attn_g8
+elements: 1
+buffers:
+  q: {bytes: 16384, fill: noise}
+  keys: {bytes: 479232000, fill: noise}
+  values: {bytes: 479232000, fill: noise}
+  step: {bytes: 16, words: [233999, 0, 0, 0]}
+  partials: {bytes: 528384}
+stages:
+  - kernel: attn_g8
+    grid: [2, 1, 32]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+    variants:
+      grf256:    {grid: [2, 1, 32], group: [128, 1, 1]}
+      stateless: {grid: [2, 1, 32], group: [128, 1, 1]}
+outputs: [partials]

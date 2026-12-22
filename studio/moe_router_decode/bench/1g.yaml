@@ -1,0 +1,19 @@
+# moe_router_decode over 65535 tokens (the largest grid y): x is 512 MiB, logits 64 MiB, gate_sum 4 MiB, router 1 MiB.
+name: moe_router_decode-1g
+reference: moe_router_decode
+elements: 65535
+buffers:
+  x: {bytes: 536862720, fill: noise}
+  router: {bytes: 1048576, fill: bf16}
+  gate: {bytes: 4096, fill: bf16}
+  logits: {bytes: 67107840}
+  gate_sum: {bytes: 4194240}
+stages:
+  - kernel: moe_router_decode
+    grid: [17, 65535, 1]
+    group: [128, 1, 1]
+    args: [x, router, gate, logits, gate_sum]
+    variants:
+      sg16:   {grid: [33, 65535, 1], group: [128, 1, 1]}
+      rows2:  {grid: [9, 65535, 1], group: [128, 1, 1]}
+outputs: [logits, gate_sum]

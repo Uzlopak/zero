@@ -1,0 +1,18 @@
+# ple_gate over 81.9 M gated values: key, query and gated are 312.5 MiB each, value 39 MiB, far past any cache.
+name: ple_gate-1g
+reference: ple_gate
+elements: 81920000
+buffers:
+  key: {bytes: 327680000, fill: noise}
+  query: {bytes: 327680000, fill: noise}
+  value: {bytes: 40960000, fill: noise}
+  gated: {bytes: 327684096}
+stages:
+  - kernel: ple_gate
+    grid: [8, 5000, 1]
+    group: [128, 1, 1]
+    args: [key, query, value, gated, 2048, 8]
+    variants:
+      block16: {grid: [8, 5000, 1], group: [128, 1, 1]}
+      block16-grf256: {grid: [8, 5000, 1], group: [128, 1, 1]}
+outputs: [gated]

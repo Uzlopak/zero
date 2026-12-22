@@ -1,0 +1,17 @@
+# moe_top, ties: 4 tokens of 17 experts, top 16, so the lowest expert is dropped. Token 0 is all zero (every
+# expert ties: the lower indices win in order), token 1 has a few distinct values, token 2 is all equal and
+# negative, token 3 has one expert above the rest. routes has a tail past the 4 tokens that must stay zero.
+name: moe_top-ties
+reference: moe_top
+elements: 4
+buffers:
+  logits: {bytes: 272, words: [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1065353216,1073741824,1073741824,1056964608,3212836864,0,0,0,0,0,0,0,0,0,0,0,0,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1056964608]}
+  routes: {bytes: 544}
+stages:
+  - kernel: moe_top
+    grid: [4, 1, 1]
+    group: [16, 1, 1]
+    args: [logits, routes, 17, 16]
+    variants:
+      simd8: {grid: [4, 1, 1], group: [8, 1, 1]}
+outputs: [routes]

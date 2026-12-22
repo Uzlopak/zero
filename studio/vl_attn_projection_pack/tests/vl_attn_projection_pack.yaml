@@ -1,0 +1,16 @@
+# vl_attn_projection_pack, small, for ctest: 65500 words end inside a work-group, and the rest of output must stay zero.
+name: vl_attn_projection_pack-test
+reference: vl_attn_projection_pack
+elements: 65500
+buffers:
+  input: {bytes: 524288, fill: edges}
+  output: {bytes: 266240}
+stages:
+  - kernel: vl_attn_projection_pack
+    grid: [512, 1, 1]
+    group: [128, 1, 1]
+    args: [input, output, 65500]
+    variants:
+      load256:      {grid: [128, 1, 1], group: [128, 1, 1]}   # as compiled from a 4-pair kernel: 32-byte load, 16-byte store
+      load256-hand: {grid: [128, 1, 1], group: [128, 1, 1]}   # hand-edited: converted halves go straight into the store payload
+outputs: [output]

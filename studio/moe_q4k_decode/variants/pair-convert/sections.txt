@@ -1,0 +1,7 @@
+ElfType 64b
+Section name, Section type
+.text.moe_q4k_decode, 1
+.symtab, 2
+.rel.text.moe_q4k_decode, 9
+.ze_info, 4278190097
+.note.intelgt.compat, 7

@@ -1,0 +1,15 @@
+# dense_q5k_row over about 1 GB of Q5_K weights: 710144 rows of 2048 channels, one token.
+name: dense_q5k_row-1g
+reference: dense_q5k_row
+elements: 710144
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16}
+  weights: {bytes: 999882752, fill: fp16}
+  y: {bytes: 2840576}
+stages:
+  - kernel: dense_q5k_row
+    grid: [22192, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y]
+outputs: [y]

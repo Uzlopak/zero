@@ -1,0 +1,24 @@
+# gdn with flags bit 1 (deferred, as the speculative verify pass uses it), small: the state input must come back unchanged
+# and deltas[t][h][r] must hold the per-row deltas. Same shapes as gdn.yaml, with 5 tokens.
+name: gdn-deferred-test
+reference: gdn
+elements: 2560
+buffers:
+  x: {bytes: 20480, fill: noise}
+  dt: {bytes: 16, fill: noise}
+  a: {bytes: 16, fill: noise}
+  y: {bytes: 10240}
+  state: {bytes: 262144, fill: noise}
+  alpha: {bytes: 80, fill: noise}
+  beta: {bytes: 80, fill: noise}
+  deltas: {bytes: 10240}
+  step: {bytes: 16, words: [0, 5, 0, 0]}
+stages:
+  - kernel: gdn
+    grid: [8, 4, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, deltas, step, 4, 2, 2]
+    variants:
+      as-compiled: {grid: [8, 4, 1], group: [128, 1, 1]}
+      stateful32:  {grid: [8, 4, 1], group: [128, 1, 1]}
+outputs: [y, state, deltas]

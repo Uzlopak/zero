@@ -1,0 +1,17 @@
+# moe_router_block over 122005 rows of 2048 FP32 columns: w is about 1 GB, far past any cache; 122005 ends inside a group.
+name: moe_router_block-1g
+reference: moe_router_block
+elements: 122005
+buffers:
+  x: {bytes: 8192, fill: noise}
+  w: {bytes: 999464960, fill: noise}
+  y: {bytes: 500000}
+stages:
+  - kernel: moe_router_block
+    grid: [7626, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 2048, 122005]
+    variants:
+      rows4:  {grid: [3814, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [7626, 1, 1], group: [128, 1, 1]}
+outputs: [y]

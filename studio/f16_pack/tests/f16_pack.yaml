@@ -1,0 +1,19 @@
+# f16_pack, small, for ctest: 1024 pairs (8 groups of 128) of SiLU(x) * up packed to FP16 words, flags 1. low must stay zero
+# (flags bit 1 is off), and the bytes past the written 4 KiB of words and low must stay zero too.
+name: f16_pack-test
+reference: f16_pack
+elements: 1024
+buffers:
+  x: {bytes: 8192, fill: noise}
+  up: {bytes: 8192, fill: noise}
+  words: {bytes: 16384}
+  low: {bytes: 16384}
+stages:
+  - kernel: f16_pack
+    grid: [8, 1, 1]
+    group: [128, 1, 1]
+    args: [x, up, words, low, 1]
+    variants:
+      sg16:        {grid: [8, 1, 1], group: [128, 1, 1]}
+      sg16-grf128: {grid: [8, 1, 1], group: [128, 1, 1]}
+outputs: [words, low]

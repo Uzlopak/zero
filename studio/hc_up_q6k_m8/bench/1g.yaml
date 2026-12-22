@@ -1,0 +1,21 @@
+# hc_up_q6k_m8 over 8 tokens at width 2^20: weights are 848 MiB of Q6_K rows, residual and mixed 128 and 32 MiB,
+# about 1 GB over all buffers, far past any cache.
+name: hc_up_q6k_m8-1g
+reference: hc_up_q6k_m8
+elements: 8388608
+buffers:
+  x: {bytes: 8320, fill: small}
+  weights: {bytes: 889192448, fill: fp16}
+  residual: {bytes: 134217728, fill: noise}
+  w: {bytes: 16777216, fill: noise}
+  norms: {bytes: 128, fill: noise}
+  mixed: {bytes: 33554432}
+stages:
+  - kernel: hc_up_q6k_m8
+    grid: [131072, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, residual, w, norms, mixed, 1048576, 260, 8]
+    variants:
+      r4: {grid: [65536, 1, 1], group: [128, 1, 1]}
+      r1: {grid: [262144, 1, 1], group: [128, 1, 1]}
+outputs: [mixed]

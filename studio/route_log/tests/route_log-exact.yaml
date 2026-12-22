@@ -1,0 +1,16 @@
+# route_log, exact: 512 words from offset 0 fill whole work-groups exactly, the log tail past them must stay zero.
+name: route_log-exact
+reference: route_log
+elements: 512
+buffers:
+  routes: {bytes: 2048, fill: bits}
+  log: {bytes: 4096}
+stages:
+  - kernel: route_log
+    grid: [4, 1, 1]
+    group: [128, 1, 1]
+    args: [routes, log, 512, 0]
+    variants:
+      simd16: {grid: [4, 1, 1], group: [128, 1, 1]}
+      vec4:   {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [log]

@@ -1,0 +1,21 @@
+# vl_resize_patch, small, for ctest, horizontal pass: a 64 x 32 RGB image resampled to 32 columns and written as 32 x 32 patches.
+# Bounds and weights are a resampling plan: first index (x = 0 starts at -3, clamped to 0), tap counts 2 to 4, one empty output
+# (count 0, weights must not count), the last output's 4 taps clamped to the 2 that remain. Elements = 32 * 32 * 3 = 3072, so the
+# grid covers exactly 24 groups of 128, and the dst buffer is twice as long, whose tail must stay zero.
+name: vl_resize_patch-test
+reference: vl_resize_patch
+elements: 3072
+buffers:
+  src: {bytes: 6144, fill: bits}
+  dst: {bytes: 12288}
+  bounds: {bytes: 256, words: [4294967293, 2, 2, 3, 4, 4, 6, 2, 8, 3, 10, 0, 12, 2, 14, 3, 16, 4, 18, 2, 20, 3, 22, 4, 24, 2, 26, 3, 28, 4, 30, 2, 32, 3, 34, 4, 36, 2, 38, 3, 40, 4, 42, 2, 44, 3, 46, 4, 48, 2, 50, 3, 52, 4, 54, 2, 56, 3, 58, 4, 60, 2, 62, 3]}
+  weights: {bytes: 512, words: [2097152, 2097152, 0, 0, 1398101, 1398101, 1398102, 0, 4294705152, 2359296, 2359296, 4294705152, 2097152, 2097152, 0, 0, 1398101, 1398101, 1398102, 0, 1234567, 1234567, 1234567, 1234567, 2097152, 2097152, 0, 0, 1398101, 1398101, 1398102, 0, 4294705152, 2359296, 2359296, 4294705152, 2097152, 2097152, 0, 0, 1398101, 1398101, 1398102, 0, 4294705152, 2359296, 2359296, 4294705152, 2097152, 2097152, 0, 0, 1398101, 1398101, 1398102, 0, 4294705152, 2359296, 2359296, 4294705152, 2097152, 2097152, 0, 0, 1398101, 1398101, 1398102, 0, 4294705152, 2359296, 2359296, 4294705152, 2097152, 2097152, 0, 0, 1398101, 1398101, 1398102, 0, 4294705152, 2359296, 2359296, 4294705152, 2097152, 2097152, 0, 0, 1398101, 1398101, 1398102, 0, 4294705152, 2359296, 2359296, 4294705152, 2097152, 2097152, 0, 0, 1398101, 1398101, 1398102, 0, 4294705152, 2359296, 2359296, 4294705152, 2097152, 2097152, 0, 0,]}
+stages:
+  - kernel: vl_resize_patch
+    grid: [24, 1, 1]
+    group: [128, 1, 1]
+    args: [src, dst, bounds, weights, 64, 32, 32, 32, 192, 3, 4, 0]
+    variants:
+      sg16:   {grid: [24, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [24, 1, 1], group: [128, 1, 1]}
+outputs: [dst]

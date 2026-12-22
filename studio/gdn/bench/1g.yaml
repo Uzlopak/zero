@@ -1,0 +1,24 @@
+# gdn over 16384 tokens of 32 value heads and 16 key heads (8192 channels a token): x is 512 MiB, y 256 MiB, state 2 MiB.
+# deltas is only written when deferred, so it stays small here.
+name: gdn-1g
+reference: gdn
+elements: 67108864
+buffers:
+  x: {bytes: 536870912, fill: noise}
+  dt: {bytes: 128, fill: noise}
+  a: {bytes: 128, fill: noise}
+  y: {bytes: 268435456}
+  state: {bytes: 2097152, fill: noise}
+  alpha: {bytes: 2097152, fill: noise}
+  beta: {bytes: 2097152, fill: noise}
+  deltas: {bytes: 4096}
+  step: {bytes: 16, words: [0, 16384, 0, 0]}
+stages:
+  - kernel: gdn
+    grid: [8, 32, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, deltas, step, 32, 16, 0]
+    variants:
+      as-compiled: {grid: [8, 32, 1], group: [128, 1, 1]}
+      stateful32:  {grid: [8, 32, 1], group: [128, 1, 1]}
+outputs: [y, state]

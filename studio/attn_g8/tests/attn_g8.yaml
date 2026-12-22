@@ -1,0 +1,21 @@
+# attn_g8, small, for ctest: 2 KV heads, 2 tokens, 3 runs. Token 0 sees 151 keys (3 chunks, the last one 23 of 64), so
+# each run holds one chunk; token 1 sees 41 keys (one partial chunk), so runs 1 and 2 write only their empty peak.
+# The partials buffer is longer than the runs write; that tail must stay zero.
+name: attn_g8-test
+reference: attn_g8
+elements: 2
+buffers:
+  q: {bytes: 32768, fill: noise}
+  keys: {bytes: 327680, fill: noise}
+  values: {bytes: 327680, fill: noise}
+  step: {bytes: 32, words: [150, 0, 0, 0, 40, 0, 0, 0]}
+  partials: {bytes: 131072}
+stages:
+  - kernel: attn_g8
+    grid: [2, 2, 3]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+    variants:
+      grf256:    {grid: [2, 2, 3], group: [128, 1, 1]}
+      stateless: {grid: [2, 2, 3], group: [128, 1, 1]}
+outputs: [partials]

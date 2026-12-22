@@ -1,0 +1,17 @@
+# read_bw over 1 GiB of float4 data, the engine's own dispatch (2048 groups of 128). Output check only: the random data
+# never reaches the guarded store, so out stays zero.
+name: read_bw-1g
+reference: read_bw
+elements: 67108864
+buffers:
+  data: {bytes: 1073741824, fill: noise}
+  out: {bytes: 1048576}
+stages:
+  - kernel: read_bw
+    grid: [2048, 1, 1]
+    group: [128, 1, 1]
+    args: [data, out, 67108864]
+    variants:
+      simd8:   {grid: [2048, 1, 1], group: [128, 1, 1]}
+      unroll2: {grid: [2048, 1, 1], group: [128, 1, 1]}
+outputs: [out]

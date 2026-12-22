@@ -1,0 +1,16 @@
+# vl_merger_gelu_mad over 134217600 values: input and output are 512 MiB each, far past any cache.
+name: vl_merger_gelu_mad-1g
+reference: vl_merger_gelu_mad
+elements: 134217600
+buffers:
+  input: {bytes: 536870912, fill: noise}
+  output: {bytes: 536870912}
+stages:
+  - kernel: vl_merger_gelu_mad
+    grid: [524288, 1, 1]
+    group: [256, 1, 1]
+    args: [input, output, 134217600]
+    variants:
+      simd16: {grid: [524288, 1, 1], group: [256, 1, 1]}
+      vec4:   {grid: [131072, 1, 1], group: [256, 1, 1]}
+outputs: [output]

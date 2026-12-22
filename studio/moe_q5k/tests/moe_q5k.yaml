@@ -1,0 +1,18 @@
+# moe_q5k, small, for ctest: the gate/up mode, every slot reads one input (xstride 0). k = 768 (three blocks a row),
+# n = 40 ends in a partial group of 16 rows, four routed slots of six experts, and y is 1024 bytes, so its tail must stay zero.
+# Weights are fp16 words: d and dmin are finite, and every other byte is random.
+name: moe_q5k-test
+reference: moe_q5k
+elements: 160
+buffers:
+  x: {bytes: 3072, fill: noise}
+  weights: {bytes: 126720, fill: fp16}
+  routes: {bytes: 64, words: [5, 0, 3, 1]}
+  y: {bytes: 1024}
+stages:
+  - kernel: moe_q5k
+    grid: [3, 4, 1]
+    group: [128, 1, 1]
+    args: [x, weights, routes, y, 768, 40, 0]
+    variants: {}
+outputs: [y]

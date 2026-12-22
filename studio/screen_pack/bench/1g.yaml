@@ -1,0 +1,16 @@
+# screen_pack over 6553600 blocks: x is 800 MiB, words 225 MiB, both far past any cache.
+name: screen_pack-1g
+reference: screen_pack
+elements: 6553600
+buffers:
+  x: {bytes: 838860800, fill: noise}
+  words: {bytes: 235937792, as: i8}
+stages:
+  - kernel: screen_pack
+    grid: [51200, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, 6553600]
+    variants:
+      simd16:      {grid: [51200, 1, 1], group: [128, 1, 1]}
+      load-d32x8:  {grid: [51200, 1, 1], group: [128, 1, 1]}
+outputs: [words]

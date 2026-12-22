@@ -1,0 +1,14 @@
+# ple_accept over 1 GiB: 1Mi channels, window of 6 rows (24 MiB), 256 normed rows (1 GiB); 3 tokens shift the window.
+name: ple_accept-1g
+reference: ple_accept
+elements: 1048576
+buffers:
+  normed: {bytes: 1073741824, fill: noise}
+  history: {bytes: 25165824, fill: noise}
+  step: {bytes: 16, words: [0, 3]}
+stages:
+  - kernel: ple_accept
+    grid: [8192, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, history, step, 1048576, 4, 2]
+outputs: [history]

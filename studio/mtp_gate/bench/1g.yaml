@@ -1,0 +1,23 @@
+# mtp_gate over 120 M rows: screen and exact are 480 MB each, past any cache. Noise logits put the chain's
+# probability far below the threshold, so the decision stops; the partials still check every row's sum.
+name: mtp_gate-1g
+reference: mtp_gate
+elements: 120000000
+buffers:
+  screen: {bytes: 480000000, fill: noise}
+  exact: {bytes: 480000000, fill: noise}
+  best: {bytes: 4, words: [1234567]}
+  partials: {bytes: 470000}
+  state: {bytes: 64, words: [0, 0, 1051931443, 0, 0, 0, 0, 0, 1041194025, 1051931443, 1054615798, 1059648963, 1059648963, 1062836634, 1062836634, 1065017672]}
+  arguments: {bytes: 1024}
+  grids: {bytes: 1024, fill: bits}
+stages:
+  - kernel: mtp_gate
+    grid: [117188, 1, 1]
+    group: [128, 1, 1]
+    args: [screen, exact, best, partials, state, arguments, grids, 0, 120000000, 0]
+  - kernel: mtp_gate
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [screen, exact, best, partials, state, arguments, grids, 0, 120000000, 1]
+outputs: [partials, state, arguments]

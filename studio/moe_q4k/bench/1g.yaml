@@ -1,0 +1,15 @@
+# moe_q4k over 1700 experts at the engine's down shape (hidden 2048, width 512, 8 slots): the weights are about 1 GB.
+name: moe_q4k-1g
+reference: moe_q4k
+elements: 16384
+buffers:
+  x: {bytes: 16384, fill: noise}
+  weights: {bytes: 1002700800, fill: fp16}
+  routes: {bytes: 32, words: [1699, 0, 850, 333, 1200, 7, 512, 1601]}
+  y: {bytes: 65536}
+stages:
+  - kernel: moe_q4k
+    grid: [16, 8, 1]
+    group: [128, 1, 1]
+    args: [x, weights, routes, y, 512, 2048, 512]
+outputs: [y]

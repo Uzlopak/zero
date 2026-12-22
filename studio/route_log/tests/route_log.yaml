@@ -1,0 +1,17 @@
+# route_log, small, for ctest: 1000 words in 8 work-groups, so the last group is partial; log is longer than the
+# written part (offset 24 words), and its tail must stay zero.
+name: route_log-test
+reference: route_log
+elements: 1000
+buffers:
+  routes: {bytes: 4096, fill: bits}
+  log: {bytes: 8192}
+stages:
+  - kernel: route_log
+    grid: [8, 1, 1]
+    group: [128, 1, 1]
+    args: [routes, log, 1000, 24]
+    variants:
+      simd16: {grid: [8, 1, 1], group: [128, 1, 1]}
+      vec4:   {grid: [2, 1, 1], group: [128, 1, 1]}   # four words a lane: 512 words a group
+outputs: [log]

@@ -1,0 +1,19 @@
+# moe_sum over 384 tokens of 65536 columns with 8 routes: experts is 768 MiB, shared and y 96 MiB each, ~1 GB in all.
+name: moe_sum-1g
+reference: moe_sum
+elements: 25165824
+buffers:
+  shared: {bytes: 100663296, fill: noise}
+  gate: {bytes: 24576, fill: noise}
+  experts: {bytes: 805306368, fill: noise}
+  routes: {bytes: 24576, fill: noise}
+  y: {bytes: 100663296}
+stages:
+  - kernel: moe_sum
+    grid: [512, 384, 1]
+    group: [128, 1, 1]
+    args: [shared, gate, experts, routes, y, 65536, 8]
+    variants:
+      sg16:    {grid: [512, 384, 1], group: [128, 1, 1]}
+      grf256:  {grid: [512, 384, 1], group: [128, 1, 1]}
+outputs: [y]

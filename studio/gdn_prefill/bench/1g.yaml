@@ -1,0 +1,19 @@
+# gdn_prefill over 20000 tokens: x is 625 MiB and y 312 MiB, about 1 GB over all buffers. Correctness run only.
+name: gdn_prefill-1g
+reference: gdn_prefill
+elements: 81920000
+buffers:
+  x: {bytes: 655360000, fill: small}
+  dt: {bytes: 128, fill: noise}
+  a: {bytes: 128, fill: noise}
+  y: {bytes: 327680256}
+  state: {bytes: 2097152, fill: small}
+  alpha: {bytes: 2560000, fill: noise}
+  beta: {bytes: 2560000, fill: noise}
+  step: {bytes: 16, words: [0, 20000]}
+stages:
+  - kernel: gdn_prefill
+    grid: [1, 32, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, step]
+outputs: [y, state]

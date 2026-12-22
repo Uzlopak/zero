@@ -1,0 +1,19 @@
+# conv in the deferred mode (flags bit 1, the conv_commit path) with every head normalized: history must come back
+# as the input, and y as in the plain mode. Three tokens over six heads.
+name: conv-deferred
+reference: conv
+elements: 2304
+buffers:
+  x: {bytes: 9216, fill: noise}
+  w: {bytes: 12288, fill: noise}
+  y: {bytes: 16384}
+  history: {bytes: 9216, fill: noise}
+  step: {bytes: 16, words: [0, 3, 897988541, 0]}
+stages:
+  - kernel: conv
+    grid: [6, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, history, step, 6, 6, 2]
+    variants:
+      grf256: {grid: [6, 1, 1], group: [128, 1, 1]}
+outputs: [y, history]

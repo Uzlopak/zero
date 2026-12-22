@@ -1,0 +1,18 @@
+# vl_merger_pack, small, for ctest: 4908 words cross the 2304-word bias period and end inside a group of 256;
+# the output is 16 words longer than that, and that tail must stay zero.
+name: vl_merger_pack-test
+reference: vl_merger_pack
+elements: 4908
+buffers:
+  input: {bytes: 40960, fill: noise}
+  bias: {bytes: 18432, fill: noise}
+  output: {bytes: 20480, as: fp16}
+stages:
+  - kernel: vl_merger_pack
+    grid: [20, 1, 1]
+    group: [256, 1, 1]
+    args: [input, bias, output, 4908]
+    variants:
+      simd16: {grid: [20, 1, 1], group: [256, 1, 1]}
+      pair4:  {grid: [10, 1, 1], group: [256, 1, 1]}
+outputs: [output]

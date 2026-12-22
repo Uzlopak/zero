@@ -1,0 +1,20 @@
+# q8_xmx_a16, small, for ctest: 24 tokens of 512 channels (two token tiles, the third past m) and 600 rows, so the
+# second row group of 512 is partial and its last subgroup runs past n. The count 14400 ends in the live tokens of
+# the last tile. y holds 15360 floats, so 960 of them are guard words that must stay zero.
+name: q8_xmx_a16-test
+reference: q8_xmx
+elements: 14400
+buffers:
+  packed: {bytes: 27136, fill: small}
+  weights: {bytes: 307200, fill: bits}
+  scales: {bytes: 19200, fill: fp16}
+  y: {bytes: 61440}
+  step: {bytes: 16, words: [0, 24]}
+stages:
+  - kernel: q8_xmx_a16
+    grid: [2, 2, 1]
+    group: [128, 1, 1]
+    args: [packed, weights, scales, y, step, 24, 512, 600]
+    variants:
+      as-shipped: {grid: [2, 2, 1], group: [128, 1, 1]}
+outputs: [y]

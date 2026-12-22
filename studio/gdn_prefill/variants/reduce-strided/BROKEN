@@ -1,0 +1,1 @@
+Wrong output on the 5-token case (studio reports error 4.0e+03 with the first edit, 1.1e+03 with only the first stage's adds rewritten, 6.5e+02 with only the even operand strided in stage one). The strided <2;1,0> operands on two-register spans give different sums than the shipped mov gathers; the cause (region crossing a GRF pair or an SWSB hazard) was not isolated.

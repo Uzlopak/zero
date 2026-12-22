@@ -1,0 +1,17 @@
+# f16_pack_tiled with edge values (zeros, subnormals, FP16 overflow and tie cases) in x, same shape as the small case.
+name: f16_pack_tiled-edges-test
+reference: f16_pack_tiled
+elements: 1024
+buffers:
+  x: {bytes: 6656, fill: edges}
+  words: {bytes: 8192}
+  low: {bytes: 8192}
+stages:
+  - kernel: f16_pack_tiled
+    grid: [8, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, low, 13, 128]
+    variants:
+      tile8: {grid: [1, 1, 1], group: [128, 1, 1]}
+      tile8-grf256: {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [words, low]

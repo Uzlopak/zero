@@ -1,0 +1,19 @@
+# mtp_join_m as the draft block dispatches it: one token, hidden width 2048, four streams.
+# joined holds 4 KiB more than the grid writes, and that tail must stay zero.
+name: mtp_join_m-draft
+reference: mtp_join_m
+elements: 1
+buffers:
+  e: {bytes: 8192, fill: noise}
+  h: {bytes: 32768, fill: noise}
+  enorm: {bytes: 8192, fill: noise}
+  hnorm: {bytes: 32768, fill: noise}
+  joined: {bytes: 69632}
+stages:
+  - kernel: mtp_join_m
+    grid: [4, 1, 1]
+    group: [128, 1, 1]
+    args: [e, h, enorm, hnorm, joined, 2048, 0.000001]
+    variants:
+      stateless: {grid: [4, 1, 1], group: [128, 1, 1]}
+outputs: [joined]

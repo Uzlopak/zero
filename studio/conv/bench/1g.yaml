@@ -1,0 +1,18 @@
+# conv over 12288 tokens of 64 heads (8192 channels): x and y are 384 MiB each, history and taps are small.
+name: conv-1g
+reference: conv
+elements: 100663296
+buffers:
+  x: {bytes: 402653184, fill: noise}
+  w: {bytes: 131072, fill: noise}
+  y: {bytes: 402653184}
+  history: {bytes: 98304, fill: noise}
+  step: {bytes: 16, words: [0, 12288, 897988541, 0]}
+stages:
+  - kernel: conv
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, history, step, 64, 32, 0]
+    variants:
+      grf256: {grid: [64, 1, 1], group: [128, 1, 1]}
+outputs: [y, history]

@@ -1,0 +1,16 @@
+# synthetic_accept, no draw survives: every threshold is zero, so every row is zero (byte j = min(j, 0)).
+name: synthetic_accept-zero
+reference: synthetic_accept
+elements: 40
+buffers:
+  thresholds: {bytes: 32, words: [0, 0, 0, 0, 0, 0, 0]}
+  out: {bytes: 384}
+stages:
+  - kernel: synthetic_accept
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [thresholds, out, 40, 7, 0]
+    variants:
+      simd16: {grid: [3, 1, 1], group: [16, 1, 1]}
+      pair:   {grid: [3, 1, 1], group: [8, 1, 1]}
+outputs: [out]

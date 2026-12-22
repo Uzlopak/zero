@@ -1,0 +1,19 @@
+# f16_pack_tiled, small, for ctest: 13 tokens of 128 channels, so the grid covers two eight-token tiles (1024 pairs)
+# and the live pairs (832) end inside a work-group. Tokens 13..15 repeat row 12; the words and low buffers hold
+# two tiles and stay zero past them.
+name: f16_pack_tiled-test
+reference: f16_pack_tiled
+elements: 1024
+buffers:
+  x: {bytes: 6656, fill: noise}
+  words: {bytes: 8192}
+  low: {bytes: 8192}
+stages:
+  - kernel: f16_pack_tiled
+    grid: [8, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, low, 13, 128]
+    variants:
+      tile8: {grid: [1, 1, 1], group: [128, 1, 1]}
+      tile8-grf256: {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [words, low]

@@ -1,0 +1,19 @@
+# One token over 600 rows of 512 channels, row and a16 on the same data, for ctest. verify is left out: it always
+# stores two tokens, so it needs at least two live, and the engine sends one live token to row.
+name: q8_xmx_one_token-test
+reference: q8_xmx
+elements: 600
+buffers:
+  words: {bytes: 8704, fill: noise}
+  weights: {bytes: 307200, fill: bits}
+  scales: {bytes: 19200, fill: fp16}
+  y: {bytes: 4096}
+  step: {bytes: 16, words: [0, 1, 0, 0]}
+stages:
+  - kernel: q8_xmx_row
+    grid: [150, 1, 1]
+    group: [32, 1, 1]
+    siblings:
+      q8_xmx_a16: {grid: [1, 2, 1], group: [128, 1, 1]}
+    args: [words, weights, scales, y, step, 8, 512, 600]
+outputs: [y]

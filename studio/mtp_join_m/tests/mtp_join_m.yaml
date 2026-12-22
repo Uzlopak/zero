@@ -1,0 +1,19 @@
+# mtp_join_m, small, for ctest: 2 tokens of width 1280, so the last 128-item pass is partly idle (1280 = 2.5 * 512).
+# joined holds 4 KiB more than the grids write, and that tail must stay zero.
+name: mtp_join_m-test
+reference: mtp_join_m
+elements: 2
+buffers:
+  e: {bytes: 10240, fill: noise}
+  h: {bytes: 40960, fill: noise}
+  enorm: {bytes: 5120, fill: noise}
+  hnorm: {bytes: 20480, fill: noise}
+  joined: {bytes: 86016}
+stages:
+  - kernel: mtp_join_m
+    grid: [4, 2, 1]
+    group: [128, 1, 1]
+    args: [e, h, enorm, hnorm, joined, 1280, 0.000001]
+    variants:
+      stateless: {grid: [4, 2, 1], group: [128, 1, 1]}
+outputs: [joined]

@@ -1,0 +1,23 @@
+# attn_prep over 18432 tokens of a 16-head, 2-kv-head layer at position 0: about 1 GB over qg, q, k, v, keys and values,
+# each far past any cache. The grid is one group per head and token.
+name: attn_prep-1g
+reference: attn_prep
+elements: 18432
+buffers:
+  qg: {bytes: 603979776, fill: noise}
+  q_w: {bytes: 1024, fill: noise}
+  k_w: {bytes: 1024, fill: noise}
+  q: {bytes: 301989888}
+  k: {bytes: 37748736, fill: noise}
+  v: {bytes: 37748736, fill: noise}
+  keys: {bytes: 37748736}
+  values: {bytes: 37748736}
+  step: {bytes: 16, words: [0, 18432, 897988541, 1176256512]}
+stages:
+  - kernel: attn_prep
+    grid: [18, 18432, 1]
+    group: [128, 1, 1]
+    args: [qg, q_w, k_w, q, k, v, keys, values, step, 16, 2, 256, 64]
+    variants:
+      grf256: {grid: [18, 18432, 1], group: [128, 1, 1]}
+outputs: [q, keys, values]

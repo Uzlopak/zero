@@ -1,0 +1,30 @@
+# penalties with fewer history tokens than rows (the count dispatch returns early) and a repeat of one.
+name: penalties-short
+reference: penalties
+elements: 900
+buffers:
+  history: {bytes: 256, words: [5, 17, 299, 300]}
+  params: {bytes: 20, words: [2, 0, 1065353216, 0, 0]}
+  counts: {bytes: 4096, fill: bits}
+  logits: {bytes: 4096, fill: noise}
+  original: {bytes: 4096}
+stages:
+  - kernel: penalties
+    grid: [3, 3, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 300, 0]
+    variants:
+      simd16: {grid: [3, 3, 1], group: [128, 1, 1]}
+  - kernel: penalties
+    grid: [16, 3, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 300, 1]
+    variants:
+      simd16: {grid: [16, 3, 1], group: [128, 1, 1]}
+  - kernel: penalties
+    grid: [3, 3, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 300, 2]
+    variants:
+      simd16: {grid: [3, 3, 1], group: [128, 1, 1]}
+outputs: [counts, logits, original]

@@ -1,0 +1,16 @@
+# asr_pcm16_to_f32, small, mono, for ctest: 4100 frames end inside a work-group of 64, and the rest of out must stay zero.
+name: asr_pcm16_to_f32-mono-test
+reference: asr_pcm16_to_f32
+elements: 4100
+buffers:
+  input: {bytes: 8448, fill: bits}
+  output: {bytes: 17408}
+stages:
+  - kernel: asr_pcm16_to_f32
+    grid: [65, 1, 1]
+    group: [64, 1, 1]
+    args: [input, output, 4100, 1]
+    variants:
+      simd16: {grid: [65, 1, 1], group: [64, 1, 1]}
+      pair8:  {grid: [33, 1, 1], group: [64, 1, 1]}
+outputs: [output]

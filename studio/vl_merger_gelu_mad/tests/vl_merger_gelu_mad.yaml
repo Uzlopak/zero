@@ -1,0 +1,16 @@
+# vl_merger_gelu_mad, small, for ctest: 5000 values end inside a work-group, and the rest of output must stay zero.
+name: vl_merger_gelu_mad-test
+reference: vl_merger_gelu_mad
+elements: 5000
+buffers:
+  input: {bytes: 20480, fill: noise}
+  output: {bytes: 24576}
+stages:
+  - kernel: vl_merger_gelu_mad
+    grid: [20, 1, 1]
+    group: [256, 1, 1]
+    args: [input, output, 5000]
+    variants:
+      simd16: {grid: [20, 1, 1], group: [256, 1, 1]}
+      vec4:   {grid: [5, 1, 1], group: [256, 1, 1]}
+outputs: [output]

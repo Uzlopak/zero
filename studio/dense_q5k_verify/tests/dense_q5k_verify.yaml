@@ -1,0 +1,17 @@
+# dense_q5k_verify, small, for ctest: n = 96 rows (three work-groups of 32, the engine needs n a multiple of 32) over
+# k = 2048 (eight blocks a row), with live = 5 of the eight tokens of the tile. Tokens 5..7 and the output tail
+# (bytes past 96 * 5 floats) must stay zero. Weights are fp16 words: d and dmin are finite, every other byte is random.
+name: dense_q5k_verify-test
+reference: dense_q5k_verify
+elements: 96
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16}
+  weights: {bytes: 135168, fill: fp16}
+  y: {bytes: 4096}
+stages:
+  - kernel: dense_q5k_verify
+    grid: [3, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y, 96, 5]
+outputs: [y]

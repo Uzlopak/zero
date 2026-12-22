@@ -1,0 +1,20 @@
+# gdn_prefill over 5 tokens: x, alpha and beta hold 5 tokens, y has a 256-byte guard tail that must stay zero.
+# Strict: the shipped kernel uses math.exp, math.log and math.inv for the gates, so it may differ from the reference.
+name: gdn_prefill-test
+reference: gdn_prefill
+elements: 20480
+buffers:
+  x: {bytes: 163840, fill: small}
+  dt: {bytes: 128, fill: noise}
+  a: {bytes: 128, fill: noise}
+  y: {bytes: 82176}
+  state: {bytes: 2097152, fill: small}
+  alpha: {bytes: 640, fill: noise}
+  beta: {bytes: 640, fill: noise}
+  step: {bytes: 16, words: [0, 5]}
+stages:
+  - kernel: gdn_prefill
+    grid: [1, 32, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, step]
+outputs: [y, state]

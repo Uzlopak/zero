@@ -1,0 +1,18 @@
+# dense_proj_q8_m8 with fewer tokens and a k that leaves lanes 10..15 without panels (k=160 is 10 panels):
+# m=3 uses the token guard, and n=13 leaves the second work-group with 5 live rows.
+name: dense_proj_q8_m8-partial
+reference: dense_proj_q8_m8
+elements: 39
+buffers:
+  x: {bytes: 2048, fill: noise}
+  words: {bytes: 2080, fill: bits}
+  scales: {bytes: 136, fill: fp16}
+  y: {bytes: 256}
+stages:
+  - kernel: dense_proj_q8_m8
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, scales, y, 160, 13, 3]
+    variants:
+      as-compiled: {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [y]

@@ -1,0 +1,22 @@
+# hc_up_q6k, small, for ctest: width 1216 is 19 groups of 64 values, so the largest variant (R = 16) has no partial
+# group; the output holds 1216 floats and its guard tail (1024 bytes) must stay zero. Weights are fp16 pairs, which
+# keeps every block's d finite.
+name: hc_up_q6k-test
+reference: hc_up_q6k
+elements: 1216
+buffers:
+  x: {bytes: 1024, fill: small}
+  weights: {bytes: 1031168, fill: fp16}
+  residual: {bytes: 19456, fill: noise}
+  w: {bytes: 19456, fill: noise}
+  norms: {bytes: 16, fill: noise}
+  mixed: {bytes: 6144}
+stages:
+  - kernel: hc_up_q6k
+    grid: [38, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, residual, w, norms, mixed, 1216]
+    variants:
+      r4:  {grid: [76, 1, 1], group: [128, 1, 1]}
+      r16: {grid: [19, 1, 1], group: [128, 1, 1]}
+outputs: [mixed]

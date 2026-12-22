@@ -1,0 +1,19 @@
+# dense_proj_q8, small, for ctest: 37 rows of 544 channels (34 panels, so lanes 0 and 1 run one panel more than the rest).
+# Grid 3 covers 48 rows: the last 11 are past n and stay zero, and the odd n makes the last live subgroup repeat row 36
+# for its second row's loads. y holds 64 floats, so 27 of them are guard words that must stay zero.
+name: dense_proj_q8-test
+reference: dense_proj_q8
+elements: 37
+buffers:
+  x: {bytes: 2176, fill: noise}
+  words: {bytes: 20128, fill: bits}
+  scales: {bytes: 1264, fill: fp16}
+  y: {bytes: 256}
+stages:
+  - kernel: dense_proj_q8
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, scales, y, 544, 37]
+    variants:
+      grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y]

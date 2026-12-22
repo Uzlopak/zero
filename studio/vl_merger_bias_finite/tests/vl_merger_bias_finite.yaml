@@ -1,0 +1,19 @@
+# vl_merger_bias_finite, small: for ctest. count ends inside a work-group, and output runs 4 KiB past the
+# written part; those bytes are an input, so they must come back unchanged.
+name: vl_merger_bias_finite-test
+reference: vl_merger_bias_finite
+elements: 65500
+buffers:
+  output: {bytes: 266240, fill: edges}
+  bias: {bytes: 8192, fill: noise}
+  flag: {bytes: 4, words: [1]}
+stages:
+  - kernel: vl_merger_bias_finite
+    grid: [256, 1, 1]
+    group: [256, 1, 1]
+    args: [output, bias, 65500, flag]
+    variants:
+      sg16: {grid: [256, 1, 1], group: [256, 1, 1]}
+      grf256: {grid: [256, 1, 1], group: [256, 1, 1]}
+      vec4: {grid: [64, 1, 1], group: [256, 1, 1]}
+outputs: [output, flag]

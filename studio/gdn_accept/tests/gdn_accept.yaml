@@ -1,0 +1,19 @@
+# gdn_accept, small, for ctest: 5 deferred tokens of which the first 3 are accepted. Key heads 2, value heads 4.
+# The state buffer has a 128-float guard past the 4 heads it covers; the kernel must leave it at its input bytes.
+name: gdn_accept-test
+reference: gdn_accept
+elements: 65536
+buffers:
+  mixed: {bytes: 20480, fill: noise}
+  dt: {bytes: 16, fill: noise}
+  a: {bytes: 16, fill: noise}
+  memory: {bytes: 262656, fill: noise}
+  alpha: {bytes: 80, fill: noise}
+  deltas: {bytes: 10240, fill: noise}
+  step: {bytes: 16, words: [0, 3, 897988541, 0]}
+stages:
+  - kernel: gdn_accept
+    grid: [8, 4, 1]
+    group: [128, 1, 1]
+    args: [mixed, dt, a, memory, alpha, deltas, step, 4, 2]
+outputs: [memory]

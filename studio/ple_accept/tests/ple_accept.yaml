@@ -1,0 +1,15 @@
+# ple_accept, small, n >= rows: the committed tokens cover the whole window (rows = 6), so every row comes from
+# the inputs. 300 channels end inside a work-group, and the history tail past its rows must stay as it was.
+name: ple_accept-test
+reference: ple_accept
+elements: 300
+buffers:
+  normed: {bytes: 10240, fill: noise}
+  history: {bytes: 8192, fill: noise}
+  step: {bytes: 16, words: [0, 8]}
+stages:
+  - kernel: ple_accept
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, history, step, 300, 4, 2]
+outputs: [history]

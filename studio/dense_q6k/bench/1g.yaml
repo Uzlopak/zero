@@ -1,0 +1,14 @@
+# dense_q6k over about 1 GB of Q6_K weights: n = 294912 rows of k = 4096 (16 blocks, 3392 bytes a row).
+name: dense_q6k-1g
+reference: dense_q6k
+elements: 294912
+buffers:
+  x: {bytes: 16384, fill: noise}
+  weights: {bytes: 1000341504, fill: fp16}
+  y: {bytes: 1179648}
+stages:
+  - kernel: dense_q6k
+    grid: [18432, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, 4096, 294912]
+outputs: [y]

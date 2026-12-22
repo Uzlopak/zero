@@ -1,0 +1,18 @@
+# dense_proj_q8_m8, small, for ctest: k=512 and n=20 end in a partial work-group (the third group has rows 16..19 only),
+# and y is longer than the 20 x 8 written floats, so its tail must stay zero.
+name: dense_proj_q8_m8-test
+reference: dense_proj_q8_m8
+elements: 160
+buffers:
+  x: {bytes: 16384, fill: noise}
+  words: {bytes: 10240, fill: bits}
+  scales: {bytes: 640, fill: fp16}
+  y: {bytes: 1024}
+stages:
+  - kernel: dense_proj_q8_m8
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, scales, y, 512, 20, 8]
+    variants:
+      as-compiled: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y]

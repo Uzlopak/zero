@@ -1,0 +1,22 @@
+# attn_prep_nvfp4 over 65536 tokens at position 0: qg is 512 MiB, k, v and q 128 to 256 MiB, keys and values 18 MiB each.
+name: attn_prep_nvfp4-1g
+reference: attn_prep_nvfp4
+elements: 65536
+buffers:
+  qg: {bytes: 536870912, fill: noise}
+  q_w: {bytes: 1024, fill: noise}
+  k_w: {bytes: 1024, fill: noise}
+  q: {bytes: 268435456}
+  k: {bytes: 134217728, fill: noise}
+  v: {bytes: 134217728, fill: noise}
+  keys: {bytes: 18874368}
+  values: {bytes: 18874368}
+  step: {bytes: 16, words: [0, 65536, 897988541, 1259902592]}
+stages:
+  - kernel: attn_prep_nvfp4
+    grid: [6, 65536, 1]
+    group: [128, 1, 1]
+    args: [qg, q_w, k_w, q, k, v, keys, values, step, 4, 2, 256, 64]
+    variants:
+      grf256: {grid: [6, 65536, 1], group: [128, 1, 1]}
+outputs: [q, keys, values]

@@ -1,0 +1,21 @@
+# gdn_rates, three eight-token tiles: beta and alpha of 24 tokens, 32 heads each. Their buffers have a 1 KiB guard
+# tail (8 tokens) that must stay zero. Strict: no tolerance, the GPU's matrix multiply must match the plain sum bit for bit.
+name: gdn_rates-test
+truth: double
+reference: gdn_rates
+elements: 24
+buffers:
+  words: {bytes: 98304, fill: fp16}
+  low: {bytes: 98304, fill: fp16}
+  weights: {bytes: 131072, fill: noise}
+  scales: {bytes: 8192, fill: fp16}
+  beta: {bytes: 4096}
+  alpha: {bytes: 4096}
+stages:
+  - kernel: gdn_rates
+    grid: [4, 3, 1]
+    group: [64, 1, 1]
+    args: [words, low, weights, scales, beta, alpha]
+    variants:
+      grf256: {grid: [4, 3, 1], group: [64, 1, 1]}
+outputs: [beta, alpha]

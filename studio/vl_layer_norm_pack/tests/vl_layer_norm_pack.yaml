@@ -1,0 +1,18 @@
+# vl_layer_norm_pack, small, for ctest: 5 rows of 1152 fp32, one 1024-thread group each (the kernel has no
+# element count; the rows are its work-groups). The output holds 3 more rows than written, which must stay zero.
+name: vl_layer_norm_pack-test
+reference: vl_layer_norm_pack
+elements: 5
+buffers:
+  input: {bytes: 24576, fill: noise}
+  scale: {bytes: 4608, fill: noise}
+  bias: {bytes: 4608, fill: noise}
+  output: {bytes: 16384, as: fp16}
+stages:
+  - kernel: vl_layer_norm_pack
+    grid: [5, 1, 1]
+    group: [1024, 1, 1]
+    args: [input, scale, bias, output]
+    variants:
+      simd16-g512:      {grid: [5, 1, 1], group: [512, 1, 1]}
+outputs: [output]

@@ -1,0 +1,17 @@
+# conv_commit over 4 Mi channels and 64 accepted tokens: x is 1 GiB, history 48 MiB, far past any cache.
+name: conv_commit-1g
+reference: conv_commit
+elements: 4194304
+buffers:
+  x: {bytes: 1073741824, fill: noise}
+  history: {bytes: 50331648, fill: noise}
+  step: {bytes: 16, words: [0, 64]}
+stages:
+  - kernel: conv_commit
+    grid: [32768, 1, 1]
+    group: [128, 1, 1]
+    args: [x, history, step, 4194304]
+    variants:
+      sg8:    {grid: [32768, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [32768, 1, 1], group: [128, 1, 1]}
+outputs: [history]

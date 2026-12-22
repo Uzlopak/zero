@@ -1,0 +1,16 @@
+# hc_down_q8_m32 with eight tokens: one partial tile holding two full four-token panels.
+name: hc_down_q8_m32-eight
+reference: hc_down_q8_m32
+elements: 2080
+buffers:
+  packed: {bytes: 262144, fill: noise}
+  norms: {bytes: 128, fill: noise}
+  words: {bytes: 2129920, fill: bits}
+  scales: {bytes: 133120, fill: fp16}
+  y: {bytes: 8448}
+stages:
+  - kernel: hc_down_q8_m32
+    grid: [33, 1, 1]
+    group: [128, 1, 1]
+    args: [packed, norms, words, scales, y, 8]
+outputs: [y]

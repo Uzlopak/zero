@@ -1,0 +1,6 @@
+Wrong output on tests/moe_q4k_decode.yaml: outputs and y differ from the reference, the worst element by 3.7e3 (relative).
+The hand edit replaces the shipped two-step byte staging (ub -> ub, then ub -> f) for nibbles c = 1..3 with one
+mov (8|M0) rD.0<1>:f rS.c<4;1,0>:ub from the strided packed bytes. It is the only change from the shipped dump
+(an identity copy of the dump is exact). Adding a sync.nop before the first conversion left the error unchanged,
+so the cause is the conversion itself rather than timing. Which operand detail the hardware reads differently
+was not isolated.

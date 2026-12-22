@@ -1,0 +1,19 @@
+# qsa_select as attn.cpp dispatches it: one token (grid 1), the position 1199 of a run with 300 visible blocks,
+# noise scores (no ties) and blocks 64.
+name: qsa_select-single
+reference: qsa_select
+elements: 1
+buffers:
+  scores: {bytes: 1536, fill: noise}
+  steps: {bytes: 16, words: [1199, 0, 0, 0]}
+  cells: {bytes: 1040}
+stages:
+  - kernel: qsa_select
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [scores, cells, steps, 64, 384, 260]
+    variants:
+      replicate: {grid: [1, 1, 1], group: [128, 1, 1]}
+      rank:      {grid: [1, 1, 1], group: [128, 1, 1]}
+      both:      {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [cells]

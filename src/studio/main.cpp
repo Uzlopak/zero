@@ -28,9 +28,11 @@ Status studio(int argc, char** argv) {
   ZERO_ASSIGN(spec,parse_studio_case(text));
   ZERO_ASSIGN(results,run_studio_case(spec,options));
   print_studio_results(results);
+  if (!spec.loose.empty())
+    std::cout<<"loose by choice (tolerance "<<spec.tolerance<<", absolute "<<spec.absolute<<"): "<<spec.loose<<'\n';
   if (!results_path.empty() && options.repeat) ZERO_CHECK(append_studio_results(results_path,spec.name,label,results));
   for (const auto& r:results)
-    if (!r.identical) return failure("a kernel's output is wrong");
+    if (!r.passed) return failure("a kernel's output is wrong");
   return {};
 }
 }

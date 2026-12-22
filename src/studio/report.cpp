@@ -23,12 +23,12 @@ void print_studio_results(const std::vector<StudioResult>& results) {
   bool timed=false, counted=false;
   for (const auto& r:results) { timed|=!r.ms.empty(); counted|=!r.counters.empty(); }
   const auto name=[](const StudioResult& r) { std::printf("%-8s %-18s",r.kernel.c_str(),r.variant.c_str()); };
-  std::printf("%s\n%-8s %-18s %-6s",timed?"times":"outputs","kernel","variant","output");
+  std::printf("%s\n%-8s %-18s %-6s %8s %-7s",timed?"times":"outputs","kernel","variant","output","error","shipped");
   if (timed) std::printf(" %8s %8s %8s %6s  %s","ms","p10","p90","GB/s","x shipped (p10-p90)");
   std::printf("\n");
   for (const auto& r:results) {
     name(r);
-    std::printf(" %-6s",r.identical?"ok":"WRONG");
+    std::printf(" %-6s %8.1e %-7s",!r.passed?"WRONG":r.exact?"exact":"loose",r.error,r.same_as_shipped?"same":"differs");
     if (!r.ms.empty()) {
       const double ms=studio_quantile(r.ms,0.5);
       const auto up=studio_speedups(base_of(results,r).ms,r.ms);
@@ -44,6 +44,20 @@ void print_studio_results(const std::vector<StudioResult>& results) {
     std::printf(" %4u %4u %5u",r.subgroup,r.registers,r.spill_bytes);
     if (const auto& c=r.code) std::printf(" %6u %5u %6u %6u %5u %8u %5u %5u",c->instructions,c->loads,c->stores,c->other_sends,c->syncs,c->barriers,c->moves,c->dpas);
     std::printf("\n");
+  }
+  bool measured=false;
+  for (const auto& r:results) measured|=r.accuracy.has_value();
+  if (measured) {
+    std::printf("\naccuracy against the reference in double (ulp = float steps; closer/farther than the CPU float reference)\n");
+    std::printf("%-8s %-18s %10s %12s %12s %12s\n","kernel","variant","max ulp","values off","closer","farther");
+    const auto row=[](const char* kernel, const char* variant, const StudioAccuracy& a) {
+      std::printf("%-8s %-18s %10llu %12llu %12llu %12llu\n",kernel,variant,(unsigned long long)a.max_ulp,
+                  (unsigned long long)a.off,(unsigned long long)a.closer,(unsigned long long)a.farther);
+    };
+    for (const auto& r:results) {
+      if (r.cpu_accuracy) row(r.kernel.c_str(),"(cpu float)",*r.cpu_accuracy);
+      if (r.accuracy) row(r.kernel.c_str(),r.variant.c_str(),*r.accuracy);
+    }
   }
   if (!counted) return;
   std::printf("\ncounters (hardware, per dispatch)\n%-8s %-18s %5s %8s %8s %6s %6s %6s %7s %5s %5s %5s\n","kernel","variant","MHz",
@@ -69,10 +83,13 @@ Status append_studio_results(const std::string& path, const std::string& case_na
   const auto time=std::time(nullptr);
   for (const auto& r:results) {
     out<<"{\"time\":"<<time<<",\"case\":\""<<case_name<<"\",\"label\":\""<<label<<"\",\"kernel\":\""<<r.kernel
-       <<"\",\"variant\":\""<<r.variant<<"\",\"correct\":"<<(r.identical?"true":"false")<<",\"grf\":"<<r.registers
+       <<"\",\"variant\":\""<<r.variant<<"\",\"correct\":"<<(r.passed?"true":"false")<<",\"exact\":"<<(r.exact?"true":"false")<<",\"error\":"<<r.error
+       <<",\"same_as_shipped\":"<<(r.same_as_shipped?"true":"false")<<",\"grf\":"<<r.registers
        <<",\"spill_bytes\":"<<r.spill_bytes<<",\"rounds\":"<<r.ms.size()<<",\"median_ms\":"<<studio_quantile(r.ms,0.5)
        <<",\"p10_ms\":"<<studio_quantile(r.ms,0.1)<<",\"p90_ms\":"<<studio_quantile(r.ms,0.9)
-       <<",\"speedup\":"<<studio_quantile(studio_speedups(base_of(results,r).ms,r.ms),0.5);
+       <<",\"speedup\":"<<studio_quantile(studio_speedups(base_of(results,r).ms,r.ms),0.5)
+       <<",\"speedup_p10\":"<<studio_quantile(studio_speedups(base_of(results,r).ms,r.ms),0.1)
+       <<",\"speedup_p90\":"<<studio_quantile(studio_speedups(base_of(results,r).ms,r.ms),0.9);
     if (const auto& c=r.code)
       out<<",\"instructions\":"<<c->instructions<<",\"loads\":"<<c->loads<<",\"stores\":"<<c->stores<<",\"syncs\":"<<c->syncs<<",\"barriers\":"<<c->barriers<<",\"movs\":"<<c->moves<<",\"dpas\":"<<c->dpas;
     if (!r.counters.empty())

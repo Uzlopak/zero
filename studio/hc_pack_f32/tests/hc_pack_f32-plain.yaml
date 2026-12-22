@@ -1,0 +1,24 @@
+# hc_pack_f32 without combine (the first layer's form): x is only read, packed and norms are written. Small, for
+# ctest: 6 live streams in buffers of 8, as in hc_pack_f32.yaml.
+name: hc_pack_f32-plain-test
+reference: hc_pack_f32
+elements: 12288
+buffers:
+  x: {bytes: 65536, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  packed: {bytes: 65536}
+  norms: {bytes: 32}
+  block: {bytes: 16384, fill: noise}
+  low: {bytes: 2080, fill: noise}
+stages:
+  - kernel: hc_pack_f32
+    grid: [6, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 0]
+    variants:
+      grf256:          {grid: [6, 1, 1], group: [128, 1, 1]}
+      grf256-stateful: {grid: [6, 1, 1], group: [128, 1, 1]}
+      sq-first:        {grid: [6, 1, 1], group: [128, 1, 1]}
+      sq-interleave:   {grid: [6, 1, 1], group: [128, 1, 1]}
+      sq-mid:          {grid: [6, 1, 1], group: [128, 1, 1]}
+outputs: [packed, norms]

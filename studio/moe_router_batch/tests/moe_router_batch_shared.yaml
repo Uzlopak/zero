@@ -1,0 +1,18 @@
+# moe_router_batch, shared-expert gate: one compact row over 13 tokens, written with a stride of 16 as moe_sum reads it.
+name: moe_router_batch-shared-test
+reference: moe_router_batch
+elements: 13
+buffers:
+  x: {bytes: 13312, fill: noise}
+  w: {bytes: 512, fill: bf16}
+  y: {bytes: 1024}
+stages:
+  - kernel: moe_router_batch
+    grid: [1, 2, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 13, 256, 2147483649, 16]
+    variants:
+      rows4:                {grid: [1, 2, 1], group: [128, 1, 1]}
+      tok16:                {grid: [1, 1, 1], group: [128, 1, 1]}
+      rows4-tok16-grf256:   {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [y]

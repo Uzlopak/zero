@@ -1,0 +1,1 @@
+-cl-intel-greater-than-4GB-buffer-required -DR=2 -DT=16

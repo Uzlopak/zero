@@ -1,0 +1,17 @@
+# read_bw over random float4 data: 16384 elements through 256 work-items, so every work-item makes 64 passes. Random sums
+# never total exactly 123456, so the output must stay all zero: this checks the loads run and nothing is stored.
+name: read_bw-noise-test
+reference: read_bw
+elements: 16384
+buffers:
+  data: {bytes: 262144, fill: noise}
+  out: {bytes: 4096}
+stages:
+  - kernel: read_bw
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [data, out, 16384]
+    variants:
+      simd8:   {grid: [2, 1, 1], group: [128, 1, 1]}
+      unroll2: {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [out]

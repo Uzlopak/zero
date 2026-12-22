@@ -1,0 +1,19 @@
+# gdn_proj at its shipped shape: 2048 rows of 4096 Q8_0 weights, 64 groups. The kernel's layout fixes the
+# footprint at about 8.6 MiB (the weights are 8 MiB), so this is not a 1 GB case.
+name: gdn_proj-full
+reference: gdn_proj
+elements: 2048
+buffers:
+  x: {bytes: 16384, fill: noise}
+  words: {bytes: 8388608, fill: bits}
+  scales: {bytes: 524288, fill: fp16}
+  residual: {bytes: 36864, fill: noise}
+  inject: {bytes: 16, fill: noise}
+stages:
+  - kernel: gdn_proj
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, scales, residual, inject]
+    variants:
+      compiled: {grid: [64, 1, 1], group: [128, 1, 1]}
+outputs: [residual]

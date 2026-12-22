@@ -1,0 +1,18 @@
+# vl_attn_projection_epilogue, mode 1 (bias only, residual unread), small: for ctest. count is 65520, a partial work-group in
+# every launch; values is updated in place, so its guard tail past count keeps the input bytes.
+name: vl_attn_projection_epilogue-mode1-test
+reference: vl_attn_projection_epilogue
+elements: 65520
+buffers:
+  values: {bytes: 266240, fill: edges}
+  bias: {bytes: 4608, fill: noise}
+  residual: {bytes: 266240, fill: edges}
+stages:
+  - kernel: vl_attn_projection_epilogue
+    grid: [512, 1, 1]
+    group: [128, 1, 1]
+    args: [values, bias, residual, 65520, 1]
+    variants:
+      vec2: {grid: [512, 1, 1], group: [128, 1, 1]}
+      vec4: {grid: [512, 1, 1], group: [128, 1, 1]}
+outputs: [values]

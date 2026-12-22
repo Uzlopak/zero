@@ -1,0 +1,20 @@
+# hc_up_q6k over width 1179648 (4 streams): the Q6_K matrix is 4 * width blocks of 212 bytes, about 954 MiB, far past any cache.
+name: hc_up_q6k-1g
+reference: hc_up_q6k
+elements: 1179648
+buffers:
+  x: {bytes: 1024, fill: small}
+  weights: {bytes: 1000341504, fill: fp16}
+  residual: {bytes: 18874368, fill: noise}
+  w: {bytes: 18874368, fill: noise}
+  norms: {bytes: 16, fill: noise}
+  mixed: {bytes: 4718592}
+stages:
+  - kernel: hc_up_q6k
+    grid: [36864, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, residual, w, norms, mixed, 1179648]
+    variants:
+      r4:  {grid: [73728, 1, 1], group: [128, 1, 1]}
+      r16: {grid: [18432, 1, 1], group: [128, 1, 1]}
+outputs: [mixed]

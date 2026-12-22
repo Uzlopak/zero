@@ -1,0 +1,16 @@
+# dense_iq4xs, one block and a full group of eight rows: k = 256, n = 8, no tail anywhere.
+name: dense_iq4xs-full
+reference: dense_iq4xs
+elements: 8
+buffers:
+  x: {bytes: 1024, fill: noise}
+  weights: {bytes: 1088, fill: fp16}
+  y: {bytes: 32}
+stages:
+  - kernel: dense_iq4xs
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, 256, 8]
+    variants:
+      grf256: {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [y]

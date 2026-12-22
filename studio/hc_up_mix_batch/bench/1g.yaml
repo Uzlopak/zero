@@ -1,0 +1,19 @@
+# hc_up_mix_batch over 2048 tokens and 24576 channels: residual is 805 MB, mixed 201 MB, weights 21 MB.
+name: hc_up_mix_batch-1g
+reference: hc_up_mix_batch
+elements: 50331648
+buffers:
+  x: {bytes: 2097152, fill: small}
+  weights: {bytes: 20840448, fill: fp16}
+  residual: {bytes: 805306368, fill: noise}
+  w: {bytes: 393216, fill: noise}
+  norms: {bytes: 32768, fill: noise}
+  mixed: {bytes: 201326592}
+stages:
+  - kernel: hc_up_mix_batch
+    grid: [256, 768, 1]
+    group: [128, 1, 1]
+    args: [x, weights, residual, w, norms, mixed, 2048, 24576, 256]
+    variants:
+      grf256: {grid: [256, 768, 1], group: [128, 1, 1]}
+outputs: [mixed]

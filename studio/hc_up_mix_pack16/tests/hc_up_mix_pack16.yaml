@@ -1,0 +1,21 @@
+# hc_up_mix_pack16, small, for ctest: 40 tokens at hidden 2048 (the engine's row, whose tile addresses the kernel
+# derives from the 32 KiB tile stride), so the second 32-token group holds 8 live tokens and the 64-token output
+# planes keep their last three 8-token tiles zero.
+name: hc_up_mix_pack16-test
+reference: hc_up_mix_pack16
+elements: 81920
+buffers:
+  low: {bytes: 66560, fill: small}
+  up: {bytes: 1736704, fill: fp16}
+  residual: {bytes: 2097152, fill: noise}
+  norm: {bytes: 32768, fill: noise}
+  norms: {bytes: 1024, fill: noise}
+  x16: {bytes: 262144, as: fp16}
+  x16lo: {bytes: 262144, as: fp16}
+stages:
+  - kernel: hc_up_mix_pack16
+    grid: [2, 32, 1]
+    group: [64, 1, 1]
+    args: [low, up, residual, norm, norms, x16, x16lo, 40, 2048, 260]
+    variants: {}
+outputs: [x16, x16lo]

@@ -1,0 +1,18 @@
+# tap_copy over 85 Mi floats: 2048-wide rows, 43520 tokens filling a 43520-row ring that starts at row 1000, so it
+# wraps. Two taps, the copy goes to slot 1. src is 340 MiB, the ring 680 MiB.
+name: tap_copy-1g
+reference: tap_copy
+elements: 89128960
+buffers:
+  src: {bytes: 356515840, fill: noise}
+  dst: {bytes: 713035776}
+  position: {bytes: 16, words: [1000]}
+stages:
+  - kernel: tap_copy
+    grid: [16, 43520, 1]
+    group: [128, 1, 1]
+    args: [src, dst, position, 2048, 43520, 2, 1]
+    variants:
+      sg16: {grid: [16, 43520, 1], group: [128, 1, 1]}
+      vec4: {grid: [4, 43520, 1], group: [128, 1, 1]}
+outputs: [dst]

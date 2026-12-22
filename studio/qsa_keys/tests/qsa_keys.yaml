@@ -1,0 +1,22 @@
+# qsa_keys, small, for ctest: 10 tokens from position 4 with a group grid of 16, so the last six groups are past the
+# live count and write nothing. Blocks complete at positions 7 and 11, and the selection starts at 11 (two blocks are
+# visible before it). q, keys and pooled are longer than the rows written; those tails must stay as input (q, keys) or zero.
+name: qsa_keys-test
+reference: qsa_keys
+elements: 10
+buffers:
+  q: {bytes: 24576, fill: noise}
+  k: {bytes: 8192, fill: noise}
+  keys: {bytes: 16384, fill: noise}
+  pooled: {bytes: 8192}
+  q_norm: {bytes: 512, fill: noise}
+  k_norm: {bytes: 512, fill: noise}
+  step: {bytes: 16, words: [4, 10, 897988541, 1259902592]}
+stages:
+  - kernel: qsa_keys
+    grid: [16, 1, 1]
+    group: [128, 1, 1]
+    args: [q, k, keys, pooled, q_norm, k_norm, step, 64, 2]
+    variants:
+      grf256: {grid: [16, 1, 1], group: [128, 1, 1]}
+outputs: [q, keys, pooled]

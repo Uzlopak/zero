@@ -1,0 +1,17 @@
+# synthetic_accept, edge rates: six drafts always survive (thresholds at 2^24, which no 24-bit draw reaches)
+# and the seventh never does, so every row is min(j, 6). Seeds at the top of the 32-bit range; the count fills groups exactly.
+name: synthetic_accept-edges
+reference: synthetic_accept
+elements: 64
+buffers:
+  thresholds: {bytes: 32, words: [16777216, 16777216, 16777216, 16777216, 16777216, 16777216, 0]}
+  out: {bytes: 512}
+stages:
+  - kernel: synthetic_accept
+    grid: [8, 1, 1]
+    group: [8, 1, 1]
+    args: [thresholds, out, 64, 4294967295, 4294967295]
+    variants:
+      simd16: {grid: [4, 1, 1], group: [16, 1, 1]}
+      pair:   {grid: [4, 1, 1], group: [8, 1, 1]}
+outputs: [out]

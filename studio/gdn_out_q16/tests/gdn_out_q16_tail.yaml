@@ -1,0 +1,16 @@
+# gdn_out_q16, 13 tokens: the last 8-token tile holds 5 live tokens, and the 3 rows after them must stay zero.
+name: gdn_out_q16-tail
+reference: gdn_out_q16
+elements: 39936
+buffers:
+  x: {bytes: 159744, fill: noise}
+  w: {bytes: 512, fill: noise}
+  z: {bytes: 159744, fill: noise}
+  words: {bytes: 110592, as: i8}
+  step: {bytes: 16, words: [0, 13, 897988541, 0]}
+stages:
+  - kernel: gdn_out_q16
+    grid: [2, 13, 1]
+    group: [128, 1, 1]
+    args: [x, w, z, words, step, 24]
+outputs: [words]

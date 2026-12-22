@@ -1,0 +1,19 @@
+# gdn_out_sigmoid, small, for ctest: 24 heads, so the second group ends in 8 guarded heads; 5 of the 6 token rows
+# are live (the grid covers all 6), and the rest of y, including the tail past the written part, must stay zero.
+name: gdn_out_sigmoid-test
+reference: gdn_out_sigmoid
+elements: 15360
+buffers:
+  x: {bytes: 73728, fill: noise}
+  w: {bytes: 512, fill: noise}
+  z: {bytes: 73728, fill: noise}
+  y: {bytes: 98304}
+  step: {bytes: 16, words: [0, 5, 897988541, 0]}
+stages:
+  - kernel: gdn_out_sigmoid
+    grid: [2, 6, 1]
+    group: [128, 1, 1]
+    args: [x, w, z, y, step, 24]
+    variants:
+      thread: {grid: [1, 1, 1], group: [128, 1, 1]}   # one work-item a head: 120 live heads of 128, the rest guarded
+outputs: [y]

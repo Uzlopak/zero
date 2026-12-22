@@ -1,0 +1,18 @@
+# sample_mass, top_p 1: the boundary is infinity, so every finite key is inside and no id is a tie.
+name: sample_mass-topp1
+reference: sample_mass
+elements: 10000
+buffers:
+  logits: {bytes: 40960, fill: edges}
+  state: {bytes: 64, words: [0, 1082130432, 1073741824]}
+  partial: {bytes: 256}
+  params: {bytes: 16, words: [1061158912, 1065353216, 0, 4294967293]}
+  token: {bytes: 16}
+stages:
+  - kernel: sample_mass
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, state, partial, params, token, 10000, 3]
+    variants:
+      stateful32: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [partial]

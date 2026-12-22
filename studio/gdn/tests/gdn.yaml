@@ -1,0 +1,24 @@
+# gdn, small, for ctest: 3 tokens over 4 value heads and 2 key heads; y is longer than the written 6144 bytes (its tail
+# must stay zero), and the state is restored before every run. Each head's 128 rows fill 8 groups of 16, so no group is partial.
+name: gdn-test
+reference: gdn
+elements: 1536
+buffers:
+  x: {bytes: 12288, fill: noise}
+  dt: {bytes: 16, fill: noise}
+  a: {bytes: 16, fill: noise}
+  y: {bytes: 8192}
+  state: {bytes: 262144, fill: noise}
+  alpha: {bytes: 48, fill: noise}
+  beta: {bytes: 48, fill: noise}
+  deltas: {bytes: 8192}
+  step: {bytes: 16, words: [0, 3, 0, 0]}
+stages:
+  - kernel: gdn
+    grid: [8, 4, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, deltas, step, 4, 2, 0]
+    variants:
+      as-compiled: {grid: [8, 4, 1], group: [128, 1, 1]}
+      stateful32:  {grid: [8, 4, 1], group: [128, 1, 1]}
+outputs: [y, state]

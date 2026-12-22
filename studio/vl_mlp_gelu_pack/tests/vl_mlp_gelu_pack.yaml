@@ -1,0 +1,17 @@
+# vl_mlp_gelu_pack, small, for ctest: 1000 words (4 groups of 256, the last one partial), each word packs the GELU of two
+# floats. out is 4 KiB longer than the written 4000 bytes, and that tail must stay zero.
+name: vl_mlp_gelu_pack-test
+reference: vl_mlp_gelu_pack
+elements: 1000
+buffers:
+  input: {bytes: 8192, fill: noise}
+  output: {bytes: 8192, as: fp16}
+stages:
+  - kernel: vl_mlp_gelu_pack
+    grid: [4, 1, 1]
+    group: [256, 1, 1]
+    args: [input, output, 1000]
+    variants:
+      sg16:        {grid: [4, 1, 1], group: [256, 1, 1]}
+      sg16-grf256: {grid: [4, 1, 1], group: [256, 1, 1]}
+outputs: [output]

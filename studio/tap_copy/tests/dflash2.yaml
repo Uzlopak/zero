@@ -1,0 +1,18 @@
+# tap_copy in the DFlash 2 ingest mode: one tap (taps 1, slot 0), the position word is the ingest step, and 12
+# rows at position 9 wrap a 16-row ring. The ring's tail past its rows must stay zero.
+name: tap_copy-dflash2
+reference: tap_copy
+elements: 6144
+buffers:
+  src: {bytes: 32768, fill: noise}
+  dst: {bytes: 36864}
+  position: {bytes: 16, words: [9]}
+stages:
+  - kernel: tap_copy
+    grid: [4, 12, 1]
+    group: [128, 1, 1]
+    args: [src, dst, position, 512, 16, 1, 0]
+    variants:
+      sg16: {grid: [4, 12, 1], group: [128, 1, 1]}
+      vec4: {grid: [1, 12, 1], group: [128, 1, 1]}
+outputs: [dst]

@@ -1,0 +1,16 @@
+# asr_pcm16_to_f32 over 134217727 stereo frames: input and output are 512 MiB each, far past any cache.
+name: asr_pcm16_to_f32-1g
+reference: asr_pcm16_to_f32
+elements: 134217727
+buffers:
+  input: {bytes: 536870908, fill: bits}
+  output: {bytes: 536870908}
+stages:
+  - kernel: asr_pcm16_to_f32
+    grid: [2097152, 1, 1]
+    group: [64, 1, 1]
+    args: [input, output, 134217727, 2]
+    variants:
+      simd16: {grid: [2097152, 1, 1], group: [64, 1, 1]}
+      pair8:  {grid: [1048576, 1, 1], group: [64, 1, 1]}
+outputs: [output]

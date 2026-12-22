@@ -1,0 +1,22 @@
+# qsa_keys with no rotation (rope 0), for ctest: the same runs from position 0 with 9 tokens and a grid of 12. Blocks
+# complete at positions 3, 7 and 11 and selection starts at 11 (blocks 0 to 1 are visible before it), so the
+# query heads are normed in place without the angle.
+name: qsa_keys-norope
+reference: qsa_keys
+elements: 9
+buffers:
+  q: {bytes: 24576, fill: noise}
+  k: {bytes: 8192, fill: noise}
+  keys: {bytes: 16384, fill: noise}
+  pooled: {bytes: 8192}
+  q_norm: {bytes: 512, fill: noise}
+  k_norm: {bytes: 512, fill: noise}
+  step: {bytes: 16, words: [0, 9, 897988541, 1259902592]}
+stages:
+  - kernel: qsa_keys
+    grid: [12, 1, 1]
+    group: [128, 1, 1]
+    args: [q, k, keys, pooled, q_norm, k_norm, step, 0, 2]
+    variants:
+      grf256: {grid: [12, 1, 1], group: [128, 1, 1]}
+outputs: [q, keys, pooled]

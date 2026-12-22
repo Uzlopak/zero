@@ -1,0 +1,4 @@
+Wrong output on the small cases: the main case error 1.5e+01, and the zero-gate case gives infinities.
+Hand edit: the four 32-byte activation messages per tile were replaced by two 64-byte messages (load.ugm.d32x16,
+descriptor 0x23005500, decoded by ocloc disasm) into r32..r47 and r48..r63. The registers were assumed to hold
+the same floats as the 32-byte loads; the 16-dword response evidently does not land that way (not further checked).

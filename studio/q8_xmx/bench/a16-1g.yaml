@@ -1,0 +1,19 @@
+# q8_xmx_a16 over about 1 GB: 229376 rows of 4096 channels (Q8_0 weights and scales), 16 tokens. The reference is
+# 16 * 229376 * 4096 multiply-adds on the CPU, so the token count stays at one tile pair.
+name: q8_xmx_a16-1g
+reference: q8_xmx
+elements: 3670016
+buffers:
+  packed: {bytes: 139264, fill: small}
+  weights: {bytes: 939524096, fill: bits}
+  scales: {bytes: 58720256, fill: fp16}
+  y: {bytes: 14680064}
+  step: {bytes: 16, words: [0, 16]}
+stages:
+  - kernel: q8_xmx_a16
+    grid: [1, 448, 1]
+    group: [128, 1, 1]
+    args: [packed, weights, scales, y, step, 16, 4096, 229376]
+    variants:
+      as-shipped: {grid: [1, 448, 1], group: [128, 1, 1]}
+outputs: [y]

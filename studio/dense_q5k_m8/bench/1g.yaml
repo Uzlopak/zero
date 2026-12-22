@@ -1,0 +1,19 @@
+# dense_q5k_m8 over about 1 GB of Q5_K weights: n = 355312 rows of k = 4096 (16 blocks, 2816 bytes a row), m = 8
+# tokens, split into 177656 rows to y and 177656 to z.
+name: dense_q5k_m8-1g
+reference: dense_q5k_m8
+elements: 355312
+buffers:
+  x: {bytes: 131072, fill: noise}
+  weights: {bytes: 1000558592, fill: fp16}
+  y: {bytes: 5684992}
+  z: {bytes: 5684992}
+stages:
+  - kernel: dense_q5k_m8
+    grid: [22207, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, z, 4096, 355312, 177656, 8]
+    variants:
+      grf256: {grid: [22207, 1, 1], group: [128, 1, 1]}
+      unroll2: {grid: [22207, 1, 1], group: [128, 1, 1]}
+outputs: [y, z]

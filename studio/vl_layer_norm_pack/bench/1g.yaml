@@ -1,0 +1,17 @@
+# vl_layer_norm_pack over 150000 rows: input 690 MB fp32, output 345 MB fp16, far past any cache.
+name: vl_layer_norm_pack-1g
+reference: vl_layer_norm_pack
+elements: 150000
+buffers:
+  input: {bytes: 691200000, fill: noise}
+  scale: {bytes: 4608, fill: noise}
+  bias: {bytes: 4608, fill: noise}
+  output: {bytes: 345600000, as: fp16}
+stages:
+  - kernel: vl_layer_norm_pack
+    grid: [150000, 1, 1]
+    group: [1024, 1, 1]
+    args: [input, scale, bias, output]
+    variants:
+      simd16-g512:      {grid: [150000, 1, 1], group: [512, 1, 1]}
+outputs: [output]

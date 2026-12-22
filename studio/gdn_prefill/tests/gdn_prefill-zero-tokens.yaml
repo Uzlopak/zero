@@ -1,0 +1,19 @@
+# gdn_prefill with step[1] = 0: the kernel returns before it reads or writes anything, so y stays zero and state is unchanged.
+name: gdn_prefill-zero-tokens
+reference: gdn_prefill
+elements: 0
+buffers:
+  x: {bytes: 32768, fill: noise}
+  dt: {bytes: 128, fill: noise}
+  a: {bytes: 128, fill: noise}
+  y: {bytes: 16640}
+  state: {bytes: 2097152, fill: noise}
+  alpha: {bytes: 128, fill: noise}
+  beta: {bytes: 128, fill: noise}
+  step: {bytes: 16, words: [0, 0]}
+stages:
+  - kernel: gdn_prefill
+    grid: [1, 32, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, step]
+outputs: [y, state]

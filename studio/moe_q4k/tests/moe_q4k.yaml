@@ -1,0 +1,16 @@
+# moe_q4k, small, for ctest: the down projection of 4 routed slots over 6 experts, 264 rows (the last work-group
+# holds 8 of them), k = 2 blocks. Stride 576 leaves 64 unread floats per slot, and y has a 4 KiB tail that must stay zero.
+name: moe_q4k-test
+reference: moe_q4k
+elements: 1056
+buffers:
+  x: {bytes: 9216, fill: noise}
+  weights: {bytes: 456192, fill: fp16}
+  routes: {bytes: 16, words: [5, 0, 3, 3]}
+  y: {bytes: 8320}
+stages:
+  - kernel: moe_q4k
+    grid: [3, 4, 1]
+    group: [128, 1, 1]
+    args: [x, weights, routes, y, 512, 264, 576]
+outputs: [y]

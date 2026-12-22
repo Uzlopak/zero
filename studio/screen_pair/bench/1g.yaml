@@ -1,0 +1,22 @@
+# screen_pair over 786432 rows of 4096 values: codes 805 MB and steps 201 MB, far past any cache.
+name: screen_pair-1g
+reference: screen_pair
+elements: 786432
+buffers:
+  x: {bytes: 4608, fill: noise}
+  xb: {bytes: 4608, fill: noise}
+  codes: {bytes: 805306368, fill: bits}
+  steps: {bytes: 201326592, fill: fp16}
+  y: {bytes: 3145728}
+  yb: {bytes: 3145728}
+  gate_a: {bytes: 4}
+  gate_b: {bytes: 4}
+stages:
+  - kernel: screen_pair
+    grid: [6144, 1, 1]
+    group: [128, 1, 1]
+    args: [x, codes, steps, y, 4096, 786432, xb, yb, gate_a, gate_b, 0]
+    variants:
+      unroll2: {grid: [6144, 1, 1], group: [128, 1, 1]}
+      simd16: {grid: [6144, 1, 1], group: [128, 1, 1]}
+outputs: [y, yb]

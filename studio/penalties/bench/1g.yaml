@@ -1,0 +1,30 @@
+# penalties over 8 rows of 10 Mi ids: counts, logits and original are 320 MiB each, past any cache.
+name: penalties-1g
+reference: penalties
+elements: 83886080
+buffers:
+  history: {bytes: 256, words: [5, 17, 299, 300, 5, 0, 42, 299, 17, 5, 1000000, 17, 3, 3, 200, 17, 42, 299, 5, 9, 9, 9, 150, 150, 4294967295, 5, 17, 42, 88, 88, 88, 299, 5, 12, 0, 17, 299, 7, 7, 7, 7]}
+  params: {bytes: 20, words: [40, 16, 1067450368, 1056964608, 1048576000]}
+  counts: {bytes: 335544320, fill: bits}
+  logits: {bytes: 335544320, fill: noise}
+  original: {bytes: 335544320}
+stages:
+  - kernel: penalties
+    grid: [81920, 8, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 10485760, 0]
+    variants:
+      simd16: {grid: [81920, 8, 1], group: [128, 1, 1]}
+  - kernel: penalties
+    grid: [16, 8, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 10485760, 1]
+    variants:
+      simd16: {grid: [16, 8, 1], group: [128, 1, 1]}
+  - kernel: penalties
+    grid: [81920, 8, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 10485760, 2]
+    variants:
+      simd16: {grid: [81920, 8, 1], group: [128, 1, 1]}
+outputs: [counts, logits, original]

@@ -1,0 +1,16 @@
+# dense_q4k over about 1 GB of Q4_K weights: 434027 rows of 16 blocks (k = 4096), the last group partial.
+name: dense_q4k-1g
+reference: dense_q4k
+elements: 434027
+buffers:
+  x: {bytes: 16384, fill: noise}
+  weights: {bytes: 999998208, fill: fp16}
+  y: {bytes: 1736112}
+stages:
+  - kernel: dense_q4k
+    grid: [54254, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, 4096, 434027]
+    variants:
+      merged-head: {grid: [54254, 1, 1], group: [128, 1, 1]}
+outputs: [y]

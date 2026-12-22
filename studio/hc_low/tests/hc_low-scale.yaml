@@ -1,0 +1,15 @@
+# hc_low with rank 0: only the scale, no SiLU, so the GPU's exp does not enter. Same shape as hc_low.yaml.
+name: hc_low-scale-test
+reference: hc_low
+elements: 1000
+buffers:
+  low: {bytes: 8192, fill: noise}
+stages:
+  - kernel: hc_low
+    grid: [8, 1, 1]
+    group: [128, 1, 1]
+    args: [low, 1000, 0, 0.25]
+    variants:
+      sg16: {grid: [8, 1, 1], group: [128, 1, 1]}
+      v4:   {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [low]

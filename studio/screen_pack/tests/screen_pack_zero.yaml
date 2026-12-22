@@ -1,0 +1,17 @@
+# screen_pack with all-zero input: every block has peak 0, so scales and codes are 0 (the inverse is not computed).
+# The input is given as explicit words (a zero fill is not an input to the reference), so only 4 blocks.
+name: screen_pack-zero
+reference: screen_pack
+elements: 4
+buffers:
+  x: {bytes: 512, words: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+  words: {bytes: 1024, as: i8}
+stages:
+  - kernel: screen_pack
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, 4]
+    variants:
+      simd16:      {grid: [1, 1, 1], group: [128, 1, 1]}
+      load-d32x8:  {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [words]

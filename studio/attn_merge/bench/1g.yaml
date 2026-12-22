@@ -1,0 +1,18 @@
+# attn_merge over 3584 token rows of 8 heads and 32 segments: partials is 946 MB, far past any cache; step says 3500 tokens.
+name: attn_merge-1g
+reference: attn_merge
+elements: 7168000
+buffers:
+  partials: {bytes: 946864128, fill: noise}
+  qg: {bytes: 58720256, fill: noise}
+  y: {bytes: 29360128}
+  step: {bytes: 16, words: [0, 3500]}
+stages:
+  - kernel: attn_merge
+    grid: [8, 3584, 1]
+    group: [128, 1, 1]
+    args: [partials, qg, y, step, 8, 256, 32]
+    variants:
+      simd8:           {grid: [8, 3584, 1], group: [128, 1, 1]}
+      simd8-grf256:    {grid: [8, 3584, 1], group: [128, 1, 1]}
+outputs: [y]

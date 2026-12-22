@@ -1,0 +1,22 @@
+# screen_pair with gates: only y is written (gate_a nonzero, gate_b zero), yb must stay zero.
+name: screen_pair-gated
+reference: screen_pair
+elements: 1000
+buffers:
+  x: {bytes: 576, fill: noise}
+  xb: {bytes: 576, fill: noise}
+  codes: {bytes: 129024, fill: bits}
+  steps: {bytes: 32256, fill: fp16}
+  y: {bytes: 4096}
+  yb: {bytes: 4096}
+  gate_a: {bytes: 4, words: [1]}
+  gate_b: {bytes: 4, words: [0]}
+stages:
+  - kernel: screen_pair
+    grid: [8, 1, 1]
+    group: [128, 1, 1]
+    args: [x, codes, steps, y, 512, 1000, xb, yb, gate_a, gate_b, 1]
+    variants:
+      unroll2: {grid: [8, 1, 1], group: [128, 1, 1]}
+      simd16: {grid: [8, 1, 1], group: [128, 1, 1]}
+outputs: [y, yb]

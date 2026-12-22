@@ -1,0 +1,20 @@
+# dense_q5k_m8, small, for ctest: m = 3 tokens over k = 768 (three blocks a row), n = 40 rows split 24 to y and 16 to z.
+# The last group of 16 rows is partial (rows 40..47 do not exist). y and z are longer than what the kernel writes,
+# so their tails must stay zero. Weights are fp16 words: d and dmin are finite, every other byte is random.
+name: dense_q5k_m8-test
+reference: dense_q5k_m8
+elements: 40
+buffers:
+  x: {bytes: 9216, fill: noise}
+  weights: {bytes: 21120, fill: fp16}
+  y: {bytes: 320}
+  z: {bytes: 256}
+stages:
+  - kernel: dense_q5k_m8
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, z, 768, 40, 24, 3]
+    variants:
+      grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
+      unroll2: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y, z]

@@ -1,0 +1,19 @@
+# gdn_rates over 120000 tokens: the packed hi and lo activations are 491 MB each, far past any cache.
+name: gdn_rates-1g
+reference: gdn_rates
+elements: 120000
+buffers:
+  words: {bytes: 491520000, fill: fp16}
+  low: {bytes: 491520000, fill: fp16}
+  weights: {bytes: 131072, fill: noise}
+  scales: {bytes: 8192, fill: fp16}
+  beta: {bytes: 15360000}
+  alpha: {bytes: 15360000}
+stages:
+  - kernel: gdn_rates
+    grid: [4, 15000, 1]
+    group: [64, 1, 1]
+    args: [words, low, weights, scales, beta, alpha]
+    variants:
+      grf256: {grid: [4, 15000, 1], group: [64, 1, 1]}
+outputs: [beta, alpha]

@@ -1,0 +1,20 @@
+# moe_iq4xs_verify over about 1 GiB: gate and up are 570 MB each (64 experts of 4096 rows, 4096 columns). Two
+# tokens route to sixteen distinct experts, so sixteen tiles of eight lanes are computed. Weights are FP16 noise.
+name: moe_iq4xs_verify-1g
+reference: moe_iq4xs_verify
+elements: 524288
+buffers:
+  x: {bytes: 1048576, fill: fp16}
+  gate: {bytes: 570425344, fill: fp16}
+  routes: {bytes: 128, words: [0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0, 0, 0, 0, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0, 0, 0, 0, 0, 0, 0]}
+  up: {bytes: 570425344, fill: fp16}
+  starts: {bytes: 256, words: [0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120]}
+  out: {bytes: 2097152}
+  order: {bytes: 2048, words: [0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,4,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,8,0,0,0,0,0,0,0,9,0,0,0,0,0,0,0,10,0,0,0,0,0,0,0,11,0,0,0,0,0,0,0,12,0,0,0,0,0,0,0,13,0,0,0,0,0,0,0,14,0,0,0,0,0,0,0,15]}
+stages:
+  - kernel: moe_iq4xs_verify
+    grid: [1, 128, 16]
+    group: [32, 1, 1]
+    args: [x, gate, routes, up, starts, out, 4096, 4096, 8, order]
+    variants: {}
+outputs: [out]

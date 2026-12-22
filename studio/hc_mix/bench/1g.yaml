@@ -1,0 +1,21 @@
+# hc_mix over 29.8 Mi mixed values: normed and gate are 477 MB each, mixed 119 MB (7280 tokens), far past any cache.
+name: hc_mix-1g
+reference: hc_mix
+elements: 29818880
+tolerance: 1e-5
+absolute: 2e-6
+loose: "sigmoid uses the GPU's approximate exp; signed sums come out near zero"
+buffers:
+  normed: {bytes: 477102080, fill: noise}
+  gate: {bytes: 477102080, fill: noise}
+  mixed: {bytes: 119275520}
+stages:
+  - kernel: hc_mix
+    grid: [232960, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, gate, mixed, 4096, 4]
+    variants:
+      sg16: {grid: [232960, 1, 1], group: [128, 1, 1]}
+      vec4: {grid: [58240, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [232960, 1, 1], group: [128, 1, 1]}
+outputs: [mixed]

@@ -1,0 +1,21 @@
+# qsa_keys over 327680 tokens from position 0: q, k, keys and pooled are 640, 160, 160 and 40 MiB, far past any cache.
+# Blocks complete every four tokens and selection starts after 20000 blocks.
+name: qsa_keys-1g
+reference: qsa_keys
+elements: 327680
+buffers:
+  q: {bytes: 671088640, fill: noise}
+  k: {bytes: 167772160, fill: noise}
+  keys: {bytes: 167772160, fill: noise}
+  pooled: {bytes: 41943040}
+  q_norm: {bytes: 512, fill: noise}
+  k_norm: {bytes: 512, fill: noise}
+  step: {bytes: 16, words: [0, 327680, 897988541, 1259902592]}
+stages:
+  - kernel: qsa_keys
+    grid: [327680, 1, 1]
+    group: [128, 1, 1]
+    args: [q, k, keys, pooled, q_norm, k_norm, step, 64, 20000]
+    variants:
+      grf256: {grid: [327680, 1, 1], group: [128, 1, 1]}
+outputs: [q, keys, pooled]

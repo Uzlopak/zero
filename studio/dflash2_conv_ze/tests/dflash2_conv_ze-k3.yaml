@@ -1,0 +1,19 @@
+# dflash2_conv_ze with kernel 3 and group 32 (not the engine's shape), side 0: 5 rows, so the k <= t guard
+# cuts the window in the first two rows. dynamic rows are 2 * 3 * 64 floats, base 2 * 3 * 2048.
+name: dflash2_conv_ze-k3-test
+reference: dflash2_conv_ze
+elements: 10240
+buffers:
+  x: {bytes: 40960, fill: noise}
+  dynamic: {bytes: 7680, fill: noise}
+  base: {bytes: 49152, fill: noise}
+  out: {bytes: 45056}
+stages:
+  - kernel: dflash2_conv_ze
+    grid: [16, 5, 1]
+    group: [128, 1, 1]
+    args: [x, dynamic, base, out, 2048, 3, 32, 0]
+    variants:
+      simd16:        {grid: [16, 5, 1], group: [128, 1, 1]}
+      simd16-grf256: {grid: [16, 5, 1], group: [128, 1, 1]}
+outputs: [out]

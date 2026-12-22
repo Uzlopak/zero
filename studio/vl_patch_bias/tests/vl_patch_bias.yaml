@@ -1,0 +1,17 @@
+# vl_patch_bias, small, for ctest: 9300 values end inside a work-group, and the rest of output must stay zero.
+name: vl_patch_bias-test
+reference: vl_patch_bias
+elements: 9300
+buffers:
+  input: {bytes: 40960, fill: edges}
+  bias: {bytes: 4608, fill: noise}
+  output: {bytes: 40960}
+stages:
+  - kernel: vl_patch_bias
+    grid: [73, 1, 1]
+    group: [128, 1, 1]
+    args: [input, bias, output, 9300]
+    variants:
+      group256: {grid: [37, 1, 1], group: [256, 1, 1]}
+      group64:  {grid: [146, 1, 1], group: [64, 1, 1]}
+outputs: [output]

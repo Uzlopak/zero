@@ -1,0 +1,18 @@
+# mtp_join_m over 9600 tokens of width 2048: about 1 GB over all buffers, far past any cache.
+name: mtp_join_m-1g
+reference: mtp_join_m
+elements: 9600
+buffers:
+  e: {bytes: 78643200, fill: noise}
+  h: {bytes: 314572800, fill: noise}
+  enorm: {bytes: 8192, fill: noise}
+  hnorm: {bytes: 32768, fill: noise}
+  joined: {bytes: 629149696}
+stages:
+  - kernel: mtp_join_m
+    grid: [4, 9600, 1]
+    group: [128, 1, 1]
+    args: [e, h, enorm, hnorm, joined, 2048, 0.000001]
+    variants:
+      stateless: {grid: [4, 9600, 1], group: [128, 1, 1]}
+outputs: [joined]

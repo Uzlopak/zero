@@ -1,0 +1,16 @@
+# moe_iq4xs over 480 experts of 1024 rows and 2048 values: gate and up are 510 MiB each, far past any cache.
+name: moe_iq4xs-1g
+reference: moe_iq4xs
+elements: 8192
+buffers:
+  x: {bytes: 8192, fill: noise}
+  gate: {bytes: 534773760, fill: fp16}
+  up: {bytes: 534773760, fill: fp16}
+  routes: {bytes: 32, words: [13, 400, 7, 255, 99, 478, 0, 321]}
+  act: {bytes: 65536}
+stages:
+  - kernel: moe_iq4xs
+    grid: [8, 8, 1]
+    group: [128, 1, 1]
+    args: [x, gate, up, routes, act, 2048, 1024]
+outputs: [act]

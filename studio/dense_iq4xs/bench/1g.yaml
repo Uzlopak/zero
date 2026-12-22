@@ -1,0 +1,16 @@
+# dense_iq4xs over about 1 GB of IQ4_XS weights: n = 229376 rows of k = 8192 (32 blocks, 4352 bytes a row).
+name: dense_iq4xs-1g
+reference: dense_iq4xs
+elements: 229376
+buffers:
+  x: {bytes: 32768, fill: noise}
+  weights: {bytes: 998244352, fill: fp16}
+  y: {bytes: 917504}
+stages:
+  - kernel: dense_iq4xs
+    grid: [28672, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, 8192, 229376]
+    variants:
+      grf256: {grid: [28672, 1, 1], group: [128, 1, 1]}
+outputs: [y]

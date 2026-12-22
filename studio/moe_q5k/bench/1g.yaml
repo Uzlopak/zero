@@ -1,0 +1,17 @@
+# moe_q5k over about 1 GB of expert weights, gate/up mode: 1400 experts of 512 rows, each row 8 blocks (k = 2048 hidden
+# values), eight routed slots. Weights are fp16 words: d and dmin are finite.
+name: moe_q5k-1g
+reference: moe_q5k
+elements: 4096
+buffers:
+  x: {bytes: 8192, fill: noise}
+  weights: {bytes: 1009582080, fill: fp16}
+  routes: {bytes: 64, words: [1399, 0, 700, 1234, 5, 999, 1100, 321]}
+  y: {bytes: 32768}
+stages:
+  - kernel: moe_q5k
+    grid: [32, 8, 1]
+    group: [128, 1, 1]
+    args: [x, weights, routes, y, 2048, 512, 0]
+    variants: {}
+outputs: [y]

@@ -1,0 +1,19 @@
+# vision_expert_rank with a stride past 16 bits: the shipped kernel's asm loads stride as uw. Eight experts, all with
+# order rows past 65535 words; the order buffer ends at the last row that is read, and scores' tail must stay zero.
+name: vision_expert_rank-wide-stride
+reference: vision_expert_rank
+elements: 8
+buffers:
+  counts: {bytes: 64, words: [0, 1, 1024, 111, 0, 1, 1024, 7, 0, 0, 0, 0, 0, 0, 0, 0]}
+  order: {bytes: 1839132, fill: bits}
+  scores: {bytes: 64}
+stages:
+  - kernel: vision_expert_rank
+    grid: [8, 1, 1]
+    group: [8, 1, 1]
+    args: [counts, order, scores, 65537, 0]
+    variants:
+      lane8:      {grid: [1, 1, 1], group: [8, 1, 1]}
+      lane8-flat: {grid: [1, 1, 1], group: [8, 1, 1]}
+      lane16:     {grid: [1, 1, 1], group: [16, 1, 1]}
+outputs: [scores]

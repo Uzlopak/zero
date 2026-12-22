@@ -1,0 +1,31 @@
+# penalties with an unbounded window (repeat_last_n -1), a penalty below one, a negative presence and noise
+# logits, so most values take the multiply path and the divide path is covered by the positive ones.
+name: penalties-unbounded
+reference: penalties
+elements: 900
+buffers:
+  history: {bytes: 256, words: [5, 17, 299, 300, 5, 0, 42, 299, 17, 5, 1000000, 17, 3, 3, 200, 17, 42, 299, 5, 9, 9, 9, 150, 150, 4294967295, 5, 17, 42, 88, 88, 88, 299, 5, 12, 0, 17, 299, 7, 7, 7, 7]}
+  params: {bytes: 20, words: [40, 4294967295, 1061158912, 3204448256, 1040187392]}
+  counts: {bytes: 4096, fill: bits}
+  logits: {bytes: 4096, fill: noise}
+  original: {bytes: 4096}
+stages:
+  - kernel: penalties
+    grid: [3, 3, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 300, 0]
+    variants:
+      simd16: {grid: [3, 3, 1], group: [128, 1, 1]}
+  - kernel: penalties
+    grid: [16, 3, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 300, 1]
+    variants:
+      simd16: {grid: [16, 3, 1], group: [128, 1, 1]}
+  - kernel: penalties
+    grid: [3, 3, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 300, 2]
+    variants:
+      simd16: {grid: [3, 3, 1], group: [128, 1, 1]}
+outputs: [counts, logits, original]

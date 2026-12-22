@@ -1,0 +1,18 @@
+# hc_down_q8_m32, small: 40 tokens are one full 32-token tile and a partial one of 8, and the last row group has only
+# the four gate rows. m must be a multiple of eight (the kernel's four-token panels). y holds 45056 bytes for
+# 40 * 260 floats, so the tail must stay zero.
+name: hc_down_q8_m32-test
+reference: hc_down_q8_m32
+elements: 10400
+buffers:
+  packed: {bytes: 1310720, fill: noise}
+  norms: {bytes: 640, fill: noise}
+  words: {bytes: 2129920, fill: bits}
+  scales: {bytes: 133120, fill: fp16}
+  y: {bytes: 45056}
+stages:
+  - kernel: hc_down_q8_m32
+    grid: [33, 2, 1]
+    group: [128, 1, 1]
+    args: [packed, norms, words, scales, y, 40]
+outputs: [y]

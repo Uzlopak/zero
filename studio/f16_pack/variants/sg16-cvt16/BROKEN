@@ -1,0 +1,2 @@
+Wrong output for flags 0, 1 and 2 (the words path, and the low path with no SiLU), so the 16-wide f32 to FP16 moves are
+not equivalent to the two SIMD8 halves ocloc emitted. Cause not checked further. 2026-12-22.

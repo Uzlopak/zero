@@ -1,0 +1,16 @@
+# moe_q4k, a second small shape: k = 3 blocks, 136 rows (the second work-group holds 8), a route repeated
+# across slots, and a stride of 800 floats.
+name: moe_q4k-wide
+reference: moe_q4k
+elements: 408
+buffers:
+  x: {bytes: 9600, fill: noise}
+  weights: {bytes: 293760, fill: fp16}
+  routes: {bytes: 12, words: [4, 4, 0]}
+  y: {bytes: 3680}
+stages:
+  - kernel: moe_q4k
+    grid: [2, 3, 1]
+    group: [128, 1, 1]
+    args: [x, weights, routes, y, 768, 136, 800]
+outputs: [y]

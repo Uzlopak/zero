@@ -1,0 +1,33 @@
+# penalties, small, for ctest: three dispatches (clear, count, adjust) over 3 rows of 300 ids, so the last
+# work-group of each row is partial and the counts and logits buffers have a tail the kernel must not touch.
+# History holds ids past vocab and a repeated id, the window (16 of 40) cuts the earlier ones, and logits
+# include 3e38 values whose penalty overflows to infinity.
+name: penalties-test
+reference: penalties
+elements: 900
+buffers:
+  history: {bytes: 256, words: [5, 17, 299, 300, 5, 0, 42, 299, 17, 5, 1000000, 17, 3, 3, 200, 17, 42, 299, 5, 9, 9, 9, 150, 150, 4294967295, 5, 17, 42, 88, 88, 88, 299, 5, 12, 0, 17, 299, 7, 7, 7, 7]}
+  params: {bytes: 20, words: [40, 16, 1067450368, 1056964608, 1048576000]}
+  counts: {bytes: 4096, fill: bits}
+  logits: {bytes: 4096, fill: edges}
+  original: {bytes: 4096}
+stages:
+  - kernel: penalties
+    grid: [3, 3, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 300, 0]
+    variants:
+      simd16: {grid: [3, 3, 1], group: [128, 1, 1]}
+  - kernel: penalties
+    grid: [16, 3, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 300, 1]
+    variants:
+      simd16: {grid: [16, 3, 1], group: [128, 1, 1]}
+  - kernel: penalties
+    grid: [3, 3, 1]
+    group: [128, 1, 1]
+    args: [history, params, counts, logits, original, 300, 2]
+    variants:
+      simd16: {grid: [3, 3, 1], group: [128, 1, 1]}
+outputs: [counts, logits, original]

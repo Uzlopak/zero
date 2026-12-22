@@ -1,0 +1,17 @@
+# vl_merger_input_pack over 89128960 words: input is 713 MB, output 357 MB, far past any cache.
+name: vl_merger_input_pack-1g
+reference: vl_merger_input_pack
+elements: 89128960
+buffers:
+  input: {bytes: 713031680, fill: noise}
+  output: {bytes: 356515840}
+stages:
+  - kernel: vl_merger_input_pack
+    grid: [348160, 1, 1]
+    group: [256, 1, 1]
+    args: [input, output, 89128960]
+    variants:
+      x4-compiled:    {grid: [348160, 1, 1], group: [64, 1, 1]}
+      x4-hf-direct:   {grid: [348160, 1, 1], group: [64, 1, 1]}
+      x1-hf-direct:   {grid: [348160, 1, 1], group: [256, 1, 1]}
+outputs: [output]

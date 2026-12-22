@@ -1,4 +1,5 @@
 #include "studio/run.hpp"
+#include "studio/fill.hpp"
 #include "studio/reference.hpp"
 #include "core/file_read.hpp"
 #include "runner/kernel.hpp"
@@ -22,23 +23,21 @@ struct Choice {
   StudioLaunch launch;
   Qwen4ZeKernel kernel;
   std::optional<StudioCode> code;
+  std::vector<std::string> args;  // a sibling's own, else empty
 };
 
-// No NaN, infinity or denormal inputs: their bits are not defined alike on both sides.
-constexpr float kEdges[]={0.f,-0.f,1.f,-1.f,3e38f,-3e38f,1e-20f,16777216.f};
 Status fill(ZeContext& ze, const StudioCase& spec, Buffers& buffers) {
   ZERO_ASSIGN(staging,ZeBuffer::create(ze,kChunk));
   std::mt19937 rng(7);
-  std::uniform_real_distribution<float> value(-4.f,4.f);
   for (const auto& b:spec.buffers) {
     ZERO_ASSIGN(buffer,ZeBuffer::create(ze,b.bytes,ZeMemory::device));
     if (b.noise)
       for (size_t at=0;at<b.bytes;at+=kChunk) {
         const size_t bytes=std::min(kChunk,b.bytes-at);
-        for (size_t i=0;i<bytes/4;++i)
-          staging.data<float>()[i]=b.edges && rng()%7==0 ? kEdges[rng()%std::size(kEdges)] : value(rng);
+        studio_fill(b,staging.data<uint32_t>(),bytes/4,rng,at/4);
         ZERO_CHECK(ze.copy(buffer.data<char>()+at,staging.mapped(),bytes));
       }
+    if (!b.words.empty()) ZERO_CHECK(ze.copy(buffer.mapped(),b.words.data(),b.words.size()*4));
     buffers.emplace(b.name,std::move(buffer));
   }
   return {};
@@ -46,6 +45,7 @@ Status fill(ZeContext& ze, const StudioCase& spec, Buffers& buffers) {
 
 Result<ZeArg> argument(const Buffers& buffers, const std::string& text) {
   if (const auto it=buffers.find(text);it!=buffers.end()) return ZeArg(it->second);
+  if (text.find('.')!=std::string::npos) { ZERO_ASSIGN(value,parse_number<float>(text,"argument")); return ZeArg::f32(value); }
   ZERO_ASSIGN(word,parse_number<uint32_t>(text,"argument"));
   return ZeArg::u32(word);
 }
@@ -57,24 +57,48 @@ Result<ZeBatch> record(ZeContext& ze, const StudioCase& spec, const Buffers& buf
   for (size_t s=0;s<spec.stages.size();++s) {
     const auto& stage=spec.stages[s];
     std::vector<ZeArg> a;
-    for (const auto& text:stage.args) { ZERO_ASSIGN(arg,argument(buffers,text)); a.push_back(arg); }
     const Choice& c=*choices[s];
+    for (const auto& text:c.args.empty()?stage.args:c.args) { ZERO_ASSIGN(arg,argument(buffers,text)); a.push_back(arg); }
     const auto add=[&](std::initializer_list<ZeArg> list) {
       return batch.add(stage.kernel,c.kernel.kernel,c.launch.grid,c.launch.group,list);
     };
     // ZeBatch takes a braced list, so the argument counts are spelled out.
-    if (a.size()==3) ZERO_CHECK(add({a[0],a[1],a[2]}));
-    else if (a.size()==4) ZERO_CHECK(add({a[0],a[1],a[2],a[3]}));
-    else return failure("studio: "+stage.kernel+" has an unsupported argument count");
+#define A(i) a[i]
+    switch (a.size()) {
+      case 2: ZERO_CHECK(add({A(0),A(1)})); break;
+      case 3: ZERO_CHECK(add({A(0),A(1),A(2)})); break;
+      case 4: ZERO_CHECK(add({A(0),A(1),A(2),A(3)})); break;
+      case 5: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4)})); break;
+      case 6: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5)})); break;
+      case 7: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6)})); break;
+      case 8: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6),A(7)})); break;
+      case 9: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6),A(7),A(8)})); break;
+      case 10: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6),A(7),A(8),A(9)})); break;
+      case 11: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6),A(7),A(8),A(9),A(10)})); break;
+      case 12: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6),A(7),A(8),A(9),A(10),A(11)})); break;
+      case 13: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6),A(7),A(8),A(9),A(10),A(11),A(12)})); break;
+      case 14: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6),A(7),A(8),A(9),A(10),A(11),A(12),A(13)})); break;
+      case 15: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6),A(7),A(8),A(9),A(10),A(11),A(12),A(13),A(14)})); break;
+      case 16: ZERO_CHECK(add({A(0),A(1),A(2),A(3),A(4),A(5),A(6),A(7),A(8),A(9),A(10),A(11),A(12),A(13),A(14),A(15)})); break;
+      default: return failure("studio: "+stage.kernel+" has an unsupported argument count");
+    }
+#undef A
   }
   ZERO_CHECK(batch.prepare());
   return batch;
 }
 
+// Puts back the inputs a kernel writes (they are outputs too), so every run starts from the same data.
+Status restore(ZeContext& ze, const StudioCase& spec, const Buffers& buffers, const StudioBytes& inputs) {
+  for (const auto& id:spec.outputs)
+    if (const auto it=inputs.find(id);it!=inputs.end()) ZERO_CHECK(ze.copy(buffers.at(id).mapped(),it->second.data(),it->second.size()));
+  return {};
+}
+
 // Every written buffer starts at zero, so a kernel that skips work cannot pass on another's output.
 Result<std::vector<char>> outputs(ZeContext& ze, const StudioCase& spec, const Buffers& buffers, ZeBatch& batch) {
   for (const auto& b:spec.buffers)
-    if (!b.noise) ZERO_CHECK(ze.fill_zero(buffers.at(b.name).mapped(),b.bytes));
+    if (!b.input()) ZERO_CHECK(ze.fill_zero(buffers.at(b.name).mapped(),b.bytes));
   ZERO_CHECK(batch.run());
   ZERO_ASSIGN(staging,ZeBuffer::create(ze,kChunk));
   std::vector<char> out;
@@ -120,6 +144,11 @@ Result<std::vector<Choice>> load(ZeContext& ze, const StudioCase& spec, const St
   }
   for (size_t s=0;s<spec.stages.size();++s) {
     const auto& stage=spec.stages[s];
+    for (const auto& [name,sibling]:stage.siblings) {
+      ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(ze,options.kernels,name.c_str()));
+      ZERO_ASSIGN(code,count(fs::path(options.kernels)/name/(".text."+name+".asm")));
+      choices.push_back({s,name,sibling.launch,std::move(kernel),code,sibling.args});
+    }
     const fs::path root=fs::path(options.variants)/stage.kernel;
     std::error_code error;
     std::set<std::string> names;
@@ -146,13 +175,28 @@ Result<std::vector<StudioResult>> run_studio_case(const StudioCase& spec, const 
   ZERO_ASSIGN(choices,load(*ze,spec,options));
   std::vector<ZeBatch> batches;
   std::vector<StudioResult> results;
-  std::vector<char> expected;
+  std::vector<char> expected, shipped_output, truth;
+  bool shipped_ok=false;
+  StudioResult shipped_mark;
+  StudioBytes inputs;
+  for (const auto& b:spec.buffers)
+    if (b.input()) { ZERO_ASSIGN(bytes,read_back(*ze,buffers.at(b.name))); inputs.emplace(b.name,std::move(bytes)); }
   if (!spec.reference.empty()) {
-    StudioBytes inputs;
-    for (const auto& b:spec.buffers)
-      if (b.noise) { ZERO_ASSIGN(bytes,read_back(*ze,buffers.at(b.name))); inputs.emplace(b.name,std::move(bytes)); }
     ZERO_ASSIGN(want,studio_reference(spec,inputs));
     expected=std::move(want);
+    if (spec.truth) {
+      StudioCase precise=spec;
+      precise.precise=true;
+      ZERO_ASSIGN(exact,studio_reference(precise,inputs));
+      truth=std::move(exact);
+    }
+  }
+  // Results are told apart by kernel name: the n-th stage of one kernel reports as kernel#n.
+  std::vector<std::string> names;
+  std::map<std::string,int> uses;
+  for (const auto& stage:spec.stages) {
+    const int n=++uses[stage.kernel];
+    names.push_back(n==1?stage.kernel:stage.kernel+"#"+std::to_string(n));
   }
   for (size_t i=0;i<choices.size();++i) {
     const Choice& c=choices[i];
@@ -160,13 +204,31 @@ Result<std::vector<StudioResult>> run_studio_case(const StudioCase& spec, const 
     for (size_t s=0;s<spec.stages.size();++s) chain.push_back(c.variant!="shipped" && c.stage==s?&c:&choices[s]);
     // The shipped stages share one chain: record it once, for the first of them.
     const bool shipped=c.variant=="shipped";
+    StudioResult mark;
+    mark.kernel=names[c.stage];
+    mark.variant=c.variant;
     if (!shipped || i==0) {
       ZERO_ASSIGN(batch,record(*ze,spec,buffers,chain));
+      ZERO_CHECK(restore(*ze,spec,buffers,inputs));
       ZERO_ASSIGN(got,outputs(*ze,spec,buffers,batch));
       if (i==0 && spec.reference.empty()) expected=got;
+      if (i==0) shipped_output=got;
+      mark.exact=got==expected;
+      mark.error=studio_case_error(spec,got,expected);
+      mark.same_as_shipped=got==shipped_output;
+      if (spec.truth) mark.accuracy=studio_accuracy(got,expected,truth);
+      if (spec.truth && i==0) mark.cpu_accuracy=studio_accuracy(expected,expected,truth);
+      const bool close=studio_matches(got,expected,spec.tolerance,spec.absolute);
+      // A variant keeps the shipped bits or hits the reference exactly, unless the case says its numbers are its own.
+      mark.passed=i==0?close:mark.exact || (mark.same_as_shipped && shipped_ok) ||
+                  (spec.stages[c.stage].own.contains(c.variant) && close);
+      if (i==0) { shipped_ok=mark.passed; shipped_mark=mark; }
       batches.push_back(std::move(batch));
-      results.push_back({spec.stages[c.stage].kernel,c.variant,got==expected,0,0,0,0,{},{},{}});
-    } else results.push_back({spec.stages[c.stage].kernel,c.variant,true,0,0,0,0,{},{},{}});
+    } else {  // the later shipped stages ran in the first one's chain
+      mark=shipped_mark;
+      mark.kernel=names[c.stage];
+    }
+    results.push_back(std::move(mark));
     auto& result=results.back();
     result.code=c.code;
     const auto& info=c.kernel.kernel.info();
@@ -183,6 +245,7 @@ Result<std::vector<StudioResult>> run_studio_case(const StudioCase& spec, const 
   for (uint32_t round=0;options.repeat && round<options.repeat+kWarmup;++round)
     for (size_t k=0;k<count;++k) {
       const size_t b=(k+round)%count;
+      ZERO_CHECK(restore(*ze,spec,buffers,inputs));  // outside the timed dispatch
       ZERO_CHECK(batches[b].run(true));
       if (round<kWarmup) continue;
       ZERO_ASSIGN(times,batches[b].timings());

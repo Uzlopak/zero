@@ -1,0 +1,1 @@
+-cl-intel-greater-than-4GB-buffer-required -DQSA_REPLICATE -DQSA_PARALLEL_RANK

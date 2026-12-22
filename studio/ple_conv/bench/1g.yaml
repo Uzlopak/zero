@@ -1,0 +1,19 @@
+# ple_conv over 16 Mi channels, taps 4 at dilation 3: weights 256 MiB, history 576 MiB, the rest 64 MiB each, about 1 GiB.
+name: ple_conv-1g
+reference: ple_conv
+elements: 16777216
+buffers:
+  normed: {bytes: 67108864, fill: noise}
+  gated: {bytes: 67108864, fill: noise}
+  weights: {bytes: 268435456, fill: noise}
+  history: {bytes: 603979776, fill: noise}
+  residual: {bytes: 67108864, fill: noise}
+stages:
+  - kernel: ple_conv
+    grid: [131072, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, gated, weights, history, residual, 16777216, 4, 3]
+    variants:
+      simd16: {grid: [131072, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [131072, 1, 1], group: [128, 1, 1]}
+outputs: [residual, history]

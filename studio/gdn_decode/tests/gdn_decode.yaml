@@ -1,0 +1,22 @@
+# gdn_decode, one token: 32 value heads of 128 rows, state 2 MiB. y has a 256-byte guard tail that must stay zero.
+# Strict: the shipped kernel uses native exp2, log2 and recip for the gates, so it may differ from the plain reference.
+name: gdn_decode-test
+reference: gdn_decode
+elements: 4096
+buffers:
+  x: {bytes: 32768, fill: noise}
+  dt: {bytes: 128, fill: noise}
+  a: {bytes: 128, fill: noise}
+  y: {bytes: 16640}
+  state: {bytes: 2097152, fill: noise}
+  alpha: {bytes: 128, fill: noise}
+  beta: {bytes: 128, fill: noise}
+  step: {bytes: 16, words: [0, 1]}
+stages:
+  - kernel: gdn_decode
+    grid: [4, 32, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, step]
+    variants:
+      grf256:     {grid: [4, 32, 1], group: [128, 1, 1]}
+outputs: [y, state]

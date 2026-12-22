@@ -1,0 +1,16 @@
+# moe_top, small, for ctest: 5 tokens of 256 experts, top 8. The logits and routes buffers hold 8 tokens, so the
+# tail tokens 5..7 of routes must stay zero.
+name: moe_top-test
+reference: moe_top
+elements: 5
+buffers:
+  logits: {bytes: 8192, fill: noise}
+  routes: {bytes: 8192}
+stages:
+  - kernel: moe_top
+    grid: [5, 1, 1]
+    group: [16, 1, 1]
+    args: [logits, routes, 256, 8]
+    variants:
+      simd8: {grid: [5, 1, 1], group: [8, 1, 1]}
+outputs: [routes]

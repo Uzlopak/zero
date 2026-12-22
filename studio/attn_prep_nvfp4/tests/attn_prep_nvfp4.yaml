@@ -1,0 +1,24 @@
+# attn_prep_nvfp4, small, for ctest: 4 query heads and 2 key heads over 5 tokens at position 5, rope 64 (aligned
+# rotation partners). The grid has 6 token rows, so the last group is past the live count and must write nothing; the
+# q, keys and values buffers are longer than the written rows (the rows before position stay zero).
+name: attn_prep_nvfp4-test
+reference: attn_prep_nvfp4
+elements: 5
+buffers:
+  qg: {bytes: 40960, fill: noise}
+  q_w: {bytes: 1024, fill: noise}
+  k_w: {bytes: 1024, fill: noise}
+  q: {bytes: 24576}
+  k: {bytes: 10240, fill: noise}
+  v: {bytes: 10240, fill: noise}
+  keys: {bytes: 4096}
+  values: {bytes: 4096}
+  step: {bytes: 16, words: [5, 5, 897988541, 1259902592]}
+stages:
+  - kernel: attn_prep_nvfp4
+    grid: [6, 6, 1]
+    group: [128, 1, 1]
+    args: [qg, q_w, k_w, q, k, v, keys, values, step, 4, 2, 256, 64]
+    variants:
+      grf256: {grid: [6, 6, 1], group: [128, 1, 1]}
+outputs: [q, keys, values]

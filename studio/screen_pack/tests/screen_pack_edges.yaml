@@ -1,0 +1,16 @@
+# screen_pack with edges: zeros, 1, -1 and 3e38 mixed in, so some blocks hold a zero peak and some saturate.
+name: screen_pack-edges
+reference: screen_pack
+elements: 2052
+buffers:
+  x: {bytes: 262656, fill: edges}
+  words: {bytes: 80000, as: i8}
+stages:
+  - kernel: screen_pack
+    grid: [17, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, 2052]
+    variants:
+      simd16:      {grid: [17, 1, 1], group: [128, 1, 1]}
+      load-d32x8:  {grid: [17, 1, 1], group: [128, 1, 1]}
+outputs: [words]

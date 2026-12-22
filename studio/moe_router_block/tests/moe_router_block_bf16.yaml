@@ -1,0 +1,18 @@
+# moe_router_block with BF16 weights (bit 31 of n, as prefill_record passes them): 1000 rows, k = 384 (whole 128-column
+# blocks only, which the high-word path requires). The weights are 16-bit words, two per FP32 slot.
+name: moe_router_block-bf16-test
+reference: moe_router_block
+elements: 1000
+buffers:
+  x: {bytes: 1536, fill: noise}
+  w: {bytes: 768000, fill: bf16}
+  y: {bytes: 4352}
+stages:
+  - kernel: moe_router_block
+    grid: [63, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 384, 2147484648]
+    variants:
+      rows4:  {grid: [32, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [63, 1, 1], group: [128, 1, 1]}
+outputs: [y]

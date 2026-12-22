@@ -1,0 +1,18 @@
+# Five draft tokens over 600 rows of 512 channels: verify and a16 on the same data, for ctest.
+name: q8_xmx_drafts-test
+reference: q8_xmx
+elements: 3000
+buffers:
+  words: {bytes: 8704, fill: noise}
+  weights: {bytes: 307200, fill: bits}
+  scales: {bytes: 19200, fill: fp16}
+  y: {bytes: 16384}
+  step: {bytes: 16, words: [0, 5, 0, 0]}
+stages:
+  - kernel: q8_xmx_verify
+    grid: [19, 1, 1]
+    group: [32, 1, 1]
+    siblings:
+      q8_xmx_a16: {grid: [1, 2, 1], group: [128, 1, 1], args: [words, weights, scales, y, step, 8, 512, 600]}
+    args: [words, weights, scales, y, step, 5, 512, 600]
+outputs: [y]

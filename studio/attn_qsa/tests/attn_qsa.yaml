@@ -1,0 +1,21 @@
+# attn_qsa, small, for ctest: 2 KV heads, 3 tokens, 4 runs. Token 0 selects 70 cells, so its second chunk ends in a
+# partial 6 of 64 and runs 2 and 3 are past its chunks; token 1 has one chunk; token 2 selects nothing. The partials
+# buffer is 2.5 KiB longer than the runs write; that tail must stay zero.
+name: attn_qsa-test
+reference: attn_qsa
+elements: 3
+buffers:
+  q: {bytes: 49152, fill: noise}
+  keys: {bytes: 262144, fill: noise}
+  values: {bytes: 262144, fill: noise}
+  cells: {bytes: 864, words: [70, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 0, 9, 5, 20, 33, 47, 60, 75, 90, 101, 127, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+  partials: {bytes: 200704}
+stages:
+  - kernel: attn_qsa
+    grid: [2, 3, 4]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, cells, 72, 2]
+    variants:
+      grf256:    {grid: [2, 3, 4], group: [128, 1, 1]}
+      stateless: {grid: [2, 3, 4], group: [128, 1, 1]}
+outputs: [partials]

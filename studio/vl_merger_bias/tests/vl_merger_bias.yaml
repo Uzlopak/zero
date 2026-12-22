@@ -1,0 +1,18 @@
+# vl_merger_bias, small, for ctest: the count ends inside a work-group (65500 = 255 full groups and 220 lanes),
+# and the rest of output must stay zero.
+name: vl_merger_bias-test
+reference: vl_merger_bias
+elements: 65500
+buffers:
+  input: {bytes: 262144, fill: noise}
+  bias: {bytes: 8192, fill: noise}
+  output: {bytes: 266240}
+stages:
+  - kernel: vl_merger_bias
+    grid: [256, 1, 1]
+    group: [256, 1, 1]
+    args: [input, bias, output, 65500, 2048]
+    variants:
+      block8:        {grid: [32, 1, 1], group: [256, 1, 1]}   # 8 consecutive floats a lane, bias index stepped with wrap
+      block8-simd16: {grid: [32, 1, 1], group: [256, 1, 1]}   # as block8, compiled for logical subgroup 16
+outputs: [output]

@@ -1,0 +1,4 @@
+Hand-edited tree (both 8-lane sum trees as SIMD4/SIMD2 regioned adds, 14 scalar adds before). Wrong output:
+the verdict is WRONG with error 2.6e7 (4.4e5 after the SWSB distances were corrected), not only the
+delta path. Replacing just the answer tree with the SIMD4 first step and scalar rest still gives WRONG,
+so the SIMD4 step with region r1.0<8;4,2> is the suspect. Not debugged further.

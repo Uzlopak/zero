@@ -1,0 +1,19 @@
+# hc_norm, small, for ctest: 4 rows of 2176 (17 blocks of 128, so the 16-value loop and the scalar tail both run),
+# over 2 weight streams (row 2 and 3 reuse them), and y is 4 KiB longer than the rows; that tail must stay zero.
+name: hc_norm-test
+reference: hc_norm
+elements: 8704
+buffers:
+  x: {bytes: 34816, fill: noise}
+  w: {bytes: 17408, fill: noise}
+  y: {bytes: 38912}
+stages:
+  - kernel: hc_norm
+    grid: [4, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 2176, 0.000001, 2]
+    variants:
+      grf256:       {grid: [4, 1, 1], group: [128, 1, 1]}
+      block:        {grid: [4, 1, 1], group: [128, 1, 1]}
+      block-grf256: {grid: [4, 1, 1], group: [128, 1, 1]}
+outputs: [y]

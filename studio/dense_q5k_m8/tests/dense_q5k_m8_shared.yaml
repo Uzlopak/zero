@@ -1,0 +1,20 @@
+# dense_q5k_m8 in the MTP mode (bit 31 of m): m = 5 tokens over k = 1024 (four blocks), so the first two blocks
+# are shared: every token uses token 0's activations there. n = 40 rows split 24 to y and 16 to z, with tails
+# after both outputs that must stay zero.
+name: dense_q5k_m8-shared-test
+reference: dense_q5k_m8
+elements: 40
+buffers:
+  x: {bytes: 20480, fill: noise}
+  weights: {bytes: 28160, fill: fp16}
+  y: {bytes: 512}
+  z: {bytes: 384}
+stages:
+  - kernel: dense_q5k_m8
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, z, 1024, 40, 24, 2147483653]
+    variants:
+      grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
+      unroll2: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y, z]

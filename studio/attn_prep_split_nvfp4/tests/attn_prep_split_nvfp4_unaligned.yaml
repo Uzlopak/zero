@@ -1,0 +1,24 @@
+# attn_prep_split_nvfp4 with rope 24: half_dims is 12, not a multiple of 16, so each rotation partner lies in another lane
+# and comes from the per-lane gather path. Same buffers as attn_prep_split_nvfp4.yaml, boundary 2 and capacity 8.
+name: attn_prep_split_nvfp4-unaligned-test
+reference: attn_prep_split_nvfp4
+elements: 5
+buffers:
+  qg: {bytes: 40960, fill: noise}
+  q_w: {bytes: 1024, fill: noise}
+  k_w: {bytes: 1024, fill: noise}
+  q: {bytes: 24576}
+  k: {bytes: 10240, fill: noise}
+  v: {bytes: 10240, fill: noise}
+  keys: {bytes: 4096}
+  values: {bytes: 4096}
+  step: {bytes: 16, words: [5, 5, 897988541, 1259902592]}
+stages:
+  - kernel: attn_prep_split_nvfp4
+    grid: [6, 6, 1]
+    group: [128, 1, 1]
+    args: [qg, q_w, k_w, q, k, v, keys, values, step, 4, 2, 256, 24, 2, 8]
+    variants:
+      grf256:    {grid: [6, 6, 1], group: [128, 1, 1]}
+      stateless: {grid: [6, 6, 1], group: [128, 1, 1]}
+outputs: [q, keys, values]

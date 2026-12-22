@@ -1,0 +1,19 @@
+# vl_resize, horizontal pass, small: 135 bytes over 2 groups, so the second group is partial. Taps start before the
+# source (bounds x0), and the last run is cut at the source edge (x8). Saturating rows test the clamp of the sum.
+name: vl_resize-test
+reference: vl_resize
+elements: 135
+buffers:
+  src: {bytes: 256, fill: bits}
+  bounds: {bytes: 80, words: [4294967295, 3, 0, 4, 2, 4, 4, 4, 6, 4, 7, 4, 9, 4, 10, 3, 11, 4]}
+  weights: {bytes: 144, words: [4294705152, 2359296, 2359296, 4294705152, 100000, 3000000, 1194304, 4294867296, 0, 4194304, 0, 0, 50000, 2000000, 2294304, 4294817296, 1048576, 1048576, 1048576, 1048576, 4294937296, 1000000, 3224304, 0, 3000000, 3000000, 3000000, 3000000, 4292967296, 4292967296, 0, 0, 1000000, 3194304, 0, 0]}
+  dst: {bytes: 256}
+stages:
+  - kernel: vl_resize
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [src, dst, bounds, weights, 13, 5, 9, 5, 43, 3, 4, 0]
+    variants:
+      simd16:  {grid: [2, 1, 1], group: [128, 1, 1]}
+      grf256:  {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [dst]

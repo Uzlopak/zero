@@ -1,0 +1,19 @@
+# q16_pack, small, for ctest: 11 token rows (the last tile is half live) and 3 blocks of 32 channels, so the
+# last work-group is partly idle. Tile rows past row 11 and the words past the tiles must stay zero.
+name: q16_pack-test
+reference: q16_pack
+elements: 1056
+buffers:
+  x: {bytes: 8192, fill: noise}
+  up: {bytes: 8192, fill: noise}
+  words: {bytes: 4096, as: i8}
+  step: {bytes: 16, words: [0, 11]}
+stages:
+  - kernel: q16_pack
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, up, words, step, 11, 96, 5]
+    variants:
+      grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
+      pair:   {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [words]
