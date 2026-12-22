@@ -66,6 +66,7 @@ void IdleServer::monitor() {
     auto model=std::move(live_);
     lock.unlock();
     const auto saved=model->save_cache();
+    const auto log=metadata_.options_.log;
     if (!saved) std::cerr<<"idle sleep deferred, could not save prompt cache: "<<saved.error().message<<'\n';
     lock.lock();
     if (!saved || waiting_ || stopping_) {
@@ -75,6 +76,7 @@ void IdleServer::monitor() {
     } else {
       lock.unlock();
       model.reset();
+      if (log) log("model released after being idle");
       lock.lock();
     }
     releasing_=false;
@@ -103,6 +105,7 @@ ServeApi* IdleServer::wake() {
   }
   wake_=std::make_shared<Wake>();
   lock.unlock();
+  if (metadata_.options_.log) metadata_.options_.log("reloading the model");
   auto result=reload_();
   if (!result) std::cerr<<"model reload failed: "<<result.error().message<<'\n';
   lock.lock();

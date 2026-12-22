@@ -359,6 +359,43 @@ failures. Send a new message to request an intentional repeat. These
 checks apply to Zero's browser chat. External clients such as OpenCode
 control their own tool loops.
 
+## Terminal overview
+
+When `zero serve` runs in the foreground of a terminal, it opens a full-screen
+view of the running server, with the figures of the web console. `1` to `7`,
+`Tab` or the left and right arrows pick a tab; up, down and page up/down move.
+
+Point with the mouse at a hardware graph to read every graph at that moment, or
+at a cell of the expert map for its count; `h` and `l` move the pointer and `Esc`
+lets go. Tabs can be clicked and the wheel moves like up and down. While the
+mouse is reported, hold `Shift` to select text, or press `m` to turn it off.
+
+| Tab | Shows | Keys |
+| --- | --- | --- |
+| Overview | Rate graphs, totals, slots and queue, GPU, latency, recent requests, end of the log | |
+| Requests | Queued, running and the last 100 finished requests | `f` outcome, `/` search, `Enter` inspect, `Esc` close |
+| Timing | Throughput by request, latency percentiles, token gaps, stalls | `n` range, `t` stall limit |
+| Speculation | Tokens per pass, accepted lengths, acceptance by position and by request | `n` range |
+| Hardware | GPU and package readings and their graphs over time | `r` 1, 5 or 15 minutes |
+| Experts | Layer by expert map, loaded experts and cache loads | `p` phase, `w` window |
+| Log | The last 1,000 lines written to stderr | |
+
+The statistics mean what [the web console's](#statistics-overview) mean. Hardware
+history starts when the view opens. The log is printed to the ordinary screen
+when the server stops. Totals reset when `--sleep-idle-seconds` releases the
+model. `--no-stats` keeps plain log lines, which is also what a pipe, a file or a
+background job gets. `NO_COLOR` turns color off, and the expert map then uses
+shaded blocks instead of hexagons.
+
+The server logs to stderr, with or without the view: model load, each request as
+it arrives, queues, starts reading and finishes, refused requests with their
+reason, and release or reload of an idle model. The lines hold metadata only,
+never prompt or reply text.
+
+At startup it prints the API address and, with the web UI built in, the addresses
+of the chat and statistics pages. The view keeps them under its tabs; open one
+with `Ctrl`+click, or `Ctrl`+`Shift`+click while the mouse is reported.
+
 ## Statistics overview
 
 With the bundled UI enabled, open **Statistics** in the chat sidebar or visit

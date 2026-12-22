@@ -123,7 +123,19 @@ add_executable(logprobs_test src/serve/logprobs_test.cpp)
 target_link_libraries(logprobs_test PRIVATE zero_serve simdjson)
 add_test(NAME logprobs COMMAND logprobs_test)
 target_sources(zero_serve PRIVATE src/serve/advanced_request.cpp src/serve/prefill.cpp src/serve/infill.cpp
-    src/serve/slot_control.cpp src/serve/slot_directory.cpp src/serve/logprobs.cpp src/serve/idle.cpp src/serve/api_keys.cpp)
+    src/serve/slot_control.cpp src/serve/slot_directory.cpp src/serve/logprobs.cpp src/serve/idle.cpp src/serve/api_keys.cpp
+    src/serve/overview.cpp src/serve/overview_collect.cpp src/serve/overview_stats.cpp src/serve/overview_widgets.cpp src/serve/overview_keys.cpp
+    src/serve/tab_overview.cpp src/serve/tab_requests.cpp src/serve/tab_inspector.cpp src/serve/tab_timing.cpp src/serve/tab_speculation.cpp
+    src/serve/tab_hardware.cpp src/serve/tab_experts.cpp src/serve/dashboard.cpp src/serve/panel_text.cpp src/serve/request_log.cpp)
+add_executable(serve_request_log_test src/serve/request_log_test.cpp)
+target_link_libraries(serve_request_log_test PRIVATE structured_test_fixtures)
+add_test(NAME serve_request_log COMMAND serve_request_log_test)
+add_executable(serve_overview_stats_test src/serve/overview_stats_test.cpp)
+target_link_libraries(serve_overview_stats_test PRIVATE zero_serve)
+add_test(NAME serve_overview_stats COMMAND serve_overview_stats_test)
+add_executable(serve_overview_test src/serve/overview_test.cpp)
+target_link_libraries(serve_overview_test PRIVATE structured_test_fixtures)
+add_test(NAME serve_overview COMMAND serve_overview_test)
 add_executable(serve_idle_test src/serve/idle_test.cpp)
 target_link_libraries(serve_idle_test PRIVATE zero_serve)
 add_test(NAME serve_idle COMMAND serve_idle_test)

@@ -12,6 +12,7 @@
 #include "core/startup_trace.hpp"
 #include "serve/backend.hpp"
 #include "serve/cli.hpp"
+#include "serve/dashboard.hpp"
 #include "serve/fake.hpp"
 #include "serve/http.hpp"
 #include "serve/idle.hpp"
@@ -21,6 +22,8 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <iostream>
@@ -48,6 +51,7 @@ constexpr std::string_view usage =
     "       [--cache-disk DIR [--cache-disk-max-size MIB]]  private cache, default limit 8192 MiB\n"
     "       [--start-prompt-cache [--start-cache-dir DIR [--start-cache-max-size MIB]]]  keep conversation starts, default 2048 MiB\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
+    "  --no-stats                      keep plain log lines instead of the full-screen statistics view\n"
     "  --ple FILE                      Qwen4 engram table in Q8_0 or BF16 format\n"
     "  --asr-model DIR                 enable Qwen3-ASR WAV transcription and chat input_audio\n"
     "  --mmproj FILE                   enable image_url data URLs with a Qwen4 vision projector\n"
@@ -72,7 +76,7 @@ struct Options {
   std::string host = "127.0.0.1", alias;
   uint16_t port = 8080;
   uint32_t idle_seconds=0;
-  bool fake = false, fit = false;
+  bool fake = false, fit = false, stats = true;
   bool trace_startup = false;
   std::string trace_graph,slot_path,asr_model;
 };
@@ -83,6 +87,7 @@ Result<Options> parse(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--fake") { options.fake = true; continue; }
+    if (flag == "--no-stats") { options.stats = false; continue; }
     if (flag=="--fit" || flag=="--fit-dry-run" || flag=="--fit-target") {
       options.fit=true;
       options.backend.qwen4.emplace_back(flag);
@@ -242,7 +247,8 @@ Result<Options> parse(int argc, char** argv) {
 }
 
 template<class Api>
-[[nodiscard]] Status serve(Api& api,const Options& options,std::string_view model,uint32_t context) {
+[[nodiscard]] Status serve(Api& api,const Options& options,std::string_view model,uint32_t context,
+                           const std::string& loaded) {
 #ifdef ZERO_WEB_UI
   const AssetHandler assets{serve_asset,options.mcp_origins};
 #else
@@ -250,9 +256,52 @@ template<class Api>
 #endif
   ZERO_ASSIGN(server, HttpServer::start(api, options.host, options.port, assets));
   catch_stop_signals();
-  std::cerr << "serving " << model << " (context " << context << ") on http://" << options.host << ':'
-            << server->port() << "/v1" << std::endl;
-  while (!stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  // Where a browser on this computer finds the server: a wildcard address is not one to visit.
+  const std::string reachable = options.host == "0.0.0.0" || options.host == "::" ? "localhost"
+      : options.host.contains(':') ? "[" + options.host + "]" : options.host;
+  const auto base = std::format("http://{}:{}", reachable, server->port());
+#ifdef ZERO_WEB_UI
+  const std::string links = std::format("chat {0}/   statistics {0}/console   API {0}/v1", base);
+#else
+  const std::string links = std::format("API {}/v1", base);
+#endif
+  {
+    // Only a terminal in the foreground can redraw; a log file or a pipe keeps the plain lines.
+    std::optional<Dashboard> dashboard;
+    std::optional<KeyInput> keys;
+    if (options.stats && terminal_size(stderr) && in_foreground(stderr)) {
+      const char* no_color = std::getenv("NO_COLOR");
+      const bool color = !no_color || !*no_color;
+      keys.emplace();
+      dashboard.emplace(std::cerr, [color, links, typed = keys->active()] {
+        const auto size = terminal_size(stderr).value_or(TerminalSize{80, 24});
+        View view{size.columns, size.rows, color};
+        view.links = links;
+        view.keys = typed;
+        return view;
+      });
+      if (!keys->active()) std::cerr << "keys and mouse are unavailable: stdin is not a terminal that can be set up" << std::endl;
+    }
+    // Written after the view opens, so the address shows in its log.
+    std::cerr << "serving " << model << " (context " << context << ") on http://" << options.host << ':'
+              << server->port() << "/v1" << std::endl;
+#ifdef ZERO_WEB_UI
+    std::cerr << "chat       " << base << "/\nstatistics " << base << "/console" << std::endl;
+#endif
+    options.api.log(loaded);
+    auto next = std::chrono::steady_clock::now();
+    while (!stop_requested()) {
+      if (!dashboard) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        continue;
+      }
+      if (std::chrono::steady_clock::now() >= next && in_foreground(stderr)) {
+        dashboard->show(api.overview());
+        next = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+      }
+      dashboard->input(keys->read(100));
+    }
+  }
   begin_shutdown();
   std::cerr << "stopping; press Ctrl+C again to force" << std::endl;
   // Replies in progress end first; destroying the server joins their threads.
@@ -280,16 +329,30 @@ Status run(Options& options,std::span<const char* const> original) {
     ZERO_ASSIGN(directory,SlotDirectory::create(options.slot_path));
     options.api.slot_directory=std::move(directory);
   }
+  options.api.log = [](std::string_view line) {
+    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+    std::tm local{};
+    char clock[9]{};
+    if (localtime_r(&seconds, &local)) std::strftime(clock, sizeof clock, "%H:%M:%S", &local);
+    // One write per line, so lines from different requests stay whole.
+    std::cerr << std::format("{} {}\n", clock, line);
+  };
+  const auto loading = std::chrono::steady_clock::now();
   ZERO_ASSIGN(engine,load(options));
+  std::string loaded = std::format("model ready in {:.1f} s, {} sequence(s)",
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - loading).count(), engine.sequences.size() + 1);
+  for (const auto* key : {"architecture", "kv", "draft", "ngram"})
+    if (const auto found = engine.info.find(key); found != engine.info.end()) loaded += std::format(", {} {}", key, found->second);
   const auto model=engine.model_id;
   const auto context=engine.context;
   auto initial=std::make_unique<ServeApi>(std::move(engine),options.api);
-  if (!options.idle_seconds) return serve(*initial,options,model,context);
+  if (!options.idle_seconds) return serve(*initial,options,model,context,loaded);
   IdleServer idle(std::move(initial),[&]()->Result<std::unique_ptr<ServeApi>> {
     ZERO_ASSIGN(reloaded,load(options));
     return std::make_unique<ServeApi>(std::move(reloaded),options.api);
   },std::chrono::seconds(options.idle_seconds));
-  return serve(idle,options,model,context);
+  return serve(idle,options,model,context,loaded);
 }
 }
 

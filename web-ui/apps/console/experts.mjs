@@ -10,7 +10,7 @@ const percent=rate=>format(100*rate)+'%';
 let data, sample, cell={layer:0,expert:0};
 
 export function paintExperts() {
-  if (!data?.rows || !map.clientWidth) return;
+  if (!data || !map.clientWidth) return;
   const {layers,experts,counts,peak}=data;
   const grid=hexGrid(layers,experts);
   const ratio=Math.max(2,window.devicePixelRatio || 1);
@@ -64,13 +64,13 @@ function layerDetails() {
   const {active,peakRatio,top:leaders}=layerStats(data,cell.layer);
   set('expert-layer','Layer '+cell.layer);
   set('expert-active',format(active)+' / '+data.experts);
-  set('expert-skew',format(peakRatio)+'×');
+  set('expert-skew',peakRatio ? format(peakRatio)+'×' : '—');
   const focus=top.contains(document.activeElement) ? [...top.children].indexOf(document.activeElement) : -1;
   top.replaceChildren();
   for (const {id,count} of leaders) {
     const item=document.createElement('button');
     const label=document.createElement('span'), bar=document.createElement('progress');
-    const rate=percent(count/data.rows);
+    const rate=percent(data.rows ? count/data.rows : 0);
     label.textContent='#'+id;
     bar.max=data.rows;
     bar.value=count;
@@ -90,7 +90,7 @@ function inspect(next, scroll=false, redraw=false) {
   const index=layer*data.experts+expert;
   const count=data.counts[index];
   const text='Layer '+layer+' · Expert '+expert+' · '+format(count)+' of '+format(data.rows)+
-    (data.rows===1?' row':' rows')+' ('+percent(count/data.rows)+')';
+    (data.rows===1?' row':' rows')+' ('+percent(data.rows ? count/data.rows : 0)+')';
   set('expert-reading',text);
   map.setAttribute('aria-valuenow',index);
   map.setAttribute('aria-valuetext',text);
@@ -110,18 +110,19 @@ function display() {
   const previous=data;
   data=activity(sample,phase.value,windowSelect.value);
   get('expert-controls').hidden=!enabled;
-  get('expert-content').hidden=!data?.rows;
+  // The map is there before anything has been routed: its shape is known from the start.
+  get('expert-content').hidden=!data;
   get('expert-message').hidden=!!data?.rows;
   set('expert-shape',data ? data.layers+' layers · '+data.experts+' experts per layer · Top '+data.used+' per row' : '');
   set('expert-note',data ? 'Target model across all slots. Prefill excludes reused tokens. Decode includes rejected drafts evaluated by the verifier.' : '');
   if (!data?.rows) {
     set('expert-message',!enabled ? 'Expert activity is unavailable on this backend.' :
       data ? 'Waiting for '+phase.value+' rows' : 'Expert counters unavailable');
-    return;
   }
+  if (!data) return;
   const {rows,layers,experts,peak}=data;
   set('expert-rows',format(rows)+' evaluated '+(rows===1?'row':'rows')+' · Selection rate by layer and expert');
-  set('expert-peak',percent(peak/rows)+' peak');
+  set('expert-peak',percent(rows ? peak/rows : 0)+' peak');
   map.setAttribute('aria-valuemax',data.counts.length-1);
   if (previous?.layers!==layers || previous?.experts!==experts) {
     axes();
@@ -138,19 +139,19 @@ export function renderExperts(snapshot) {
 }
 phase.onchange=windowSelect.onchange=display;
 zoom.onchange=()=>{
-  if (!data?.rows) return;
+  if (!data) return;
   axes();
   paintExperts();
   inspect(cell,true);
 };
 
 map.onpointerdown=map.onpointermove=event=>{
-  if (!data?.rows) return;
+  if (!data) return;
   const box=map.getBoundingClientRect();
   inspect(cellAt((event.clientX-box.left)/box.width,(event.clientY-box.top)/box.height,data.layers,data.experts));
 };
 map.onkeydown=event=>{
-  if (!data?.rows) return;
+  if (!data) return;
   const {layer,expert}=cell;
   const next={ArrowLeft:[layer,expert-1],ArrowRight:[layer,expert+1],ArrowUp:[layer-1,expert],
     ArrowDown:[layer+1,expert],Home:[0,0],End:[data.layers-1,data.experts-1]}[event.key];

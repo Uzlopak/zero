@@ -8,7 +8,7 @@ namespace zero::serve {
 std::string Metrics::requests_json() const {
   // Release the metrics lock before formatting so polling never holds up a
   // completing request for the duration of a full history serialization.
-  std::vector<Recent> rows;
+  std::vector<RequestRow> rows;
   {
     const std::lock_guard lock(mutex_);
     rows.assign(recent_.begin(), recent_.end());

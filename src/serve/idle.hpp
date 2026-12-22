@@ -15,6 +15,7 @@ class IdleServer {
   IdleServer(const IdleServer&)=delete;
   IdleServer& operator=(const IdleServer&)=delete;
   void handle(const HttpCall&,Responder&);
+  Overview overview();
   size_t sequence_count() const { return metadata_.idle_slots_; }
   void cancel();
   [[nodiscard]] Status save_cache();

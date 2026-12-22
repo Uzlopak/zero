@@ -64,12 +64,15 @@ class Responder {
   virtual bool begin_stream() = 0;
   virtual bool event(std::string_view data) = 0;  // one server-sent event
   virtual bool named_event(std::string_view, std::string_view data) { return event(data); }
+  virtual void failure_logged() {}  // the next refusal is already in the log
   virtual void prompt_tokens(uint32_t) {}
   virtual void stop_sequence(std::string_view) {}
   virtual void end_stream() = 0;
   // False once the client has left; must not block.
   virtual bool alive() { return true; }
 };
+// Receives one line at a time, without the newline; may be called from any request's thread.
+using LogSink=std::function<void(std::string_view)>;
 struct ApiOptions {
   std::string api_key;
   SamplingParams sampling;
@@ -82,11 +85,13 @@ struct ApiOptions {
   uint32_t draft_budget = 0;     // experimental rows shared over ready decode turns; 0: configured draft widths
   std::vector<std::string> api_keys{};
   std::shared_ptr<SlotDirectory> slot_directory{};
+  LogSink log{};
 };
 // Independent sequence leases; GPU work interleaves at completed prefill/decode calls.
 class ServeApi {
  public:
   ServeApi(ServeEngine engine, ApiOptions options);
+  Overview overview();
   void handle(const HttpCall&, Responder&);
   void cancel() { cancelled_ = true; }  // ends replies in progress
   size_t sequence_count() const { return slots_.size(); }

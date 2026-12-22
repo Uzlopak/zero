@@ -1,4 +1,5 @@
 #include "serve/api.hpp"
+#include "serve/request_log.hpp"
 #include "serve/prefill.hpp"
 #include "serve/infill.hpp"
 #include "serve/logprobs.hpp"
@@ -150,6 +151,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
                   std::to_string(engine_.context), "context_length_exceeded");
   out.prompt_tokens(uint32_t(prompt.size()));
   const auto number = ++requests_;
+  const auto log=[&](const std::string& line) { if (options_.log) options_.log(line); };
   // Clients may also supply their own IDs, so still check the visible history.
   size_t next_call = 0;
   const auto call_id = [&] {
@@ -170,15 +172,22 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   const auto stream_head = request->stream ? head(chunk_object) : std::string{};
   bool streaming = false;
   const auto queue_event = [&](size_t position) {
+    log(std::format("{}  queued at position {}",id,position));
     if (!request->return_progress) return;
     streaming = out.begin_stream();
     gone = !streaming || !out.event(stream_head + "[],\"queue_position\":" + std::to_string(position) + "}");
   };
+  const auto failed=[&](std::string_view message) {
+    log(std::format("{}  failed: {}",id,message));
+    out.failure_logged();
+  };
   const auto fail = [&](int status, std::string_view message) {
+    failed(message);
     if (!streaming) return reject(out, status, message);
     out.event(error_body(message, status < 500 ? "invalid_request_error" : "server_error", {}));
     out.end_stream();
   };
+  log(std::format("{}  POST {}  {} prompt tokens{}",id,call.path,prompt.size(),request->stream?"  stream":""));
   metrics_.queued();
   const std::string_view session_id=request->session_id?std::string_view(*request->session_id):std::string_view{};
   auto admitted=slots_.acquire_while(prompt,id,queue_event,vision?&vision->identity:nullptr,
@@ -249,7 +258,12 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     if (chat) chunk("\"role\":\"assistant\"", {});
   }
   const auto prefill_start = request->return_progress ? std::chrono::steady_clock::now() : arrived;
+  bool started_reading=false;
   const auto progress = [&](const Generation& g, uint32_t processed) {
+    if (!started_reading) {
+      started_reading=true;
+      log(std::format("{}  reading {} tokens, {} cached",id,g.prompt_tokens-std::min(g.cached_tokens,g.prompt_tokens),g.cached_tokens));
+    }
     lease.progress(g, processed);
     if (!request->return_progress) return true;
     alive = alive && out.event(stream_head + "[],\"prompt_progress\":{\"total\":" +
@@ -294,6 +308,8 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     measurements.reasoning_tokens = reasoning_tokens;
     metrics_.finished(reason, ok ? *generation : none, waited, since(arrived), measurements);
     turn.counted = true;
+    log(finished_line(id,reason,ok ? *generation : none,measurements.timing.first_ms.value_or(0),since(arrived)));
+    if (!status) failed(status.error().message);
   }
   if (gone) return;
   if (!status) {

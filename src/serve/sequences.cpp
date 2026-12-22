@@ -72,34 +72,49 @@ void SequenceSlots::Lease::progress(const Generation& generation, uint32_t proce
   slot.start = generation.start;
 }
 
-std::string SequenceSlots::queue_json() {
+std::vector<QueueEntry> SequenceSlots::queue_states() {
   const std::lock_guard lock(mutex_);
-  std::string out = "[";
-  size_t position = 0;
+  std::vector<QueueEntry> out;
   const auto now = std::chrono::steady_clock::now();
-  for (const auto* waiter:waiting_) {
-    if (position) out += ',';
+  for (const auto* waiter:waiting_)
+    out.push_back({waiter->id, out.size()+1, std::chrono::duration<double, std::milli>(now - waiter->since).count()});
+  return out;
+}
+
+std::string SequenceSlots::queue_json() {
+  std::string out = "[";
+  for (const auto& entry:queue_states()) {
+    if (entry.position>1) out += ',';
     out += std::format(R"({{"request_id":{},"phase":"queued","position":{},"queue_ms":{:.3f}}})",
-                       json_quote(waiter->id), ++position, std::chrono::duration<double, std::milli>(now - waiter->since).count());
+                       json_quote(entry.id), entry.position, entry.queue_ms);
   }
   return out + "]";
 }
 
-std::string SequenceSlots::slots_json() {
+std::vector<SlotState> SequenceSlots::states() {
   const std::lock_guard lock(mutex_);
-  std::string out = "[";
+  std::vector<SlotState> out;
   for (size_t i = 0; i < slots_.size(); ++i) {
     const auto& slot = *slots_[i];
     const auto [decoded, thinking] = slot.decode.load(std::memory_order_relaxed);
     const char* phase = !slot.busy ? "idle" : !slot.start ? "loading" : !decoded ? "prompt" :
                         thinking ? "thinking" : "answering";
+    out.push_back({i, slot.busy, slot.busy ? slot.request : std::string{}, phase, slot.session->context(),
+                   slot.total, slot.processed, slot.cached, decoded, slot.start});
+  }
+  return out;
+}
+
+std::string SequenceSlots::slots_json() {
+  std::string out = "[";
+  for (const auto& slot : states()) {
     constexpr const char* starts[] = {"fresh","extended","snapshot","file","reset"};
-    if (i) out += ',';
+    if (slot.id) out += ',';
     out += std::format(R"({{"id":{},"is_processing":{},"request_id":{},"phase":"{}","n_ctx":{},)"
                        R"("total":{},"processed":{},"cache":{},"cache_start":{},"n_decoded":{},"context_used":{}}})",
-                       i, slot.busy, slot.busy ? json_quote(slot.request) : "null", phase, slot.session->context(),
+                       slot.id, slot.busy, slot.busy ? json_quote(slot.request) : "null", slot.phase, slot.context,
                        slot.total, slot.processed, slot.cached, slot.start ? json_quote(starts[size_t(*slot.start)]) : "null",
-                       decoded, slot.processed + decoded);
+                       slot.decoded, slot.processed + slot.decoded);
   }
   return out + "]";
 }

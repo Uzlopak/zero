@@ -238,6 +238,9 @@ test('expert map inspects phases, latest pass and selected layer without losing 
 	await expect(page.locator('#expert-reading')).toContainText('1 of 1 row');
 	await page.getByLabel('Routing phase').selectOption('decode');
 	await expect(page.locator('#expert-message')).toContainText('Waiting for decode');
+	// The empty map stays up, with nothing counted.
+	await expect(map).toBeVisible();
+	await expect(page.locator('#expert-reading')).toContainText('0 of 0 rows (0%)');
 	await page.getByLabel('Routing phase').selectOption('prefill');
 	await page.setViewportSize({ width: 360, height: 800 });
 	await expect(map).toBeVisible();

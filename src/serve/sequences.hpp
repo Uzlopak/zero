@@ -2,6 +2,8 @@
 #include "serve/scheduler.hpp"
 #include "serve/growth_reservations.hpp"
 #include "serve/resume_cost.hpp"
+#include "serve/overview.hpp"
+#include "serve/slot_state.hpp"
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -46,7 +48,9 @@ class SequenceSlots {
       std::string_view session_id={});
   // Administrative operations never wait for a busy slot.
   [[nodiscard]] std::optional<Lease> control(size_t id);
+  std::vector<SlotState> states();
   std::string slots_json();
+  std::vector<QueueEntry> queue_states();
   std::string queue_json();
   [[nodiscard]] Status save();
   CheckpointUse checkpoint_use() const;

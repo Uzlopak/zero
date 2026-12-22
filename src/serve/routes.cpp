@@ -1,4 +1,5 @@
 #include "serve/api.hpp"
+#include "serve/request_log.hpp"
 #include "serve/slot_control.hpp"
 #include "serve/protocol.hpp"
 #include "serve/json.hpp"
@@ -53,7 +54,8 @@ bool json_content(std::string_view type) {
 }
 }
 
-bool ServeApi::handle_control(const HttpCall& call, Responder& out, AudioUpload& upload) {
+bool ServeApi::handle_control(const HttpCall& call, Responder& reply, AudioUpload& upload) {
+  LoggedResponder out(reply,call,options_.log);
   const auto refuse = [&](int code, std::string_view message, std::string_view detail = {}) {
     reject(out, code, message, detail);
     return true;
@@ -147,7 +149,8 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
   if (!handle_control(call, out, upload)) handle_model(call, out, upload);
 }
 
-void ServeApi::handle_model(const HttpCall& call, Responder& out, const AudioUpload& upload) {
+void ServeApi::handle_model(const HttpCall& call, Responder& reply, const AudioUpload& upload) {
+  LoggedResponder out(reply,call,options_.log);
   if (call.path == transcription_path) return transcribe(upload, out);
   if (options_.slot_directory && call.path.starts_with("/slots/")) return slot_control(slots_,*options_.slot_directory,call,out);
   if (call.path == "/tokenize" || call.path == "/detokenize") return tokenize(call, out);
