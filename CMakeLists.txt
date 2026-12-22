@@ -1369,8 +1369,11 @@ foreach(tool IN ITEMS vision_check vision_quality_test vision_inference_bench vi
 endforeach()
 # Kernel studio: microbenchmark cases for variants of one kernel or a chain (studio/, docs/kernel-studio.md).
 file(GLOB zero_studio_references CONFIGURE_DEPENDS studio/*/reference/*.cpp)
-add_library(zero_studio STATIC src/studio/spec.cpp src/studio/reference.cpp src/studio/run.cpp ${zero_studio_references})
+add_library(zero_studio STATIC src/studio/spec.cpp src/studio/reference.cpp src/studio/run.cpp src/studio/report.cpp src/studio/code.cpp ${zero_studio_references})
 target_link_libraries(zero_studio PUBLIC zero_ze zero_core)
+add_executable(ze_studio_code_test src/studio/code_test.cpp)
+target_link_libraries(ze_studio_code_test PRIVATE zero_studio)
+add_test(NAME ze_studio_code COMMAND ze_studio_code_test)
 add_executable(ze_studio src/studio/main.cpp)
 target_link_libraries(ze_studio PRIVATE zero_studio)
 add_executable(ze_studio_spec_test src/studio/spec_test.cpp)

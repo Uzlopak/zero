@@ -134,6 +134,8 @@ class ZeBatch {
     double total_ms = 0.0;
   };
   [[nodiscard]] Result<Times> timings() const;
+  // Hardware counters of the last profiled run, per dispatch; all zero without ZET_ENABLE_METRICS.
+  [[nodiscard]] Result<std::vector<DispatchCounters>> counters() const;
   // Times from each dispatch's {start, end} ticks of a `bits`-wide counter that wraps; weight bytes are not set.
   [[nodiscard]] static Times times_from(const std::vector<std::pair<uint64_t,uint64_t>>& spans, uint32_t bits,
                                         double tick_ns);

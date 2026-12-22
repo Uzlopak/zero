@@ -53,3 +53,18 @@ Result<ZeBatch::Times> ZeBatch::timings() const {
   return times;
 }
 }
+
+namespace zero {
+Result<std::vector<DispatchCounters>> ZeBatch::counters() const {
+  ZERO_CHECK(usable());
+  if (!profiled_) return failure("the last run was not profiled");
+  std::vector<DispatchCounters> out(names_.size());
+  if (const ZeMetrics* metrics=state_->ctx->metrics())
+    for (size_t i=0;i<names_.size();++i) {
+      if (!state_->counted[i] || (launch_[i] && !launch_[i][0])) continue;
+      ZERO_ASSIGN(read,metrics->read(state_->counted[i],state_->metric_scratch));
+      out[i]=read;
+    }
+  return out;
+}
+}

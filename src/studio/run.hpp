@@ -1,6 +1,9 @@
 #pragma once
+#include "core/dispatch_trace.hpp"
+#include "studio/code.hpp"
 #include "studio/spec.hpp"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,7 +18,9 @@ struct StudioResult {
   bool identical=false;
   uint32_t registers=0, spill_bytes=0, subgroup=0;
   uint64_t bytes=0;        // the distinct buffers the stage names
-  std::vector<double> ms;  // one per repeat, sorted
+  std::optional<StudioCode> code;  // empty when the assembled kernel's .asm is not beside it
+  std::vector<double> ms;  // one per round, in round order
+  std::vector<DispatchCounters> counters;  // likewise; empty without ZET_ENABLE_METRICS
 };
 // The shipped chain first ("shipped"), then each variant of each stage with the other stages shipped.
 [[nodiscard]] Result<std::vector<StudioResult>> run_studio_case(const StudioCase&, const StudioOptions&);

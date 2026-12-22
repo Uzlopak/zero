@@ -1,10 +1,12 @@
 #include "studio/run.hpp"
 #include "studio/reference.hpp"
+#include "core/file_read.hpp"
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <random>
 #include <set>
@@ -19,6 +21,7 @@ struct Choice {
   std::string variant="shipped";
   StudioLaunch launch;
   Qwen4ZeKernel kernel;
+  std::optional<StudioCode> code;
 };
 
 // No NaN, infinity or denormal inputs: their bits are not defined alike on both sides.
@@ -98,13 +101,22 @@ Result<std::vector<char>> read_back(ZeContext& ze, const ZeBuffer& buffer) {
   return out;
 }
 
+// The .asm the binary was assembled from, where the build leaves it.
+Result<std::optional<StudioCode>> count(const std::filesystem::path& path) {
+  std::ifstream file(path);
+  if (!file) return std::optional<StudioCode>{};
+  ZERO_ASSIGN(text,read_text(file,path.string()));
+  return std::optional<StudioCode>{count_studio_code(text)};
+}
+
 Result<std::vector<Choice>> load(ZeContext& ze, const StudioCase& spec, const StudioOptions& options) {
   namespace fs=std::filesystem;
   std::vector<Choice> choices;
   for (size_t s=0;s<spec.stages.size();++s) {
     const auto& stage=spec.stages[s];
     ZERO_ASSIGN(shipped,Qwen4ZeKernel::load(ze,options.kernels,stage.kernel.c_str()));
-    choices.push_back({s,"shipped",stage.launch,std::move(shipped)});
+    ZERO_ASSIGN(code,count(fs::path(options.kernels)/stage.kernel/(".text."+stage.kernel+".asm")));
+    choices.push_back({s,"shipped",stage.launch,std::move(shipped),code});
   }
   for (size_t s=0;s<spec.stages.size();++s) {
     const auto& stage=spec.stages[s];
@@ -117,7 +129,8 @@ Result<std::vector<Choice>> load(ZeContext& ze, const StudioCase& spec, const St
     for (const auto& name:names) {
       ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(ze,(root/name).string(),stage.kernel.c_str()));
       const auto other=stage.variants.find(name);
-      choices.push_back({s,name,other==stage.variants.end()?stage.launch:other->second,std::move(kernel)});
+      ZERO_ASSIGN(code,count(root/name/"work"/(".text."+stage.kernel+".asm")));
+      choices.push_back({s,name,other==stage.variants.end()?stage.launch:other->second,std::move(kernel),code});
     }
     for (const auto& [name,launch]:stage.variants)
       if (!names.contains(name)) return failure("studio: "+stage.kernel+"/"+name+" is not built; run scripts/studio_build.sh");
@@ -152,9 +165,10 @@ Result<std::vector<StudioResult>> run_studio_case(const StudioCase& spec, const 
       ZERO_ASSIGN(got,outputs(*ze,spec,buffers,batch));
       if (i==0 && spec.reference.empty()) expected=got;
       batches.push_back(std::move(batch));
-      results.push_back({spec.stages[c.stage].kernel,c.variant,got==expected,0,0,0,0,{}});
-    } else results.push_back({spec.stages[c.stage].kernel,c.variant,true,0,0,0,0,{}});
+      results.push_back({spec.stages[c.stage].kernel,c.variant,got==expected,0,0,0,0,{},{},{}});
+    } else results.push_back({spec.stages[c.stage].kernel,c.variant,true,0,0,0,0,{},{},{}});
     auto& result=results.back();
+    result.code=c.code;
     const auto& info=c.kernel.kernel.info();
     result.registers=info.registers;
     result.spill_bytes=info.spill_bytes;
@@ -163,17 +177,23 @@ Result<std::vector<StudioResult>> run_studio_case(const StudioCase& spec, const 
     for (const auto& id:std::set<std::string>(args.begin(),args.end()))
       if (const auto it=buffers.find(id);it!=buffers.end()) result.bytes+=it->second.size();
   }
-  // Variants interleave round by round, so a clock change hits all of them; round 0 is warm-up.
-  const size_t stages=spec.stages.size();
-  for (uint32_t round=0;options.repeat && round<=options.repeat;++round)
-    for (size_t b=0;b<batches.size();++b) {
+  // Variants interleave round by round, and the order rotates, so no variant always follows the same one.
+  const size_t stages=spec.stages.size(), count=batches.size();
+  constexpr uint32_t kWarmup=3;
+  for (uint32_t round=0;options.repeat && round<options.repeat+kWarmup;++round)
+    for (size_t k=0;k<count;++k) {
+      const size_t b=(k+round)%count;
       ZERO_CHECK(batches[b].run(true));
+      if (round<kWarmup) continue;
       ZERO_ASSIGN(times,batches[b].timings());
-      if (!round) continue;
-      if (b==0) for (size_t s=0;s<stages;++s) results[s].ms.push_back(times.dispatch_ms[s]);
-      else results[stages+b-1].ms.push_back(times.dispatch_ms[choices[stages+b-1].stage]);
+      ZERO_ASSIGN(counted,batches[b].counters());
+      const auto keep=[&](size_t result, size_t stage) {
+        results[result].ms.push_back(times.dispatch_ms[stage]);
+        if (ze->metrics()) results[result].counters.push_back(counted[stage]);
+      };
+      if (b==0) for (size_t s=0;s<stages;++s) keep(s,s);
+      else keep(stages+b-1,choices[stages+b-1].stage);
     }
-  for (auto& result:results) std::ranges::sort(result.ms);
   return results;
 }
 }

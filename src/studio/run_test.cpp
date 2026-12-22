@@ -1,6 +1,7 @@
 // The studio on a small add: the shipped kernel, an equal copy and a copy launched over half the grid.
 #include "core/test_support.hpp"
 #include "studio/run.hpp"
+#include "studio/stats.hpp"
 #include <filesystem>
 
 int main(int argc, char** argv) {
@@ -30,6 +31,8 @@ outputs: [c]
 )"));
   const auto timed=test_value(run_studio_case(spec,{argv[1],work.string(),2}));
   for (const auto& r:timed) test_require(r.ms.size()==2,"one time a repeat for "+r.variant);
+  test_require(studio_quantile({3,1,2},0.5)==2 && studio_quantile({},0.5)==0,"quantile");
+  test_require(studio_speedups({4,9},{2,3})==std::vector<double>({2,3}),"speedups pair by round");
   auto unbuilt=spec;
   unbuilt.stages[0].variants["absent"]=unbuilt.stages[0].launch;
   test_require(!run_studio_case(unbuilt,{argv[1],work.string(),0}),"an unbuilt variant was skipped");
