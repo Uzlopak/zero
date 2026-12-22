@@ -3,11 +3,19 @@
 #include "core/memory.hpp"
 #include <algorithm>
 #include <limits>
+#include <sys/resource.h>
 
 namespace zero {
 Result<std::unique_ptr<ZePagedMemory>> ZePagedMemory::create(ZeContext& ctx,size_t bytes,bool exportable) {
   size_t page=0;
   ZERO_CHECK(ze_check(zeVirtualMemQueryPageSize(ctx.context(),ctx.device(),size_t(2)<<20,&page),"zeVirtualMemQueryPageSize"));
+  // Every exported page keeps its DMA-BUF descriptor open for CPU sync, so a
+  // filling expert cache outgrows the usual soft limit of 1024. A failure here
+  // surfaces later as an open error.
+  if (rlimit files{}; exportable && !getrlimit(RLIMIT_NOFILE,&files) && files.rlim_cur<files.rlim_max) {
+    files.rlim_cur=files.rlim_max;
+    (void)setrlimit(RLIMIT_NOFILE,&files);
+  }
   return reserve(ctx,bytes,exportable,page);
 }
 Result<std::unique_ptr<ZePagedMemory>> ZePagedMemory::sequence(ZeContext& ctx,size_t bytes) {

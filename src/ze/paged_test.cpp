@@ -2,6 +2,7 @@
 #include "core/test_support.hpp"
 #include <array>
 #include <limits>
+#include <sys/resource.h>
 
 using namespace zero;
 int main() {
@@ -26,6 +27,14 @@ int main() {
     test_ok(exported->trim(1));
     test_ok(exported->commit_unfilled(boundary+64));
   }
+  // Each exported page holds a descriptor; a full expert cache needs more than
+  // the usual soft limit of 1024.
+  rlimit files{};
+  test_require(!getrlimit(RLIMIT_NOFILE,&files),"read descriptor limit");
+  files.rlim_cur=32;
+  test_require(!setrlimit(RLIMIT_NOFILE,&files),"lower descriptor limit");
+  auto many=test_value(ZePagedMemory::create(*ctx,128u<<20,true));
+  for (size_t i=0;i<40;++i) test_ok(many->commit_unfilled(many->committed()+1));
   auto weights=test_value(ZePagedMemory::create(*ctx,8u<<20));
   test_ok(weights->commit_unfilled(1));
   test_require(weights->committed()>0 && weights->committed()<=2u<<20,"unbounded initial mapping");
