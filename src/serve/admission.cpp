@@ -69,16 +69,16 @@ Result<std::optional<SequenceSlots::Lease>> SequenceSlots::acquire_while(std::sp
     // The scheduler rechecks the winning slot's alternatives before restore.
     if(probe && (reusable || trace)) {
       if(timing_) for(auto& c:candidates) c.costs=timing_->costs(c.source,c.usable,prompt.size());
-      const auto route=choose_resume(candidates,prompt.size(),routing_,timing_?timing_->noise_ms:0);
-      if(route && *route) {
-        const auto& choice=candidates[(**route).index];
+      const auto chosen=choose_resume(candidates,prompt.size(),routing_,timing_?timing_->noise_ms:0);
+      if(chosen && *chosen) {
+        const auto& choice=candidates[(**chosen).index];
         if(reusable) {
           best=choice.slot;
           score=slots_[best]->session->prefix_match(prompt);
         }
         if(trace) {
           trace->predicted_cached=choice.usable;
-          trace->predicted_ms=(**route).estimated_cost;
+          trace->predicted_ms=(**chosen).estimated_cost;
         }
       }
     }

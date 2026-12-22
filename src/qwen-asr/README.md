@@ -411,15 +411,12 @@ audio in real time. Each event waits for both its audio and the previous
 event. An exact-hop final arrives at the same time as the last partial.
 The simulated delays exclude capture, scheduling and transport overhead.
 
-[The reference driver](../../tests/asr/reference_transcript.cpp) implements
-Qwen's streaming schedule with the window-masked eager CPU backend for
-generation. Run `build/asr_reference stream --model "$ASR_DIR"`
-and one or more WAV paths, then pass the JSON lines to `build/asr_stream_compare`
-with `--reference FILE --clip BASENAME`. On JFK, Chinese speech and the
-late impulse, 11 of 13 events matched. A comma in place of a semicolon
-at 10 seconds on JFK carried through to the final result. With
-`--native-features build` the same CPU backend matched all 13 events.
-The ordinary reference comparison reports the mismatch as a failure.
+A CPU reference of Qwen's streaming schedule, with window-masked eager
+generation, was compared through `build/asr_stream_compare --reference FILE
+--clip BASENAME`. On JFK, Chinese speech and the late impulse, 11 of 13
+events matched. A comma in place of a semicolon at 10 seconds on JFK carried
+through to the final result. Feeding the same CPU backend the native features
+matched all 13 events.
 
 ### Streaming with independent windows
 
@@ -643,22 +640,9 @@ ZERO_ASR_TEST_MODEL="$ASR_DIR" ctest --test-dir build -R '^qwen_asr_' --output-o
 
 The benchmark tools and their tests are C++ executables. The optional
 HTTP benchmarks need development packages for libcurl and OpenSSL.
-The standalone CPU reference additionally needs CPU LibTorch, libsndfile
-and libsoxr development files. None of these reference dependencies are
-linked into the engine. Point CMake at the LibTorch distribution if it is
-outside the default search paths.
-
-```bash
-cmake -S . -B build -DZERO_BUILD_QWEN_ASR_TESTS=ON -DZERO_BUILD_ASR_REFERENCE=ON \
-  -DCMAKE_PREFIX_PATH=/path/to/libtorch
-cmake --build build --parallel 4 --target asr_reference asr_speech_fixture qwen_asr_generation_test
-```
-
-The [C++ reference](../../tests/asr/reference.cpp) reads the checkpoint
-directly. Its frontend, encoder and decoder use independent CPU operations
-and share the application's tokenizer and transcript parser. The reference
-is a separate executable because LibTorch headers require exception support.
-The engine and its tests keep their existing exception-free build.
+`asr_speech_fixture` is built only where the libsndfile development files are
+installed. The comparisons against a CPU reference recorded below used a tool
+that has since been removed; it remains in Git history.
 
 The model directory also contains `config.json`, `generation_config.json`,
 `preprocessor_config.json` and `model.safetensors`. The [configuration
@@ -733,14 +717,12 @@ blocks. When the entire clip produces one row the pinned CPU model uses a
 matrix-vector reduction instead. A dedicated kernel preserves that order.
 The output is a device BF16 matrix of 896 values per live row.
 
-Run the model comparison in the pinned CPU reference environment with at
-least 11 seconds of speech. The test captures the actual inputs to encoder
+The model comparison used at least 11 seconds of speech. It captured the actual inputs to encoder
 layer 0 at twelve lengths from 1 to 1,100 frames, including both sides of
-the 100- and 800-frame boundaries. It supplies the same FP32 mel matrix to
-the GPU and checks the positioned rows bit for bit, including replay.
+the 100- and 800-frame boundaries. It supplied the same FP32 mel matrix to
+the GPU and checked the positioned rows bit for bit, including replay.
 
 ```sh
-build/asr_reference stem --model "$ASR_DIR" "$WAV"
 scripts/trace_graph_asr.sh --audio "$WAV" --model "$ASR_DIR/model.safetensors"
 build/asr_trace --audio "$WAV" --model "$ASR_DIR/model.safetensors" --bench-runs 16
 scripts/bench_asr_stem.sh build-base build "$ASR_DIR/model.safetensors" "$WAV"
@@ -774,7 +756,6 @@ JFK and `asr_en` matched bit for bit with Torch CPU AVX2. The LayerNorm
 reduction, softmax and single-row matmul depend on the reference arithmetic.
 
 ```sh
-build/asr_reference stem --encoder --model "$ASR_DIR" "$WAV"
 scripts/trace_graph_asr.sh --audio "$WAV" --model "$ASR_DIR/model.safetensors" --encoder
 build/asr_trace --audio "$WAV" --model "$ASR_DIR/model.safetensors" --encoder-only --bench-runs 20
 scripts/bench_asr_encoder.sh build-base build "$ASR_DIR/model.safetensors" "$WAV"
@@ -812,8 +793,7 @@ tails use its matrix-vector order. The 728 KiB buffer for activated rows
 also holds Q/K/V earlier in the window. One-window scratch is 910 KiB per
 recording, independent of clip length.
 
-The same `build/asr_reference stem --encoder` command checks the full block against
-the pinned layer's forward pass. JFK and `asr_en` matched bit for bit at
+The full block was checked against the pinned layer's forward pass. JFK and `asr_en` matched bit for bit at
 all twelve lengths, including replay and the combined mel-to-block batch.
 
 ```sh
@@ -928,7 +908,7 @@ the 896-wide residuals occupy the beginning of each group's output allocation.
 After the last LayerNorm consumes them, the decoder projection overwrites that
 allocation. Output storage costs 2,048 bytes per live row.
 
-The pinned `build/asr_reference stem --encoder` test also evaluates all 18 reference
+The pinned reference test also evaluated all 18 reference
 layers and both projections independently per window. On JFK and `asr_en`,
 all twelve lengths matched bit for bit from identical mel inputs. The
 attention kernel refines the reciprocal of the softmax denominator before
@@ -977,7 +957,7 @@ an empty context, automatic language selection and 15 fixed tokens around
 the audio span. A cached step feeds token 9707 at the first new position.
 This stage stops before the remaining layers and output head.
 
-The [reference](../../tests/asr/decoder_reference.cpp) uses ATen operations
+The CPU reference used ATen operations
 for the decoder layers, rotary embedding and dynamic cache. On JFK and `asr_en`,
 prefill outputs, one cached output and the entire layer's K and V matched
 bit for bit at 1, 13, 104 and 143 audio rows. Repeating real features up to
@@ -985,15 +965,12 @@ bit for bit at 1, 13, 104 and 143 audio rows. Repeating real features up to
 The tests also cover split prefill, a discarded recording, changing audio
 without changing shape, and replay after restoring the original input.
 
-Run from the repository root with the optional ASR tests enabled and the
-reference environment active. Use at least 11 seconds of 16 kHz speech for
-the reference capture.
+Run from the repository root with the optional ASR tests enabled.
+`build/asr-projected` holds projected audio rows captured from the CPU reference.
 
 ```bash
 cmake --build build --parallel 4
 cmake --build build --parallel 4 --target asr_decoder_bench
-build/asr_reference stem --decoder --model "$ASR_DIR" \
-  --save-projected build/asr-projected "$WAV"
 model="$ASR_DIR/model.safetensors"
 build/asr_decoder_bench "$model" build/asr-projected/800.tower.bf16 20
 build/asr_trace --audio "$WAV" --model "$model" --decoder --bench-runs 20
@@ -1052,13 +1029,10 @@ and index per 16 vocabulary entries. The [GPU reduction](../../shaders/qwen-asr/
 breaks ties in favor of the lowest ID. The next embedding lookup consumes
 that ID on device. The host reads only selected IDs during transcription.
 
-The following commands use an 11-second or longer reference fixture and
-the reference environment described below. Keep tracing separate from timing.
+The following commands use an 11-second or longer reference fixture. Keep tracing separate from timing.
 
 ```bash
 cmake --build build --parallel 4 --target asr_generation_bench asr_transcribe_bench
-build/asr_reference stem --encoder --model "$ASR_DIR" --save-projected build/asr-projected "$WAV"
-build/asr_reference generation --model "$ASR_DIR" build/asr-projected
 ZERO_ASR_TEST_MODEL="$ASR_DIR" ZERO_ASR_GENERATION_REFERENCE=build/asr-projected build/qwen_asr_generation_test
 build/asr_generation_bench "$ASR_DIR/model.safetensors" build/asr-projected/800.tower.bf16 16
 build/asr_transcribe_bench "$ASR_DIR" "$WAV" 6
@@ -1097,13 +1071,8 @@ These figures exclude model load and WAV mapping from transcription time.
 
 ## Native transcript comparison
 
-```bash
-build/asr_reference window --model "$ASR_DIR" /path/to/corpus/*.wav >build/asr-window.jsonl
-build/asr_reference check-native --model "$ASR_DIR" --reference build/asr-window.jsonl /path/to/corpus/*.wav
-```
-
-The reference converts the checkpoint's audio window boundaries into an
-explicit mask and sets the nested audio and text attention implementations
+The reference converted the checkpoint's audio window boundaries into an
+explicit mask and set the nested audio and text attention implementations
 to eager. The top-level eager setting alone left both nested modules on
 SDPA in the pinned environment. The native run receives the same normalized
 waveform, verified by hash. All 18 clips in nine languages matched the
@@ -1124,16 +1093,9 @@ original compiler inputs. Subsequent assembly edits belong in the saved
 
 The C++ reference follows the pinned Qwen3-ASR and Transformers 4.57.6
 implementations and was checked with LibTorch 2.9.1 CPU and the local 0.6B
-checkpoint. Run it from the repository root. Supply local audio
-clips with different languages and speakers, including noisy and mixed
-speech. No reference package is linked into Zero.
+checkpoint.
 
-```sh
-build/asr_reference compare --model "$ASR_DIR" \
-  /path/to/corpus/*.wav > build/asr-transcript-comparison.jsonl
-```
-
-Each clip uses the same normalized waveform, prompt, frame mask, BF16 cast
+Each clip used the same normalized waveform, prompt, frame mask, BF16 cast
 and greedy reference model on both passes. Only the FP32 feature matrix
 changes. The test reports the PCM hash, feature errors, generated tokens,
 language and transcript for each clip. A failed feature check or a single
