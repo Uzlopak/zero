@@ -60,5 +60,12 @@ struct CliOptions {
   uint32_t start_cache_mib=2048;
   TracePhases trace;
 };
+// The most drafts one speculative step returns (0: no speculation). ngram-mod follows a repeat past the model
+// drafter's --spec-draft-n-max, up to the widest verify pass: the pending token and max_step_drafts drafts.
+inline constexpr uint32_t max_step_drafts=7;
+inline uint32_t step_drafts(const CliOptions& o) {
+  if (o.ngram) return max_step_drafts;
+  return o.draft || !o.drafter.empty() ? o.drafts : 0;
+}
 [[nodiscard]] Result<CliOptions> parse_cli(int argc, const char* const* argv);
 }

@@ -179,6 +179,11 @@ int main() {
   test_require(stacked.ngram==6 && stacked.drafter=="d" && !stacked.draft && stacked.drafts==7,"ngram-mod stacked on the drafter");
   const auto mtp=test_value(parse({"--model","m","--ple","e","--spec-type","ngram-mod,draft-mtp"}));
   test_require(mtp.ngram==6 && mtp.draft && mtp.drafts==3,"ngram-mod stacked on the MTP block");
+  // The server checks a step's result against this: a repeat drafts past --spec-draft-n-max, up to the widest verify pass.
+  test_require(step_drafts(mtp)==7,"the lookup drafts up to the widest step");
+  test_require(step_drafts(test_value(parse({"--model","m","--ple","e","--spec-type","ngram-mod"})))==7,"the lookup alone");
+  test_require(step_drafts(test_value(parse({"--model","m","--ple","e","--draft","--spec-draft-n-max","2"})))==2,"the drafter's own limit");
+  test_require(step_drafts(test_value(parse({"--model","m","--ple","e"})))==0,"no speculation, no drafts");
   test_require(test_value(parse({"--model","m","--ple","e","--spec-type","draft-mtp"})).ngram==0,"no lookup unless listed");
   test_require(test_value(parse({"--model","m","--ple","e","--spec-type","ngram-mod","--spec-ngram-size-n","9"})).ngram==9,"an explicit size wins");
   test_require(!parse({"--model","m","--ple","e","--spec-type","draft-dflash2"}),"accepted draft-dflash2 without --model-draft");

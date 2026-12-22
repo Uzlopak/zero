@@ -5,12 +5,14 @@
 #include "cli/options.hpp"
 #include "model/config.hpp"
 #include "model/engram.hpp"
+#include "speculation/verify.hpp"
 #include "runner/ze.hpp"
 #include "serve/runner_model.hpp"
 
 #include <algorithm>
 
 namespace zero::serve {
+static_assert(max_step_drafts+1==Qwen4ZeVerify::max_width);
 namespace {
 // What Qwen4Ze borrows, alive as long as the model.
 struct Qwen4Files {
@@ -94,7 +96,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   for (uint32_t slot=1;slot<options.parallel;++slot) {
     ZERO_ASSIGN(sequence,runner->new_sequence());
     if (!options.synthetic_rates.empty()) ZERO_CHECK(sequence->install_synthetic(options.synthetic_rates,options.synthetic_seed+slot));
-    engine.sequences.push_back(std::make_unique<RunnerModel<Qwen4Ze>>(keep,std::move(sequence),speculating?parsed.drafts:0u,&*files->tokenizer));
+    engine.sequences.push_back(std::make_unique<RunnerModel<Qwen4Ze>>(keep,std::move(sequence),step_drafts(parsed),&*files->tokenizer));
   }
   engine.info["sequences"]=std::to_string(options.parallel);
   engine.info["checkpoint_eviction"]=gpu.checkpoint_replay_ms?"saved":"lru";
@@ -102,7 +104,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   engine.info["eviction_idle_seconds"]=std::to_string(parsed.eviction_idle_seconds);
   engine.info["expert_cache_memory_reserve_mib"]=std::to_string(parsed.expert_cache_memory_reserve_mib);
   engine.info["expert_cache_read_threads"]=std::to_string(parsed.expert_cache_read_threads);
-  engine.model = std::make_unique<RunnerModel<Qwen4Ze>>(keep, std::move(runner), speculating ? parsed.drafts : 0u, &*files->tokenizer);
+  engine.model = std::make_unique<RunnerModel<Qwen4Ze>>(keep, std::move(runner), step_drafts(parsed), &*files->tokenizer);
   ZERO_CHECK(configure_chatml(engine, files));
   return engine;
 }
