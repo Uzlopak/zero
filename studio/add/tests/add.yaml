@@ -1,0 +1,20 @@
+# add, small: for ctest. c is 4 KiB longer than the grids cover, and that tail must stay zero.
+name: add-test
+reference: add
+elements: 65536
+buffers:
+  a: {bytes: 262144, fill: edges}
+  b: {bytes: 262144, fill: edges}
+  c: {bytes: 266240}
+stages:
+  - kernel: add
+    grid: [256, 1, 1]
+    group: [256, 1, 1]
+    args: [a, b, c]
+    variants:
+      block8:           {grid: [128, 1, 1], group: [64, 1, 1]}   # as compiled: 8 floats a lane
+      load256:          {grid: [128, 1, 1], group: [64, 1, 1]}
+      load512:          {grid: [128, 1, 1], group: [64, 1, 1]}
+      block8x4-grf256:  {grid: [32, 1, 1], group: [64, 1, 1]}    # as compiled: 32 floats a lane
+      block8x4-load512: {grid: [32, 1, 1], group: [64, 1, 1]}
+outputs: [c]

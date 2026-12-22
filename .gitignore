@@ -15,3 +15,6 @@ experts.bin.tmp.*
 
 # Local Python reference and benchmark imports.
 __pycache__/
+
+# Studio variant dumps carry the same section file.
+!studio/**/.spv

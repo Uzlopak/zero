@@ -1,0 +1,20 @@
+# c = a + b over 85 Mi floats: a, b and c are 340 MiB each, far past any cache.
+name: add-1g
+reference: add
+elements: 89128960
+buffers:
+  a: {bytes: 356515840, fill: edges}
+  b: {bytes: 356515840, fill: edges}
+  c: {bytes: 356515840}
+stages:
+  - kernel: add
+    grid: [348160, 1, 1]      # 256 floats a group, one a lane
+    group: [256, 1, 1]
+    args: [a, b, c]
+    variants:
+      block8:           {grid: [174080, 1, 1], group: [64, 1, 1]}   # as compiled: 8 floats a lane
+      load256:          {grid: [174080, 1, 1], group: [64, 1, 1]}
+      load512:          {grid: [174080, 1, 1], group: [64, 1, 1]}
+      block8x4-grf256:  {grid: [43520, 1, 1], group: [64, 1, 1]}    # as compiled: 32 floats a lane
+      block8x4-load512: {grid: [43520, 1, 1], group: [64, 1, 1]}
+outputs: [c]

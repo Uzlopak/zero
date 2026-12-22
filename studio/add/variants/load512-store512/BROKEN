@@ -1,0 +1,1 @@
+Output differs from the CPU reference: the 512-byte d64x64t store (0x2200F704, src1 r53:16). Cause not diagnosed. 2026-12-22.

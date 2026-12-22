@@ -1,0 +1,295 @@
+# Kernel studio
+
+Goal: try variants of one Level Zero kernel (or one chain of kernels) outside the model,
+then fuse the fastest ones along the critical path.
+
+## What exists (2026-12-22)
+
+```sh
+scripts/studio_build.sh                                  # build/studio/<kernel>/<variant>/
+build/ze_studio studio/add/bench/1g.yaml                    # output check only, nothing timed
+build/ze_studio studio/add/bench/1g.yaml --repeat 20 --results studio/add/results/1g.jsonl
+```
+
+A variant is a folder `studio/<kernel>/variants/<variant>/` holding an `ocloc disasm` dump; its
+`.text.<kernel>.asm` is the source. A different launch size goes in the case file.
+
+**Tests.** A case names a CPU reference that states what the kernel computes
+(`studio/<kernel>/reference/`). The shipped kernel and every variant must match it bit for bit.
+`ctest -R ze_studio_case` runs every `studio/<kernel>/tests/*.yaml`: small, extreme values, guard tail.
+Only `add` has a case so far. A folder with a `BROKEN` file is kept but not built.
+
+`add` variants, all on three 340 MiB buffers: `block8`, `load256`, `load512`,
+`block8x4-grf256`, `block8x4-load512` are correct; `load512-store512` gives wrong output.
+None has been timed.
+
+Not built yet: the HTML page, layouts and the path graph, real model data, instruction and
+send counts, and the GPU clock. Cases take 3 or 4 kernel arguments.
+`studio/screen/variants/` holds four rescued dumps that no case runs or tests.
+
+## Design
+
+- One binary, `ze_studio`, driven by a case file per kernel: grid, arguments, buffers
+  (size, memory kind, data generator), and which buffers are outputs.
+- Baseline is the shipped `build/ze/<name>.bin`.
+- Variants are assembly (`ocloc disasm` dumps, edited by hand). Only a winner moves to `shaders/`.
+- Per variant: median ms, GB/s, instructions, sends, spills, GRF, and a bit-exact output check.
+- Variants run interleaved (A B A B), because the GPU clock swings 770-2298 MHz.
+- Kernel shapes and dispatch order match the model. The data set (about 1 GB) is larger than
+  any cache, and structured inputs (routes, expert lists, KV segments) follow model distributions.
+- Each variant declares its input and output layouts. A converter (pack, tile, merge) is a
+  timed stage of its own, or is folded into the producer or consumer.
+- Shortest path: layouts are the nodes, kernel variants the edges, measured time the cost.
+  Times do not simply add (cache state, clock), so the best few paths are timed as whole chains.
+- `zero bench` (pp and tg) confirms the chosen chain in the model.
+
+## Keeping variants
+
+Every variant that was built and measured is committed, winner or not.
+
+```
+studio/<kernel>/reference/          what the kernel computes, on the CPU
+studio/<kernel>/tests/*.yaml        small cases with edge values; ctest runs them
+studio/<kernel>/bench/*.yaml        large cases for timing
+studio/<kernel>/variants/<name>/    the whole asm dump, never a diff; BROKEN marks a wrong one
+studio/<kernel>/results/*.jsonl     one line per timed run
+```
+
+- Full source, because the shipped kernel moves on and old patches stop applying.
+- A variant that no longer builds or matches stays, marked as stale with the commit where it last worked.
+- Binaries, captured buffers and weights stay out of git.
+- `shaders/` holds only what ships. A winner is copied there and remains in `studio/`.
+
+Older variants to import: stashes 2, 3, 4, 7 and 9 contain shader files.
+
+## Where prefill time goes (40 layers, 2026-12-12, GPU ms/token)
+
+moe_iq4xs_f16 0.50, attn_qsa 0.34, dense_q5k_f16 0.31, moe_q4k_f16 0.25, hc_up_mix_batch 0.21,
+dense_q8_f16 0.20. These predate the speedups made later that day; re-profile before picking.
+Since then `moe_iq4xs_joint` and `moe_iq4xs_a16` replaced `moe_iq4xs_f16` in prefill.
+
+## Inventory
+
+`refs` counts non-test source files naming the kernel literally. 0 can mean the name is built
+at run time, so it does not prove the kernel is unused.
+
+| group | kernel | SIMD | GRF | instr | dpas | send | spill B | refs |
+|---|---|---|---|---|---|---|---|---|
+| common | add | 8 | 128 | 24 | 0 | 8 | 0 | 4 |
+| common | advanced_dry | 8 | 128 | 259 | 0 | 27 | 0 | 1 |
+| common | advanced_filter | 8 | 128 | 2174 | 0 | 903 | 0 | 1 |
+| common | dense_q6k_m8 | 8 | 128 | 838 | 0 | 80 | 0 | 3 |
+| common | embed_q5k | 8 | 128 | 133 | 0 | 15 | 0 | 5 |
+| common | grammar_commit | 8 | 128 | 42 | 0 | 19 | 0 | 1 |
+| common | grammar_counted_commit | 8 | 128 | 50 | 0 | 19 | 0 | 1 |
+| common | grammar_counted_mask | 8 | 128 | 98 | 0 | 13 | 0 | 1 |
+| common | grammar_counted_prefix | 8 | 128 | 46 | 0 | 16 | 0 | 1 |
+| common | grammar_mask | 8 | 128 | 83 | 0 | 13 | 0 | 1 |
+| common | grammar_prefix | 8 | 128 | 37 | 0 | 16 | 0 | 1 |
+| common | grammar_stack | 8 | 128 | 1452 | 0 | 114 | 0 | 1 |
+| common | greedy | 8 | 128 | 137 | 0 | 14 | 0 | 6 |
+| common | hc_norm | 16 | 128 | 978 | 0 | 77 | 0 | 9 |
+| common | penalties | 8 | 128 | 204 | 0 | 14 | 0 | 1 |
+| common | ple_bf16_batch | 16 | 128 | 130 | 0 | 28 | 0 | 2 |
+| common | read_bw | 16 | 128 | 45 | 0 | 7 | 0 | 1 |
+| common | sample | 8 | 128 | 745 | 0 | 98 | 0 | 13 |
+| common | sample_mass | 8 | 128 | 128 | 0 | 17 | 0 | 2 |
+| common | sample_pick_pairs | 8 | 128 | 398 | 0 | 48 | 0 | 1 |
+| common | sampler_chain | 8 | 128 | 3182 | 0 | 1240 | 0 | 2 |
+| common | sampler_compact | 8 | 128 | 1630 | 0 | 671 | 0 | 1 |
+| common | sampler_shortlist | 8 | 128 | 1111 | 0 | 590 | 0 | 3 |
+| common | sampling_filter | 8 | 128 | 999 | 0 | 596 | 0 | 0 |
+| common | sampling_report | 8 | 128 | 322 | 0 | 128 | 0 | 2 |
+| common | swiglu | 8 | 128 | 61 | 0 | 17 | 0 | 5 |
+| common | synthetic_accept | 8 | 128 | 61 | 0 | 7 | 0 | 1 |
+| common | tap_copy | 8 | 128 | 41 | 0 | 7 | 0 | 3 |
+| common | typical_probe | 8 | 128 | 2491 | 0 | 653 | 0 | 1 |
+| dflash2 | dflash2_attn_ze | 8 | 128 | 568 | 0 | 83 | 0 | 2 |
+| dflash2 | dflash2_bf16 | 16 | 128 | 150 | 0 | 20 | 0 | 3 |
+| dflash2 | dflash2_conv_ze | 8 | 128 | 82 | 0 | 8 | 0 | 2 |
+| dflash2 | dflash2_heads_ze | 8 | 128 | 100 | 0 | 52 | 0 | 2 |
+| dflash2 | dflash2_select_ze | 8 | 128 | 861 | 0 | 72 | 0 | 1 |
+| dflash2 | dflash2_topk_merge_ze | 8 | 128 | 1160 | 0 | 166 | 0 | 1 |
+| dflash2 | dflash2_topk_ze | 8 | 128 | 1089 | 0 | 164 | 0 | 1 |
+| ngram | ngram_draft | 8 | 128 | 55 | 0 | 18 | 0 | 1 |
+| qwen4/attn | attn_g8 | 8 | 128 | 428 | 0 | 98 | 0 | 9 |
+| qwen4/attn | attn_g8_dual_nvfp4 | 8 | 128 | 1558 | 0 | 165 | 0 | 2 |
+| qwen4/attn | attn_g8_nvfp4 | 8 | 128 | 954 | 0 | 137 | 0 | 1 |
+| qwen4/attn | attn_merge | 16 | 128 | 204 | 0 | 41 | 0 | 3 |
+| qwen4/attn | attn_merge_q16_compact | 8 | 128 | 509 | 0 | 43 | 0 | 3 |
+| qwen4/attn | attn_prep | 16 | 128 | 166 | 0 | 19 | 0 | 9 |
+| qwen4/attn | attn_prep_nvfp4 | 16 | 128 | 180 | 0 | 55 | 0 | 1 |
+| qwen4/attn | attn_prep_split8_nvfp4 | 16 | 128 | 751 | 0 | 101 | 0 | 2 |
+| qwen4/attn | attn_prep_split_nvfp4 | 16 | 128 | 167 | 0 | 25 | 0 | 2 |
+| qwen4/attn | attn_qsa | 8 | 128 | 447 | 0 | 105 | 0 | 9 |
+| qwen4/attn | attn_qsa_dual_nvfp4 | 8 | 128 | 1854 | 0 | 190 | 0 | 2 |
+| qwen4/attn | attn_qsa_nvfp4 | 8 | 128 | 987 | 0 | 143 | 0 | 1 |
+| qwen4/attn | qsa_keys | 8 | 128 | 625 | 0 | 73 | 0 | 8 |
+| qwen4/attn | qsa_keys_nvfp4 | 8 | 128 | 613 | 0 | 83 | 0 | 0 |
+| qwen4/attn | qsa_score | 8 | 128 | 220 | 0 | 33 | 0 | 8 |
+| qwen4/attn | qsa_score_nvfp4 | 8 | 128 | 228 | 0 | 27 | 0 | 0 |
+| qwen4/attn | qsa_score_nvfp4_pair | 8 | 128 | 704 | 0 | 39 | 0 | 1 |
+| qwen4/attn | qsa_select | 8 | 128 | 256 | 0 | 64 | 0 | 8 |
+| qwen4/attn | vision_attn_g8_rows8_nvfp4 | 8 | 128 | 868 | 0 | 121 | 0 | 1 |
+| qwen4/attn | vision_attn_prep | 16 | 128 | 182 | 0 | 20 | 0 | 0 |
+| qwen4/attn | vision_attn_prep_nvfp4 | 16 | 128 | 189 | 0 | 29 | 0 | 0 |
+| qwen4/attn | vision_attn_qsa_rows8_nvfp4 | 8 | 128 | 886 | 0 | 128 | 0 | 1 |
+| qwen4/attn | vision_qsa_keys | 8 | 128 | 634 | 0 | 42 | 0 | 0 |
+| qwen4/attn | vision_qsa_keys_nvfp4 | 8 | 128 | 619 | 0 | 48 | 0 | 0 |
+| qwen4/deltanet | conv | 16 | 128 | 113 | 0 | 20 | 0 | 10 |
+| qwen4/deltanet | conv_commit | 16 | 128 | 65 | 0 | 8 | 0 | 3 |
+| qwen4/deltanet | gdn | 8 | 128 | 228 | 0 | 26 | 0 | 6 |
+| qwen4/deltanet | gdn_accept | 8 | 128 | 160 | 0 | 39 | 0 | 3 |
+| qwen4/deltanet | gdn_decode | 8 | 128 | 190 | 0 | 33 | 0 | 2 |
+| qwen4/deltanet | gdn_out_q16 | 8 | 128 | 331 | 0 | 28 | 0 | 2 |
+| qwen4/deltanet | gdn_out_sigmoid | 8 | 128 | 149 | 0 | 36 | 0 | 3 |
+| qwen4/deltanet | gdn_prefill | 8 | 256 | 700 | 0 | 81 | 0 | 4 |
+| qwen4/deltanet | gdn_proj | 8 | 128 | 476 | 0 | 31 | 0 | 2 |
+| qwen4/deltanet | gdn_rates | 8 | 128 | 313 | 8 | 52 | 0 | 2 |
+| qwen4/dense | dense_iq4xs | 16 | 128 | 297 | 0 | 14 | 0 | 1 |
+| qwen4/dense | dense_proj_q8 | 16 | 128 | 233 | 0 | 13 | 0 | 5 |
+| qwen4/dense | dense_proj_q8_m8 | 16 | 128 | 538 | 0 | 44 | 0 | 2 |
+| qwen4/dense | dense_q4k | 16 | 128 | 235 | 0 | 16 | 0 | 1 |
+| qwen4/dense | dense_q5k | 8 | 128 | 289 | 0 | 13 | 0 | 5 |
+| qwen4/dense | dense_q5k_f16 | 8 | 256 | 637 | 34 | 140 | 0 | 0 |
+| qwen4/dense | dense_q5k_f16_tiled | 8 | 256 | 877 | 66 | 185 | 0 | 2 |
+| qwen4/dense | dense_q5k_gdn | 8 | 256 | 527 | 0 | 49 | 0 | 1 |
+| qwen4/dense | dense_q5k_m8 | 8 | 128 | 639 | 0 | 77 | 0 | 5 |
+| qwen4/dense | dense_q5k_row | 8 | 128 | 1115 | 64 | 47 | 0 | 3 |
+| qwen4/dense | dense_q5k_verify | 8 | 256 | 1306 | 64 | 54 | 0 | 2 |
+| qwen4/dense | dense_q6k | 8 | 128 | 235 | 0 | 16 | 0 | 2 |
+| qwen4/dense | dense_q6k_head | 8 | 256 | 389 | 0 | 27 | 0 | 2 |
+| qwen4/dense | dense_q6k_screened | 8 | 128 | 245 | 0 | 21 | 0 | 1 |
+| qwen4/dense | dense_q8_f16 | 8 | 128 | 462 | 8 | 62 | 0 | 0 |
+| qwen4/dense | f16_pack | 8 | 128 | 47 | 0 | 8 | 0 | 3 |
+| qwen4/dense | f16_pack_tiled | 8 | 128 | 56 | 0 | 7 | 0 | 3 |
+| qwen4/dense | q16_pack | 8 | 128 | 125 | 0 | 9 | 0 | 3 |
+| qwen4/dense | q8_xmx_a16 | 8 | 256 | 1343 | 64 | 125 | 0 | 2 |
+| qwen4/dense | q8_xmx_row | 8 | 128 | 183 | 8 | 29 | 0 | 3 |
+| qwen4/dense | q8_xmx_verify | 8 | 128 | 106 | 4 | 18 | 0 | 2 |
+| qwen4/dense | vision_embed | 8 | 128 | 35 | 0 | 8 | 0 | 7 |
+| qwen4/hc | hc_combine | 8 | 128 | 41 | 0 | 8 | 0 | 5 |
+| qwen4/hc | hc_down_q8 | 8 | 128 | 843 | 0 | 48 | 0 | 3 |
+| qwen4/hc | hc_down_q8_m32 | 8 | 256 | 33 | 0 | 60 | 0 | 2 |
+| qwen4/hc | hc_down_q8_m8 | 8 | 128 | 8362 | 0 | 273 | 0 | 2 |
+| qwen4/hc | hc_low | 8 | 128 | 53 | 0 | 6 | 0 | 2 |
+| qwen4/hc | hc_mix | 8 | 128 | 96 | 0 | 7 | 0 | 4 |
+| qwen4/hc | hc_pack_f32 | 8 | 128 | 10 | 0 | 18 | 0 | 2 |
+| qwen4/hc | hc_up_mix_batch16 | 8 | 256 | 2912 | 0 | 44 | 0 | 2 |
+| qwen4/hc | hc_up_mix_batch | 8 | 128 | 772 | 0 | 75 | 0 | 2 |
+| qwen4/hc | hc_up_mix_pack16 | 8 | 256 | 2917 | 0 | 45 | 0 | 2 |
+| qwen4/hc | hc_up_mix_row | 8 | 128 | 756 | 0 | 31 | 0 | 2 |
+| qwen4/hc | hc_up_q6k | 8 | 128 | 571 | 0 | 38 | 0 | 1 |
+| qwen4/hc | hc_up_q6k_m8 | 8 | 128 | 633 | 0 | 48 | 0 | 2 |
+| qwen4/moe | expert_fill | 8 | 128 | 127 | 0 | 20 | 0 | 1 |
+| qwen4/moe | expert_lists | 8 | 128 | 82 | 0 | 15 | 0 | 1 |
+| qwen4/moe | expert_plan | 8 | 128 | 274 | 0 | 62 | 0 | 1 |
+| qwen4/moe | moe_group | 8 | 128 | 192 | 0 | 24 | 0 | 3 |
+| qwen4/moe | moe_hc_pack | 8 | 128 | 28 | 0 | 36 | 0 | 2 |
+| qwen4/moe | moe_iq4xs | 8 | 128 | 398 | 0 | 79 | 0 | 2 |
+| qwen4/moe | moe_iq4xs_a16 | 8 | 128 | 1158 | 16 | 55 | 0 | 2 |
+| qwen4/moe | moe_iq4xs_f16 | 8 | 128 | 537 | 16 | 137 | 0 | 0 |
+| qwen4/moe | moe_iq4xs_joint | 8 | 256 | 1401 | 64 | 180 | 0 | 4 |
+| qwen4/moe | moe_iq4xs_m8 | 8 | 128 | 844 | 0 | 71 | 0 | 2 |
+| qwen4/moe | moe_iq4xs_row | 8 | 128 | 503 | 16 | 151 | 0 | 4 |
+| qwen4/moe | moe_iq4xs_verify | 8 | 128 | 390 | 8 | 95 | 0 | 2 |
+| qwen4/moe | moe_q4k | 8 | 128 | 355 | 0 | 7 | 0 | 2 |
+| qwen4/moe | moe_q4k_decode | 8 | 128 | 647 | 0 | 23 | 0 | 1 |
+| qwen4/moe | moe_q4k_f16 | 8 | 256 | 1667 | 80 | 75 | 0 | 3 |
+| qwen4/moe | moe_q4k_m8 | 8 | 128 | 1017 | 0 | 30 | 0 | 2 |
+| qwen4/moe | moe_q4k_row | 8 | 128 | 864 | 32 | 11 | 0 | 3 |
+| qwen4/moe | moe_q5k | 8 | 128 | 284 | 0 | 15 | 0 | 1 |
+| qwen4/moe | moe_router_batch | 16 | 128 | 167 | 0 | 38 | 0 | 2 |
+| qwen4/moe | moe_router_block | 16 | 128 | 48 | 0 | 23 | 0 | 3 |
+| qwen4/moe | moe_router_decode | 8 | 128 | 4 | 0 | 12 | 0 | 5 |
+| qwen4/moe | moe_router_m8 | 16 | 128 | 360 | 0 | 70 | 0 | 2 |
+| qwen4/moe | moe_sum | 8 | 128 | 52 | 0 | 9 | 0 | 5 |
+| qwen4/moe | moe_tile_a16 | 8 | 128 | 245 | 0 | 25 | 0 | 2 |
+| qwen4/moe | moe_tile_f16 | 8 | 128 | 472 | 0 | 64 | 0 | 3 |
+| qwen4/moe | moe_top | 16 | 128 | 287 | 0 | 20 | 0 | 5 |
+| qwen4/moe | route_log | 8 | 128 | 34 | 0 | 6 | 0 | 3 |
+| qwen4/moe | vision_expert_rank | 8 | 128 | 1 | 0 | 5 | 0 | 3 |
+| qwen4/ple | ple_accept | 8 | 128 | 43 | 0 | 7 | 0 | 5 |
+| qwen4/ple | ple_bf16 | 8 | 128 | 86 | 0 | 9 | 0 | 2 |
+| qwen4/ple | ple_bf16_m | 8 | 128 | 418 | 0 | 52 | 0 | 3 |
+| qwen4/ple | ple_bf16_wide | 16 | 128 | 244 | 0 | 52 | 0 | 2 |
+| qwen4/ple | ple_conv | 8 | 128 | 119 | 0 | 14 | 0 | 1 |
+| qwen4/ple | ple_conv_m | 8 | 128 | 100 | 0 | 22 | 0 | 5 |
+| qwen4/ple | ple_decode | 8 | 128 | 53 | 0 | 7 | 0 | 1 |
+| qwen4/ple | ple_decode_bf16 | 8 | 128 | 41 | 0 | 6 | 0 | 1 |
+| qwen4/ple | ple_gate | 16 | 128 | 81 | 0 | 18 | 0 | 5 |
+| qwen4/speculation | mtp_gate | 8 | 128 | 160 | 0 | 74 | 0 | 1 |
+| qwen4/speculation | mtp_join | 8 | 128 | 369 | 0 | 44 | 0 | 0 |
+| qwen4/speculation | mtp_join_m | 8 | 128 | 263 | 0 | 44 | 0 | 2 |
+| qwen4/speculation | screen | 8 | 128 | 67 | 4 | 13 | 0 | 2 |
+| qwen4/speculation | screen_pack | 8 | 128 | 258 | 0 | 15 | 0 | 2 |
+| qwen4/speculation | screen_pair | 8 | 128 | 88 | 2 | 14 | 0 | 2 |
+| qwen-asr | asr_decoder_argmax | 8 | 128 | 226 | 0 | 81 | 0 | 1 |
+| qwen-asr | asr_decoder_attention | 8 | 128 | 805 | 0 | 172 | 0 | 1 |
+| qwen-asr | asr_decoder_embed | 8 | 128 | 30 | 0 | 7 | 0 | 2 |
+| qwen-asr | asr_decoder_head | 8 | 128 | 1086 | 0 | 165 | 0 | 1 |
+| qwen-asr | asr_decoder_head_pair | 8 | 128 | 173 | 0 | 50 | 0 | 1 |
+| qwen-asr | asr_decoder_linear | 8 | 256 | 1573 | 0 | 158 | 0 | 0 |
+| qwen-asr | asr_decoder_linear_pair | 8 | 128 | 352 | 0 | 74 | 0 | 0 |
+| qwen-asr | asr_decoder_norm | 8 | 128 | 494 | 0 | 46 | 0 | 1 |
+| qwen-asr | asr_decoder_silu | 8 | 128 | 193 | 0 | 16 | 0 | 1 |
+| qwen-asr | asr_encoder_attention | 8 | 128 | 169 | 0 | 35 | 0 | 2 |
+| qwen-asr | asr_encoder_mlp | 8 | 128 | 920 | 0 | 94 | 0 | 1 |
+| qwen-asr | asr_encoder_norm | 8 | 128 | 1450 | 0 | 131 | 0 | 2 |
+| qwen-asr | asr_encoder_project | 8 | 128 | 908 | 0 | 94 | 0 | 2 |
+| qwen-asr | asr_mel_log_sparse | 8 | 128 | 238 | 0 | 14 | 0 | 12 |
+| qwen-asr | asr_mel_max_vec4 | 8 | 128 | 72 | 0 | 15 | 0 | 12 |
+| qwen-asr | asr_mel_scale | 8 | 128 | 34 | 0 | 7 | 0 | 13 |
+| qwen-asr | asr_mel_validate | 8 | 128 | 50 | 0 | 6 | 0 | 12 |
+| qwen-asr | asr_pcm16_to_f32 | 8 | 128 | 45 | 0 | 7 | 0 | 11 |
+| qwen-asr | asr_resample_frame_radf4 | 8 | 128 | 219 | 0 | 16 | 0 | 3 |
+| qwen-asr | asr_resample_radf4_three | 8 | 128 | 1378 | 0 | 225 | 0 | 1 |
+| qwen-asr | asr_stem_conv_tile | 8 | 128 | 656 | 0 | 54 | 0 | 1 |
+| qwen-asr | asr_stem_input | 8 | 128 | 120 | 0 | 26 | 0 | 2 |
+| qwen-asr | asr_stem_project1 | 8 | 128 | 150 | 0 | 42 | 0 | 1 |
+| qwen-asr | asr_stem_project8 | 8 | 128 | 263 | 0 | 40 | 0 | 1 |
+| qwen-asr | asr_stft_power | 8 | 128 | 211 | 0 | 28 | 0 | 12 |
+| qwen-vl | vl_attention | 8 | 128 | 1674 | 9 | 152 | 0 | 2 |
+| qwen-vl | vl_attention_interleaved_nr128 | 8 | 128 | 1149 | 4 | 189 | 0 | 4 |
+| qwen-vl | vl_attention_interleaved_qslm | 8 | 128 | 1130 | 4 | 191 | 0 | 3 |
+| qwen-vl | vl_attention_interleave_nr | 8 | 128 | 180 | 0 | 9 | 0 | 5 |
+| qwen-vl | vl_attention_packed_out | 8 | 128 | 1158 | 4 | 190 | 0 | 3 |
+| qwen-vl | vl_attention_small_slm | 8 | 128 | 1096 | 0 | 226 | 0 | 4 |
+| qwen-vl | vl_attn_projection | 8 | 128 | 801 | 4 | 131 | 0 | 2 |
+| qwen-vl | vl_attn_projection_epilogue | 8 | 128 | 34 | 0 | 8 | 0 | 2 |
+| qwen-vl | vl_attn_projection_pack | 8 | 128 | 25 | 0 | 6 | 0 | 9 |
+| qwen-vl | vl_attn_projection_packed | 8 | 128 | 725 | 4 | 131 | 0 | 9 |
+| qwen-vl | vl_layer_norm_pack | 8 | 128 | 134 | 0 | 29 | 0 | 5 |
+| qwen-vl | vl_layer_norm_simd8 | 8 | 128 | 123 | 0 | 29 | 0 | 11 |
+| qwen-vl | vl_merger_bias | 8 | 128 | 47 | 0 | 7 | 0 | 4 |
+| qwen-vl | vl_merger_bias_finite | 8 | 128 | 25 | 0 | 8 | 0 | 7 |
+| qwen-vl | vl_merger_finite | 8 | 128 | 94 | 0 | 48 | 0 | 4 |
+| qwen-vl | vl_merger_gelu_mad | 8 | 128 | 107 | 0 | 6 | 0 | 4 |
+| qwen-vl | vl_merger_input_pack | 8 | 128 | 25 | 0 | 6 | 0 | 2 |
+| qwen-vl | vl_merger_input_pack_init | 8 | 128 | 26 | 0 | 7 | 0 | 7 |
+| qwen-vl | vl_merger_matmul | 8 | 128 | 408 | 4 | 67 | 0 | 4 |
+| qwen-vl | vl_merger_matmul_packed | 8 | 128 | 338 | 4 | 67 | 0 | 6 |
+| qwen-vl | vl_merger_matmul_slm | 8 | 128 | 673 | 8 | 145 | 0 | 5 |
+| qwen-vl | vl_merger_matmul_slm96 | 8 | 128 | 933 | 12 | 203 | 0 | 1 |
+| qwen-vl | vl_merger_pack | 8 | 128 | 212 | 0 | 7 | 0 | 9 |
+| qwen-vl | vl_mlp_down | 8 | 128 | 822 | 8 | 225 | 0 | 5 |
+| qwen-vl | vl_mlp_gelu_pack | 8 | 128 | 200 | 0 | 6 | 0 | 4 |
+| qwen-vl | vl_mlp_up | 8 | 128 | 935 | 8 | 209 | 0 | 3 |
+| qwen-vl | vl_mlp_up_fused | 8 | 128 | 6570 | 8 | 161 | 0 | 6 |
+| qwen-vl | vl_norm_pack256 | 8 | 128 | 218 | 0 | 42 | 0 | 2 |
+| qwen-vl | vl_patch_bias | 8 | 128 | 28 | 0 | 7 | 0 | 2 |
+| qwen-vl | vl_patch_conv_post | 8 | 128 | 509 | 8 | 132 | 0 | 3 |
+| qwen-vl | vl_patch_conv_xmx32_128 | 8 | 128 | 381 | 8 | 68 | 0 | 3 |
+| qwen-vl | vl_patch_input | 8 | 128 | 79 | 0 | 9 | 0 | 4 |
+| qwen-vl | vl_patch_position_ir | 8 | 128 | 98 | 0 | 9 | 0 | 3 |
+| qwen-vl | vl_qkv | 8 | 128 | 484 | 4 | 99 | 0 | 3 |
+| qwen-vl | vl_qkv_pack | 8 | 128 | 25 | 0 | 6 | 0 | 3 |
+| qwen-vl | vl_qkv_packed64_slm | 8 | 128 | 607 | 8 | 98 | 0 | 7 |
+| qwen-vl | vl_qkv_packed | 8 | 128 | 430 | 4 | 99 | 0 | 1 |
+| qwen-vl | vl_resize | 8 | 128 | 126 | 0 | 8 | 0 | 4 |
+| qwen-vl | vl_resize_patch | 8 | 128 | 128 | 0 | 8 | 0 | 4 |
+| qwen-vl | vl_rope_interleave | 8 | 128 | 579 | 0 | 29 | 0 | 4 |
+| qwen-vl | vl_vision_rope | 8 | 128 | 457 | 0 | 21 | 0 | 1 |
+| qwen-vl | vl_vision_rope_joint | 8 | 128 | 466 | 0 | 25 | 0 | 7 |
+
+Instruction, dpas and send counts are static lines in the .asm, not executed counts.
