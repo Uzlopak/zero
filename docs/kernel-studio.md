@@ -23,6 +23,9 @@ Only `add` has a case so far. A folder with a `BROKEN` file is kept but not buil
 `block8x4-grf256`, `block8x4-load512` are correct; `load512-store512` gives wrong output.
 None has been timed.
 
+The normal build and `ctest` leave the studio out. `scripts/build-studio.sh` builds it (`--test` also runs
+its tests); `-DZERO_STUDIO=ON` keeps it in the build.
+
 `ze_studio_report [STUDIO_DIR] [OUT.html]` writes the kept results as one HTML page
 (`build/studio/report.html`). Not built yet: layouts and the path graph, and real model data.
 Related shipped kernels share one folder (`studio/q8_xmx/`): a stage names one and lists the others under

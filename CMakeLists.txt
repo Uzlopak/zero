@@ -1367,6 +1367,9 @@ foreach(tool IN ITEMS vision_check vision_quality_test vision_inference_bench vi
     vision_native_handoff_pipeline vision_native_handoff_capture)
   add_dependencies(${tool} ${ze_kernels})
 endforeach()
+# Off by default: the normal build and tests need none of it. scripts/build-studio.sh builds it.
+option(ZERO_STUDIO "Build the kernel studio and its tests" OFF)
+if(ZERO_STUDIO)
 # Kernel studio: microbenchmark cases for variants of one kernel or a chain (studio/, docs/kernel-studio.md).
 # studio/<kernel>/reference/*.cpp defines studio_reference_<kernel>; the dispatch table is generated from the folders.
 file(GLOB zero_studio_references CONFIGURE_DEPENDS studio/*/reference/*.cpp)
@@ -1423,3 +1426,4 @@ foreach(case ${zero_studio_tests})
     "STUDIO_KERNEL='${built}' ${CMAKE_SOURCE_DIR}/scripts/studio_build.sh ${ZERO_ZE_DEVICE} ${CMAKE_BINARY_DIR}/studio && $<TARGET_FILE:ze_studio> ${case} --kernels ${CMAKE_BINARY_DIR}/ze --variants ${CMAKE_BINARY_DIR}/studio")
   set_tests_properties(ze_studio_case_${name} PROPERTIES RUN_SERIAL TRUE)
 endforeach()
+endif()
