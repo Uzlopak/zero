@@ -3,6 +3,7 @@
 #include "cli/expert_options.hpp"
 #include "cli/fit.hpp"
 #include "cli/penalty_help.hpp"
+#include "serve/stop_signals.hpp"
 #include "serve/slot_control.hpp"
 #include "core/penalties.hpp"
 #include "core/kv_cache_type.hpp"
@@ -20,7 +21,6 @@
 
 #include <chrono>
 #include <cmath>
-#include <csignal>
 #include <filesystem>
 #include <format>
 #include <iostream>
@@ -30,9 +30,6 @@
 namespace {
 using namespace zero;
 using namespace zero::serve;
-
-volatile std::sig_atomic_t stop_requested = 0;
-void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--parallel N] [--draft-budget N] [--alias NAME]\n"
@@ -252,11 +249,12 @@ template<class Api>
   const AssetHandler assets{};
 #endif
   ZERO_ASSIGN(server, HttpServer::start(api, options.host, options.port, assets));
-  std::signal(SIGINT, request_stop);
-  std::signal(SIGTERM, request_stop);
+  catch_stop_signals();
   std::cerr << "serving " << model << " (context " << context << ") on http://" << options.host << ':'
             << server->port() << "/v1" << std::endl;
-  while (!stop_requested) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  while (!stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  begin_shutdown();
+  std::cerr << "stopping; press Ctrl+C again to force" << std::endl;
   // Replies in progress end first; destroying the server joins their threads.
   api.cancel();
   if (const Status saved = api.save_cache(); !saved) std::cerr << "prompt cache: not saved: " << saved.error().message << std::endl;
