@@ -83,6 +83,7 @@ Result<uint64_t> Qwen4Ze::state_identity() const {
                              uint64_t(engram_.file().mapped_size()),engram_.rows(),uint64_t(engram_.row_bytes())})
     hash=(hash^value)*1099511628211ull;
   for (const auto layer:options_.taps) hash=(hash^layer)*1099511628211ull;
+  if (!options_.taps.empty()) hash=(hash^qwen4_tap_rows(positions_))*1099511628211ull;
   return hash;
 }
 

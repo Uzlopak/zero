@@ -207,7 +207,7 @@ class Qwen4Ze {
   // from nothing.
   [[nodiscard]] Status save_state(const std::string& path);
   [[nodiscard]] Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input);
-  // With options.taps: position `position`'s taps, taps().size() * hidden floats (the ring keeps the last `positions()`).
+  // With options.taps: position `position`'s taps, taps().size() * hidden floats (the ring keeps the last qwen4_tap_rows positions).
   [[nodiscard]] Status read_taps(uint32_t position, std::vector<float>& out) const;
   // With options.dflash2: the drafter's path after `pending` (the selected token, not yet in the sequence) at the
   // sequence's next position, block - 1 ids and each one's confidence; for checking against Dflash2Reference.

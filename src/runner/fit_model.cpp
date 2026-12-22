@@ -1,3 +1,4 @@
+#include "runner/state_rows.hpp"
 #include "runner/fit.hpp"
 
 #include "cli/options.hpp"
@@ -49,12 +50,12 @@ uint64_t prompt_bytes(const Qwen4Config& c,uint32_t positions,uint64_t row,bool 
     const uint64_t matrix=h*(d.targets.size()*h+d.rank)+d.layers*h*(2*h+2*kv+3ull*d.ff+4*d.conv_kernel*h/d.conv_group);
     const uint64_t norms=2*h+d.layers*(2*h+2*d.head_dim+4*d.conv_kernel*h);
     const uint64_t ring=2*2048*kv*d.layers;
-    const uint64_t taps=positions*h*d.targets.size()*4;
+    const uint64_t taps=qwen4_tap_rows(positions)*h*d.targets.size()*4;
     s.draft+=parallel*(2*matrix+4*(norms+ring+uint64_t(d.vocab)*d.rank)+32*mib);
     // Each sequence uploads a separate drafter. Widened host matrices and
     // the largest narrowed upload exist only while one drafter is loading.
     s.loading+=4*(matrix+norms)+2*d.targets.size()*h*h;
-    s.state_start+=parallel==1?taps:parallel*std::min(taps,2*mib);
+    s.state_start+=parallel*taps;
     s.state_full+=parallel*taps;
   }
   if (o.ngram) s.draft+=parallel*(positions*4+1*mib);

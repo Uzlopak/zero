@@ -1,4 +1,5 @@
 // The Qwen4 graph: buffers, weights and dispatch order.
+#include "runner/state_rows.hpp"
 #include "core/startup_trace.hpp"
 #include "runner/ze.hpp"
 #include "runner/expert_reader.hpp"
@@ -163,7 +164,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   ZERO_ASSIGN(mass,Qwen4ZeKernel::load(ze,directory,"sample_mass"));sample_mass_.emplace(std::move(mass));
   ZERO_ASSIGN(pick,Qwen4ZeKernel::load(ze,directory,"sample_pick_pairs"));sample_pick_.emplace(std::move(pick));
   if (!options_.taps.empty()) {
-    ZERO_ASSIGN(taps,Qwen4ZeTaps::create(ze,directory,*weights_,options_.taps,layers_,positions_,c_.hidden));
+    ZERO_ASSIGN(taps,Qwen4ZeTaps::create(ze,directory,*weights_,options_.taps,layers_,uint32_t(qwen4_tap_rows(positions_)),c_.hidden));
     taps_.emplace(std::move(taps));
   }
   ZERO_ASSIGN(dense,ZeGate::create(ze)); dense_gate_.emplace(std::move(dense));
