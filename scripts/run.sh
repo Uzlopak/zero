@@ -10,15 +10,15 @@ dflash2_dir="$HOME/models/Qwen4-35B-A3B-DFlash2"
 tables=$(cd "$model_dir/engram" && echo *.gguf_file)
 saved="${XDG_CONFIG_HOME:-$HOME/.config}/zero/run.conf"
 
-keys=(mmproj think draft engram context parallel kv experts port)
+keys=(mmproj think draft engram context parallel kv experts cache port)
 declare -A label=(
   [mmproj]="Image input (mmproj)" [think]="Thinking" [draft]="Drafting" [engram]="Engram table" [context]="Context size"
-  [parallel]="Parallel slots" [kv]="KV cache type" [experts]="Experts in RAM per layer" [port]="Port")
+  [parallel]="Parallel slots" [kv]="KV cache type" [experts]="Experts in RAM per layer" [cache]="Prompt cache (MiB)" [port]="Port")
 declare -A choices=(
   [mmproj]="on off" [think]="on off" [draft]="off mtp dflash2 ngram ngram+mtp ngram+dflash2" [engram]="$tables" [context]="8192 16384 32768 65536 131072 262144 524288 1048576"
-  [parallel]="1 2 3 4 5 6 7 8" [kv]="nvfp4 f32" [experts]="all 32 64 128" [port]="8080 8081 8097")
+  [parallel]="1 2 3 4 5 6 7 8" [kv]="nvfp4 f32" [experts]="all 32 64 128" [cache]="0 512 1024 2048 4096" [port]="8080 8081 8097")
 declare -A value=(
-  [mmproj]=off [think]=off [draft]=mtp [engram]="${tables%% *}" [context]=131072 [parallel]=4 [kv]=nvfp4 [experts]=all [port]=8080)
+  [mmproj]=off [think]=off [draft]=mtp [engram]="${tables%% *}" [context]=131072 [parallel]=1 [kv]=nvfp4 [experts]=all [cache]=2048 [port]=8080)
 
 # Restore the last run. The file is parsed, not sourced, and unknown entries are ignored.
 if [[ -r $saved ]]; then
@@ -62,7 +62,7 @@ build_command() { # extra arguments
   esac
   if [[ ${value[experts]} != all ]]; then cmd+=(--expert-cache-max-slots "${value[experts]}"); fi
   cmd+=(--parallel "${value[parallel]}" -ctk "${value[kv]}" -ctv "${value[kv]}"
-    -c "${value[context]}" --port "${value[port]}" "$@")
+    -c "${value[context]}" --cache-ram "${value[cache]}" --port "${value[port]}" "$@")
 }
 
 # Memory needed by the selected settings, from the server's own --fit-dry-run.
@@ -106,7 +106,7 @@ estimate() { # extra arguments
 draw() { # extra arguments
   local i key shown pointer available
   available=$(awk '/^(MemAvailable|GPUReclaim):/ {kib += $2} END {printf "%.1f", kib / 1048576}' /proc/meminfo)
-  printf '\e[H\e[J\n  zero serve    %s GiB of memory available\n\n' "$available"
+  printf '\n  zero serve    %s GiB of memory available\n\n' "$available"
   for i in "${!keys[@]}"; do
     key=${keys[i]}
     case ${value[$key]} in
@@ -125,13 +125,19 @@ draw() { # extra arguments
 }
 
 menu() {
-  local row=0 input rest
-  printf '\e[?1049h\e[?25l'
+  local row=0 input rest frame status
+  printf '\e[?1049h\e[?25l\e[H\e[J'
   trap 'printf "\e[?25h\e[?1049l"' EXIT
   trap 'exit 130' INT TERM
   while true; do
-    draw "$@"
-    IFS= read -rsn1 input || exit 1
+    # Written over the last frame, clearing only what is left of each line, so that it does not flicker.
+    frame=$(draw "$@")
+    printf '\e[H%s\e[K\n\e[J' "${frame//$'\n'/$'\e[K\n'}"
+    # Without a key for half a second, draw again so the free memory and the estimate stay current.
+    status=0
+    IFS= read -rsn1 -t 0.5 input || status=$?
+    ((status > 128)) && continue
+    ((status == 0)) || exit 1
     if [[ $input == $'\e' ]]; then
       rest=''
       IFS= read -rsn2 -t 0.05 rest || true
