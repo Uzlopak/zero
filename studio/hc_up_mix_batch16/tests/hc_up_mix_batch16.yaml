@@ -16,5 +16,9 @@ stages:
     group: [64, 1, 1]
     args: [x, weights, residual, w, norms, mixed, 40, 128, 288]
     variants:
+      shipped-sums-in-registers: {grid: [2, 2, 1], group: [64, 1, 1]}
+      sums-in-acc-uncompacted: {grid: [2, 2, 1], group: [64, 1, 1]}
+      weights-xor5: {grid: [2, 2, 1], group: [64, 1, 1]}
+      uncompacted: {grid: [2, 2, 1], group: [64, 1, 1]}
       cl16: {grid: [3, 4, 1], group: [128, 1, 1]}
 outputs: [mixed]

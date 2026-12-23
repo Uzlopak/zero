@@ -210,13 +210,16 @@ both the busy experts and the many short tails.
   the first two buffers during the dots. Use the last two as reduction
   scratch before refilling them. This cuts the number of workgroups per
   token tile from 65 to 33. The last group repeats the four gate reads
-  in its upper lanes and writes only the four valid outputs.
+  in its upper lanes and writes only the four valid outputs. Each lane
+  is an output row. A weight and its activation never share a register
+  bank.
 * **[HC up and mix](../shaders/qwen4/hc/hc_up_mix_batch16/.text.hc_up_mix_batch16.asm)**
   changes the group from 16 tokens × 128 channels to 32 × 64. Each lane owns
   one channel. Gather across tokens, transpose once, then broadcast each
   activation across eight channels and reuse it for two streams. Fetch the
   next weight octet as the second stream finishes. All four gate vectors
-  stay in 256 GRFs through mixing. The historical `batch16` name remains.
+  stay in 256 GRFs through mixing. Eight tokens at a time are summed in
+  `acc0`-`acc7`. The historical `batch16` name remains.
 * **[HC combine and pack](../shaders/qwen4/hc/hc_pack/.text.hc_pack.asm)**
   uses 128 GRFs. Combine the residual once, then use it for the sum of
   squares and the FP32 product with the next norm weight. Store the

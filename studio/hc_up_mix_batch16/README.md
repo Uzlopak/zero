@@ -1,7 +1,8 @@
 # hc_up_mix_batch16 and hc_up_mix_pack16
 
 Both kernels share the same loop: 32 tokens x 64 channels a group, 288 `mad`s per eight activations and stream. All findings hold for both.
-Not shipped yet: the engine runs the old kernels.
+The winner is in `shaders/` since 2026-12-23, so it runs as `shipped`. The kernels it replaced are the variants `shipped-sums-in-registers`;
+"shipped" in the numbers below means those old kernels.
 
 ## Winner: `sums-in-acc`
 

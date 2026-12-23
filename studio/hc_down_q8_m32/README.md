@@ -18,6 +18,9 @@ The float unit is active 72 % of the time and stalled 22 %.
 
 ## Winner: `rows-in-lanes-shifted`
 
+In `shaders/` since 2026-12-23, so it runs as `shipped`. The kernel it replaced is the variant `shipped-channels-in-lanes`;
+"shipped" in the numbers below means that old kernel.
+
 - **Rows in lanes.** Shipped, a vector holds eight channel blocks of one row, and the sum over the blocks moves values between lanes. Here a
   vector holds eight rows, the activation is a scalar, and the sum is plain additions in the same order. Alone this gives 0-2 %: the moves
   ran in the integer unit beside the float work.
