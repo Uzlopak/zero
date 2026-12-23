@@ -1,6 +1,7 @@
 // Loopback round trips through civetweb with the fake engine.
 #include "serve/fake.hpp"
 #include "serve/http.hpp"
+#include "serve/stop_server.hpp"
 #include "core/test_support.hpp"
 
 #include <civetweb.h>
@@ -95,6 +96,37 @@ int abandoned(size_t chunk) {
   api.cancel();
   return seen;
 }
+
+// A model whose GPU is reset while it reads the prompt.
+struct LostModel : ServeModel {
+  std::unique_ptr<ServeModel> inner;
+  explicit LostModel(std::unique_ptr<ServeModel> model) : inner(std::move(model)) {}
+  static Status lost() { return failure("the GPU was reset", ErrorCode::level_zero); }
+  Status configure(const SamplingParams& p) override { return inner->configure(p); }
+  Status feed(std::span<const uint32_t>, size_t) override { return lost(); }
+  Result<int32_t> select(std::span<const uint32_t> t) override { return inner->select(t); }
+  Status rewind(uint32_t position) override { return inner->rewind(position); }
+};
+struct Stopping {
+  ServeApi& api;
+  int cancelled = 0, saved = 0;
+  void cancel() { ++cancelled; api.cancel(); }
+  Status save_cache() { ++saved; return api.save_cache(); }
+};
+
+void stops(bool lost) {
+  auto engine = fake_engine();
+  if (lost) engine.model = std::make_unique<LostModel>(std::move(engine.model));
+  ServeApi api(std::move(engine), {});
+  auto server = test_value(HttpServer::start(api, "127.0.0.1", 0));
+  const auto [status, body] = exchange(server->port(), post(R"({"messages":[{"role":"user","content":"hi"}]})"));
+  test_require(lost ? status == 500 && body.contains("the GPU was reset") : status == 200, "the request learns of the reset");
+  Stopping stopping{api};
+  const auto ended = stop_server(stopping, std::move(server), lost ? LostModel::lost() : Status{});
+  test_require(bool(ended) != lost && (!lost || ended.error().message == "the GPU was reset"), "the reset is the server's result");
+  test_require(stopping.cancelled == 1, "open requests end");
+  test_require(stopping.saved == (lost ? 0 : 1), "only state from a working GPU is saved");
+}
 }
 
 int main() {
@@ -119,5 +151,7 @@ int main() {
   test_require(!HttpServer::start(api, "127.0.0.1", server->port()), "a taken port is an error");
   test_require(abandoned(1 << 20) < 200, "during generation");
   test_require(abandoned(4) < 200, "during the prompt");
+  stops(false);
+  stops(true);
   std::cout << "serve http tests passed\n";
 }

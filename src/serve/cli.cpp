@@ -3,7 +3,7 @@
 #include "cli/expert_options.hpp"
 #include "cli/fit.hpp"
 #include "cli/penalty_help.hpp"
-#include "serve/stop_signals.hpp"
+#include "serve/stop_server.hpp"
 #include "serve/slot_control.hpp"
 #include "core/penalties.hpp"
 #include "core/kv_cache_type.hpp"
@@ -18,6 +18,7 @@
 #include "serve/idle.hpp"
 #include "serve/api_keys.hpp"
 #include "source_identity.hpp"
+#include "ze/context.hpp"
 #include "core/terminal.hpp"
 
 #include <chrono>
@@ -306,7 +307,7 @@ template<class Api>
 #endif
     options.api.log(loaded);
     auto next = std::chrono::steady_clock::now();
-    while (!stop_requested()) {
+    while (!stop_requested() && ze_usable()) {
       if (!dashboard) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         continue;
@@ -327,13 +328,7 @@ template<class Api>
       if (dashboard->tab() == Tab::cache && before != Tab::cache) next = std::chrono::steady_clock::now();
     }
   }
-  begin_shutdown();
-  std::cerr << "stopping; press Ctrl+C again to force" << std::endl;
-  // Replies in progress end first; destroying the server joins their threads.
-  api.cancel();
-  if (const Status saved = api.save_cache(); !saved) std::cerr << "prompt cache: not saved: " << saved.error().message << std::endl;
-  server.reset();
-  return {};
+  return stop_server(api, std::move(server), ze_usable());
 }
 
 Status run(Options& options,std::span<const char* const> original) {

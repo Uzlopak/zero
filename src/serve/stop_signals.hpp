@@ -1,6 +1,6 @@
 #pragma once
-// Ctrl+C and SIGTERM for `zero serve`: the first asks for an orderly stop. Releasing GPU memory after a device
-// failure can spin inside the driver for good, so from then on the next one ends the process.
+// Ctrl+C and SIGTERM for `zero serve`: the first asks for an orderly stop. A teardown can still
+// get stuck in the driver, so from then on the next one ends the process.
 #include <csignal>
 
 namespace zero::serve {

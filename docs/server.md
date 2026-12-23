@@ -88,6 +88,12 @@ spaces. The file must contain at least one key. An additional `--api-key KEY`
 is accepted alongside those in the file. Restrict access to the file and
 restart the server after changing it.
 
+## After a GPU reset
+
+If the GPU is reset after a fault or a hang, open requests get an error and the
+server stops with exit code 1. It does not save the prompt cache then. A
+supervisor can start it again, for example systemd with `Restart=on-failure`.
+
 ## Qwen4
 
 ```sh
