@@ -1,5 +1,5 @@
-# hc_pack without combine (the first layer's form): x is only read, packed and norms are written. Small, for
-# ctest: 6 live streams in buffers of 8, as in hc_pack.yaml.
+# hc_pack without combine (the first layers' form): x is only read. Small, for ctest: 6 live streams in buffers
+# of 8, as in hc_pack.yaml. The packed values are one multiplication, so they must be exact; hc_pack-norms.yaml has the norms.
 name: hc_pack-plain-test
 reference: hc_pack
 elements: 12288
@@ -21,4 +21,4 @@ stages:
       sq-first:        {grid: [6, 1, 1], group: [128, 1, 1]}
       sq-interleave:   {grid: [6, 1, 1], group: [128, 1, 1]}
       sq-mid:          {grid: [6, 1, 1], group: [128, 1, 1]}
-outputs: [packed, norms]
+outputs: [packed]

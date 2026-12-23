@@ -114,6 +114,9 @@ Beyond the pitfalls in the docs:
 - Derive `tolerance` and `absolute` from those measured errors and keep them close to what is observed. Get the user's agreement, then
   confirm that a deliberately wrong kernel still shows `WRONG`.
   Try a coarse and a fine mistake, and note in the README what the limit misses.
+  Put the wrong kernel in the shipped one's place (`--kernels` with a scratch folder). As a variant it is `WRONG` for any changed bit, which says
+  nothing about the limit.
+  Split a case by output, so that whatever can be exact stays exact (`studio/hc_pack/tests/`).
   To measure one step alone, feed the kernel inputs that make everything before it exact (`studio/hc_down_prefill/compare/silu.cpp`: one live
   channel), and keep one case exact for the part that is.
 - A shortcut in the arithmetic (a dropped scaling, a clamp) needs the old kernel's bits for every float, not only for the test noise.

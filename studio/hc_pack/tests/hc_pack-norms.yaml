@@ -1,0 +1,25 @@
+# The norms of hc_pack without combine, over 64 streams.
+name: hc_pack-norms-test
+reference: hc_pack
+elements: 131072
+tolerance: 1.2e-7
+loose: "the GPU's reciprocal square root is at most one float off; the packed values are exact, see hc_pack-plain.yaml"
+buffers:
+  x: {bytes: 524288, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  packed: {bytes: 524288}
+  norms: {bytes: 264}
+  block: {bytes: 131072, fill: noise}
+  low: {bytes: 16640, fill: noise}
+stages:
+  - kernel: hc_pack
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 0]
+    variants:
+      grf256:          {grid: [64, 1, 1], group: [128, 1, 1]}
+      grf256-stateful: {grid: [64, 1, 1], group: [128, 1, 1]}
+      sq-first:        {grid: [64, 1, 1], group: [128, 1, 1]}
+      sq-interleave:   {grid: [64, 1, 1], group: [128, 1, 1]}
+      sq-mid:          {grid: [64, 1, 1], group: [128, 1, 1]}
+outputs: [norms]

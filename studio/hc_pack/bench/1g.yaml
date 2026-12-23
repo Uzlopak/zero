@@ -4,6 +4,8 @@
 name: hc_pack-1g
 reference: hc_pack
 elements: 110592000
+tolerance: 1.2e-7
+loose: "the GPU's reciprocal square root is at most one float off; the packed values are exact, see hc_pack-plain.yaml"
 buffers:
   x: {bytes: 442368000, fill: noise}
   w: {bytes: 32768, fill: noise}

@@ -37,4 +37,25 @@ Only moving less data can help. Without the packed copy, or without the residual
   512, against 4.8 whole (with `hc_up_mix_batch16` behind them). Two buffers that let pack and down overlap did not help either.
 - Timing such versions in turn in one process made the whole version look 1 ms slower. Alone, it was the fastest.
 
-The studio marks every version WRONG against the CPU reference, the shipped one included (error 3.0e-08 without combine, 2.4e-07 with it); all are the same as the shipped kernel.
+## Loose for the gate and the norm
+
+Two steps use GPU functions that round differently from the CPU. Everything else is exact. Measured with the kernel itself over 16 million inputs each
+(`compare/gate.cpp`), worst relative error:
+
+| | Kernel to reference | Kernel to exact | Reference to exact |
+|---|---:|---:|---:|
+| gate, 2 / (1 + exp(-low)) | 3.1e-07 | 2.7e-07 | 1.5e-07 |
+| norm, 1 / sqrt(mean square + epsilon) | 1.2e-07 (one float step) | 1.0e-07 | 6.0e-08 |
+
+Gates of 0 and 2 (inputs below -105 and above 60) match exactly.
+
+| Case | Checks | Limit |
+|---|---|---|
+| `hc_pack-plain` | packed values without combine | exact |
+| `hc_pack-gate-one` | x + block, packed values and their places, with a gate of exactly 1 | exact |
+| `hc_pack-norms` | norms of 64 streams | 1.2e-07 relative |
+| `hc_pack` | the real gate | 4e-07 relative + 4e-07, as x + block x gate can cancel out |
+
+Mistakes put in the shipped kernel's place, each `WRONG` in at least one case: gate factor 2.000002, exp without the low part of ln 2, 1.442694 instead of
+1.442695, the gate of another stream, one channel taken twice, one part of the norm taken twice, no epsilon, and the norm's scale off by one millionth.
+Only `hc_pack-norms` finds the last two. A gate error below about 4e-07 is left to the "same as shipped" mark.
