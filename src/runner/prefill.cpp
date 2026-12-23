@@ -229,6 +229,8 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
                            std::span<const uint32_t> peer,uint32_t peer_position,const Observer* observer) {
   if (tokens.size()!=(pair_.peer?pair_.split:width) || peer.size()!=width-tokens.size())
     return failure("Qwen4: a prompt chunk has a fixed width");
+  if (w_.gdn_owed() || (pair_.peer && pair_.peer->gdn_owed()))
+    return failure("Qwen4: unsettled delta-net state",ErrorCode::internal);
   std::memcpy(ids_.mapped(),tokens.data(),tokens.size_bytes());
   uint32_t* step=step_.data<uint32_t>();
   if (adjacent_) {

@@ -154,6 +154,7 @@ Status Qwen4Ze::rewind(size_t position) {
 // whole: the buffers of whole_buffers(), in order; a segment's rows: the split buffers of weights_->states().
 Result<std::shared_ptr<const Checkpoint>> Qwen4Ze::capture(bool end,CheckpointRetention retention) {
   if (failed_ || tokens_.empty()) return failure("Qwen4: no sequence to keep");
+  ZERO_CHECK(settle());
   if (bound_prefix_ && live_.empty()) live_.push_back(bound_prefix_);
   const size_t count=tokens_.size(), covered=live_.empty()?0:live_.back()->to;
   // One position before the last segment's end: the MTP block's row there is written after the segment is made.

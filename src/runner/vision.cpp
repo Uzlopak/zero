@@ -1,4 +1,5 @@
 #include "runner/shared.hpp"
+#include "speculation/gdn_pending.hpp"
 #include "runner/vision_upload.hpp"
 #include "core/memory.hpp"
 #include <algorithm>
@@ -68,6 +69,7 @@ Status Qwen4Ze::set_vision_impl(const VisionPrompt& input,const ZeBuffer* device
 
 Result<bool> Qwen4Ze::keep_vision() {
   if (!vision_ || failed_ || tokens_.empty()) return failure("no visual sequence to keep");
+  ZERO_CHECK(settle());
   visual_backup_={};
   visual_charge_.reset();
   const auto limits=checkpoints_.limits();
@@ -100,6 +102,7 @@ Result<bool> Qwen4Ze::keep_vision() {
 Status Qwen4Ze::restore_vision(size_t end) {
   if (!vision_ || !end || failed_ || end!=visual_backup_.end || end>tokens_.size())
     return failure("no matching visual prompt backup");
+  if (auto* pending=weights_->pending_gdn()) pending->discard();
   size_t i=0;
   for (const auto& [name,buffer]:weights_->states()) {
     if (state_rows(name,buffer->size()).row) continue;

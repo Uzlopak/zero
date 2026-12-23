@@ -4,7 +4,8 @@
 // m-token kernels are bit-identical per token, see qwen4_ze_tokens_test), so row t's choice, greedy or sampled
 // with the row's draw, is the token plain decoding would pick after token t with that draw. The recurrent
 // states (the delta nets' conv history and memory, the engram history) are read but not written; commit()
-// applies the first `accepted` tokens. A prompt prefix always accepts every row, so its convolution
+// keeps the first `accepted` tokens: the conv and engram histories move at once, the memory with the next pass
+// (gdn_pending.hpp). A prompt prefix always accepts every row, so its convolution
 // and delta-net states can advance in the trunk.
 // Attention writes every token's keys and values: a rejected token's are overwritten when its position
 // comes again.
@@ -29,6 +30,7 @@
 
 namespace zero {
 
+class GdnPending;
 class Qwen4ZePrefill;
 class Qwen4ZeVerify {
  public:
@@ -74,11 +76,11 @@ class Qwen4ZeVerify {
   [[nodiscard]] Status defer_gdn(ZeBatch&,const std::string&,const ZeBuffer& input,const ZeBuffer& mixed,
       const ZeBuffer& alpha,const ZeBuffer& history,const ZeBuffer& memory,const ZeBuffer& dt,const ZeBuffer& a);
   [[nodiscard]] Status joint_gdn(ZeBatch&,const std::string&,const ZeBuffer& input,const ZeBuffer& mixed,
-      const ZeBuffer& alpha,const ZeBuffer& deltas,const ZeBuffer& conv,const ZeBuffer& dt,const ZeBuffer& a);
+      const ZeBuffer& alpha,const ZeBuffer& conv,const ZeBuffer& dt,const ZeBuffer& a);
   [[nodiscard]] Status joint_attn(ZeBatch&,const std::string&,const ZeBuffer& qn,const ZeBuffer& kn,
       const ZeBuffer& index_qn,const ZeBuffer& index_kn);
   [[nodiscard]] Status joint_taps(ZeBatch&,uint32_t layer);
-  [[nodiscard]] Status initialize_segments(std::span<const SegmentSpec>);
+  [[nodiscard]] Status initialize_segments(const std::string& directory,std::span<const SegmentSpec>);
   [[nodiscard]] Status record_segment_sample(uint32_t);
   [[nodiscard]] Status collect_batch(const ZeBatch&,ZeProfile*);
   [[nodiscard]] Result<const ZeBuffer*> view(const ZeBuffer&,size_t offset,size_t bytes);
@@ -87,10 +89,12 @@ class Qwen4ZeVerify {
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;
   const Qwen4ZeTaps* taps_=nullptr;
+  GdnPending* pending_=nullptr;  // the one sequence's; none for a graph that writes the state itself
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations and per-layer commit inputs, by name
   struct Segment {
     Qwen4ZeWeights* weights;const Qwen4ZeTaps* taps;uint32_t first,count;
+    GdnPending* pending=nullptr;
     ZeBuffer step,commit;
     ZeGate dense,sparse,sample;
     std::optional<ZeBatch> sampling,penalty_batch;

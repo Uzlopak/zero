@@ -1,5 +1,6 @@
 // Creation, the memory check and per-token execution of the Level Zero Qwen4.
 #include "runner/ze.hpp"
+#include "speculation/gdn_pending.hpp"
 #include "runner/identity.hpp"
 #include "runner/expert_file.hpp"
 #include "model/ple_hash.hpp"
@@ -156,6 +157,7 @@ void Qwen4Ze::clear_sequence_metadata() {
     vision_inputs_={};
   }
   vision_=false;
+  if (auto* pending=weights_->pending_gdn()) pending->discard();
   tokens_.clear();
   if (penalty_state_) penalty_state_->rewind(0);
   selected_=false;
@@ -214,7 +216,15 @@ Status Qwen4Ze::collect(const ZeBatch& batch, const std::string& prefix) {
   return {};
 }
 
+Status Qwen4Ze::settle() {
+  if (!weights_->gdn_owed()) return {};
+  auto& pending=*weights_->pending_gdn();
+  if (Status done=pending.settle(profiling_);!done) { failed_=true; return done; }
+  return collect(*pending.batch(),"settle ");
+}
+
 Status Qwen4Ze::step(uint32_t token, bool last, bool decode) {
+  ZERO_CHECK(settle());
   // The trunk's embedding replaces the residual the block reads.
   ZERO_CHECK(follow(token,tokens_.size()));
   tokens_.push_back(token);

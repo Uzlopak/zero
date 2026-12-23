@@ -742,7 +742,8 @@ endforeach()
 zero_ze_kernel(dense_q6k_head)
 zero_ze_kernel(dense_q5k_gdn)
 # The verify trunk's m-token kernels, bit-identical per token to the decode ones.
-foreach(name gdn_accept ple_conv_m ple_accept)
+zero_ze_kernel(gdn_accept NON_RUNTIME)  # the reference of gdn_replay's tests
+foreach(name gdn_replay ple_conv_m ple_accept)
   zero_ze_kernel(${name})
 endforeach()
 # The draft head's exact rescore of the rows its 2-bit screen keeps.
@@ -992,6 +993,12 @@ add_dependencies(qwen4_ze_gdn_prefill_test ze_kernel_gdn ze_kernel_gdn_decode ze
 add_test(NAME qwen4_ze_gdn_prefill COMMAND qwen4_ze_gdn_prefill_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_gdn_prefill PROPERTIES RUN_SERIAL TRUE)
 
+add_executable(qwen4_ze_gdn_replay_test src/layers/gdn_replay_test.cpp)
+target_link_libraries(qwen4_ze_gdn_replay_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_gdn_replay_test ze_kernel_gdn ze_kernel_gdn_accept ze_kernel_gdn_replay)
+add_test(NAME qwen4_ze_gdn_replay COMMAND qwen4_ze_gdn_replay_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_gdn_replay PROPERTIES RUN_SERIAL TRUE)
+
 zero_ze_kernel(gdn_rates)
 add_executable(qwen4_ze_gdn_rates_test src/layers/gdn_rates_test.cpp)
 target_link_libraries(qwen4_ze_gdn_rates_test PRIVATE qwen4_reference zero_ze)
@@ -1047,7 +1054,7 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_pair.cpp src/runner/prefill_record.cpp
   src/runner/prefill_adjacent.cpp src/speculation/draft.cpp
   src/speculation/mtp_prefill.cpp src/speculation/mtp_cache.cpp
-  src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/propose_joint.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/layers/screen.cpp
+  src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/propose_joint.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/gdn_pending.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 target_sources(qwen4_ze PRIVATE src/runner/fit.cpp src/runner/fit_model.cpp src/cli/fit.cpp)
@@ -1134,7 +1141,7 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_moe_iq4xs_verify ze_kernel_moe_iq4xs_joint ze_kernel_moe_tile_a16 ze_kernel_moe_iq4xs_a16 ze_kernel_moe_q4k_decode
   ze_kernel_q16_pack ze_kernel_q8_xmx_row ze_kernel_q8_xmx_verify ze_kernel_q8_xmx_a16 ze_kernel_attn_merge_q16_compact ze_kernel_gdn_out_q16
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join_m ze_kernel_dense_q5k_m8
-  ze_kernel_hc_down_q8_m8 ze_kernel_hc_up_q6k_m8 ze_kernel_dense_proj_q8_m8 ze_kernel_gdn_accept ze_kernel_ple_conv_m
+  ze_kernel_hc_down_q8_m8 ze_kernel_hc_up_q6k_m8 ze_kernel_dense_proj_q8_m8 ze_kernel_gdn_replay ze_kernel_ple_conv_m
   ze_kernel_hc_down_q8_m32 ze_kernel_hc_pack_f32 ze_kernel_moe_hc_pack
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m8 ze_kernel_screen ze_kernel_screen_pair ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m8 ze_kernel_moe_q4k_m8

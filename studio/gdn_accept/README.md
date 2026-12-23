@@ -48,7 +48,7 @@ token; most of the rest is the store. The compute units are active 2 to 4% of th
 `store-uncached` writes the state past the caches, as in `gdn_decode`. Same bits, but 0.40-0.41 at 4 tokens: these stores are
 256-byte blocks.
 
-## Merged with gdn (2026-12-23)
+## Replaced in the engine (2026-12-23)
 
-`studio/gdn_replay` applies the accepted tokens at the start of the next `gdn`: same bits, about 0.9 ms less a round over
-30 layers (1.2-1.6 % of an MTP round). It is not in the engine.
+`gdn_replay` now applies the accepted tokens at the start of the next verify pass (`studio/gdn_replay/README.md`). This
+kernel stays as the reference of its tests.

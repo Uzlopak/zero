@@ -1,48 +1,51 @@
 # gdn_replay
 
-`gdn` and `gdn_accept` in one kernel, for speculative decoding. Not in the engine and not in `shaders/`.
+The delta nets of a verify pass (speculative decoding), shipped since 2026-12-23 in place of a deferred `gdn` followed
+by `gdn_accept`. A pass may not write the state, because its tokens can still be rejected. The old pair read the 2 MB
+state twice a round: `gdn` for the outputs, `gdn_accept` to apply the accepted tokens. `gdn_replay` applies the accepted
+tokens of the round before, stores the state, and goes on with the new ones, so it reads the state once.
 
-Today a round reads the delta-net state twice: the verify pass runs a deferred `gdn` that leaves the state alone,
-then `gdn_accept` applies the accepted tokens. `gdn_replay` loads the state once, applies the accepted tokens of the
-round before (`px4`, `palpha`, `pdeltas`, `pending[1]` of them), stores the state, and goes on as `gdn` with the new
-tokens. With no new tokens it only settles the state; with none pending it is `gdn`.
-
-`variants/rows4` is written by hand from the shipped `gdn` (4 rows a thread, 128 registers, no spills), grid (2, heads).
-`gdn_replay.cl` states what it computes.
+What accepting a token takes is in a log per layer: the key, the decay and the deltas of each head. The log has two
+halves; `pending = {count, half}` says which half to read, and the pass writes the other one. No other kernel changes,
+and passes of any width share the log. The host side is `src/speculation/gdn_pending.*`. Until the next pass the state in
+memory lacks the accepted tokens, so every other reader calls `settle()` first, which runs the kernel without new tokens.
 
 ## Results (2026-12-23)
 
-Bits: state, y and deltas equal the chain's in all 648 comparisons (0-8 pending tokens, 0/1/2/3/4/8 new ones, deferred
-and storing). No GPU resets.
+GPU time of 30 layers, median of 150 interleaved runs (`check.cpp`); a second run agreed within 0.02 ms:
 
-GPU time of 30 layers, device memory, median of 150 interleaved runs:
-
-| new tokens | pending | gdn_accept + gdn | gdn_replay | saved |
+| new tokens | accepted | gdn_accept + gdn | gdn_replay | saved |
 |---|---|---|---|---|
-| 2 | 1 | 2.98 ms | 2.04 ms | 0.95 ms |
-| 2 | 2 | 2.99 ms | 2.06 ms | 0.92 ms |
-| 4 | 2 | 3.23 ms | 2.28 ms | 0.95 ms |
-| 4 | 4 | 3.21 ms | 2.35 ms | 0.87 ms |
-| 8 | 3 | 3.44 ms | 2.55 ms | 0.89 ms |
-| 8 | 8 | 3.65 ms | 2.79 ms | 0.87 ms |
+| 2 | 1 | 2.99 ms | 2.06 ms | 0.93 ms |
+| 2 | 2 | 3.00 ms | 2.10 ms | 0.90 ms |
+| 3 | 2 | 3.06 ms | 2.18 ms | 0.88 ms |
+| 4 | 2 | 3.12 ms | 2.28 ms | 0.85 ms |
+| 4 | 4 | 3.19 ms | 2.40 ms | 0.80 ms |
+| 8 | 3 | 3.45 ms | 2.67 ms | 0.78 ms |
+| 8 | 8 | 3.58 ms | 2.85 ms | 0.73 ms |
 
-An MTP round takes 60-72 ms, so this is about 1.2-1.6 % of MTP generation at best. Plain decoding and prompts gain
-nothing. Not measured in the model.
+In the model (`zero bench --generate`, MTP, 192 tokens, order old new new old, 6 samples a side): 72.09 to 71.27 ms a
+round on bench-code, 61.20 to 60.49 on bench-prose, 1.15 % and 1.17 % faster; the ranges do not overlap. pp2048 603.4 to
+605.6 and tg64 23.2 to 23.4 tok/s are noise: those paths do not use it.
 
-## What the engine would need
+Same tokens as one-at-a-time decoding: greedy, sampled, NVFP4 and DFlash. Checkpoints and two sequences in one pass are
+bit-identical. Leaving `settle()` out of the checkpoint makes `qwen4_ze_check --state --draft` fail, as it should.
 
-- Last round's `mixed`, `alpha` and `deltas` of every layer must outlive the next verify pass, which overwrites them
-  before `gdn` runs: two sets, swapped each round.
-- A pending count per sequence, and a settling run before anything else reads the state: plain decoding, a prompt,
-  a prompt-cache snapshot, a verify graph of another width, joint sequences.
-- `conv_commit` and `ple_accept` stay in the commit batch.
+## Variants
 
-## Running the check
+- `inputs` (not built: other arguments): reads the round before's `mixed`, `alpha` and `deltas` instead of a log. 0.85-0.96 ms
+  saved, a little more at 4 and 8 tokens because it writes no log, but the engine would have to keep two sets of those
+  buffers for every width and record each pass twice.
+
+## Pitfall
+
+The setup taken from `gdn` reuses `r3` for the lane offsets, so `heads` (r3.4) is gone after it.
+
+## Running the timing
 
 ```sh
-STUDIO_KERNEL=gdn_replay scripts/studio_build.sh
 mkdir -p build/studio/replay_check
-cp build/ze/gdn.bin build/ze/gdn_accept.bin build/studio/gdn_replay/rows4/gdn_replay.bin build/studio/replay_check/
+cp build/ze/gdn.bin build/ze/gdn_accept.bin build/ze/gdn_replay.bin build/studio/replay_check/
 cd build && g++ -O2 -std=gnu++23 -fno-exceptions -march=native -ffp-contract=off -I../src ../studio/gdn_replay/check.cpp \
   -o studio/replay_check/check libqwen4_reference.a libzero_ze.a libreference_ops.a libzero_core.a libzero_jinja.a \
   libjinja_template_json_writer.a libsimdjson.a librapidyaml.a -ldl -lze_loader

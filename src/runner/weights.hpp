@@ -25,6 +25,7 @@
 #include <vector>
 
 namespace zero {
+class GdnPending;
 struct Qwen4ZeQ8 { const ZeBuffer *words=nullptr, *scales=nullptr; };
 class Qwen4ZeWeights {
  public:
@@ -74,6 +75,11 @@ class Qwen4ZeWeights {
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
   [[nodiscard]] Result<const ZeBuffer*> prefill_buffer(const std::string& name,size_t bytes);
+  // The delta-net updates accepted but not yet in the state, made with the first verify graph (gdn_pending.hpp).
+  [[nodiscard]] Result<GdnPending*> pending_gdn(const std::string& directory,const Qwen4Config&);
+  GdnPending* pending_gdn() const { return pending_gdn_.get(); }
+  // Whether the delta-net state in memory lacks accepted tokens: nothing but a verify pass may read it then.
+  bool gdn_owed() const;
   ExpertCache* experts() const { return inherited_ ? inherited_->experts() : experts_.get(); }
   [[nodiscard]] Result<ExpertPlanes> expert_planes(const Qwen4Config&,uint32_t layer,bool scalar);
   size_t device_bytes() const noexcept;
@@ -128,6 +134,7 @@ class Qwen4ZeWeights {
   GrowthTrace* growth_trace_=nullptr;
   struct Paged { StateRows rows; std::unique_ptr<ZePagedMemory> memory; bool attention=false; };
   std::vector<Paged> paged_;
+  std::shared_ptr<GdnPending> pending_gdn_;  // shared for its deleter: the type is incomplete here
   size_t positions_=0,blocks_=1,pool_=1;
 };
 }

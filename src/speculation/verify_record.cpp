@@ -1,7 +1,7 @@
 // One layer, and the head, of the verify trunk: the one-token graph's dispatches with each module's m-token
 // kernel where one exists (bit-identical per token) and the one-token kernel once per token where none does.
-// Only verification needs to replay a partially accepted delta-net sequence.
 #include "speculation/verify.hpp"
+#include "speculation/gdn_pending.hpp"
 #include "layers/moe.hpp"
 #include "layers/attn.hpp"
 #include "cli/model_sampler.hpp"
@@ -85,15 +85,11 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(dt,w_.plain(p+"ssm_dt.bias",GgufType::F32,1,vh));
     ZERO_ASSIGN(a,w_.plain(p+"ssm_a",GgufType::F32,1,vh));
     ZERO_ASSIGN(norm,w_.plain(p+"ssm_norm.weight",GgufType::F32,1,state));
-    // Only deferred updates need to retain the recurrence inputs across layers.
+    // Only a deferred history needs its input after the layer.
     const bool direct=kernels_.contains("gdn_prefill");
-    const auto work=[&](const char* key,size_t count)->Result<const ZeBuffer*> {
-      if (direct) return buffers_.at(key);
-      return scratch(p+key,count);
-    };
-    ZERO_ASSIGN(input,work("qkv",size_t(m)*channels));
-    ZERO_ASSIGN(mixed,work("conv",size_t(m)*channels));
-    ZERO_ASSIGN(alpha,work("alpha",size_t(m)*vh));
+    const ZeBuffer *input=nullptr, *mixed=&buffer("conv"), *alpha=&buffer("alpha");
+    if (direct) input=&buffer("qkv");
+    else { ZERO_ASSIGN(kept,scratch(p+"qkv",size_t(m)*channels)); input=kept; }
     // The beta and alpha halves apart, and the projection and its gate into separate buffers, as the kernels
     // after them want.
     ZERO_CHECK(q8("gdn_beta",buffer("mixed"),*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
@@ -102,8 +98,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(add("dense_q5k_m8",{(channels+inner+15)/16,1,1},{buffer("mixed"),*qkv,*input,buffer("z"),u(hidden),
         u(channels+inner),u(channels),u(m)}));
     if (!segments_.empty()) {
-      ZERO_ASSIGN(deltas,scratch(p+"deltas",size_t(m)*vh*state));
-      ZERO_CHECK(joint_gdn(batch,p,*input,*mixed,*alpha,*deltas,*conv,*dt,*a));
+      ZERO_CHECK(joint_gdn(batch,p,*input,*mixed,*alpha,*conv,*dt,*a));
     } else {
       ZERO_ASSIGN(history,w_.state(p+"history",size_t(channels)*(c_.conv_taps-1)*4));
       ZERO_ASSIGN(memory,w_.state(p+"memory",size_t(vh)*state*state*4));
@@ -216,19 +211,14 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
   return connect(p+"hc_ffn",experts);
 }
 
-// Both projection layouts defer the same recurrent updates. Only accepted
-// rows may change the history and memory shared with the next target pass.
+// Both projection layouts defer the same recurrent updates: the history is written by commit(), the memory by the
+// sequence's next pass.
 Status Qwen4ZeVerify::defer_gdn(ZeBatch& batch,const std::string& p,const ZeBuffer& input,const ZeBuffer& mixed,
     const ZeBuffer& alpha,const ZeBuffer& history,const ZeBuffer& memory,const ZeBuffer& dt,const ZeBuffer& a) {
-  const uint32_t state=c_.state_size,vh=c_.value_heads,kh=c_.key_heads,channels=(2*kh+vh)*state;
-  const auto u=[](uint32_t x){return ZeArg::u32(x);};
-  ZERO_ASSIGN(deltas,scratch(p+"deltas",size_t(width)*vh*state));
-  ZERO_CHECK(batch.add("gdn",kernels_.at("gdn").kernel,{state/64,vh,1},{128,1,1},
-      {mixed,dt,a,*buffers_.at("delta"),memory,alpha,*buffers_.at("beta"),*deltas,step_,u(vh),u(kh),u(2)}));
-  ZERO_CHECK(commit_->add("conv_commit",kernels_.at("conv_commit").kernel,{(channels+127)/128,1,1},{128,1,1},
-      {input,history,commit_step_,u(channels)},false));
-  return commit_->add("gdn_accept",kernels_.at("gdn_accept").kernel,{state/16,vh,1},{128,1,1},
-      {mixed,dt,a,memory,alpha,*deltas,commit_step_,u(vh),u(kh)},false);
+  const uint32_t channels=(2*c_.key_heads+c_.value_heads)*c_.state_size;
+  ZERO_CHECK(pending_->record(batch,p,{&dt,&a,&memory},{mixed,*buffers_.at("delta"),alpha,*buffers_.at("beta"),step_}));
+  return commit_->add("conv_commit",kernels_.at("conv_commit").kernel,{(channels+127)/128,1,1},{128,1,1},
+      {input,history,commit_step_,ZeArg::u32(channels)},false);
 }
 
 Status Qwen4ZeVerify::record_head(ZeBatch& batch) {

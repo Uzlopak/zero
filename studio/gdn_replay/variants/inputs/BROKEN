@@ -1,0 +1,1 @@
+Takes other arguments than the shipped kernel: last round's mixed, alpha and deltas buffers instead of a log. Kept for the record; ../../README.md.

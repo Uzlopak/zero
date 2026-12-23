@@ -1,4 +1,5 @@
 #include "runner/weights.hpp"
+#include "speculation/gdn_pending.hpp"
 #include "runner/prefill_scratch.hpp"
 
 namespace zero {
@@ -27,6 +28,14 @@ Result<std::unique_ptr<Qwen4ZeWeights>> Qwen4ZeWeights::sequence(std::shared_ptr
   out->inherited_=std::move(parent);
   return out;
 }
+Result<GdnPending*> Qwen4ZeWeights::pending_gdn(const std::string& directory,const Qwen4Config& config) {
+  if (!pending_gdn_) {
+    ZERO_ASSIGN(made,GdnPending::create(context_,directory,*this,config));
+    pending_gdn_=std::move(made);
+  }
+  return pending_gdn_.get();
+}
+bool Qwen4ZeWeights::gdn_owed() const { return pending_gdn_ && pending_gdn_->owed(); }
 size_t Qwen4ZeWeights::device_bytes() const noexcept {
   size_t bytes=total_+(experts_?experts_->device_bytes():0);
   for (const auto& item:paged_) bytes+=item.memory->committed();

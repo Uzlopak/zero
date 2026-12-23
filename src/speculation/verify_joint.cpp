@@ -1,4 +1,5 @@
 #include "speculation/verify.hpp"
+#include "speculation/gdn_pending.hpp"
 #include "runner/grammar.hpp"
 #include "runner/sampling.hpp"
 #include "layers/attn.hpp"
@@ -7,7 +8,7 @@
 #include <cstring>
 
 namespace zero {
-Status Qwen4ZeVerify::initialize_segments(std::span<const SegmentSpec> specs) {
+Status Qwen4ZeVerify::initialize_segments(const std::string& directory,std::span<const SegmentSpec> specs) {
   uint32_t first=0;
   for(const auto& spec:specs) {
     if(!spec.weights||!spec.rows||spec.rows>width-first)return failure("invalid verifier segment");
@@ -16,7 +17,8 @@ Status Qwen4ZeVerify::initialize_segments(std::span<const SegmentSpec> specs) {
   if(first!=width)return failure("verifier segments do not fill its rows");
   segments_.reserve(specs.size());first=0;
   for(const auto& spec:specs) {
-    Segment s{};s.weights=spec.weights;s.taps=spec.taps;s.first=first;s.count=spec.rows;
+    Segment s{};s.weights=spec.weights;
+    ZERO_ASSIGN(pending,s.weights->pending_gdn(directory,c_));s.pending=pending;s.taps=spec.taps;s.first=first;s.count=spec.rows;
     ZERO_ASSIGN(step,ZeBuffer::create(context_,16));s.step=std::move(step);
     ZERO_ASSIGN(commit,ZeBuffer::create(context_,16));s.commit=std::move(commit);
     const uint32_t values[]{0,s.count,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
@@ -79,6 +81,7 @@ Status Qwen4ZeVerify::run_joint(std::span<const SegmentRun> runs,const std::func
   ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,last,c_.indexer_top_k/c_.pool));
   ZERO_CHECK(trunk_->start(profile!=nullptr));const auto read=read_rows();
   ZERO_CHECK(trunk_->release());ZERO_CHECK(trunk_->finish());ZERO_CHECK(read);
+  for(auto& s:segments_)s.pending->passed();
   ZERO_CHECK(collect_batch(*trunk_,profile));
   for(size_t i=0;i<segments_.size();++i) {
     auto& s=segments_[i];
@@ -103,7 +106,9 @@ Status Qwen4ZeVerify::commit_joint(std::span<const uint32_t> accepted,ZeProfile*
     if(!accepted[i]||accepted[i]>segments_[i].count)return failure("invalid segment acceptance");
     segments_[i].commit.data<uint32_t>()[1]=accepted[i];
   }
-  ZERO_CHECK(commit_->run(profile!=nullptr));ran_=false;return collect_batch(*commit_,profile);
+  ZERO_CHECK(commit_->run(profile!=nullptr));ran_=false;
+  for(size_t i=0;i<accepted.size();++i)segments_[i].pending->accept(accepted[i]);
+  return collect_batch(*commit_,profile);
 }
 Status Qwen4ZeVerify::collect_batch(const ZeBatch& batch,ZeProfile* profile) {
   if(!profile)return {};

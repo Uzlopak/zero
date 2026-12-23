@@ -28,7 +28,10 @@ Result<bool> Qwen4Ze::prefill_pair(Qwen4Ze& peer,std::span<const uint32_t> left,
   const uint32_t total=widths[0]+widths[1];
   if (total>chunks_.front()->capacity() || qwen4_qsa_selects_at(starts[0],qsa_blocks())!=
       qwen4_qsa_selects_at(starts[1],peer.qsa_blocks())) return false;
-  for (auto* s:slots) ZERO_CHECK(s->ensure_private_layout());
+  for (auto* s:slots) {
+    ZERO_CHECK(s->ensure_private_layout());
+    ZERO_CHECK(s->settle());
+  }
   ZERO_CHECK(Qwen4ZeWeights::prepare_writes(writes));
   if (cache.first!=this || cache.second!=&peer || cache.split!=widths[0] || cache.graph->width!=total) {
     ZERO_ASSIGN(graph,Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,

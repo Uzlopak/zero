@@ -7,6 +7,7 @@
 
 namespace zero {
 Status Qwen4Ze::chunk(Qwen4ZePrefill& graph,std::span<const uint32_t> tokens,const std::function<void()>& yield,bool decode) {
+  ZERO_CHECK(settle());
   const uint32_t start=uint32_t(tokens_.size());
   ZERO_CHECK(follow(tokens[0],start));
   std::vector<uint32_t> rows;

@@ -171,14 +171,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_ASSIGN(norm,w_.plain(p+"ssm_norm.weight",GgufType::F32,1,state));
     ZERO_ASSIGN(history,w_.state(p+"history",size_t(channels)*(c_.conv_taps-1)*4));
     ZERO_ASSIGN(memory,w_.state(p+"memory",size_t(vh)*state*state*4));
-    // Verification keeps these inputs until the accepted prefix is known.
-    const auto work=[&](const char* name,size_t count)->Result<const ZeBuffer*> {
-      if (pending) return pending->scratch(p+name,count);
-      return &buffer(name);
-    };
-    ZERO_ASSIGN(input,work("qkv",size_t(m)*channels));
-    ZERO_ASSIGN(mixed,work("conv",size_t(m)*channels));
-    ZERO_ASSIGN(alpha,work("alpha",size_t(m)*vh));
+    // Verification keeps the convolution's input until the accepted prefix is known.
+    const ZeBuffer *input=nullptr, *mixed=&buffer("conv"), *alpha=&buffer("alpha");
+    if (pending) { ZERO_ASSIGN(kept,pending->scratch(p+"qkv",size_t(m)*channels)); input=kept; }
+    else input=&buffer("qkv");
     // For one token the gate follows QKV in both the weight matrix and
     // the output row. Borrow the unused padded rows for its output.
     const bool joined=width==1 && !pending && size_t(channels)+inner<=input->size()/sizeof(float);
@@ -235,8 +231,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
             slot?*peer_memory:*memory,ZeArg(*alpha,first*vh*4),ZeArg(buffer("beta"),first*vh*4),header}));
       }
     } else if (joint) {
-      ZERO_ASSIGN(deltas,pending->scratch(p+"deltas",size_t(live)*vh*state));
-      ZERO_CHECK(pending->joint_gdn(batch,p,*input,*mixed,*alpha,*deltas,*conv,*dt,*a));
+      ZERO_CHECK(pending->joint_gdn(batch,p,*input,*mixed,*alpha,*conv,*dt,*a));
     } else {
       ZERO_CHECK(add("conv",{heads,1,1},128,{*input,*conv,*mixed,*history,chunk,u(heads),
           u(2*c_.key_heads),u(pending?2:0)}));

@@ -327,6 +327,9 @@ class Qwen4Ze {
   [[nodiscard]] Status prefill_impl(std::span<const uint32_t>,size_t following,bool select_last,bool decode=false,
                                     const std::function<void()>& yield={});
   [[nodiscard]] Status exact_prefix(std::span<const uint32_t>,bool select_last=false);
+  // Puts the delta-net tokens of the last speculative round into the state (gdn_pending.hpp), before anything but the
+  // next round reads it.
+  [[nodiscard]] Status settle();
   [[nodiscard]] Status step(uint32_t token, bool last, bool decode=false);
   [[nodiscard]] Status chunk(Qwen4ZePrefill&,std::span<const uint32_t> tokens,
                              const std::function<void()>& yield={},bool decode=false);

@@ -1,5 +1,6 @@
 // Creation and execution of the verify trunk and its commit.
 #include "speculation/verify.hpp"
+#include "speculation/gdn_pending.hpp"
 #include "runner/prefill.hpp"
 #include "layers/ple.hpp"
 #include "layers/attn.hpp"
@@ -32,7 +33,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     v->private_arena_.emplace(std::move(arena));
     v->scratch_arena_=&*v->private_arena_;
   }
-  if(!segments.empty()) ZERO_CHECK(v->initialize_segments(segments));
+  if(!segments.empty()) ZERO_CHECK(v->initialize_segments(directory,segments));
   v->taps_=taps;
   v->ple_decoder_=qwen4_ple_decoder(engram.type());
   const bool exact=prefix_only && taps;
@@ -44,14 +45,17 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   if (direct) {
     ZERO_ASSIGN(tiled,Qwen4ZeKernel::load(context,directory,"gdn_prefill"));
     v->kernels_.emplace("gdn_prefill",std::move(tiled));
+  } else if (segments.empty()) {
+    ZERO_ASSIGN(pending,weights.pending_gdn(directory,config));
+    v->pending_=pending;
   }
   for (const char* name:{"embed_q5k","hc_norm","hc_down_q8_m8","hc_up_q6k_m8","hc_mix","hc_combine","dense_q5k_m8",
-       "dense_proj_q8_m8","dense_q6k_m8","conv","gdn","gdn_out_sigmoid","conv_commit","gdn_accept","attn_prep","attn_g8",
+       "dense_proj_q8_m8","dense_q6k_m8","conv","gdn_out_sigmoid","conv_commit","attn_prep","attn_g8",
        "attn_merge","ple_bf16_m","moe_router_m8","moe_top","moe_iq4xs_m8","moe_q4k_m8","swiglu","moe_sum",v->ple_decoder_,
        "ple_gate","ple_conv_m","ple_accept","greedy","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const std::string_view key(name);
     if (prefix_only && (key=="sample" || key=="greedy")) continue;
-    if (direct && (key=="gdn" || key=="conv_commit" || key=="gdn_accept")) continue;
+    if (direct && key=="conv_commit") continue;
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,qwen4_kv_kernel(name,nvfp4).c_str()));
     v->kernels_.emplace(name,std::move(kernel));
   }
@@ -103,9 +107,9 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     if (packed && packed->buffers_.contains(name)) v->buffers_[name]=packed->buffers_.at(name);
     else ZERO_CHECK(v->scratch(name,count));
   }
-  if (direct) {
+  if (!packed) {
     const size_t channels=(2*config.key_heads+config.value_heads)*config.state_size;
-    ZERO_CHECK(v->scratch("qkv",m*channels));
+    if (direct) ZERO_CHECK(v->scratch("qkv",m*channels));
     ZERO_CHECK(v->scratch("conv",m*channels));
     ZERO_CHECK(v->scratch("alpha",m*config.value_heads));
   }
@@ -116,10 +120,10 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   }
 
   // A layer records at most 48 + 6 * width dispatches; embeddings, head and sampler together under 80.
-  // The commit records two per delta-net layer and one more.
+  // The commit records one per delta-net layer and one more.
   ZERO_ASSIGN(trunk,ZeBatch::create(context,(50+6*width)*config.layers+80,weights.experts()!=nullptr));
   v->trunk_.emplace(std::move(trunk));
-  ZERO_ASSIGN(commit,ZeBatch::create(context,(2*config.layers+8)*uint32_t(std::max<size_t>(1,segments.size()))));
+  ZERO_ASSIGN(commit,ZeBatch::create(context,(config.layers+8)*uint32_t(std::max<size_t>(1,segments.size()))));
   v->commit_.emplace(std::move(commit));
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
   ZERO_CHECK(v->trunk_->add("embedding",v->kernels_.at("embed_q5k").kernel,{config.hidden/128,width,1},{128,1,1},
@@ -177,6 +181,8 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   if (tokens.size()!=width) return failure("Qwen4: a verify run has a fixed width");
   if (!sample_gate_ && (!draws.empty() || grammar || penalties)) return failure("Qwen4: a prompt prefix cannot sample");
   if (!draws.empty() && draws.size()!=width) return failure("Qwen4: a verify run takes one draw per row");
+  // A graph that writes the state itself starts from a settled one.
+  if (!pending_ && w_.gdn_owed()) ZERO_CHECK(w_.pending_gdn()->settle());
   ran_=false;
   constrained_=grammar && grammar->enabled();
   auto& selection_batch=grammar_batches_[constrained_?grammar->variant():0u];
@@ -207,6 +213,7 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   ZERO_CHECK(trunk_->release());
   ZERO_CHECK(trunk_->finish());
   ZERO_CHECK(read);
+  if (pending_) pending_->passed();
   if (penalties) {
     const auto& logits=*buffers_.at("vocab_logits");
     ZERO_CHECK(penalties->prepare(penalty_batch_,logits,*buffers_.at("vocab_partials"),picks_,width));
@@ -246,6 +253,7 @@ Status Qwen4ZeVerify::commit(uint32_t accepted, ZeProfile* profile) {
     return failure("Qwen4: invalid verify commit");
   commit_step_.data<uint32_t>()[1]=accepted;
   ZERO_CHECK(commit_->run(profile!=nullptr));
+  if (pending_) pending_->accept(accepted);
   ran_=false;
   if (!profile) return {};
   ZERO_ASSIGN(times,commit_->timings());
