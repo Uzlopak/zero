@@ -51,7 +51,7 @@ Status Qwen4ZeMtpCache::record(ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer
   ZERO_ASSIGN(enorm,w_.plain(p+"nextn.enorm.weight",GgufType::F32,1,h));
   ZERO_ASSIGN(hnorm,w_.plain(p+"nextn.hnorm.weight",GgufType::F32,1,wide));
   ZERO_ASSIGN(eh,q5(p+"nextn.eh_proj.weight",h,2*h));
-  ZERO_CHECK(add("embed_q5k",{h/128,m,1},{ids,ZeArg(*table).reads(table->size()/c_.vocab*m),
+  ZERO_CHECK(batch.add("embed_q5k",kernels_.at("embed_q5k").kernel,{h/32,m,1},{32,1,1},{ids,ZeArg(*table).reads(table->size()/c_.vocab*m),
       b("embedding"),u(h),u(1),u(c_.vocab)}));
   // Attribute the norm vectors per token, as in the scalar join's profile accounting.
   ZERO_CHECK(batch.add("mtp_join_m",join_,{streams,m,1},{128,1,1},{b("embedding"),residuals,

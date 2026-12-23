@@ -1,8 +1,8 @@
 // Q5_K embedding over a token grid, copied into every residual stream.
 // Blocks of 256 values are 176 bytes: d/dmin, twelve scale/min bytes,
 // 32 bytes of fifth bits, then 128 bytes of low/high nibbles.
-// Grid: (hidden/128, tokens, 1). Output is [token][stream][channel].
-__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
+// Grid: (hidden/32, tokens, 1). Output is [token][stream][channel].
+__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(32, 1, 1)))
 kernel void embed_q5k(global const uint* ids, global const uchar* table, global float* y,
                             uint hidden, uint streams, uint vocab) {
   const uint token=get_group_id(1), i=get_global_id(0), row=ids[token];

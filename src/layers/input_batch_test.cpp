@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
     const size_t ple_at=size_t(guard)+size_t(tokens)*wide;
     auto individual=test_value(ZeBatch::create(*context,2*tokens));
     for (uint32_t t=0;t<tokens;++t) {
-      test_ok(individual.add("embedding",embed.kernel,{hidden/128,1,1},{128,1,1},
+      test_ok(individual.add("embedding",embed.kernel,{hidden/32,1,1},{32,1,1},
           {ZeArg(ids_b,(t+1)*4),table,ZeArg(sequential,(size_t(guard)+size_t(t)*wide)*4),
            u(hidden),u(streams),u(vocab)},false));
       test_ok(individual.add("ple_decode",decode.kernel,{(ple_hidden+127)/128,1,1},{128,1,1},
@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     }
     test_ok(individual.prepare());
     auto together=test_value(ZeBatch::create(*context,2));
-    test_ok(together.add("embedding",embed.kernel,{hidden/128,tokens,1},{128,1,1},
+    test_ok(together.add("embedding",embed.kernel,{hidden/32,tokens,1},{32,1,1},
         {ZeArg(ids_b,4),table,ZeArg(batched,guard*4),u(hidden),u(streams),u(vocab)},false));
     test_ok(together.add("ple_decode",decode.kernel,{(ple_hidden+127)/128,tokens,1},{128,1,1},
         {rows_b,ZeArg(batched,ple_at*4),u(ple_hidden)}));

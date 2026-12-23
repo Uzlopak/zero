@@ -49,6 +49,11 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
   `:ud`, constants too. Either mistake gives wrong addresses now and then, and resets the GPU.
 - The thread-end message must not sit in a register a store is still reading: with 256 registers use `r240`, not `r127`.
 - `ocloc asm` exits 0 on a parse error; the module then fails to load.
+- Hardware threads run in pairs that follow one `jmpi`. A condition that can differ between threads (id out of range, idle group) must not
+  steer a `jmpi`: use `goto`/`join`, or run on with the stores predicated off (`embed_q5k` variants). Loop counts equal in all threads are fine.
+- A float instruction reads its source from the same lane positions as its destination. `mov r38.0<1>:f r38.4<1;1,0>:f` moves nothing useful:
+  use `:ud`. Packed `:uw` does not convert to `:f` or `:hf` either: widen to `:ud` first.
+- `I@n` in a float instruction counts integer instructions only. A run of conversions after a run of integer writes needs `I@1`.
 
 ## Design
 
@@ -103,7 +108,7 @@ at run time, so it does not prove the kernel is unused.
 | common | advanced_dry | 8 | 128 | 259 | 0 | 27 | 0 | 1 |
 | common | advanced_filter | 8 | 128 | 2174 | 0 | 903 | 0 | 1 |
 | common | dense_q6k_m8 | 8 | 128 | 838 | 0 | 80 | 0 | 3 |
-| common | embed_q5k | 8 | 128 | 133 | 0 | 15 | 0 | 5 |
+| common | embed_q5k | 8 | 128 | 12 | 0 | 9 | 0 | 5 |
 | common | grammar_commit | 8 | 128 | 42 | 0 | 19 | 0 | 1 |
 | common | grammar_counted_commit | 8 | 128 | 50 | 0 | 19 | 0 | 1 |
 | common | grammar_counted_mask | 8 | 128 | 98 | 0 | 13 | 0 | 1 |

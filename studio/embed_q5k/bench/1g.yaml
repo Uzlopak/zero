@@ -8,9 +8,27 @@ buffers:
   y: {bytes: 16777216}
 stages:
   - kernel: embed_q5k
-    grid: [32, 256, 1]
-    group: [128, 1, 1]
+    grid: [128, 256, 1]
+    group: [32, 1, 1]
     args: [ids, table, y, 4096, 4, 320000]
     variants:
+      group128: {grid: [32, 256, 1], group: [128, 1, 1]}
       simd16: {grid: [32, 256, 1], group: [128, 1, 1]}
+      block256: {grid: [16, 256, 1], group: [8, 1, 1]}
+      block256-w16: {grid: [16, 256, 1], group: [8, 1, 1]}
+      block128: {grid: [32, 256, 1], group: [8, 1, 1]}
+      block64: {grid: [64, 256, 1], group: [8, 1, 1]}
+      block256-g64: {grid: [2, 256, 1], group: [64, 1, 1]}
+      block128-g128: {grid: [2, 256, 1], group: [128, 1, 1]}
+      block64-g128: {grid: [4, 256, 1], group: [128, 1, 1]}
+      row: {grid: [1, 256, 1], group: [8, 1, 1]}
+      bstore: {grid: [32, 256, 1], group: [128, 1, 1]}
+      lean8: {grid: [32, 256, 1], group: [128, 1, 1]}
+      lean8-exit: {grid: [32, 256, 1], group: [128, 1, 1]}
+      lean8-g8: {grid: [512, 256, 1], group: [8, 1, 1]}
+      lean8-g16: {grid: [256, 256, 1], group: [16, 1, 1]}
+      lean8-g32: {grid: [128, 256, 1], group: [32, 1, 1]}
+      lean16: {grid: [16, 256, 1], group: [128, 1, 1]}
+      lean32: {grid: [8, 256, 1], group: [128, 1, 1]}
+      block128-line: {grid: [32, 256, 1], group: [8, 1, 1]}
 outputs: [y]

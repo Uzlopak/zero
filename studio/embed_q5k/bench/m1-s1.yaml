@@ -1,0 +1,34 @@
+# The engine's shape: 1 token(s) of 2048 channels into 1 stream(s), Qwen4-sized table.
+name: embed_q5k-m1-s1
+reference: embed_q5k
+elements: 2048
+buffers:
+  ids: {bytes: 16, words: [88676]}
+  table: {bytes: 349634560, fill: fp16}
+  y: {bytes: 8192}
+stages:
+  - kernel: embed_q5k
+    grid: [64, 1, 1]
+    group: [32, 1, 1]
+    args: [ids, table, y, 2048, 1, 248320]
+    variants:
+      group128: {grid: [16, 1, 1], group: [128, 1, 1]}
+      simd16: {grid: [16, 1, 1], group: [128, 1, 1]}
+      block256: {grid: [8, 1, 1], group: [8, 1, 1]}
+      block256-w16: {grid: [8, 1, 1], group: [8, 1, 1]}
+      block128: {grid: [16, 1, 1], group: [8, 1, 1]}
+      block64: {grid: [32, 1, 1], group: [8, 1, 1]}
+      block256-g64: {grid: [1, 1, 1], group: [64, 1, 1]}
+      block128-g128: {grid: [1, 1, 1], group: [128, 1, 1]}
+      block64-g128: {grid: [2, 1, 1], group: [128, 1, 1]}
+      row: {grid: [1, 1, 1], group: [8, 1, 1]}
+      bstore: {grid: [16, 1, 1], group: [128, 1, 1]}
+      lean8: {grid: [16, 1, 1], group: [128, 1, 1]}
+      lean8-exit: {grid: [16, 1, 1], group: [128, 1, 1]}
+      lean8-g8: {grid: [256, 1, 1], group: [8, 1, 1]}
+      lean8-g16: {grid: [128, 1, 1], group: [16, 1, 1]}
+      lean8-g32: {grid: [64, 1, 1], group: [32, 1, 1]}
+      lean16: {grid: [8, 1, 1], group: [128, 1, 1]}
+      lean32: {grid: [4, 1, 1], group: [128, 1, 1]}
+      block128-line: {grid: [16, 1, 1], group: [8, 1, 1]}
+outputs: [y]

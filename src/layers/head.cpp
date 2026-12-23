@@ -15,7 +15,7 @@ Status Qwen4ZeHead::embed(ZeBatch& batch, const ZeBuffer& ids, const ZeBuffer& t
   if (!hidden || hidden%256 || !streams || !vocab) return failure("Qwen4: unsupported embedding shape");
   ZERO_ASSIGN(block,qwen4_ze_block_bytes(GgufType::Q5_K));
   if (table.size()<size_t(vocab)*(hidden/256)*block) return failure("Qwen4: the embedding table is too short");
-  return batch.add("embedding",embed_.kernel,{hidden/128,1,1},{128,1,1},
+  return batch.add("embedding",embed_.kernel,{hidden/32,1,1},{32,1,1},
       {ids,ZeArg(table).reads(table.size()/vocab),residual,ZeArg::u32(hidden),ZeArg::u32(streams),ZeArg::u32(vocab)});
 }
 

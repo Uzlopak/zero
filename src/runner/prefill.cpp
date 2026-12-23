@@ -186,8 +186,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       const auto count=adjacent?adjacent_chunk:width;
       for (uint32_t start=0;start<width;start+=count) {
         const auto& buffers=adjacent?p->adjacent_->halves[start/count].buffers:p->buffers_;
-        ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/128,count,1},
-            {128,1,1},{ZeArg(p->ids_,start*4),ZeArg(*table).reads(table->size()/config.vocab*count),
+        ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/32,count,1},
+            {32,1,1},{ZeArg(p->ids_,start*4),ZeArg(*table).reads(table->size()/config.vocab*count),
              *buffers.at("residual"),ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)}));
       }
     }

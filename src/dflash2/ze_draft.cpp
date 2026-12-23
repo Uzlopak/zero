@@ -58,7 +58,7 @@ Result<Dflash2ZeDraft> Dflash2ZeDraft::create(ZeContext& context, const std::str
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   // Row 0 is the anchor's embedding, rows 1 .. 7 the mask's.
   for (uint32_t r=0;r<c.block;++r)
-    ZERO_CHECK(d.embed_.add("embedding",d.drafter_.kernel("embed_q5k").kernel,{hidden/128,1,1},{128,1,1},
+    ZERO_CHECK(d.embed_.add("embedding",d.drafter_.kernel("embed_q5k").kernel,{hidden/32,1,1},{32,1,1},
         {ZeArg(d.words_,r?4:0),*table,ZeArg(d.drafter_.input(),size_t(r)*hidden*4),u(hidden),u(1),u(vocab)},r+1==c.block));
   ZERO_CHECK(d.embed_.prepare());
   // The head on rows 1 .. 7 in one pass over the matrix, then the top-16, the gates and the walk.

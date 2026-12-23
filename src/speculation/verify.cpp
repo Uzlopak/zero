@@ -126,7 +126,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   ZERO_ASSIGN(commit,ZeBatch::create(context,(config.layers+8)*uint32_t(std::max<size_t>(1,segments.size()))));
   v->commit_.emplace(std::move(commit));
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
-  ZERO_CHECK(v->trunk_->add("embedding",v->kernels_.at("embed_q5k").kernel,{config.hidden/128,width,1},{128,1,1},
+  ZERO_CHECK(v->trunk_->add("embedding",v->kernels_.at("embed_q5k").kernel,{config.hidden/32,width,1},{32,1,1},
       {v->ids_,ZeArg(*table).reads(table->size()/config.vocab*width),*v->buffers_.at("residual"),ZeArg::u32(config.hidden),
        ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)}));
   for (uint32_t i=0;i<config.layers;++i) {

@@ -48,7 +48,7 @@ Result<std::vector<char>> studio_reference_embed_q5k(const StudioCase& spec, con
   for (size_t t=0;t<tokens;++t) {
     uint32_t row;
     std::memcpy(&row,ids->second.data()+t*4,4);
-    if (row>=vocab) return failure("studio: embed_q5k: token id outside the vocabulary");
+    if (row>=vocab) continue;  // writes nothing
     for (uint32_t c=0;c<hidden;++c) {
       const auto* block=reinterpret_cast<const unsigned char*>(table->second.data())+(size_t(row)*(hidden/256)+c/256)*176;
       uint16_t dh,dminh;
