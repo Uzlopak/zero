@@ -148,7 +148,7 @@ class Qwen4ZePrefill {
   friend class Qwen4ZeVerify;
   // layers: how many the chunk runs (a layer's last combine norms the next one's streams when that is next).
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer, uint32_t layers, Qwen4ZeVerify* pending=nullptr,
-                                    const PrefillHalf* half=nullptr);
+                                    PrefillHalf* half=nullptr);
   [[nodiscard]] Status record_adjacent(ZeBatch&,uint32_t layer,uint32_t layers);
   ZeContext& context_;
   Qwen4ZeWeights& w_;

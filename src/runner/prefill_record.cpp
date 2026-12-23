@@ -8,15 +8,15 @@
 
 namespace zero {
 Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers, Qwen4ZeVerify* pending,
-                                    const PrefillHalf* half) {
+                                    PrefillHalf* half) {
   const uint32_t live=pending?pending->width:half?adjacent_chunk:width;
   const bool defer_experts=half && i!=0;
   const bool joint=pending && !pending->segments_.empty();
   const auto& step=pending?pending->step_:half?half->step:step_;
   const auto& engram_rows=pending?pending->rows_:half?half->rows:rows_;
   const auto& activations=half?half->buffers:buffers_;
-  auto& dense=pending?pending->dense_gate_:dense_gate_;
-  auto& sparse=pending?pending->sparse_gate_:sparse_gate_;
+  auto& dense=pending?pending->dense_gate_:half?half->dense:dense_gate_;
+  auto& sparse=pending?pending->sparse_gate_:half?half->sparse:sparse_gate_;
   batch.set_section("layer "+std::to_string(i));
   const auto p="blk."+std::to_string(i)+".";
   const uint32_t m=projection_width(live), hidden=c_.hidden, streams=c_.hc_count, wide=hidden*streams, rank=c_.hc_rank;
@@ -341,11 +341,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       batch.set_gate(nullptr);
       const ZeArg gates(buffer("qg"),size_t(at)*heads*2*d*4);
       // Partials are local to this slice. Store scales and DPAS tiles at their chunk offsets.
-      // Paired chunks can have different Z counts. Each merge reads its own
-      // launch grid. A closed dense gate selects the full QSA stride.
-      const ZeArg grid(dense->args,half?(dense->used-1)*ZeGate::kStrideBytes:0);
+      // Every slot of a gate holds the same grid. A closed dense gate selects the full QSA stride.
       ZERO_CHECK(add("attn_merge_q16_compact",{heads,slice,1},64,
-          {buffer("partials"),gates,tiles,u(m),u(heads),u(at),grid}));
+          {buffer("partials"),gates,tiles,u(m),u(heads),u(at),dense->args}));
     }
     return xmx(*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
   };

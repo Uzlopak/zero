@@ -156,10 +156,9 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
     Qwen4ZePrefill* last=nullptr;
     // Both chunks must already be in this call. Never delay a scheduler
     // yield, cross a saved prefix or change the leading exact rows.
-    if (can_combine && adjacent_prompt(tokens_.size(),tokens.size(),qsa_blocks()) &&
-        adjacent_supported(c_,positions_) && !weights_->paged_state() && !weights_->experts() &&
-        !weights_->prefix() && !bound_prefix_ &&
-        !options_.vision_server && !yield && !taps_ && !dflash_ && !prefill_observer_) {
+    if (can_combine && adjacent_supported(c_,positions_) && !weights_->paged_state() && !weights_->experts() &&
+        !weights_->prefix() && !bound_prefix_ && !options_.vision_server && !yield && !taps_ && !dflash_ &&
+        !prefill_observer_ && tokens.size()-i>=adjacent_width) {
       if (!adjacent_) {
         const auto free=available_memory();
         const auto reserve=std::max(minimum_sequence_free_bytes,uint64_t(options_.expert_cache_memory_reserve_mib)<<20);
@@ -173,10 +172,9 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
             return failed(std::unexpected(graph.error()));
         }
       }
-      if (adjacent_) {
+      for (;adjacent_ && tokens.size()-i>=adjacent_width;i+=adjacent_width) {
         last=adjacent_.get();
-        ZERO_CHECK(failed(chunk(*last,tokens.first(adjacent_width))));
-        i=adjacent_width;
+        ZERO_CHECK(failed(chunk(*last,tokens.subspan(i,adjacent_width))));
       }
     }
     if (plan.combined && !last) {

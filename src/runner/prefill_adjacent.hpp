@@ -1,11 +1,12 @@
 #pragma once
 #include "layers/attn.hpp"
 #include "model/config.hpp"
-#include "ze/buffer.hpp"
+#include "ze/batch.hpp"
 
 #include <array>
 #include <deque>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,16 +22,6 @@ inline bool adjacent_supported(const Qwen4Config& c,uint32_t positions) {
          c.heads==16 && c.head_dim==256 && c.indexer_top_k==2048 && c.hc_rank==256 &&
          c.key_heads==16 && c.value_heads==32 && c.state_size==128 && c.inner==4096 &&
          c.recurrent.size()==c.layers && c.recurrent.front();
-}
-
-inline bool adjacent_prompt(size_t position,size_t tokens,uint32_t blocks) {
-  return !position && tokens>=adjacent_width && tokens%8==0 && !qwen4_qsa_selects_at(adjacent_width-1,blocks);
-}
-
-inline constexpr uint32_t adjacent_segments(uint32_t slot) {
-  constexpr auto slices=adjacent_chunk/qwen4_attn_slice;
-  static_assert(adjacent_chunk%qwen4_attn_slice==0);
-  return (slot/slices)%2==0?adjacent_chunk/64:qwen4_attn_segments;
 }
 
 // Offsets and lengths are in 32-bit words relative to the original 1,024-row
@@ -58,6 +49,8 @@ inline bool adjacent_fits(uint64_t available,uint64_t reserve,uint64_t bytes) {
 struct PrefillHalf {
   std::map<std::string,const ZeBuffer*> buffers;
   ZeBuffer step,rows;
+  // The second chunk may cross into sparse attention while the first stays dense.
+  std::optional<ZeGate> dense,sparse;
 };
 
 struct AdjacentPrefill {

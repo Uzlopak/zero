@@ -112,10 +112,12 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   const uint32_t headers=width+(pair.peer || adjacent?4:2);
   ZERO_CHECK(host(p->step_,headers*16));
   ZERO_CHECK(host(p->rows_,width*p->row_bytes_));
-  ZERO_ASSIGN(dense,ZeGate::create(context,false,ZeGate::kSlots*(adjacent?2:1)));
-  p->dense_gate_.emplace(std::move(dense));
-  ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots*(adjacent?2:1)));
-  p->sparse_gate_.emplace(std::move(sparse));
+  if (!adjacent) {
+    ZERO_ASSIGN(dense,ZeGate::create(context));
+    p->dense_gate_.emplace(std::move(dense));
+    ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots));
+    p->sparse_gate_.emplace(std::move(sparse));
+  }
   p->stride_=std::max(1u,positions/config.pool);
 
   // Allow a short tail to share the largest graph even in a tight context.
@@ -233,12 +235,13 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     return failure("Qwen4: unsettled delta-net state",ErrorCode::internal);
   std::memcpy(ids_.mapped(),tokens.data(),tokens.size_bytes());
   uint32_t* step=step_.data<uint32_t>();
-  if (adjacent_) {
-    // Both halves have fixed absolute positions and separate step headers.
-    if (position || observer || yield) return failure("invalid adjacent prompt submission");
-  } else {
-    step[0]=position;
-    for (uint32_t t=0;t<tokens.size();++t) step[(t+1)*4]=position+t;
+  if (adjacent_ && (observer || yield)) return failure("invalid adjacent prompt submission");
+  // Each half of an adjacent graph has its own step header, followed by its tokens' entries.
+  const uint32_t rows=adjacent_?adjacent_chunk:uint32_t(tokens.size());
+  for (uint32_t first=0;first<tokens.size();first+=rows) {
+    uint32_t* header=step+first/rows*adjacent_steps*4;
+    header[0]=position+first;
+    for (uint32_t t=0;t<rows;++t) header[(t+1)*4]=position+first+t;
   }
   uint32_t end=position+uint32_t(tokens.size());
   if (pair_.peer) {
@@ -249,11 +252,17 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   }
   // All dense gate slots dispatch attn_g8. On each replay set Z before
   // opening the gate, including when a short prompt follows a long one.
-  const uint32_t runs=dense_segments(0,end);
-  auto* grids=dense_gate_->grids.data<uint32_t>();
-  for (uint32_t slot=0;slot<dense_gate_->used;++slot)
-    grids[slot*(ZeGate::kStrideBytes/sizeof(uint32_t))+2]=adjacent_?adjacent_segments(slot):runs;
-  ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,end-1,c_.indexer_top_k/c_.pool));
+  const auto open=[&](ZeGate& dense,const ZeGate& sparse,uint32_t last)->Status {
+    const uint32_t runs=dense_segments(0,last+1);
+    auto* grids=dense.grids.data<uint32_t>();
+    for (uint32_t slot=0;slot<dense.used;++slot) grids[slot*(ZeGate::kStrideBytes/sizeof(uint32_t))+2]=runs;
+    return qwen4_qsa_open(dense,sparse,last,c_.indexer_top_k/c_.pool);
+  };
+  // Each chunk of a pair takes the path of its own last row, as it would alone.
+  if (adjacent_) for (uint32_t i=0;i<adjacent_->halves.size();++i) {
+    auto& half=adjacent_->halves[i];
+    ZERO_CHECK(open(*half.dense,*half.sparse,position+(i+1)*adjacent_chunk-1));
+  } else ZERO_CHECK(open(*dense_gate_,*sparse_gate_,end-1));
   if (yield) {
     if (!midpoint_ || profile) return failure("invalid prefill layer yield",ErrorCode::internal);
     ZERO_CHECK(batches_.front().run());

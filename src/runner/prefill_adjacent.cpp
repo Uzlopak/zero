@@ -63,6 +63,10 @@ Status AdjacentPrefill::bind(ZeContext& context,const Qwen4Config& c,std::map<st
     ZERO_ASSIGN(engram,ZeBuffer::view(rows,i*rows.size()/2,rows.size()/2));
     half.step=std::move(header);
     half.rows=std::move(engram);
+    ZERO_ASSIGN(dense,ZeGate::create(context));
+    half.dense.emplace(std::move(dense));
+    ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots));
+    half.sparse.emplace(std::move(sparse));
   }
   using enum AdjacentScope;
   for (const auto& range:adjacent_ranges(c)) {
@@ -77,7 +81,7 @@ Status AdjacentPrefill::bind(ZeContext& context,const Qwen4Config& c,std::map<st
 }
 
 Status Qwen4ZePrefill::record_adjacent(ZeBatch& batch,uint32_t layer,uint32_t layers) {
-  for (const auto& half:adjacent_->halves) ZERO_CHECK(record_layer(batch,layer,layers,nullptr,&half));
+  for (auto& half:adjacent_->halves) ZERO_CHECK(record_layer(batch,layer,layers,nullptr,&half));
   // Layer zero uses the shared expert's INT16 input and finishes in each half.
   if (!layer) return {};
 

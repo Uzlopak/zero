@@ -76,6 +76,10 @@ void check_adjacent_scratch(const Qwen4Config& model) {
             l("low"),r("low"),both("outputs")});
   separate({l("residual"),r("residual"),r("query"),r("key_normed"),r("value"),r("ple_gated"),r("ple_normed")});
   separate({r("qkv"),r("conv"),r("z"),r("delta"),l("mixed"),l("shared"),l("low"),l("key_normed")});
+  // Sparse attention scores live in the partials allocation, before attention writes there.
+  test_require(r("scores").owner==r("partials").owner,"scores share the attention workspace");
+  separate({r("scores"),r("qg"),r("q"),r("cells"),l("mixed"),l("shared"),l("low"),l("gate_sum"),l("routes"),
+            r("low"),r("norms"),l("residual"),r("residual")});
   separate({r("qg"),r("partials"),r("q"),l("mixed"),l("shared"),l("low"),l("gate_sum"),l("routes"),
             r("low"),r("norms")});
   separate({both("mixed"),both("x16_tiles"),both("order"),both("counts"),both("routes")});
@@ -104,10 +108,6 @@ int main() {
     model.recurrent.assign(model.layers,true);
     test_require(adjacent_supported(model,2048) && !adjacent_supported(model,2047) &&
                  !adjacent_supported(config,2048),"restrict the paired expert graph to its tested shape");
-    test_require(adjacent_prompt(0,2048,512) && adjacent_prompt(0,2304,512) &&
-                 !adjacent_prompt(0,2047,512) && !adjacent_prompt(0,2049,512) &&
-                 !adjacent_prompt(0,2048,511) && !adjacent_prompt(1024,2048,512),
-                 "keep short calls, leading remainders and sparse transitions separate");
     check_adjacent_scratch(model);
     check_sibling_scratch(model);
     model.recurrent[0]=false;
@@ -117,8 +117,6 @@ int main() {
     test_require(bytes>(114u<<20) && bytes<(115u<<20) && adjacent_fits(bytes+4096,4096,bytes) &&
                  !adjacent_fits(bytes+4095,4096,bytes) && !adjacent_fits(1,4096,bytes),
                  "preserve headroom without unsigned underflow");
-    test_require(adjacent_segments(3)==16 && adjacent_segments(4)==32 &&
-                 adjacent_segments(8)==16 && adjacent_segments(15)==32,"per-chunk attention grids");
   }
   for (const size_t rows:{8u,256u,1024u}) for (const size_t stride:{1024u,65536u,1048576u}) {
     const auto layout=prefill_scratch(config,rows,stride,2*config.experts,config.layers);

@@ -79,10 +79,10 @@ struct Snapshot {
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
-  std::vector<uint32_t> tokens(adjacent?2312:1040);
+  std::vector<uint32_t> tokens(adjacent?8200:1040);
   for (size_t i=0;i<tokens.size();++i) tokens[i]=uint32_t(100+i*31%10000);
   Qwen4ZeOptions options;
-  options.positions=adjacent?4096:1100; options.nvfp4_kv=nvfp4; options.checkpoints.count=0;
+  options.positions=adjacent?8448:1100; options.nvfp4_kv=nvfp4; options.checkpoints.count=0;
   if (drafter) {
     options.dflash2=drafter;
     if (exact_tail) options.dflash2_exact_tail=32;
@@ -94,7 +94,8 @@ struct Snapshot {
   size_t offset=0;
   constexpr int plain[]{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530};
   constexpr int draft[]{1,8,11,14,31,32,39,40,43,62,70,72,264,520};
-  constexpr int paired[]{2048,2304};
+  // The first two cross into sparse attention within the second chunk. Later pairs are sparse throughout.
+  constexpr int paired[]{2053,2055,2048,2304,4096,5131,8192};
   const auto lengths=adjacent?std::span<const int>(paired):drafter?std::span<const int>(draft):std::span<const int>(plain);
   for (int count:lengths) {
     const auto input=std::span(tokens).subspan(offset%8,size_t(count)+(adjacent?0:8));

@@ -343,14 +343,14 @@ versus 38.99 GB written. Keep the 128-GRF packer for this schedule.
 
 ### Routing adjacent chunks in the runner
 
-The [runner](../src/runner/prompt.cpp) now uses the 128-GRF schedule for
-the first two 1,024-token chunks of an eligible 35B-A3B prompt. It was
-limited to the NVFP4 KV cache until 2026-12-23 and now also runs with FP32.
-The call must start at position zero, contain at least 2,048 tokens
-and have no leading exact remainder. Any later chunks use the existing
-schedule. Separate calls stay separate. Paged sequences, sparse transitions,
-streamed experts, visual prompts, speculation, observation and layer yields
-keep their existing paths.
+The [runner](../src/runner/prompt.cpp) uses the 128-GRF schedule for every
+two full 1,024-token chunks that one call of an eligible 35B-A3B prompt
+still holds, at any position, with either KV cache. Leading exact rows run
+first, and a last single chunk uses the existing schedule. Each chunk has
+its own attention gates and takes the dense or sparse path of its last row,
+as it would alone. Separate calls stay separate. Paged sequences, streamed
+experts, visual prompts, speculation, observation and layer yields keep
+their existing paths.
 
 The [paired graph](../src/runner/prefill_adjacent.cpp) uses views into
 the 1,024-token graph's device scratch. Each chunk embeds directly into
@@ -415,10 +415,21 @@ runs per version with five repetitions each, versions and modes interleaved:
 TG64 averaged 23.93 and 23.79 with FP32 (one run at 23.37 had a slow
 repetition), 22.54 and 22.52 with NVFP4.
 
-Pairing needs a prompt length divisible by eight. Other lengths first run
-one to seven exact tokens, which pushes the end of the second chunk past
-position 2,048, where attention becomes sparse. The paired graph only
-records dense attention.
+Until then pairing covered only the first two chunks of a prompt whose
+length was divisible by eight, because both chunks shared one dense
+attention gate. With a gate for each chunk, state, logits and tokens match
+separate calls bit for bit at 2,048, 2,053, 2,055, 2,304, 4,096, 5,131 and
+8,192 tokens in both modes. Unprofiled prompt speed in tokens/s, all
+experts resident, versions interleaved, `-b 8192 -n 0`:
+
+| Prompt | Runs per version | Before | After | Mean |
+|---|---:|---:|---:|---:|
+| NVFP4, 2,053 | 4 | 570.88 (567.59-578.59) | 586.44 (580.84-602.79) | +2.7% |
+| NVFP4, 8,192 | 3 | 562.22 (560.48-563.89) | 572.01 (570.51-574.34) | +1.7% |
+| FP32, 8,192 | 2 | 561.63 (558.40-564.87) | 567.02 (565.98-568.06) | +1.0% |
+
+One run at 602.79 lifts the first row. Its medians are 568.68 and 581.06
+(+2.2%). `zero serve` feeds 1,024-token pieces and never pairs.
 
 ### Isolating the scratch layout from the paired schedule
 
@@ -525,7 +536,8 @@ memory on this machine.
 
 Use the real-model check to compare one call against separate calls on
 the same runner. It requires the paired graph to have been created and
-compares the saved state, logits and selected IDs at 2,048 and 2,304 tokens.
+compares the saved state, logits and selected IDs at seven lengths from
+2,048 to 8,192 tokens in both KV modes.
 
 ```bash
 cmake --build build --parallel 4 --target qwen4_ze_prefill_exact_check
