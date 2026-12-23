@@ -116,4 +116,17 @@ int main(int argc, char** argv) {
       qwen4_test_close("batched PLE history",{batched[history].data<float>()+guard,past.size()},past);
     }
   }
+  // Nothing to commit (no taps, one tap, no tokens): the history stays as it is.
+  constexpr uint32_t channels=1024;
+  const auto before=qwen4_test_noise(rng,size_t(channels)*9,1.f);
+  const auto inputs=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(channels)*9,1.f));
+  for (const auto& [none,tokens]:{std::pair{0u,3u},std::pair{1u,3u},std::pair{4u,0u}}) {
+    const auto kept=qwen4_test_upload(*context,before);
+    const auto step=qwen4_test_upload(*context,std::vector<uint32_t>{0,tokens,0,0});
+    auto batch=test_value(ZeBatch::create(*context,1));
+    test_ok(batch.add("ple_accept",accept.kernel,{channels/128,1,1},{128,1,1},{inputs,kept,step,u(channels),u(none),u(3)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    test_require(!std::memcmp(kept.mapped(),before.data(),kept.size()),"ple_accept wrote with nothing to commit");
+  }
 }

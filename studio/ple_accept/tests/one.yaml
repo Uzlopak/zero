@@ -1,0 +1,31 @@
+# One token: every row but the last moves up by one. The 4 KiB behind the history must stay as they were.
+name: ple_accept-one
+reference: ple_accept
+elements: 8192
+buffers:
+  normed: {bytes: 32768, fill: noise}
+  history: {bytes: 299008, fill: noise}
+  step: {bytes: 16, words: [0, 1]}
+stages:
+  - kernel: ple_accept
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, history, step, 8192, 4, 3]
+    variants:
+      c32-all: {grid: [64, 1, 1], group: [32, 1, 1]}
+      c32-serial: {grid: [32, 1, 1], group: [64, 1, 1]}
+      c32-stream: {grid: [32, 1, 1], group: [64, 1, 1]}
+      c64-stream: {grid: [32, 1, 1], group: [32, 1, 1]}
+      c16-ahead3: {grid: [32, 1, 1], group: [128, 1, 1]}
+      c128-all-g256: {grid: [16, 1, 1], group: [32, 1, 1]}
+      c8-short: {grid: [64, 1, 1], group: [128, 1, 1]}
+      c16-short: {grid: [32, 1, 1], group: [128, 1, 1]}
+      c16-short-g8: {grid: [64, 1, 1], group: [64, 1, 1]}
+      c32-short: {grid: [32, 1, 1], group: [64, 1, 1]}
+      c32-short-g4: {grid: [64, 1, 1], group: [32, 1, 1]}
+      c64-short: {grid: [16, 1, 1], group: [64, 1, 1]}
+      c64-short-g4: {grid: [32, 1, 1], group: [32, 1, 1]}
+      block-messages: {grid: [64, 1, 1], group: [128, 1, 1]}
+      running-address: {grid: [64, 1, 1], group: [128, 1, 1]}
+      shipped-local-ids: {grid: [64, 1, 1], group: [128, 1, 1]}
+outputs: [history]

@@ -1,0 +1,31 @@
+# More tokens than rows: the last nine count. The 4 KiB behind the history must stay as they were.
+name: ple_accept-chunk
+reference: ple_accept
+elements: 1024
+buffers:
+  normed: {bytes: 163840, fill: noise}
+  history: {bytes: 40960, fill: noise}
+  step: {bytes: 16, words: [0, 40]}
+stages:
+  - kernel: ple_accept
+    grid: [8, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, history, step, 1024, 4, 3]
+    variants:
+      c32-all: {grid: [8, 1, 1], group: [32, 1, 1]}
+      c32-serial: {grid: [4, 1, 1], group: [64, 1, 1]}
+      c32-stream: {grid: [4, 1, 1], group: [64, 1, 1]}
+      c64-stream: {grid: [4, 1, 1], group: [32, 1, 1]}
+      c16-ahead3: {grid: [4, 1, 1], group: [128, 1, 1]}
+      c128-all-g256: {grid: [2, 1, 1], group: [32, 1, 1]}
+      c8-short: {grid: [8, 1, 1], group: [128, 1, 1]}
+      c16-short: {grid: [4, 1, 1], group: [128, 1, 1]}
+      c16-short-g8: {grid: [8, 1, 1], group: [64, 1, 1]}
+      c32-short: {grid: [4, 1, 1], group: [64, 1, 1]}
+      c32-short-g4: {grid: [8, 1, 1], group: [32, 1, 1]}
+      c64-short: {grid: [2, 1, 1], group: [64, 1, 1]}
+      c64-short-g4: {grid: [4, 1, 1], group: [32, 1, 1]}
+      block-messages: {grid: [8, 1, 1], group: [128, 1, 1]}
+      running-address: {grid: [8, 1, 1], group: [128, 1, 1]}
+      shipped-local-ids: {grid: [8, 1, 1], group: [128, 1, 1]}
+outputs: [history]

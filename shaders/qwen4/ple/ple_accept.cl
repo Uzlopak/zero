@@ -8,7 +8,7 @@ kernel void ple_accept(global const float* normed, global float* history, global
   const uint c = get_global_id(0);
   if (c >= channels) return;
   const uint rows = (taps - 1) * dilation, n = step[1];
-  if (!n) return;
+  if ((int)rows <= 0 || !n) return;  // signed: no taps give -dilation rows
   #pragma nounroll
   for (uint r = 0; r < rows; ++r) {
     const uint at = r + n;

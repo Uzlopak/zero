@@ -6,27 +6,17 @@
 // Arguments (inferred from use): normed r4.4-5, history r4.6-7, step r5.0-1, channels r5.2, taps r5.3,
 // dilation r5.4. Per lane: c r6; rows = (taps - 1) * dilation r8; n = step[1] r11; r r3.4; at = r + n r3.5.
 L0:
-// Prologue (compiler boilerplate): the per-thread payload and the arguments, by oword block reads.
-(W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
-(W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
-(W)     and (1|M0)               r127.0<1>:uw  r0.4<0;1,0>:uw    0xFF:uw             
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x20:ud              {I@2}
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
-(W)     mad (1|M0)               r127.2<1>:ud  r127.2<0;0>:ud    r127.0<0;0>:uw    0x60:uw              {I@1}
-(W)     mov (8|M0)               r4.0<1>:ud    r1.0<1;1,0>:ud                  
-(W)     send.dc0 (8|M0)          r1       r127    null:0  0x0            0x022843FD           {A@1,$0} // wr:1h+0, rd:2; oword aligned block read x4
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x40:uw              {$0.src}
-(W)     send.dc0 (8|M0)          r3       r127    null:0  0x0            0x021842FD           {A@1,$1} // wr:1h+0, rd:1; oword aligned block read x2
-        nop                    
-        nop                    
-(W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                              {$1.src}
-(W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
-(W)     send.dc0 (8|M0)          r5       r127    null:0  0x0            0x021842FD           {A@1,$2} // wr:1h+0, rd:1; oword aligned block read x2
-(W)     mov (8|M0)               r2.0<1>:ud    r0.0<1;1,0>:ud                   {$0.dst}
-(W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
-        sync.nop                             null                             {Compacted,A@1}
-        sync.nop                             null                             {Compacted,$1.dst}
+// Start without local ids: a lane is thread number * 8 + lane. The arguments past the first 32 bytes come by an oword block read.
+// No float instruction may copy an address: the denormal mode is not set.
+(W)     mov (8|M0) r4.0<1>:ud r1.0<1;1,0>:ud
+(W)     mov (1|M0) r127.0<1>:ud 0x0:ud
+(W)     and (1|M0) r127.2<1>:ud r0.0<0;1,0>:ud 0xFFFFFFC0:ud
+(W)     send.dc0 (8|M0) r5 r127 null:0 0x0 0x021842FD {A@1,$2}
+(W)     mov (8|M0) r2.0<1>:ud r0.0<1;1,0>:ud
+(W)     and (1|M0) r3.0<1>:ud r0.2<0;1,0>:ud 0xFF:ud
+(W)     shl (1|M0) r3.1<1>:ud r3.0<0;1,0>:ud 3:w {A@1}
+(W)     mov (8|M0) r1.0<1>:uw 0x76543210:uv {A@1}
+(W)     add (8|M0) r1.0<1>:uw r1.0<1;1,0>:uw r3.2<0;1,0>:uw {A@1}
 // c = group id * 128 + local id (r6); lanes with c >= channels leave.
 (W)     shl (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     7:w               {Compacted,A@1}
         add3 (8|M0)              r6.0<1>:d     r3.0<0;0>:d       r1.0<1;0>:uw      r4.0<0>:d        {I@1}
@@ -39,11 +29,11 @@ L368:
 (W)     mul (1|M0)               acc0.0<1>:d   r3.1<0;1,0>:d     r5.8<0;1,0>:uw   {I@1}
 (W)     mach (1|M0)              r8.0<1>:d     r3.1<0;1,0>:d     r5.4<0;1,0>:d   
 (W)     addc (1|M0)              r7.0<1>:ud    r5.0<0;1,0>:ud    0x4:ud              {AccWrEn}
-(W)     cmp (8|M0)    (eq)f1.1   null<1>:d     r8.0<0;1,0>:d     0:w               {I@2}
+(W)     cmp (8|M0)    (le)f1.1   null<1>:d     r8.0<0;1,0>:d     0:w               {I@2}
 (W)     mov (1|M0)               r9.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     mov (1|M0)               r10.0<2>:f    r7.0<0;1,0>:f                    {Compacted,I@3}
+(W)     mov (1|M0)               r10.0<2>:ud   r7.0<0;1,0>:ud                   {I@3}
 (W)     add (1|M0)               r10.1<2>:ud   r9.0<0;1,0>:ud    r5.1<0;1,0>:ud   {I@1}
-// load.ugm.d32x1t: n = step[1] (r11), the same for every lane. rows == 0 or n == 0: nothing to commit.
+// load.ugm.d32x1t: n = step[1] (r11), the same for every lane. rows <= 0 (signed: taps 0 gives -dilation) or n == 0: nothing to commit.
 (W)     send.ugm (1|M0)          r11      r10     null:0  0x0            0x02108580           {A@1,$3} // wr:1+0, rd:1; load.ugm.d32x1t.a64
 (W&~f1.1) cmp (8|M0)  (eq)f1.1   null<1>:d     r11.0<0;1,0>:d    0:w               {$3.dst}
 (f1.1)  goto (8|M0)                          L1240                  L1240                
@@ -119,7 +109,7 @@ L976:
 L1240:
         join (8|M0)                          L1256                                
 L1256:
-(W)     mov (8|M0)               r127.0<1>:f   r2.0<1;1,0>:f                    {Compacted}
+(W)     mov (8|M0)               r127.0<1>:ud  r2.0<1;1,0>:ud
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L1280:
 (W)     mov (16|M0)              null<1>:ud    0xFE58AB41:ud                             
