@@ -9,7 +9,7 @@ Status Qwen4ZeVerify::joint_ple(ZeBatch& batch,const std::string& p,const ZeBuff
   for(auto& s:segments_) {
     ZERO_ASSIGN(history,s.weights->cache(p+"ple_history"));
     const auto at=[&](const char* name){return ZeArg(*buffers_.at(name),size_t(s.first)*wide*4);};
-    ZERO_CHECK(batch.add("ple_conv_m",kernels_.at("ple_conv_m").kernel,{wide/128,1,1},{128,1,1},
+    ZERO_CHECK(batch.add("ple_conv_m",kernels_.at("ple_conv_m").kernel,{wide/256,s.count,1},{128,1,1},
       {at("ple_normed"),at("ple_gated"),conv,*history,at("residual"),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(s.count)},
       s.first+s.count==width));
     ZERO_CHECK(commit_->add("ple_accept",kernels_.at("ple_accept").kernel,{wide/128,1,1},{128,1,1},

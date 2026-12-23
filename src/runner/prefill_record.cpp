@@ -85,7 +85,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
         const uint32_t first=slot?pair_.split:0,count=slot?width-first:pair_.split;
         const auto& state=slot?*other:*history;
         const ZeArg x(buffer("ple_normed"),size_t(first)*wide*4);
-        ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},128,
+        ZERO_CHECK(add("ple_conv_m",{wide/256,count,1},128,
             {x,ZeArg(buffer("ple_gated"),size_t(first)*wide*4),*conv,state,
              ZeArg(buffer("residual"),size_t(first)*wide*4),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(count)}));
         ZERO_CHECK(add("ple_accept",{wide/128,1,1},128,
@@ -94,7 +94,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     } else if (joint) {
       ZERO_CHECK(pending->joint_ple(batch,p,*conv));
     } else {
-      ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},128,{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
+      ZERO_CHECK(add("ple_conv_m",{wide/256,m,1},128,{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
           buffer("residual"),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(m)}));
       if (pending) {
         ZERO_CHECK(pending->commit_->add("ple_accept",kernels_.at("ple_accept").kernel,{wide/128,1,1},{128,1,1},

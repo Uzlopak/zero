@@ -1,0 +1,38 @@
+# Dilation 2, 19 tokens; the 4 KiB behind the output must stay as they were.
+name: ple_conv_m-dilation2
+reference: ple_conv_m
+elements: 9728
+tolerance: 8.2e-7
+absolute: 6.6e-6
+loose: "only the SiLU: the GPU's exp and reciprocal are at most 4.5 ulp off, the FP32 reference 2.4; absolute is that times the largest |gated + residual|, for outputs that cancel"
+buffers:
+  normed: {bytes: 38912, fill: noise}
+  gated: {bytes: 38912, fill: noise}
+  weights: {bytes: 8192, fill: noise}
+  history: {bytes: 12288, fill: noise}
+  residual: {bytes: 43008, fill: noise}
+stages:
+  - kernel: ple_conv_m
+    grid: [2, 19, 1]
+    group: [128, 1, 1]
+    args: [normed, gated, weights, history, residual, 512, 4, 2, 19]
+    variants:
+      simd16: {grid: [4, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [4, 1, 1], group: [128, 1, 1]}
+      shipped-simd8: {grid: [4, 1, 1], group: [128, 1, 1]}
+      c16-t4-keep: {grid: [2, 5, 1], group: [128, 1, 1]}
+      c16-t8-keep: {grid: [2, 3, 1], group: [128, 1, 1]}
+      c16-t16-keep: {grid: [2, 2, 1], group: [128, 1, 1]}
+      c32-t8-keep-g256: {grid: [2, 3, 1], group: [64, 1, 1]}
+      c32-t16-keep-g256: {grid: [2, 2, 1], group: [64, 1, 1]}
+      c16-t8: {grid: [2, 3, 1], group: [128, 1, 1]}
+      c16-all: {grid: [2, 1, 1], group: [128, 1, 1]}
+      c64-all: {grid: [1, 1, 1], group: [64, 1, 1]}
+      c64-t32: {grid: [1, 1, 1], group: [64, 1, 1]}
+      c32-t1: {grid: [2, 19, 1], group: [64, 1, 1]}
+      c64-t1: {grid: [1, 19, 1], group: [64, 1, 1]}
+      c16-t1-short: {grid: [2, 19, 1], group: [128, 1, 1]}
+      c16-t1-rows: {grid: [2, 19, 1], group: [128, 1, 1]}
+      c16-t1-block: {grid: [2, 19, 1], group: [128, 1, 1]}
+      c16-t1-g8: {grid: [4, 19, 1], group: [64, 1, 1]}
+outputs: [residual]

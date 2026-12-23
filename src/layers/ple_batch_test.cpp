@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     const auto step=upload(std::vector<uint32_t>{0,m,0,0});
     auto together=test_value(ZeBatch::create(*context,3));
     test_ok(add_gate(together,key,arg(batched,residual),value,arg(batched,gated),arg(batched,normed),m));
-    test_ok(together.add("ple_conv_m",conv_m.kernel,{wide/128,1,1},{128,1,1},
+    test_ok(together.add("ple_conv_m",conv_m.kernel,{wide/256,m,1},{128,1,1},
         {arg(batched,normed),arg(batched,gated),weights,arg(batched,history),arg(batched,residual),
          u(wide),u(taps),u(dilation),u(m)}));
     test_ok(together.add("ple_accept",accept.kernel,{wide/128,1,1},{128,1,1},

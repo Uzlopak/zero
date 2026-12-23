@@ -250,7 +250,7 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/ple | ple_bf16_m | 8 | 128 | 418 | 0 | 52 | 0 | 3 |
 | qwen4/ple | ple_bf16_wide | 8 | 128 | 755 (all) | 0 | 22 | 0 | 2 |
 | qwen4/ple | ple_conv | 8 | 128 | 119 | 0 | 14 | 0 | 1 |
-| qwen4/ple | ple_conv_m | 8 | 128 | 100 | 0 | 22 | 0 | 5 |
+| qwen4/ple | ple_conv_m | 8 | 128 | 299 | 0 | 20 | 0 | 5 |
 | qwen4/ple | ple_decode | 8 | 128 | 53 | 0 | 7 | 0 | 1 |
 | qwen4/ple | ple_decode_bf16 | 8 | 128 | 41 | 0 | 6 | 0 | 1 |
 | qwen4/ple | ple_gate | 8 | 128 | 1012 | 0 | 167 | 0 | 5 |

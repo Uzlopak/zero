@@ -463,7 +463,7 @@ void engram(ZeContext& context, const std::string& directory, std::mt19937& rng)
           test_ok(batch.add("ple_conv",one.kernel,{channels/128,1,1},{128,1,1},
               {in,g,weights,kept,ZeArg(spare,size_t(t)*channels*4),u(channels),u(taps),u(dilation)}));
       }
-      test_ok(batch.add("ple_conv_m",all.kernel,{channels/128,1,1},{128,1,1},
+      test_ok(batch.add("ple_conv_m",all.kernel,{channels/256,m,1},{128,1,1},
           {normed,gated,weights,history_m,residual_m,u(channels),u(taps),u(dilation),u(m)}));
       test_ok(batch.add("ple_accept",accept.kernel,{channels/128,1,1},{128,1,1},
           {normed,history_m,commit,u(channels),u(taps),u(dilation)}));
