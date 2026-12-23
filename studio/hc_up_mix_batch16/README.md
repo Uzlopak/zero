@@ -18,7 +18,9 @@ Hidden 2,048, 260-float rows, ms:
 | 256 | 0.439 | 0.412 (1.07x) | 0.455 | 0.427 (1.06x) |
 | 64 | 0.148 | 0.141 (1.06x) | 0.150 | 0.142 (1.05x) |
 
-Estimate for the model: about 9 ms per 1,024-token piece, 0.5 % of the prompt. Not measured with `zero bench`.
+In the model, together with the new `hc_down_q8_m32` (`zero bench`, 2,048 tokens, nvfp4, all experts resident, four runs of six a side, alternating):
+631.7 to 637.1 tokens/s on average, +0.9 %. Every new run was ahead of every old one (635.0 the best old mean, 636.5 the worst new). A 1,963-token
+prompt left the same saved state, byte for byte, and gave the same 96 tokens. f32 and MTP were not run on the model.
 
 ## What lost
 

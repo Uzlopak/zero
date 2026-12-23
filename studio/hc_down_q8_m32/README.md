@@ -66,3 +66,7 @@ instead of 0.25, SiLU without the low part of ln 2, and 1.442694 instead of 1.44
 
 `rows-in-lanes-shifted-compacted` is the winner with `{Compacted}` wherever the assembler allows it (18.3 to 13.1 KB of code): 1.542 ms against 1.562
 at 1,024 tokens, ranges overlap. Compacting the shipped kernel changed nothing (1.640 against 1.636).
+
+## In the model
+
+Measured together with the new `hc_up_mix` kernels: +0.9 % on a 2,048-token prompt, see `studio/hc_up_mix_batch16/README.md`.
