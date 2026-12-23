@@ -13,4 +13,8 @@ stages:
     grid: [2, 24576, 1]
     group: [128, 1, 1]
     args: [x, w, z, words, step, 32]
+    variants:
+      rows2: {grid: [2, 12288, 1], group: [128, 1, 1]}
+      rows2-early: {grid: [2, 12288, 1], group: [128, 1, 1]}
+      rows2-grf256: {grid: [2, 12288, 1], group: [128, 1, 1]}
 outputs: [words]
