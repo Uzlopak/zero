@@ -2,7 +2,7 @@
 
 Moves the engram's history on by the n accepted tokens, in place: row r of nine becomes row r + n of the history followed by the inputs (8,192
 channels, so 32 KiB a row). It runs once per prompt piece (n = 1,024: the last nine inputs) and once per round of checked drafts (n = 1 to 8). Plain
-decoding shifts inside `ple_conv`.
+decoding shifts inside `ple_conv_decode`.
 
 **Ships: `no-local-ids`** (2026-12-23), the kernel before it with a shorter start. Grid, group, arguments and any number of channels stayed, so no
 caller changed. The kernel before is `variants/shipped-local-ids`, called "before" below.
@@ -60,7 +60,7 @@ About 8 us remain after the start in every variant. The kernel moves 590 KB, so 
 
 ## Not tried
 
-Fewer bytes: a history that wraps round would write only the n new rows instead of all nine. `ple_conv`, `ple_conv_m`, saved states and the
+Fewer bytes: a history that wraps round would write only the n new rows instead of all nine. `ple_conv_decode`, `ple_conv_batch`, saved states and the
 prompt cache would all have to know where it starts, for about 5 us of a round of 87 ms.
 
 Several threads cannot share a channel: a row is read before another row overwrites it, and only the order within a thread ensures that.

@@ -1,0 +1,35 @@
+# No tokens: nothing may be written.
+name: ple_conv_batch-none
+reference: ple_conv_batch
+elements: 0
+buffers:
+  normed: {bytes: 2048, fill: noise}
+  gated: {bytes: 2048, fill: noise}
+  weights: {bytes: 8192, fill: noise}
+  history: {bytes: 18432, fill: noise}
+  residual: {bytes: 6144, fill: noise}
+stages:
+  - kernel: ple_conv_batch
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, gated, weights, history, residual, 512, 4, 3, 0]
+    variants:
+      simd16: {grid: [4, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [4, 1, 1], group: [128, 1, 1]}
+      shipped-simd8: {grid: [4, 1, 1], group: [128, 1, 1]}
+      c16-t4-keep: {grid: [2, 1, 1], group: [128, 1, 1]}
+      c16-t8-keep: {grid: [2, 1, 1], group: [128, 1, 1]}
+      c16-t16-keep: {grid: [2, 1, 1], group: [128, 1, 1]}
+      c32-t8-keep-g256: {grid: [2, 1, 1], group: [64, 1, 1]}
+      c32-t16-keep-g256: {grid: [2, 1, 1], group: [64, 1, 1]}
+      c16-t8: {grid: [2, 1, 1], group: [128, 1, 1]}
+      c16-all: {grid: [2, 1, 1], group: [128, 1, 1]}
+      c64-all: {grid: [1, 1, 1], group: [64, 1, 1]}
+      c64-t32: {grid: [1, 1, 1], group: [64, 1, 1]}
+      c32-t1: {grid: [2, 1, 1], group: [64, 1, 1]}
+      c64-t1: {grid: [1, 1, 1], group: [64, 1, 1]}
+      c16-t1-short: {grid: [2, 1, 1], group: [128, 1, 1]}
+      c16-t1-rows: {grid: [2, 1, 1], group: [128, 1, 1]}
+      c16-t1-block: {grid: [2, 1, 1], group: [128, 1, 1]}
+      c16-t1-g8: {grid: [4, 1, 1], group: [64, 1, 1]}
+outputs: [residual]

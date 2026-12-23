@@ -7,7 +7,7 @@ namespace zero {
 namespace {
 enum Kernel { decode, bf16, gate, conv, count };
 std::array<const char*,count> names(GgufType type) {
-  return {qwen4_ple_decoder(type),"dense_bf16_decode","ple_gate","ple_conv"};
+  return {qwen4_ple_decoder(type),"dense_bf16_decode","ple_gate","ple_conv_decode"};
 }
 }
 Result<Qwen4ZePle> Qwen4ZePle::create(ZeContext& context, const std::string& directory, GgufType type) {

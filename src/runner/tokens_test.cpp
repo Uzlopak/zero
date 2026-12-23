@@ -435,12 +435,12 @@ void recurrent(ZeContext& context, const std::string& directory, std::mt19937& r
       test_require(std::all_of(tail,tail+128,[](float v){return v==-777.f;}),"gdn_replay wrote past state"+at);
     }
 }
-// The engram convolution over m tokens without history writes (ple_conv_m), then the accepted tokens
-// committed (ple_accept), against ple_conv per token: residuals and the history bit-identical.
+// The engram convolution over m tokens without history writes (ple_conv_batch), then the accepted tokens
+// committed (ple_accept), against ple_conv_decode per token: residuals and the history bit-identical.
 void engram(ZeContext& context, const std::string& directory, std::mt19937& rng) {
   constexpr uint32_t channels=256, taps=4, dilation=3, rows=(taps-1)*dilation;
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(context,directory,name)); };
-  const auto one=load("ple_conv"), all=load("ple_conv_m"), accept=load("ple_accept");
+  const auto one=load("ple_conv_decode"), all=load("ple_conv_batch"), accept=load("ple_accept");
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   const auto weights=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(channels)*taps,0.5f));
   const auto history0=qwen4_test_noise(rng,size_t(rows)*channels,1.f);
@@ -457,20 +457,20 @@ void engram(ZeContext& context, const std::string& directory, std::mt19937& rng)
       auto batch=test_value(ZeBatch::create(context,2*m+4));
       for (uint32_t t=0;t<m;++t) {
         const ZeArg in(normed,size_t(t)*channels*4), g(gated,size_t(t)*channels*4);
-        test_ok(batch.add("ple_conv",one.kernel,{channels/128,1,1},{128,1,1},
+        test_ok(batch.add("ple_conv_decode",one.kernel,{channels/128,1,1},{128,1,1},
             {in,g,weights,history,ZeArg(residual,size_t(t)*channels*4),u(channels),u(taps),u(dilation)}));
         if (t<accepted)
-          test_ok(batch.add("ple_conv",one.kernel,{channels/128,1,1},{128,1,1},
+          test_ok(batch.add("ple_conv_decode",one.kernel,{channels/128,1,1},{128,1,1},
               {in,g,weights,kept,ZeArg(spare,size_t(t)*channels*4),u(channels),u(taps),u(dilation)}));
       }
-      test_ok(batch.add("ple_conv_m",all.kernel,{channels/256,m,1},{128,1,1},
+      test_ok(batch.add("ple_conv_batch",all.kernel,{channels/256,m,1},{128,1,1},
           {normed,gated,weights,history_m,residual_m,u(channels),u(taps),u(dilation),u(m)}));
       test_ok(batch.add("ple_accept",accept.kernel,{channels/128,1,1},{128,1,1},
           {normed,history_m,commit,u(channels),u(taps),u(dilation)}));
       test_ok(batch.prepare());
       test_ok(batch.run());
       const std::string at=" m="+std::to_string(m)+" accepted="+std::to_string(accepted);
-      identical("ple_conv_m"+at,residual,residual_m,size_t(m)*channels);
+      identical("ple_conv_batch"+at,residual,residual_m,size_t(m)*channels);
       identical("ple_accept"+at,kept,history_m,size_t(rows)*channels);
     }
 }

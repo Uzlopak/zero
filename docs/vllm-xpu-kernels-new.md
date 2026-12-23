@@ -214,7 +214,7 @@ XPU's [Qwen4 PLE convolution](../../vllm-xpu-kernels/csrc/xpu/qwen4_exp/qwen4_ex
 has decode, segmented prefill and speculative modes, plus a separate
 writeback path. It distinguishes missing initial states, padded/invalid slots,
 accepted prefix and indirect token mappings. Zero's
-[`ple_conv.cl`](../shaders/qwen4/ple/ple_conv.cl) already fuses convolution,
+[`ple_conv_decode.cl`](../shaders/qwen4/ple/ple_conv_decode.cl) already fuses convolution,
 SiLU, residual contribution and history shift for decode, and its verifier
 has separate history commit. The XPU operator rounds the convolution to BF16
 before activation; zero's path uses its own FP32 operations. It is a useful

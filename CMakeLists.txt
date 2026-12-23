@@ -744,7 +744,7 @@ endforeach()
 zero_ze_kernel(dense_q6k_head)
 zero_ze_kernel(dense_q5k_gdn)
 # The verify trunk's m-token kernels, bit-identical per token to the decode ones.
-foreach(name gdn_replay ple_conv_m ple_accept)
+foreach(name gdn_replay ple_conv_batch ple_accept)
   zero_ze_kernel(${name})
 endforeach()
 # The draft head's exact rescore of the rows its 2-bit screen keeps.
@@ -754,7 +754,7 @@ target_link_libraries(qwen4_ze_tokens_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_tokens_test ze_kernel_dense_bf16_decode ze_kernel_dense_bf16_verify ze_kernel_dense_q5k ze_kernel_dense_q6k ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kernel_moe_iq4xs_m8 ze_kernel_dense_q5k_m8 ze_kernel_dense_q6k_m8
   ze_kernel_hc_down_decode ze_kernel_hc_up_q6k ze_kernel_hc_down_verify ze_kernel_hc_up_q6k_m8 ze_kernel_dense_proj_q8
   ze_kernel_dense_proj_q8_m8 ze_kernel_moe_router_block ze_kernel_moe_router_batch ze_kernel_conv ze_kernel_gdn
-  ze_kernel_conv_commit ze_kernel_gdn_replay ze_kernel_ple_conv ze_kernel_ple_conv_m ze_kernel_ple_accept
+  ze_kernel_conv_commit ze_kernel_gdn_replay ze_kernel_ple_conv_decode ze_kernel_ple_conv_batch ze_kernel_ple_accept
   ze_kernel_moe_router_m8 ze_kernel_moe_q4k_m8)
 add_test(NAME qwen4_ze_tokens COMMAND qwen4_ze_tokens_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_tokens PROPERTIES RUN_SERIAL TRUE)
@@ -1010,11 +1010,11 @@ set_tests_properties(qwen4_ze_gdn_rates PROPERTIES RUN_SERIAL TRUE)
 # Qwen4 engram input, token embedding and output head on Level Zero.
 add_executable(qwen4_ze_ple_batch_test src/layers/ple_batch_test.cpp)
 target_link_libraries(qwen4_ze_ple_batch_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_ple_batch_test ze_kernel_ple_gate ze_kernel_ple_conv
-  ze_kernel_ple_conv_m ze_kernel_ple_accept)
+add_dependencies(qwen4_ze_ple_batch_test ze_kernel_ple_gate ze_kernel_ple_conv_decode
+  ze_kernel_ple_conv_batch ze_kernel_ple_accept)
 add_test(NAME qwen4_ze_ple_batch COMMAND qwen4_ze_ple_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_ple_batch PROPERTIES RUN_SERIAL TRUE)
-foreach(name embed_q5k ple_decode ple_decode_bf16 dense_bf16_decode ple_gate ple_conv)
+foreach(name embed_q5k ple_decode ple_decode_bf16 dense_bf16_decode ple_gate ple_conv_decode)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_input_batch_test src/layers/input_batch_test.cpp src/layers/dense.cpp)
@@ -1024,7 +1024,7 @@ add_test(NAME qwen4_ze_input_batch COMMAND qwen4_ze_input_batch_test ${CMAKE_CUR
 set_tests_properties(qwen4_ze_input_batch PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_ple_test src/layers/ple_test.cpp src/layers/ple.cpp)
 target_link_libraries(qwen4_ze_ple_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_ple_test ze_kernel_ple_decode ze_kernel_ple_decode_bf16 ze_kernel_dense_bf16_decode ze_kernel_ple_gate ze_kernel_ple_conv)
+add_dependencies(qwen4_ze_ple_test ze_kernel_ple_decode ze_kernel_ple_decode_bf16 ze_kernel_dense_bf16_decode ze_kernel_ple_gate ze_kernel_ple_conv_decode)
 add_executable(qwen4_ze_head_test src/layers/head_test.cpp src/layers/head.cpp src/layers/hc.cpp
   src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_head_test PRIVATE qwen4_reference zero_ze)
@@ -1141,7 +1141,7 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_moe_iq4xs_verify ze_kernel_moe_iq4xs_joint ze_kernel_moe_tile_a16 ze_kernel_moe_iq4xs_a16 ze_kernel_moe_q4k_decode
   ze_kernel_q16_pack ze_kernel_q8_xmx_row ze_kernel_q8_xmx_verify ze_kernel_q8_xmx_a16 ze_kernel_attn_merge_q16_compact ze_kernel_gdn_out_q16
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join_m ze_kernel_dense_q5k_m8
-  ze_kernel_hc_down_verify ze_kernel_hc_up_q6k_m8 ze_kernel_dense_proj_q8_m8 ze_kernel_gdn_replay ze_kernel_ple_conv_m
+  ze_kernel_hc_down_verify ze_kernel_hc_up_q6k_m8 ze_kernel_dense_proj_q8_m8 ze_kernel_gdn_replay ze_kernel_ple_conv_batch
   ze_kernel_hc_down_prefill ze_kernel_hc_pack ze_kernel_moe_hc_pack
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m8 ze_kernel_screen ze_kernel_screen_pair ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m8 ze_kernel_moe_q4k_m8

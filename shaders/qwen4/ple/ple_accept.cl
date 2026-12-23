@@ -1,4 +1,4 @@
-// Commits the first step.tokens = n tokens of a ple_conv_m run to the engram history: as n ple_conv calls
+// Commits the first step.tokens = n tokens of a ple_conv_batch run to the engram history: as n ple_conv_decode calls
 // would, it shifts the history [(taps-1)*dilation][channels] by n rows and appends those tokens' normed
 // inputs (normed: [token][channels]). Row r takes row r + n of E, the history followed by the inputs; r + n
 // > r, so reading ahead in place sees rows not yet rewritten. One work-item per channel.

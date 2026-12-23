@@ -27,7 +27,7 @@ experts, no drafting and one sequence, as recorded by
 | 2 | `dense_bf16_prefill` ×2 | Key projection, 512 tokens each |
 | 3 | `dense_bf16_prefill` ×2 | Value projection, 512 tokens each |
 | 4 | `ple_gate` | Normalize key and query, gate the value, normalize the convolution input |
-| 5 | `ple_conv_m` | Causal convolution, added to the residual |
+| 5 | `ple_conv_batch` | Causal convolution, added to the residual |
 | 6 | `ple_accept` | Save the convolution history |
 
 ## Each of the 40 layers, part 1: attention block

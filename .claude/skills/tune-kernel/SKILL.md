@@ -11,6 +11,7 @@ No second production kernel such as `<kernel>_log1p`.
 A kernel in `shaders/` is named after its job: `<family>_<step>_<phase>`, such as `hc_down_prefill`.
 
 - Phase, where versions of one step differ by it: `_prefill` (prompts), `_decode` (one token at a time), `_verify` (MTP check, 1-8 tokens).
+  `_batch` is for several tokens in both prompts and the MTP check (`ple_conv_batch`).
 - Look up every caller before naming. `hc_down_prefill` runs before attention, DeltaNet and the experts, so `attn_` would be wrong.
 - Leave out number formats, token counts and techniques, unless two kernels for the same job differ only in that (`dense_q5k`, `dense_q6k`).
   They change with tuning: `hc_up_mix_batch16` takes 32 tokens today.
@@ -25,9 +26,9 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 - Find which kernel the engine really picks for Qwen4 (16 key heads, 32 value heads), in which phase (prompt, plain decode, MTP verify)
   and at how many tokens. Bench cases must have those shapes; a `1g` case may match no engine shape.
 - Say how much of a token or round the kernel takes. That bounds what tuning can give.
-- Measure a baseline at the engine's shapes before building anything. `ple_conv_m`'s old `1g` case favoured `simd16` by 20 %; at 4 tokens it lost.
+- Measure a baseline at the engine's shapes before building anything. `ple_conv_batch`'s old `1g` case favoured `simd16` by 20 %; at 4 tokens it lost.
 - Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left.
-  At the limit, stop: rows that threads share already come from the cache, so keeping them in registers saved `ple_conv_m` nothing.
+  At the limit, stop: rows that threads share already come from the cache, so keeping them in registers saved `ple_conv_batch` nothing.
 - Look at the kernels right before and after. Fusing `ple_gate` with its three norms gave far more than tuning it alone.
   Work moved into a kernel that reads its input many times is repeated as often: `hc_down_prefill` reads each token 33 times, so taking over the
   packing of `hc_pack` gained nothing.
@@ -134,7 +135,7 @@ Beyond the pitfalls in the docs:
   it is free again.
 - One thing at a time. No build, test run or second model beside a timing, also not in a parallel tool call. If runs overlapped, discard
   the numbers and say so.
-- The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_m` took
+- The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_batch` took
   55-90 us there and 16 in a loop without the reset. Time short dispatches in such a loop too, as the engine's inputs were just written.
 - Time the kernel with nothing to do (0 tokens) as well. That is its start; the rest is the work, to compare with the memory limit.
 - Repeat, interleave old and new, and give the range. Within the range of repeated runs is "no difference", not a gain.

@@ -12,8 +12,8 @@ int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_ple_batch_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
-  const auto gate=load("ple_gate"), conv=load("ple_conv");
-  const auto conv_m=load("ple_conv_m"), accept=load("ple_accept");
+  const auto gate=load("ple_gate"), conv=load("ple_conv_decode");
+  const auto conv_m=load("ple_conv_batch"), accept=load("ple_accept");
   test_require(gate.kernel.info().subgroup_size==8 && gate.kernel.info().registers==128 && !gate.kernel.info().spill_bytes,
       "PLE gate must run eight lanes in 128 registers and have no spills");
   constexpr uint32_t streams=4, taps=4, dilation=3, rows=(taps-1)*dilation, guard=32;
@@ -51,7 +51,7 @@ int main(int argc, char** argv) {
     for (uint32_t t=0;t<m;++t) {
       test_ok(add_gate(individual,ZeArg(key,size_t(t)*wide*4),arg(scalar,residual,t),ZeArg(value,size_t(t)*hidden*4),
           arg(scalar,gated,t),arg(scalar,normed,t),1));
-      test_ok(individual.add("ple_conv",conv.kernel,{wide/128,1,1},{128,1,1},
+      test_ok(individual.add("ple_conv_decode",conv.kernel,{wide/128,1,1},{128,1,1},
           {arg(scalar,normed,t),arg(scalar,gated,t),weights,arg(scalar,history),arg(scalar,residual,t),
            u(wide),u(taps),u(dilation)}));
     }
@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     const auto step=upload(std::vector<uint32_t>{0,m,0,0});
     auto together=test_value(ZeBatch::create(*context,3));
     test_ok(add_gate(together,key,arg(batched,residual),value,arg(batched,gated),arg(batched,normed),m));
-    test_ok(together.add("ple_conv_m",conv_m.kernel,{wide/256,m,1},{128,1,1},
+    test_ok(together.add("ple_conv_batch",conv_m.kernel,{wide/256,m,1},{128,1,1},
         {arg(batched,normed),arg(batched,gated),weights,arg(batched,history),arg(batched,residual),
          u(wide),u(taps),u(dilation),u(m)}));
     test_ok(together.add("ple_accept",accept.kernel,{wide/128,1,1},{128,1,1},

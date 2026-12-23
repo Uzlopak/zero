@@ -249,8 +249,8 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/moe | route_log | 8 | 128 | 34 | 0 | 6 | 0 | 3 |
 | qwen4/moe | vision_expert_rank | 8 | 128 | 1 | 0 | 5 | 0 | 3 |
 | qwen4/ple | ple_accept | 8 | 128 | 74 | 0 | 5 | 0 | 5 |
-| qwen4/ple | ple_conv | 8 | 128 | 119 | 0 | 14 | 0 | 1 |
-| qwen4/ple | ple_conv_m | 8 | 128 | 299 | 0 | 20 | 0 | 5 |
+| qwen4/ple | ple_conv_batch | 8 | 128 | 299 | 0 | 20 | 0 | 5 |
+| qwen4/ple | ple_conv_decode | 8 | 128 | 119 | 0 | 14 | 0 | 1 |
 | qwen4/ple | ple_decode | 8 | 128 | 53 | 0 | 7 | 0 | 1 |
 | qwen4/ple | ple_decode_bf16 | 8 | 128 | 41 | 0 | 6 | 0 | 1 |
 | qwen4/ple | ple_gate | 8 | 128 | 1012 | 0 | 167 | 0 | 5 |

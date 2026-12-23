@@ -1,0 +1,19 @@
+# ple_conv_decode with taps 2 at dilation 1 (one history row) and 256 channels that fill two whole work-groups.
+name: ple_conv_decode-taps2
+reference: ple_conv_decode
+elements: 256
+buffers:
+  normed: {bytes: 1024, fill: noise}
+  gated: {bytes: 1024, fill: noise}
+  weights: {bytes: 2048, fill: noise}
+  history: {bytes: 1028, fill: noise}
+  residual: {bytes: 1024, fill: noise}
+stages:
+  - kernel: ple_conv_decode
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [normed, gated, weights, history, residual, 256, 2, 1]
+    variants:
+      simd16: {grid: [2, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [residual, history]

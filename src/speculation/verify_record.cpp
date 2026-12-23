@@ -43,7 +43,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     if(!segments_.empty())ZERO_CHECK(joint_ple(batch,p,*conv));
     else {
     ZERO_ASSIGN(history,w_.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
-    ZERO_CHECK(add("ple_conv_m",{wide/256,m,1},{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
+    ZERO_CHECK(add("ple_conv_batch",{wide/256,m,1},{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
         buffer("residual"),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(m)}));
     ZERO_CHECK(commit_->add("ple_accept",kernels_.at("ple_accept").kernel,{wide/128,1,1},{128,1,1},
         {buffer("ple_normed"),*history,commit_step_,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)},false));
