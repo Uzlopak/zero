@@ -97,6 +97,8 @@ Beyond the pitfalls in the docs:
 - Count groups against the threads the GPU holds (512 with 256 registers, 1,024 with 128). One group too many runs alone: 33 groups of 16 threads
   were 10 % slower than 66 of half the length. Time every width the engine uses, not only the largest.
 - After a winning change, time the earlier losers and winners again with it: with shifted weights the 64-token groups were no longer worth it.
+- `A@n` counts back in each unit separately: `A@4` waits for the fourth-last integer *and* the fourth-last float instruction, not for the last four.
+  Name the unit instead (`I@3`). `{A@1}` on every conversion of a weight unpack costs 0.7 % of `hc_down_prefill`.
 - `F@n` counts back from the reader. In an unrolled loop the distance can shrink from one copy to the next: use the smallest.
 - Wait for a store's source registers (`sync.allrd`) before a jump to code that loads into them.
 - Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.

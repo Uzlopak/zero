@@ -129,4 +129,15 @@ int main(int argc,char** argv) {
         test_require(got[t*n+r]==expected[t*n+r],"partial gate tile changed"+at);
     test_require(got==expected,"down projection or guard changed"+at);
   }
+  // Groups past the last token, and a call without tokens, must return without a write.
+  const auto products=upload(qwen4_test_noise(rng,size_t(capacity)*wide,1.f)),norms=upload(qwen4_test_noise(rng,size_t(capacity)*streams,1.f));
+  for (uint32_t m:{0u,8u,32u,40u}) {
+    const auto low=filled(capacity*n),want=filled(capacity*n);
+    auto batch=test_value(ZeBatch::create(*context,2));
+    if (m) test_ok(batch.add("exact",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},{products,norms,weights,scales,want,u(m)}));
+    test_ok(batch.add("surplus",down.kernel,{(n+7)/8,4,1},{128,1,1},{products,norms,weights,scales,low,u(m)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    test_require(read(low)==read(want),"HC down wrote past "+std::to_string(m)+" tokens");
+  }
 }

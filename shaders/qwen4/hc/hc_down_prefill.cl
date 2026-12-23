@@ -14,7 +14,9 @@ kernel void hc_down_prefill(global const float* restrict packed, global const fl
   local float partial[2][PARTS / 4][R][TOKENS][4];
   const uint lane = get_sub_group_local_id(), part = get_sub_group_id(), first = get_group_id(0) * R;
   const uint row = lane;
-  const uint start = get_group_id(1) * TOKENS, live = min(m - start, (uint)TOKENS);
+  const uint start = get_group_id(1) * TOKENS;
+  if (start >= m) return;
+  const uint live = min(m - start, (uint)TOKENS);
   float total[2] = {0.0f, 0.0f};
   for (uint base = 0; base < STREAMS; base += 2) {
     if (base) barrier(CLK_LOCAL_MEM_FENCE);

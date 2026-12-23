@@ -41,7 +41,30 @@ Times in a loop with warm caches, same process, us:
 Same bits as shipped at 8, 16, 24, 32, 40, 56, 64, 72, 104, 128, 256 and 1,024 tokens, 20 runs each (`compare/check.cpp`), and in all studio cases.
 Grid, group and arguments are unchanged.
 
+## Unpacking waits (2026-12-23)
+
+Each of the 128 conversions of weights to floats waited for the instruction before it (`{A@1}`), although it needs only the byte copy made 1 to 3 integer
+instructions earlier. It now waits for that copy alone (`I@3`, `I@2`, `I@1`). The old waits are the variant `unpack-full-waits`. Medians in a loop, us:
+
+| tokens | `unpack-full-waits` | shipped | `unpack-two-rows` |
+|---|---|---|---|
+| 8 | 63-67 | 61-66 | 62-67 |
+| 32 | 106-107 | 104-105 | 104-105 |
+| 256 | 418-424 | 415-422 | 413-421 |
+| 1,024 | 1,527-1,533 | 1,516-1,523 | 1,515-1,521 |
+
+About 0.7 % at 1,024 tokens, in every run. Same bits at 12 token counts from 8 to 1,024, 20 runs each. `A@4` in place of `I@3` gave wrong
+results: `A@n` counts back in each unit separately, so it skipped the copy it had to wait for.
+
+The kernel also returns at once for 0 tokens and for groups past the last token. Before, such a group looped 4 billion times or read
+past the buffers. The engine never sends one. `hc_tiled_test` covers it.
+
 ## What lost
+
+- `unpack-two-rows`: copies the bytes of two registers before converting them. No faster than one.
+- `reduce-in-acc`: the sum over the 16 parts in `acc` registers instead of `r96`-`r99`. No difference.
+- Eight sums over the parts instead of four, added at the end: not built, it changes the order of the additions and so the bits. The four are
+  two tokens times two streams; more would need twice the local memory.
 
 - `rows-in-lanes-64-tokens-shifted`: converts the weights half as often. 0.6 % faster at 1,024 tokens, but 10 % slower at 64: its 33 groups
   are one more than the GPU runs at once. A version that took 32 or 64 tokens a group, depending on the number of groups, gained nothing over 32.
