@@ -48,7 +48,7 @@ included `--prompt` or `--api-key`. The report hides both values.
 
 ## Reading the estimate
 
-For eligible single-sequence NVFP4 Qwen4 35B-A3B runs, the optional
+For eligible single-sequence Qwen4 35B-A3B runs with either KV cache type, the optional
 [adjacent prefill graph](prefill-investigation.md#routing-adjacent-chunks-in-the-runner)
 appears separately from the required peak. On the tested model the
 1,024-token prefill workspace uses 337.5 MiB. The optional graph adds

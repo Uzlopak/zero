@@ -99,7 +99,7 @@ Status visual(Qwen4Ze& gpu,const Qwen4Config& config,uint32_t positions,Bits& ou
 
 Result<Bits> run(const GgufFile& file,const Qwen4Engram& engram,const std::string& directory,bool nvfp4,bool draft,bool enabled) {
   Qwen4ZeOptions options;
-  options.positions=nvfp4 && !draft?adjacent_width+8:640;
+  options.positions=draft?640:adjacent_width+8;
   options.nvfp4_kv=nvfp4;
   options.adaptive=false;
   options.expert_activity=enabled;
@@ -142,7 +142,7 @@ Result<Bits> run(const GgufFile& file,const Qwen4Engram& engram,const std::strin
     ZERO_CHECK(append(seq,output));
   }
   if (activity) ZERO_CHECK(totals(activity->snapshot(),prompt+17,decode+3));
-  if (nvfp4 && !draft) ZERO_CHECK(adjacent(*gpu,output));
+  if (!draft) ZERO_CHECK(adjacent(*gpu,output));
   if (draft) {
     ZERO_ASSIGN(config,Qwen4Config::create(file));
     ZERO_CHECK(visual(*gpu,config,options.positions,output));

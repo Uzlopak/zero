@@ -157,8 +157,8 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
     // Both chunks must already be in this call. Never delay a scheduler
     // yield, cross a saved prefix or change the leading exact rows.
     if (can_combine && adjacent_prompt(tokens_.size(),tokens.size(),qsa_blocks()) &&
-        options_.nvfp4_kv && adjacent_supported(c_,positions_) && !weights_->paged_state() &&
-        !weights_->experts() && !weights_->prefix() && !bound_prefix_ &&
+        adjacent_supported(c_,positions_) && !weights_->paged_state() && !weights_->experts() &&
+        !weights_->prefix() && !bound_prefix_ &&
         !options_.vision_server && !yield && !taps_ && !dflash_ && !prefill_observer_) {
       if (!adjacent_) {
         const auto free=available_memory();
@@ -166,7 +166,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
         const auto bytes=adjacent_bytes(c_,uint64_t(c_.ple.heads())*engram_.row_bytes());
         if (free && adjacent_fits(*free,reserve,bytes)) {
           auto graph=Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
-              adjacent_width,chunks_.front().get(),true,nullptr,options_.qsa_pair);
+              adjacent_width,chunks_.front().get(),options_.nvfp4_kv,nullptr,options_.qsa_pair);
           if (graph) adjacent_=std::move(*graph);
           else if (graph.error().native_code!=ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY &&
                    graph.error().native_code!=ZE_RESULT_ERROR_OUT_OF_HOST_MEMORY)

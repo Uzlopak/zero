@@ -344,7 +344,8 @@ versus 38.99 GB written. Keep the 128-GRF packer for this schedule.
 ### Routing adjacent chunks in the runner
 
 The [runner](../src/runner/prompt.cpp) now uses the 128-GRF schedule for
-the first two 1,024-token chunks of an eligible NVFP4 35B-A3B prompt.
+the first two 1,024-token chunks of an eligible 35B-A3B prompt. It was
+limited to the NVFP4 KV cache until 2026-12-23 and now also runs with FP32.
 The call must start at position zero, contain at least 2,048 tokens
 and have no leading exact remainder. Any later chunks use the existing
 schedule. Separate calls stay separate. Paged sequences, sparse transitions,
@@ -398,6 +399,26 @@ Routing is uneven. The saved pair totals cannot predict how many partial
 tiles would combine across four or eight chunks. That calculation requires
 per-expert counts across all of those chunks. Neither larger schedule has
 been benchmarked here.
+
+### Pairing with the FP32 cache (2026-12-23)
+
+The paired graph and its scratch layout never depended on the KV format, so
+FP32 now uses both. State, logits and selected IDs match separate calls bit
+for bit at 2,048 and 2,304 tokens in both modes. Unprofiled means of four
+runs per version with five repetitions each, versions and modes interleaved:
+
+| PP2048, tokens/s | Before | After |
+|---|---:|---:|
+| FP32 (pairing off, on) | 614.10 (610.25-619.38) | 629.51 (626.28-636.12) |
+| NVFP4 (pairing on in both) | 622.37 (621.56-623.38) | 623.63 (622.48-624.48) |
+
+TG64 averaged 23.93 and 23.79 with FP32 (one run at 23.37 had a slow
+repetition), 22.54 and 22.52 with NVFP4.
+
+Pairing needs a prompt length divisible by eight. Other lengths first run
+one to seven exact tokens, which pushes the end of the second chunk past
+position 2,048, where attention becomes sparse. The paired graph only
+records dense attention.
 
 ### Isolating the scratch layout from the paired schedule
 

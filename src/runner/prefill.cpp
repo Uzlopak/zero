@@ -35,7 +35,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     bool vision_server,Pair pair) {
   const bool adjacent=width==adjacent_width;
   if (adjacent && (!wider || wider->width!=adjacent_chunk || !adjacent_supported(config,positions) ||
-      layers!=config.layers || !nvfp4 || pair.peer || vision || vision_server || taps || weights.experts() ||
+      layers!=config.layers || pair.peer || vision || vision_server || taps || weights.experts() ||
       weights.paged_state() || weights.prefix()))
     return failure("unsupported adjacent expert graph",ErrorCode::unsupported);
   const uint32_t tile=adjacent?adjacent_chunk:(vision || pair.peer) && width>1?projection_width(width):width;
@@ -128,7 +128,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   const bool together=single_batch(width,stream,grouped);
   const bool per_layer=stream || grouped;
   const size_t lists=config.experts*(stream?2u:1u);
-  const bool reuse_partials=nvfp4 && !stream && !weights.paged_state() && !vision && !vision_server &&
+  const bool reuse_partials=!stream && !weights.paged_state() && !vision && !vision_server &&
       !taps && p->capacity_==adjacent_chunk && adjacent_supported(config,positions);
   const auto sizes=prefill_scratch(config,p->capacity_,p->stride_,lists,per_layer?layers:1,reuse_partials);
   // Kernels that address a buffer with 32-bit offsets (stateful addressing): the attention kernels, the batched

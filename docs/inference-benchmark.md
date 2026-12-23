@@ -42,7 +42,7 @@ attention pack their outputs directly. Dense attention skips empty 64-key
 segments. Rebuild saved prompt states after upgrading.
 Single-token decoding is unchanged.
 
-For a resident NVFP4 Qwen4 35B-A3B run, `-p 2048 -b 2048` exercises
+For a resident Qwen4 35B-A3B run with either KV cache type, `-p 2048 -b 2048` exercises
 [adjacent expert prefill](prefill-investigation.md#routing-adjacent-chunks-in-the-runner)
 when memory permits. The two causal chunks still use `-ub 1024`. Check
 `runtime.adjacent_expert_prefill` in JSON to see whether the run used the

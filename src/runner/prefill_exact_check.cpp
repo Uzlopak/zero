@@ -120,13 +120,13 @@ struct Snapshot {
 }
 [[nodiscard]] Status run(int argc,char** argv) {
   if (argc!=4 && argc!=5) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR [DFLASH2_DIR|--adjacent]");
-  if (argc==5 && std::string_view(argv[4])=="--adjacent") return check_mode(argv,nullptr,true,false,true);
+  const bool adjacent=argc==5 && std::string_view(argv[4])=="--adjacent";
   // Release the driver's allocation pool before loading the next full model.
   for (bool nvfp4:{false,true}) for (bool exact_tail:{false,true}) {
-    if (exact_tail && argc!=5) continue;
+    if (exact_tail && (argc!=5 || adjacent)) continue;
     const auto child=fork();
     if (child<0) return failure("cannot start prefill check");
-    if (child==0) return check_mode(argv,argc==5?argv[4]:nullptr,nvfp4,exact_tail);
+    if (child==0) return check_mode(argv,argc==5 && !adjacent?argv[4]:nullptr,nvfp4,exact_tail,adjacent);
     int status=0;
     while (waitpid(child,&status,0)<0)
       if (errno!=EINTR) return failure("cannot wait for prefill check");
