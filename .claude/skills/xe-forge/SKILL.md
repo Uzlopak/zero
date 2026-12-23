@@ -1,29 +1,107 @@
 ---
 name: xe-forge
-description: Use Intel Labs Xe-Forge to compare GPU kernel variants, run its Triton optimization stages, profile Intel Xe kernels, or validate model-level changes. Use for xe-forge and xe-forge-skill commands, native SYCL/XMX benchmarks, and Xe-Forge trial or capture results.
+description: Use Intel Labs Xe-Forge with zero's Level Zero assembly kernels - gate a kernel studio variant through xe-forge-skill benchmark, keep a trial tree of variants, or apply the Xe-Forge paper's staged method to an asm kernel. Use when the user names xe-forge, xe-forge-skill, a trial tree or CoVeR; for ordinary kernel tuning use tune-kernel.
 ---
 
-# Xe-Forge
+# Xe-Forge in zero
 
-## Choose the workflow
+zero's kernels are hand-kept Xe assembly for the Arc 140T. The **kernel studio** builds variants, checks their bits against
+a CPU reference and times them. Xe-Forge sits on top of it: it records which variant was tried, why and what it scored.
+It replaces nothing in [tune-kernel](../tune-kernel/SKILL.md), which stays the workflow for changing a kernel.
 
-| User's task | Start here |
+Read first: [docs/arc140t.md](../../../docs/arc140t.md), [docs/kernel-studio.md](../../../docs/kernel-studio.md),
+`studio/<kernel>/README.md` and [AGENTS.md](../../../AGENTS.md).
+
+## What applies here
+
+| Xe-Forge feature | Use in zero |
 | --- | --- |
-| Compare working Triton or Gluon kernel files | Use `xe-forge-skill benchmark --builtin-benchmark` with a workload spec or semantic reference. Read [Kernel CLI and trials](references/kernel-cli.md). |
-| Compare native SYCL/ESIMD, C++, an existing application, or different dispatch modes in one binary | Use `xe-forge-skill benchmark --external-benchmark` with the host's harness. Read [Native and external benchmarks](references/native-benchmarks.md). |
-| Improve an existing kernel | Use a manual trial loop for targeted changes or `xe-forge` for the requested optimization engine. Read [Kernel CLI and trials](references/kernel-cli.md) and [Optimization and profiling](references/optimization.md). |
-| Find hot kernels, map dispatch, or explain a regression | Use the workload's existing launcher with Unitrace, or `xe-forge-skill profile` for a supported standalone `Model`. Read [Optimization and profiling](references/optimization.md). |
-| Capture, rank, optimize, or prove patches across a framework | Read [Framework capture and proof](references/framework.md). For the local llama.cpp fork and its graph-enabled decode, also read [Arc 140T and llama.cpp](references/arc140t-llama.md). |
-| Use Hugging Face’s bundled `xpu-kernels` skill or prepare a Triton kernel for Kernel Hub | Read [Hugging Face XPU Kernel Skill and Kernel Hub](references/hugging-face.md). |
+| `benchmark --external-benchmark` | Yes, through [studio_gate.sh](scripts/studio_gate.sh) |
+| `trial init / save / status / best / finalize` | Yes, as a record of a tuning session |
+| `benchmark --builtin-benchmark`, `analyze`, `validate`, `profile` | No: they expect Triton or PyTorch modules |
+| `xe-forge` engines (`--engine ...`), autotuning | No: they generate Triton, and may send code to an LLM endpoint |
+| `run`, `capture`, `calibrate`, `patch`, `upstream`, `fuse` | No: they drive frameworks zero does not use |
 
-## Run the comparison
+For counters use `unitrace` directly, or `scripts/studio_bench.sh`, which collects them in a second run.
 
-1. Identify the actual target device, backend, workload and baseline dispatch. Record the Xe-Forge revision or package version and use its local `--help` to confirm flags. This skill's command examples were checked against Xe-Forge 0.4.0 at `0c0dfd799974f3ecfd60dc9b9a2d37a7514758fc`. The paper describes an earlier Triton pipeline. [Pinned Xe-Forge source](https://github.com/IntelLabs/Xe-Forge/tree/0c0dfd799974f3ecfd60dc9b9a2d37a7514758fc), [Xe-Forge paper](https://arxiv.org/abs/2605.26118v1).
-2. Keep the reference, input factories, benchmark boundary and tolerances fixed. Use the same inputs, weights and initial state in both arms. Check the baseline and candidate against the independent oracle when available. Include output buffers, state writes, tails and fallback dispatch whenever the change touches them. Verify correctness before timing each case.
-3. Establish that both arms launch what you intend. Profile separately from the performance run. Explain a candidate using the dispatch, launch properties and counter evidence actually observed on the target. Use a small representative run before a sweep, following the host repository's GPU constraints.
-4. Compare warm arms under the same timing scope. Pair or alternate runs when the host harness supports it, retain raw samples, and repeat close results and proposed dispatch boundaries. Keep device execution time, host submit-to-completion time, setup cost and model throughput distinct. Keep a tie or a failed gate visible in the result.
-5. For optimization, change one hypothesis per trial, use compile, mismatch and timing diagnostics to choose the next edit, and remeasure the best correct candidate. Preserve the baseline and record the shape, format and dispatch scope where the candidate wins. Run the feature's normal integration path before drawing a model-level conclusion.
+## Rules
 
-## Report the result
+- **Ask before any timing run.** `studio_gate.sh` times the GPU, and so does `xe-forge-skill benchmark` when it calls it.
+  Say what will run and wait for a yes. Building variants and checking outputs (`build/ze_studio` without `--repeat`) times nothing.
+- One timing at a time, on mains power, with no build or test beside it.
+- Results stay bit-identical. Never propose lower precision or another approximation; see AGENTS.md.
+- No Python in `./scripts/`. The adapter is shell and `jq`.
 
-Give the exact command and input or variant names, GPU and toolchain, control and candidate dispatch, correctness coverage, timing boundary and units, paired estimates and spread where available, and links to raw evidence. When device, shape, correctness or measurement evidence is missing, state the specific gap. Report `SLOWER`, `SLOWER_ON` and `INDISTINGUISHABLE` when the evidence supports those verdicts. When the user only requests comparison of existing kernels, the external harness or built-in executor can answer it directly without an optimization session or LLM endpoint.
+## Trial loop
+
+Make the variant as tune-kernel describes (`studio/<kernel>/variants/<name>/`, listed in the case file), check its bits,
+and ask for the timing. Keep trial trees under `build/`, which git ignores. `<kernel>`, `<case>` and `<name>` are yours to fill in.
+
+```sh
+T=build/xe-forge/trials
+base=shaders/<group>/<kernel>/.text.<kernel>.asm
+new=studio/<kernel>/variants/<name>/.text.<kernel>.asm
+
+xe-forge-skill trial init <kernel> $base --trials-dir $T          # once
+xe-forge-skill trial save <kernel> $new --strategy '<name>: one change and why' --trials-dir $T   # prints t0, t1, ...
+
+xe-forge-skill benchmark $base $new --dsl opencl --device xpu --variant <name> \
+    --external-benchmark "$PWD/.claude/skills/xe-forge/scripts/studio_gate.sh studio/<kernel>/bench/<case>.yaml {variant}" \
+    --kernel-name <kernel> --trial-id t0 --trials-dir $T
+
+xe-forge-skill trial status <kernel> --trials-dir $T
+```
+
+- `--variant` is the studio variant's folder name. It is what gets timed; the two file arguments are bookkeeping.
+  Check that the saved trial and the folder hold the same source.
+- `--dsl opencl` is a placeholder, as Xe-Forge has no assembly choice. Its tree calls the baseline "PyTorch"; ignore that.
+- The baseline is always the case's `shipped` row, whatever `$base` says.
+- One tree per kernel and case. Another shape needs another `--trials-dir`.
+
+## The gate
+
+`studio_gate.sh CASE.yaml VARIANT [rounds]` runs `scripts/studio_bench.sh` and reads only the rows of that run.
+
+| Output | When |
+| --- | --- |
+| `CORRECTNESS: fail` | wrong output, different bits, spills, or no row for the variant |
+| `FASTER` | the 10th percentile of the speedup is at least 1.02 |
+| `SLOWER` | the 90th percentile is at most 1/1.02 |
+| `INDISTINGUISHABLE` | anything between; no speedup is reported |
+
+The full test cases (`studio/<kernel>/tests/`) are not part of the gate. Run them before believing a `FASTER`.
+
+A `FASTER` verdict is one run of one shape. Repeat it, time the other engine shapes, and claim a speedup for the engine
+only from `zero bench`, as tune-kernel says. A finalized trial is not shipped: copy it to `shaders/` as tune-kernel step 6
+describes, and record the finding in `studio/<kernel>/README.md`, since `build/` does not keep the tree.
+
+## The paper's method on assembly
+
+The [Xe-Forge paper](https://arxiv.org/abs/2605.26118v1) optimizes in stages and, within each, proposes one change, builds,
+compares outputs, measures, and feeds the first failure into the next edit. Keep that loop. It was evaluated on Battlemage
+with Triton, so its numbers and tile settings are not evidence for the 140T.
+
+| Stage | Question for a zero kernel |
+| --- | --- |
+| Analysis | Which kernel does the engine launch, at what shapes, and how much of a token is it? |
+| Algorithmic | Is anything computed per lane or per token that is uniform, or computed twice? Does the order of float sums stay the same? |
+| Fusion | Can the producer or consumer be folded in, saving a launch or an SLM round trip? Do other readers still get their buffer? |
+| Memory access | Block loads in place of scattered ones, loads issued ahead, more work per byte loaded. |
+| Device tuning | SIMD8 `dpas.8x8`, 128 against 256 GRFs, group size and grid, SLM use. Zero spills. |
+
+The paper's dtype stage does not apply without the user's explicit request.
+
+## Report
+
+Name the case, variant, shipped baseline, verdict, median times with p10 and p90, the toolchain, and what was not run.
+
+## References
+
+| File | Contents |
+| --- | --- |
+| [native-benchmarks.md](references/native-benchmarks.md) | Studio runs, the gate protocol and fair comparisons |
+| [kernel-cli.md](references/kernel-cli.md) | Xe-Forge commands, trials and verdicts |
+| [optimization.md](references/optimization.md) | The paper's stages, 140T hypotheses and profiling |
+| [framework.md](references/framework.md) | Correctness and performance proof in the engine |
+| [hugging-face.md](references/hugging-face.md) | What to borrow from the `xpu-kernels` skill |
+| [arc140t-llama.md](references/arc140t-llama.md) | Target and coverage checklist |
