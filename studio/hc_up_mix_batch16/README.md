@@ -22,6 +22,20 @@ In the model, together with the new `hc_down_prefill` (`zero bench`, 2,048 token
 631.7 to 637.1 tokens/s on average, +0.9 %. Every new run was ahead of every old one (635.0 the best old mean, 636.5 the worst new). A 1,963-token
 prompt left the same saved state, byte for byte, and gave the same 96 tokens. f32 and MTP were not run on the model.
 
+## Waits (2026-12-23)
+
+About 140 instructions of each kernel, most of them in the weight unpack, waited for everything before them (`{A@1}`). Each now waits only for the
+registers it uses. The old waits are the variant `full-waits`. Same bits: the test case and 64 tokens, 25 runs each, and 256 and 1,024 tokens.
+Medians in ms; an unchanged copy timed beside them stayed within 0.3 % of the old kernel.
+
+| Tokens | batch16 `full-waits` | shipped | pack16 `full-waits` | shipped |
+|---:|---:|---:|---:|---:|
+| 1,024 | 1.388 | 1.366 (1.025x) | 1.415 | 1.389 (1.028x) |
+| 256 | 0.410 | 0.398 (1.035x) | 0.421 | 0.407 (1.032x) |
+| 64 | 0.139 | 0.136 (1.025x) | 0.141 | 0.138 (1.020x) |
+
+Not measured in the model. The same change was tried on 17 other kernels, see the `tune-kernel` skill.
+
 ## What lost
 
 - `sums-in-acc-uncompacted`: the same without `{Compacted}` on the new instructions, 68 KB of `.bin` instead of 50. 0.88-0.99x.

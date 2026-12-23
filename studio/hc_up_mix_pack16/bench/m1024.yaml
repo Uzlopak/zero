@@ -17,6 +17,7 @@ stages:
     args: [low, up, residual, norm, norms, x16, x16lo, 1024, 2048, 260]
     variants:
       shipped-sums-in-registers: {grid: [32, 32, 1], group: [64, 1, 1]}
+      full-waits: {grid: [32, 32, 1], group: [64, 1, 1]}
       sums-in-acc-uncompacted: {grid: [32, 32, 1], group: [64, 1, 1]}
       weights-xor5: {grid: [32, 32, 1], group: [64, 1, 1]}
       uncompacted: {grid: [32, 32, 1], group: [64, 1, 1]}
