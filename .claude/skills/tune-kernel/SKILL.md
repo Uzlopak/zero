@@ -1,0 +1,84 @@
+---
+name: tune-kernel
+description: Improve a Level Zero kernel of this repo through the kernel studio - check review claims, build assembly variants, prove the bits, time them, ship the winner, record the result. Use when the user pastes a review or profile of a kernel, asks to hand-tune, speed up, fuse, replace or remove a kernel in shaders/, or asks to measure a kernel variant.
+---
+
+# Tune a kernel
+
+New code starts in `studio/`, never in `shaders/`. Only a measured winner is copied to `shaders/`, under the kernel's own name.
+No second production kernel such as `<kernel>_log1p`.
+
+Read first: `docs/kernel-studio.md` (layout, case format, assembly pitfalls), `studio/<kernel>/README.md` (what was already tried,
+so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
+
+## 1. Know where it runs
+
+- Find which kernel the engine really picks for Qwen4 (16 key heads, 32 value heads), in which phase (prompt, plain decode, MTP verify)
+  and at how many tokens. Bench cases must have those shapes; a `1g` case may match no engine shape.
+- Say how much of a token or round the kernel takes. That bounds what tuning can give.
+
+## 2. Check every claim of a review
+
+Look each claim up in the `.asm`. Fix the true ones without asking, build what is untested, and say which claims were wrong and why.
+"Already tried" needs the README's number beside it.
+
+## 3. Build variants
+
+Build every reasonable variant without asking; guesses about speed are often wrong.
+
+1. Copy the shipped dump to `studio/<kernel>/variants/<name>/` and edit `.text.<kernel>.asm`. Name it after what it does.
+2. List it under `variants:` in the case files, with its grid and group.
+3. `scripts/build-studio.sh` once, then `STUDIO_KERNEL=<kernel> scripts/studio_build.sh` after each edit.
+
+Beyond the pitfalls in the docs:
+
+- A register written by an in-order instruction needs its wait (`I@n`, `F@n`, `A@1`) even 3 or 4 instructions later.
+- A transposed load writes the whole register: wait for its `$n.dst` before writing another part of it.
+- Check that setup code has not overwritten a payload register before reading it.
+- 64-bit pointers save 4-5 us a dispatch, which helps short dispatches; surfaces were faster for long ones. Measure both.
+
+## 4. Prove the bits
+
+    build/ze_studio studio/<kernel>/tests/<case>.yaml --kernels build/ze --variants build/studio
+
+- The `shipped` column must say `same`. Run it several times: a missing wait can fail only now and then.
+- `WRONG` compares with the CPU reference. With `same` beside it, the shipped kernel differs equally, so it is not the variant's fault.
+- Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.
+- Cover edge values, 0 tokens, other head counts, and guards behind each output. An output that is also an input must be listed in
+  `outputs:`, or it is not reset between variants.
+- New arguments: a case passes the same arguments to every variant, so compare old and new in a small C++ check
+  (`studio/gdn_replay/check.cpp` is an example).
+
+## 5. Time it
+
+    scripts/studio_bench.sh studio/<kernel>/bench/<case>.yaml
+
+- Studio timing needs no yes. `zero bench` and `--profile` on the model do: say the GPU is needed alone, wait for the yes, and say when
+  it is free again.
+- One thing at a time. No build, test run or second model beside a timing, also not in a parallel tool call. If runs overlapped, discard
+  the numbers and say so.
+- Repeat, interleave old and new, and give the range. Within the range of repeated runs is "no difference", not a gain.
+- A studio gain may not show in the model. Claim a speedup for the engine only from `zero bench`, for pp and tg, and MTP if touched.
+- The model runs with all experts resident. Free memory is `MemAvailable` + `GPUReclaim`.
+
+## 6. Ship the winner
+
+1. Copy the variant over `shaders/<group>/<kernel>/`, update the `.cl`, and update grid and arguments in every caller and test.
+2. Build with `--parallel 4`, then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
+3. If the engine changed, compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--nvfp4`, `--dflash2`,
+   checkpoints. Say which paths were not run.
+4. For a new "must call X first" rule, take the call out once and see a test fail, then restore it.
+5. A kernel the engine no longer runs leaves `shaders/`: confirm its assembly is kept as a variant, move the tests to a simpler reference,
+   and `git mv` its folder to `studio/_archive/`.
+
+## 7. Record it
+
+- Findings go to `studio/<kernel>/README.md`: what was tried, the numbers, what ships and why, including what lost. `docs/kernel-studio.md`
+  holds only general rules.
+- Keep losing variants. One that no longer runs gets a `BROKEN` file with the reason and the last commit where it worked.
+
+## 8. Report and commit
+
+- Lead with the result in plain words, then a small table of before and after. Name what failed, what was not tested, and what is noise.
+- Commit only when asked, on master, and leave the user's staged files alone until then. Separate an engine change from a cleanup.
+  Never push unasked.
