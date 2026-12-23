@@ -31,8 +31,12 @@ Check the shapes a review assumes against the model file: one assumed dilation 1
 
 Build every reasonable variant without asking; guesses about speed are often wrong.
 Vary the split of the work first: channels and tokens a thread, message size, group size. Then try 256 registers.
+Also start from the shipped kernel and change one thing at a time. That shows which change helps: for `ple_accept` one edit to the start gave all of
+the gain of a rewrite. With equal times prefer the smallest change.
 
-1. Copy the shipped dump to `studio/<kernel>/variants/<name>/` and edit `.text.<kernel>.asm`. Name it after what it does.
+1. Copy the shipped dump to `studio/<kernel>/variants/<name>/` and edit `.text.<kernel>.asm`. Name it after what it does,
+   in technical terms (`no-local-ids`, `block-messages`), never after where it came from (`ship-...`). Drop combinations that show nothing
+   new; the README keeps their result.
 2. List it under `variants:` in the case files, with its grid and group.
 3. `scripts/build-studio.sh` once, then `STUDIO_KERNEL=<kernel> scripts/studio_build.sh` after each edit.
 
@@ -44,6 +48,11 @@ Beyond the pitfalls in the docs:
 - Carry from `acc0.0` arrives only in the same lane (`.0`). A wrong lane fails only now and then, often after the GPU was idle.
 - Every variant folder runs in every case, listed or not, so all test shapes must fit all variants.
 - Degenerate arguments (0 tokens, 0 taps, width 0) must return at once: `count - 1` of 0 is a loop of 4 billion rounds.
+- A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a
+  dispatch. Remove `per_thread_payload_arguments` and `offset_to_skip_per_thread_data_load` from `.ze_info` with it.
+- Keep short dispatches short in code too: 240 instructions started 0.8 us later than 102, even with nothing to do.
+- Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.
+- `sync.allwr` waits for registers, not for stores. The barrier between kernels makes stores visible, so none is needed before the thread ends.
 - 64-bit pointers save 4-5 us a dispatch, which helps short dispatches; surfaces were faster for long ones. Measure both.
 
 ## 4. Prove the bits
@@ -61,6 +70,10 @@ Beyond the pitfalls in the docs:
 - Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.
 - Cover edge values, 0 tokens, width 0, other head counts, and guards behind each output. An output that is also an input must be listed in
   `outputs:`, or it is not reset between variants.
+- Never run a kernel with arguments that would send it out of its buffers, also not the shipped one to show its bug: that can reset the GPU. Test the
+  fixed kernel alone.
+- A block message writes whole blocks, so it breaks counts that are no multiple of its size. If the shipped kernel takes such counts, test them with
+  a separate `--variants` folder that holds only the variants that should.
 - New arguments: a case passes the same arguments to every variant, so compare old and new in a small C++ check
   (`studio/gdn_replay/check.cpp` is an example).
 
@@ -74,6 +87,7 @@ Beyond the pitfalls in the docs:
   the numbers and say so.
 - The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_m` took
   55-90 us there and 16 in a loop without the reset. Time short dispatches in such a loop too, as the engine's inputs were just written.
+- Time the kernel with nothing to do (0 tokens) as well. That is its start; the rest is the work, to compare with the memory limit.
 - Repeat, interleave old and new, and give the range. Within the range of repeated runs is "no difference", not a gain.
 - A studio gain may not show in the model. Claim a speedup for the engine only from `zero bench`, for pp and tg, and MTP if touched.
 - The model runs with all experts resident. Free memory is `MemAvailable` + `GPUReclaim`.
