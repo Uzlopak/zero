@@ -9,6 +9,7 @@
 | [Qwen-VL implementation plan](../src/qwen-vl/PLAN.md) | Replace mtmd with a native Level Zero image encoder and projector |
 | [Qwen-ASR implementation plan](../src/qwen-asr/PLAN.md) | Native Qwen3-ASR transcription, per-stage benchmarks and Qwen4 integration |
 | [qwen-image-2.1.md](qwen-image-2.1.md) | Plan: Qwen-Image 2.1 text-to-image (Turbo first) on Level Zero, with editing, CFG and server later |
+| [arc140t.md](arc140t.md) | What the Arc 140T can do: topology, memory, compute rates, data types and open questions, each marked by how it is known |
 | [integer-dpas.md](integer-dpas.md) | Proposal: exact low-bit weights on the integer matrix engine; FP16, INT16 or INT8 activations for Qwen4 prefill and the Qwen-Image DiT |
 | [Intel NPU experiments](npu.md) | Test npunlock on Linux and measure ASR and vision offload alongside GPU inference |
 | [protocols.md](protocols.md) | OpenAI Responses and Anthropic Messages, streaming, tools and token counts |
