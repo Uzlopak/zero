@@ -18,12 +18,14 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 - Say how much of a token or round the kernel takes. That bounds what tuning can give.
 - Measure a baseline at the engine's shapes before building anything. `ple_conv_m`'s old `1g` case favoured `simd16` by 20 %; at 4 tokens it lost.
 - Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left.
+  At the limit, stop: rows that threads share already come from the cache, so keeping them in registers saved `ple_conv_m` nothing.
 - Look at the kernels right before and after. Fusing `ple_gate` with its three norms gave far more than tuning it alone.
 
 ## 2. Check every claim of a review
 
 Look each claim up in the `.asm`. Fix the true ones without asking, build what is untested, and say which claims were wrong and why.
 "Already tried" needs the README's number beside it.
+Check the shapes a review assumes against the model file: one assumed dilation 1, the model has 3.
 
 ## 3. Build variants
 
@@ -41,6 +43,7 @@ Beyond the pitfalls in the docs:
 - Check that setup code has not overwritten a payload register before reading it.
 - Carry from `acc0.0` arrives only in the same lane (`.0`). A wrong lane fails only now and then, often after the GPU was idle.
 - Every variant folder runs in every case, listed or not, so all test shapes must fit all variants.
+- Degenerate arguments (0 tokens, 0 taps, width 0) must return at once: `count - 1` of 0 is a loop of 4 billion rounds.
 - 64-bit pointers save 4-5 us a dispatch, which helps short dispatches; surfaces were faster for long ones. Measure both.
 
 ## 4. Prove the bits
@@ -53,6 +56,8 @@ Beyond the pitfalls in the docs:
   inputs in about 30 s.
 - Derive `tolerance` and `absolute` from those measured errors and keep them close to what is observed. Get the user's agreement, then
   confirm that a deliberately wrong kernel still shows `WRONG`.
+  Try a coarse and a fine mistake, and note in the README what the limit misses.
+- A shortcut in the arithmetic (a dropped scaling, a clamp) needs the old kernel's bits for every float, not only for the test noise.
 - Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.
 - Cover edge values, 0 tokens, width 0, other head counts, and guards behind each output. An output that is also an input must be listed in
   `outputs:`, or it is not reset between variants.
@@ -67,6 +72,8 @@ Beyond the pitfalls in the docs:
   it is free again.
 - One thing at a time. No build, test run or second model beside a timing, also not in a parallel tool call. If runs overlapped, discard
   the numbers and say so.
+- The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_m` took
+  55-90 us there and 16 in a loop without the reset. Time short dispatches in such a loop too, as the engine's inputs were just written.
 - Repeat, interleave old and new, and give the range. Within the range of repeated runs is "no difference", not a gain.
 - A studio gain may not show in the model. Claim a speedup for the engine only from `zero bench`, for pp and tg, and MTP if touched.
 - The model runs with all experts resident. Free memory is `MemAvailable` + `GPUReclaim`.
@@ -83,6 +90,7 @@ Beyond the pitfalls in the docs:
    After removing a buffer, check the scratch-memory test and the memory really allocated.
 5. A kernel the engine no longer runs leaves `shaders/`: confirm its assembly is kept as a variant, move the tests to a simpler reference,
    and `git mv` its folder to `studio/_archive/`. A replaced kernel is archived as `<kernel>_old`.
+   With the same arguments it stays a variant instead, `shipped-<what>`, so that every case keeps comparing the two.
 
 ## 7. Record it
 
@@ -94,5 +102,6 @@ Beyond the pitfalls in the docs:
 
 - Lead with the result in plain words, then a small table of before and after. Name what failed, what was not tested, and what is noise.
 - The inventory's send count is lines in the file, not messages sent. Loops and unused paths distort it: compare messages a row.
-- Commit only when asked, on master, and leave the user's staged files alone until then. Separate an engine change from a cleanup.
+- Commit only when asked, on master, and leave the user's staged files alone until then. The user stages work in progress, so
+  `git checkout FILE` can bring back temporary code: restore with `git show HEAD:FILE > FILE`, and search the diff for leftovers. Separate an engine change from a cleanup.
   Never push unasked.
