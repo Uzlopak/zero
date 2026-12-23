@@ -8,8 +8,9 @@
 // Order of operations, as the kernel's assembly does it: the products of values and then errors are summed into
 // one accumulator per sub-block (values' low then high halves, then errors'), the sums of the values and of the
 // errors give the total of the sub-block, and each sub-block is added with two fused multiply-adds, scale then
-// offset. The summation inside one matrix instruction is not documented; it is summed here in order.
+// offset. add16() groups the 16 products of a matrix instruction as the Arc 140T does, measured with compare/tree.cpp.
 #include "studio/reference.hpp"
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -22,6 +23,20 @@ float half_at(const char* at) {
   uint16_t bits;
   std::memcpy(&bits,at,2);
   return static_cast<float>(std::bit_cast<std::float16_t>(bits));
+}
+
+// One FP16 matrix instruction: two sums of pairs, each pair added exactly and rounded once. The first starts from the
+// value so far and takes channels 0-1, 4-5, 8-9, 12-13; the other starts from zero and takes the rest.
+float add16(float sum, const float* x, const float* w) {
+  float other=0.f;
+  const auto pair=[&](float to, size_t c) {
+    return static_cast<float>(static_cast<double>(to)+(static_cast<double>(x[c]*w[c])+x[c+1]*w[c+1]));
+  };
+  for (size_t c=0;c<16;c+=4) {
+    sum=pair(sum,c);
+    other=pair(other,c+2);
+  }
+  return sum+other;
 }
 
 struct SubBlock {
@@ -81,6 +96,8 @@ Result<std::vector<char>> studio_reference_dense_q5k_f16_tiled(const StudioCase&
 
   std::vector<char> out(size,0);
   std::vector<float> xw(k), xe(k);
+  std::array<float,16> ones;
+  ones.fill(1.f);
   for (size_t t=0;t<m;++t) {
     // Token t is token t % 8 of tile t / 8; its channel c of step s is word (c % 16) / 2 of half c / 16.
     const char* tile_w=words->second.data()+(t/8)*k*16;
@@ -97,15 +114,9 @@ Result<std::vector<char>> studio_reference_dense_q5k_f16_tiled(const StudioCase&
         const SubBlock& sub=subs[r*blocks*8+s];
         const float* vw=xw.data()+s*32;
         const float* ve=xe.data()+s*32;
-        float product=0.f, sum_values=0.f, sum_errors=0.f;
-        for (size_t c=0;c<16;++c) product+=vw[c]*sub.q[c];
-        for (size_t c=16;c<32;++c) product+=vw[c]*sub.q[c];
-        for (size_t c=0;c<16;++c) product+=ve[c]*sub.q[c];
-        for (size_t c=16;c<32;++c) product+=ve[c]*sub.q[c];
-        for (size_t c=0;c<16;++c) sum_values+=vw[c];
-        for (size_t c=16;c<32;++c) sum_values+=vw[c];
-        for (size_t c=0;c<16;++c) sum_errors+=ve[c];
-        for (size_t c=16;c<32;++c) sum_errors+=ve[c];
+        const float product=add16(add16(add16(add16(0.f,vw,sub.q),vw+16,sub.q+16),ve,sub.q),ve+16,sub.q+16);
+        const float sum_values=add16(add16(0.f,vw,ones.data()),vw+16,ones.data());
+        const float sum_errors=add16(add16(0.f,ve,ones.data()),ve+16,ones.data());
         acc=std::fma(sub.scale,product,acc);
         acc=std::fma(sub.offset,sum_values+sum_errors,acc);
       }
