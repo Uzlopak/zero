@@ -1,0 +1,31 @@
+# hc_up_mix_batch16 and hc_up_mix_pack16
+
+Both kernels share the same loop: 32 tokens x 64 channels a group, 288 `mad`s per eight activations and stream. All findings hold for both.
+Not shipped yet: the engine runs the old kernels.
+
+## Winner: `sums-in-acc`
+
+The 32 partial sums lay in registers, so each `mad` read three different registers. Now eight tokens at a time are summed in `acc0`-`acc7`,
+in the same order for each token. The weights moved to `r80`-`r87`, which the sums no longer need and which collide with no activation.
+Same bits, grid and arguments.
+
+Hidden 2,048, 260-float rows, ms:
+
+| Tokens | batch16 shipped | `sums-in-acc` | pack16 shipped | `sums-in-acc` |
+|---:|---:|---:|---:|---:|
+| 1,024 | 1.485 | 1.363 (1.09x) | 1.520 | 1.413 (1.07x) |
+| 256 | 0.439 | 0.412 (1.07x) | 0.455 | 0.427 (1.06x) |
+| 64 | 0.148 | 0.141 (1.06x) | 0.150 | 0.142 (1.05x) |
+
+Estimate for the model: about 9 ms per 1,024-token piece, 0.5 % of the prompt. Not measured with `zero bench`.
+
+## What lost
+
+- `sums-in-acc-uncompacted`: the same without `{Compacted}` on the new instructions, 68 KB of `.bin` instead of 50. 0.88-0.99x.
+- `uncompacted`: the shipped kernel without its tags. 0.87-0.91x. Code size alone costs that much here.
+- `weights-xor5`: only the weights renamed (`j ^ 5`). 1.00-1.01x, within noise.
+
+## Bits
+
+All variants give the shipped bits in the test case (10 runs) and at 64, 256 and 1,024 tokens. `WRONG` stands beside every variant and the
+shipped kernel alike: they differ from the CPU reference by the same amount. Where that comes from is not investigated.

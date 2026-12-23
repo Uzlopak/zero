@@ -1,0 +1,23 @@
+# hc_up_mix_pack16 at the engine's shape: 256 tokens, hidden 2048, 260-float rows.
+name: hc_up_mix_pack16-m256
+reference: hc_up_mix_pack16
+elements: 524288
+buffers:
+  low: {bytes: 266240, fill: small}
+  up: {bytes: 1736704, fill: fp16}
+  residual: {bytes: 8388608, fill: noise}
+  norm: {bytes: 32768, fill: noise}
+  norms: {bytes: 4096, fill: noise}
+  x16: {bytes: 1048576}
+  x16lo: {bytes: 1048576}
+stages:
+  - kernel: hc_up_mix_pack16
+    grid: [8, 32, 1]
+    group: [64, 1, 1]
+    args: [low, up, residual, norm, norms, x16, x16lo, 256, 2048, 260]
+    variants:
+      sums-in-acc: {grid: [8, 32, 1], group: [64, 1, 1]}
+      sums-in-acc-uncompacted: {grid: [8, 32, 1], group: [64, 1, 1]}
+      weights-xor5: {grid: [8, 32, 1], group: [64, 1, 1]}
+      uncompacted: {grid: [8, 32, 1], group: [64, 1, 1]}
+outputs: [x16, x16lo]

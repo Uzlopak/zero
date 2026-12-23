@@ -58,3 +58,8 @@ the reference by 1.7e-07; only for inputs near the smallest floats are both off 
 The limit is relative only and applies to every row, so a mistake in the sums below 4e-7 is left to the gate case, which covers the last row
 group, and to the "same as shipped" mark. These mistakes still show WRONG: a lost product, two parts added in the wrong order, 0.250001
 instead of 0.25, SiLU without the low part of ln 2, and 1.442694 instead of 1.442695.
+
+## Compacted code
+
+`rows-in-lanes-shifted-compacted` is the winner with `{Compacted}` wherever the assembler allows it (18.3 to 13.1 KB of code): 1.542 ms against 1.562
+at 1,024 tokens, ranges overlap. Compacting the shipped kernel changed nothing (1.640 against 1.636).
