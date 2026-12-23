@@ -7,8 +7,8 @@ decoding shifts inside `ple_conv`.
 **Ships: `no-local-ids`** (2026-12-23), the kernel before it with a shorter start. Grid, group, arguments and any number of channels stayed, so no
 caller changed. The kernel before is `variants/shipped-local-ids`, called "before" below.
 
-All 453 tests pass (`ze_metrics` skipped). The old and the new engine gave the same greedy answer with NVFP4 KV (2,675 prompt and 160 generated tokens).
-At the commit the comparison of the other modes (sampled, MTP, DFlash 2, f32) was still running. Not compared: images, checkpoints, `zero serve`.
+All 453 tests pass (`ze_metrics` skipped). The old and the new engine gave the same greedy and sampled answers with NVFP4 KV (2,675 prompt and 160 generated tokens).
+Not compared: MTP, DFlash 2 and f32 KV (the run was stopped), images, checkpoints, `zero serve`.
 
 ## From the shipped kernel, one change at a time (2026-12-23)
 

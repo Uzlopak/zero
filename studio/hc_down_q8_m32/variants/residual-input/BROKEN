@@ -1,0 +1,1 @@
+Takes a seventh argument (the norm weights) and reads the residual, not the packed copy, so the cases do not fit. Runs with hc_pack/variants/no-packed-store: see hc_pack/pair/check.cpp.
