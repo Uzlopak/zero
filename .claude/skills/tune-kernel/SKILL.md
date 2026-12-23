@@ -115,7 +115,7 @@ Beyond the pitfalls in the docs:
     showed 1.7 % but jumped between two speeds; it runs only in the first layer and was left alone.
   - Time an unchanged copy beside the new version when the gain is this small.
 - A `dpas` that adds to the result of the one before waits for it, and the whole thread waits with it. Alternate independent chains (`$8, $9, $8, $9`, not
-  `$8, $8, $9, $9`) and put other work between the two. It gave `dense_q5k_f16_tiled` about 1 %.
+  `$8, $8, $9, $9`) and put other work between the two. It gave `dense_q5k_prefill` about 1 %.
 - Write whole 64-byte lines where the results are contiguous: one store instead of two halves gave the same kernel another 1 %.
 - `F@n` counts back from the reader. In an unrolled loop the distance can shrink from one copy to the next: use the smallest.
 - Wait for a store's source registers (`sync.allrd`) before a jump to code that loads into them.

@@ -95,7 +95,7 @@ from 110.33 to 96.87 ms across 190 projections.
 
 ### Q5_K projection
 
-The [Q5_K assembly](../shaders/qwen4/dense/dense_q5k_f16_tiled/.text.dense_q5k_f16_tiled.asm)
+The [Q5_K assembly](../shaders/qwen4/dense/dense_q5k_prefill/.text.dense_q5k_prefill.asm)
 uses three kinds of overlap. Each one depends on a different register becoming
 free.
 

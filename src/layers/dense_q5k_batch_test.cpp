@@ -13,7 +13,7 @@ int main(int argc, char** argv) {
   auto context=test_value(ZeContext::create());
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
   const auto pack=load("f16_pack"), tiled_pack=load("f16_pack_tiled");
-  const auto original=load("dense_q5k_f16"), candidate=load("dense_q5k_f16_tiled");
+  const auto original=load("dense_q5k_f16"), candidate=load("dense_q5k_prefill");
   const auto single=load("dense_q5k_row");
   const auto verify=load("dense_q5k_verify");
   const auto& vi=verify.kernel.info();

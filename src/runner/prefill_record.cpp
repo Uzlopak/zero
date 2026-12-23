@@ -189,7 +189,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       for (uint32_t at=0;at<m;at+=512) {
         const uint32_t slice=std::min(m-at,512u);
         const size_t x_at=size_t(at)*hidden*2;
-        ZERO_CHECK(add("dense_q5k_f16_tiled",{(slice+63)/64,(n+255)/256,1},128,
+        ZERO_CHECK(add("dense_q5k_prefill",{(slice+63)/64,(n+255)/256,1},128,
             {ZeArg(buffer("x16"),x_at),ZeArg(buffer("x16lo"),x_at),matrix,ZeArg(y,size_t(at)*n*4),u(slice),u(hidden),u(n)},
             wait || at+slice<m));
       }

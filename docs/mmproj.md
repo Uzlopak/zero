@@ -540,7 +540,7 @@ addresses. The measurements cannot rule out a small text regression.
 
 A separate timestamped Level Zero run on the 332-token newspaper prompt
 recorded 1,037 ms of GPU dispatches. `moe_iq4xs_joint` used 273 ms and
-`moe_q4k_f16` 127 ms. Next were `q8_xmx_a16` and `dense_q5k_f16_tiled` at
+`moe_q4k_f16` 127 ms. Next were `q8_xmx_a16` and `dense_q5k_prefill` at
 about 89 and 88 ms. The first decode step recorded 64 ms, led by
 `moe_iq4xs_joint` at 16.2 ms, `q8_xmx_row` at 9.9 ms and `dense_q5k_row`
 at 8.4 ms. Profile expert traffic and stalls alongside these kernels.

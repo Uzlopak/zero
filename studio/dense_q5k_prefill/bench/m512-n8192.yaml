@@ -1,0 +1,21 @@
+# dense_q5k_prefill at the engine's shape: 512 tokens, 8192 rows (QKV), k = 2048.
+name: dense_q5k_prefill-m512-n8192
+reference: dense_q5k_prefill
+elements: 4194304
+buffers:
+  x16: {bytes: 2097152, fill: fp16}
+  x16lo: {bytes: 2097152, fill: fp16}
+  weights: {bytes: 11534336, fill: fp16}
+  y: {bytes: 16777216}
+stages:
+  - kernel: dense_q5k_prefill
+    grid: [8, 32, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 512, 2048, 8192]
+    variants:
+      half-line-stores: {grid: [8, 32, 1], group: [128, 1, 1]}
+      products-chained: {grid: [8, 32, 1], group: [128, 1, 1]}
+      half-line-stores-products-chained: {grid: [8, 32, 1], group: [128, 1, 1]}
+      prefetch-next-block: {grid: [8, 32, 1], group: [128, 1, 1]}
+      sums-in-acc: {grid: [8, 32, 1], group: [128, 1, 1]}
+outputs: [y]

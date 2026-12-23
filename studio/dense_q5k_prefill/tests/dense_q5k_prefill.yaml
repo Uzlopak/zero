@@ -1,0 +1,23 @@
+# dense_q5k_prefill, small, for ctest: m = 70 (nine token tiles, the last with six live tokens), n = 384 (the second
+# 256-row group ends in a 128-row half that has no rows), k = 512 (two blocks). y is 110592 bytes, so its tail past
+# the 70 * 384 written floats must stay zero.
+name: dense_q5k_prefill-test
+reference: dense_q5k_prefill
+elements: 26880
+buffers:
+  x16: {bytes: 73728, fill: fp16}
+  x16lo: {bytes: 73728, fill: fp16}
+  weights: {bytes: 135168, fill: fp16}
+  y: {bytes: 110592}
+stages:
+  - kernel: dense_q5k_prefill
+    grid: [2, 2, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 70, 512, 384]
+    variants:
+      half-line-stores: {grid: [2, 2, 1], group: [128, 1, 1]}
+      products-chained: {grid: [2, 2, 1], group: [128, 1, 1]}
+      half-line-stores-products-chained: {grid: [2, 2, 1], group: [128, 1, 1]}
+      prefetch-next-block: {grid: [2, 2, 1], group: [128, 1, 1]}
+      sums-in-acc: {grid: [2, 2, 1], group: [128, 1, 1]}
+outputs: [y]

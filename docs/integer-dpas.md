@@ -62,7 +62,7 @@ is used:
   against ones gives the activation sum for the `dmin·m` offset. **Q4_K has
   little decoding left to remove**: per weight and tile, there is one
   nibble-to-FP16 conversion.
-- `dense_q5k_f16_tiled` (DeltaNet and attention inputs) uses FP16
+- `dense_q5k_prefill` (DeltaNet and attention inputs) uses FP16
   activations.
 
 History: INT8 activations with per-32 scales (`q8_pack`, `q8_xmx`) were the

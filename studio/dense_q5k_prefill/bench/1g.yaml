@@ -1,0 +1,21 @@
+# dense_q5k_prefill, large: 262144 tokens by 256 rows over k = 512, about 0.8 GB over the buffers. Correctness only.
+name: dense_q5k_prefill-1g
+reference: dense_q5k_prefill
+elements: 67108864
+buffers:
+  x16: {bytes: 268435456, fill: fp16}
+  x16lo: {bytes: 268435456, fill: fp16}
+  weights: {bytes: 90112, fill: fp16}
+  y: {bytes: 268435456}
+stages:
+  - kernel: dense_q5k_prefill
+    grid: [4096, 1, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 262144, 512, 256]
+    variants:
+      half-line-stores: {grid: [4096, 1, 1], group: [128, 1, 1]}
+      products-chained: {grid: [4096, 1, 1], group: [128, 1, 1]}
+      half-line-stores-products-chained: {grid: [4096, 1, 1], group: [128, 1, 1]}
+      prefetch-next-block: {grid: [4096, 1, 1], group: [128, 1, 1]}
+      sums-in-acc: {grid: [4096, 1, 1], group: [128, 1, 1]}
+outputs: [y]

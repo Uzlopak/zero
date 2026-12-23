@@ -54,7 +54,7 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
   (`embed_q5k`), or `require_disable_eufusion: true` under `execution_env` in `.ze_info`, which lets each thread jump on its own. Loop counts
   equal in all threads are fine. Eight kernels keep fusion on with a thread-dependent `jmpi` and are right only for their present sizes:
   - The limit falls between two pairs: `dense_q5k_gdn` (row 64), `hc_up_mix_row` (thread 2), `moe_q4k_decode` (thread 4).
-  - Sizes keep pairs together: `dense_q5k_f16_tiled` (rows a multiple of 32), `hc_down_prefill` (tokens a multiple of 8).
+  - Sizes keep pairs together: `dense_q5k_prefill` (rows a multiple of 32), `hc_down_prefill` (tokens a multiple of 8).
   - `typical_probe`: the loop limit leaves room for the odd thread's next 8 logits.
   - The odd thread comes along and stores the same value again: `hc_pack`, `moe_router_decode`.
 - A float instruction reads its source from the same lane positions as its destination. `mov r38.0<1>:f r38.4<1;1,0>:f` moves nothing useful:
@@ -191,7 +191,7 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/dense | dense_q4k | 16 | 128 | 235 | 0 | 16 | 0 | 1 |
 | qwen4/dense | dense_q5k | 8 | 128 | 289 | 0 | 13 | 0 | 5 |
 | qwen4/dense | dense_q5k_f16 | 8 | 256 | 637 | 34 | 140 | 0 | 0 |
-| qwen4/dense | dense_q5k_f16_tiled | 8 | 256 | 877 | 66 | 121 | 0 | 2 |
+| qwen4/dense | dense_q5k_prefill | 8 | 256 | 877 | 66 | 121 | 0 | 2 |
 | qwen4/dense | dense_q5k_gdn | 8 | 256 | 527 | 0 | 49 | 0 | 1 |
 | qwen4/dense | dense_q5k_m8 | 8 | 128 | 639 | 0 | 77 | 0 | 5 |
 | qwen4/dense | dense_q5k_row | 8 | 128 | 1115 | 64 | 47 | 0 | 3 |
