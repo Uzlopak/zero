@@ -8,6 +8,7 @@
 // 32 values are the low (j even) or high (j odd) nibbles of bytes 0..31 of word group p = j / 2, in byte order.
 // The activations of list entries are tiles of eight entries from starts[e] (a multiple of eight): per step of 32
 // values, entry i holds its values 0..15 at half 16 * i and 16..31 at half 128 + 16 * i (moe_tile_f16).
+#include "studio/dpas.hpp"
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstdint>
@@ -89,17 +90,17 @@ Result<std::vector<char>> studio_reference_moe_q4k_f16(const StudioCase& spec, c
           uint32_t nibbles[8];
           for (uint32_t i=0;i<8;++i) nibbles[i]=word_at(*weights,block+128+(j/2)*256+4*(8*i+lane));
           // Products are FP16 times FP16 (exact), summed in the matrix engine's chain: the first 16 values, then the next 16.
-          float prod=0.f, total=0.f;
+          float qv[32], xv[32];
           for (uint32_t hi=0;hi<2;++hi)
             for (uint32_t kk=0;kk<16;++kk) {
               const uint32_t kl=16*hi+kk;
               const float q=float((nibbles[kl/4]>>(8*(kl%4)+4*(j&1)))&15u);
               const size_t at=tile*k+g*256+hi*128+16*entry+kk;
               if (2*at+2>words->size()) return failure("studio: moe_q4k_f16 activation index out of range");
-              const float x=half_to_float(half_at(*words,2*at));
-              prod=std::fma(x,q,prod);
-              total+=x;
+              qv[kl]=q;
+              xv[kl]=half_to_float(half_at(*words,2*at));
             }
+          const float prod=Dpas::add32(0.f,xv,qv), total=Dpas::add32(0.f,xv,kDpasOnes);
           acc=std::fma(prod,scale,acc);
           acc=std::fma(total,offset,acc);
         }

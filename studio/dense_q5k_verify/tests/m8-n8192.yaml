@@ -1,0 +1,16 @@
+# dense_q5k_verify at the engine's shape: 8 tokens, 8192 rows. Large enough that products added in another order show as WRONG;
+# the small case misses that.
+name: dense_q5k_verify-m8-n8192
+reference: dense_q5k_verify
+elements: 8192
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16_low}
+  weights: {bytes: 11534336, fill: fp16}
+  y: {bytes: 262144}
+stages:
+  - kernel: dense_q5k_verify
+    grid: [256, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y, 8192, 8]
+outputs: [y]

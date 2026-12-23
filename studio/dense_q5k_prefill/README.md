@@ -62,14 +62,19 @@ prompt; slices of 1,024 tokens were slower than 512, slices of 256 no different.
 Every case is `exact`: the kernel gives the bits of the CPU reference, without a tolerance.
 
 Until 2026-12-23 it showed `WRONG` by up to 1.2e-03 because the reference added the 16 products of a matrix instruction one after the other. The Arc 140T
-groups them differently, and grouping changes the rounding. `compare/tree.cpp` measured it by adding +big, -big and a tiny number in all combinations:
+does it differently, and that changes the rounding. The rule was measured and is now in `src/studio/dpas.hpp`, for every reference of an FP16 matrix kernel:
 
-- Sum A starts from the value so far and takes channels (0,1), (4,5), (8,9), (12,13).
-- Sum B starts from zero and takes channels (2,3), (6,7), (10,11), (14,15).
-- Each pair is added exactly and rounded once, ties to even. The result is A + B.
+- Sum A starts from the value so far and takes channels (0,1), (4,5), (8,9), (12,13). Sum B starts from zero and takes the rest. The result is A + B.
+- A pair and its sum are added in one step. Each term is first rounded down to 27 bits below the largest exponent, then the total is rounded once to
+  FP32. The exponent of a product is the sum of its factors' exponents.
+
+`compare/` holds the evidence. Both programs take `tree.cl`, compiled:
+
+- `tree.cpp` finds the grouping by adding +big, -big and a tiny number in all combinations.
+- `dpas.cpp` compares the rule with the matrix unit on random inputs: 0 of 15,360,000 results differ over three seeds.
 
 The old reference was no less accurate, only different: kernel and old reference were both off by at most 9.9e-08 of the size of the terms added
-(`compare/exact.cpp`, against double).
+(`exact.cpp`, against double).
 
-Open: for a single instruction with random inputs this rule still misses the last bit in 0.2 % of the results, and in 7-13 % where the 16 products differ
-extremely in size. The cases here, with whole numbers from 0 to 31 as weights, show none of it.
+Tame inputs hide such differences. With values and rounding errors of similar size most partial sums fit into FP32 without rounding, and a kernel with
+its products in the wrong order still passed. The errors are therefore filled with `fp16_low`, about 1,000 times smaller, as in the engine.

@@ -2,8 +2,9 @@
 // e = routes[s] and W is Q4_K (d*scale*q - dmin*min per 32-channel sub-block). The weights are the interleaved
 // Q4_K layout of qwen4_ze_interleave_q4k: 8 rows form a group, and each group holds, per 256-channel block, a
 // 1152-byte chunk with d, dmin, the 12 scale bytes and 128 q bytes per row. The sums run in the kernel's order:
-// per block and sub-block, a sequential fp32 sum of q*x and of x, then two fused multiply-adds with the scale and
+// per block and sub-block, the sums of q*x and of x on the matrix engine (studio/dpas.hpp), then two fused multiply-adds with the scale and
 // the minimum (sub-blocks in increasing order), exactly as the kernel's mad instructions chain.
+#include "studio/dpas.hpp"
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstring>
@@ -65,14 +66,14 @@ Result<std::vector<char>> studio_reference_moe_q4k_row(const StudioCase& spec, c
         for (unsigned j=0;j<8;++j) {
           unsigned scale=0, minimum=0;
           scale_min(j,packed,scale,minimum);
-          float qsum=0, xsum=0;
+          float qv[32], xv[32];
           for (unsigned l=0;l<32;++l) {
             const auto byte=static_cast<unsigned char>(chunk[128+256*(j/2)+32*(l/4)+4*lane+l%4]);
             const unsigned q=j%2?byte>>4u:byte&0xfu;
-            const float xv=half(x.data()+slot*slot_bytes+(b*256+j*32+l)*2);
-            qsum+=float(q)*xv;
-            xsum+=xv;
+            qv[l]=float(q);
+            xv[l]=half(x.data()+slot*slot_bytes+(b*256+j*32+l)*2);
           }
+          const float qsum=Dpas::add32(0.f,xv,qv), xsum=Dpas::add32(0.f,xv,kDpasOnes);
           const float step=float(scale)*d, offset=float(minimum)*(-dmin);
           y=std::fma(step,qsum,y);
           y=std::fma(offset,xsum,y);

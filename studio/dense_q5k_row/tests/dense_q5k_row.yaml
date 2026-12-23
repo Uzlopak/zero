@@ -5,7 +5,7 @@ reference: dense_q5k_row
 elements: 96
 buffers:
   x16: {bytes: 32768, fill: fp16}
-  x16lo: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16_low}
   weights: {bytes: 135168, fill: fp16}
   y: {bytes: 512}
 stages:

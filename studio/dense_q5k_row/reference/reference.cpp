@@ -6,6 +6,7 @@
 // w = d * sc_j * q - dmin * m_j. The kernel accumulates each sub-block in the order it issues its
 // matrix products: S = sum q * hi, then the residual terms; Sx = sum hi + sum lo. Then, in block
 // order and sub-block order, y = fma(d * sc_j, S, y) and y = fma(-dmin * m_j, Sx, y).
+#include "studio/dpas.hpp"
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstring>
@@ -73,7 +74,6 @@ Result<std::vector<char>> studio_reference_dense_q5k_row(const StudioCase& spec,
         const float scale=float(sc)*d;
         const float minimum=float(m)*(-dmin);
         const unsigned panel=j/2, high=j&1;
-        float dot=0, sum_hi=0, sum_lo=0;
         float q[32], xh[32], xl[32];
         for (unsigned l=0;l<32;++l) {
           const unsigned byte=static_cast<unsigned char>(qs[32*panel+l]);
@@ -84,10 +84,8 @@ Result<std::vector<char>> studio_reference_dense_q5k_row(const StudioCase& spec,
           xh[l]=half_value(hi->second.data()+at);
           xl[l]=half_value(lo->second.data()+at);
         }
-        for (unsigned l=0;l<32;++l) dot=std::fma(q[l],xh[l],dot);
-        for (unsigned l=0;l<32;++l) dot=std::fma(q[l],xl[l],dot);
-        for (unsigned l=0;l<32;++l) sum_hi+=xh[l];
-        for (unsigned l=0;l<32;++l) sum_lo+=xl[l];
+        const float dot=Dpas::add32(Dpas::add32(0.f,xh,q),xl,q);
+        const float sum_hi=Dpas::add32(0.f,xh,kDpasOnes), sum_lo=Dpas::add32(0.f,xl,kDpasOnes);
         y=std::fma(scale,dot,y);
         y=std::fma(minimum,sum_hi+sum_lo,y);
       }

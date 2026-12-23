@@ -4,7 +4,7 @@ reference: dense_q5k_prefill
 elements: 4194304
 buffers:
   x16: {bytes: 2097152, fill: fp16}
-  x16lo: {bytes: 2097152, fill: fp16}
+  x16lo: {bytes: 2097152, fill: fp16_low}
   weights: {bytes: 11534336, fill: fp16}
   y: {bytes: 16777216}
 stages:

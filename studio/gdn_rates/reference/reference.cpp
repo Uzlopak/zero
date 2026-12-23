@@ -4,11 +4,13 @@
 // its FP16 rounding error, as f16_pack_tiled stores them: channel c is half c&1 of word c/2, and words of an
 // eight-token tile are laid out in 128-word blocks of 32 channels. The output for token t is beta[t*32+h] and
 // alpha[t*32+h] for h < 32. Summation: eight subgroups each sum blocks part, part+8, ...; the partials then add
-// in order 0..7. Within a block, the hi activations then the lo activations accumulate in channel order, and the
-// block sum is fused with its scale. A precise case (truth: double) runs the same order in double.
+// in order 0..7. Within a block, the hi activations then the lo activations accumulate as in studio/dpas.hpp, and
+// the block sum is fused with its scale. A precise case (truth: double) adds the channels in order in double.
+#include "studio/dpas.hpp"
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 namespace zero {
@@ -56,13 +58,15 @@ T rate(const Inputs& in, uint32_t t, uint32_t row) {
     T sum=0;
     for (uint32_t j=part;j<kBlocks;j+=8) {
       T p=0;
-      for (const auto* activations:{&in.words,&in.low})
-        for (uint32_t half=0;half<2;++half)
-          for (uint32_t k=0;k<16;++k) {
-            const uint32_t c=32*j+16*half+k;
-            const int8_t q=int8_t(in.weights[(size_t(row)*kBlocks+j)*32+16*half+k]);
-            p=std::fma(T(channel(*activations,t,c)),T(q),p);
-          }
+      for (const auto* activations:{&in.words,&in.low}) {
+        float x[32], q[32];
+        for (uint32_t k=0;k<32;++k) {
+          x[k]=channel(*activations,t,32*j+k);
+          q[k]=float(int8_t(in.weights[(size_t(row)*kBlocks+j)*32+k]));
+        }
+        if constexpr (std::is_same_v<T,float>) p=Dpas::add32(p,x,q);
+        else for (uint32_t k=0;k<32;++k) p=std::fma(T(x[k]),T(q[k]),p);
+      }
       sum=std::fma(p,T(scale_of(in.scales,row*kBlocks+j)),sum);
     }
     partial[part]=sum;

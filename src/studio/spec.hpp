@@ -17,6 +17,7 @@ struct StudioBuffer {
   bool bits=false;   // noise as raw random 32-bit words, for integer inputs
   bool bf16=false;   // noise as pairs of bf16 values, for weights
   bool fp16=false;   // likewise fp16
+  bool low=false;    // fp16 scaled by 2^-10, as the rounding errors beside FP16 values
   bool small=false;  // noise scaled by 2^-16
   bool iq4xs=false;  // random IQ4_XS units whose block scales are small, so projections stay finite
   std::vector<uint32_t> words;  // fixed first values, the rest zero

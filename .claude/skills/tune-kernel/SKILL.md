@@ -131,6 +131,11 @@ Beyond the pitfalls in the docs:
 - `WRONG` compares with the CPU reference. With `same` beside it, the shipped kernel differs equally, so it is not the variant's fault. Find the
   source: compare the GPU and the FP32 reference with the exact result in double. A function of one float can be tested for all 4.3 billion
   inputs in about 30 s.
+- For kernels with an FP16 `dpas` the reference adds with `Dpas::add16`/`add32` from `src/studio/dpas.hpp`, which gives the matrix unit's bits. Adding
+  the products one after the other shows `WRONG` although the kernel is right. Then no tolerance is needed.
+- `exact` in a small case proves little: `moe_iq4xs_verify` was exact in its test and off by 3.1e-01 in the large case. Exchange two chained `dpas` in a
+  copy of the kernel; the test must show `WRONG`. If it does not, use the engine's shape and inputs of different sizes (`fill: fp16_low` for
+  rounding errors).
 - Derive `tolerance` and `absolute` from those measured errors and keep them close to what is observed. Get the user's agreement, then
   confirm that a deliberately wrong kernel still shows `WRONG`.
   Try a coarse and a fine mistake, and note in the README what the limit misses.

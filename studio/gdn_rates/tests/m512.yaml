@@ -1,0 +1,19 @@
+# gdn_rates for 512 tokens. Large enough that products added in another order show as WRONG.
+name: gdn_rates-m512
+reference: gdn_rates
+elements: 512
+buffers:
+  words: {bytes: 2097152, fill: fp16}
+  low: {bytes: 2097152, fill: fp16_low}
+  weights: {bytes: 131072, fill: noise}
+  scales: {bytes: 8192, fill: fp16}
+  beta: {bytes: 65536}
+  alpha: {bytes: 65536}
+stages:
+  - kernel: gdn_rates
+    grid: [4, 64, 1]
+    group: [64, 1, 1]
+    args: [words, low, weights, scales, beta, alpha]
+    variants:
+      grf256: {grid: [4, 64, 1], group: [64, 1, 1]}
+outputs: [beta, alpha]

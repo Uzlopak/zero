@@ -12,7 +12,7 @@ constexpr float kEdges[]={0.f,-0.f,1.f,-1.f,3e38f,-3e38f,1e-20f,16777216.f};
 void studio_fill(const StudioBuffer& b, uint32_t* out, size_t words, std::mt19937& rng, size_t first) {
   std::uniform_real_distribution<float> value(-4.f,4.f), magnitude(0.0625f,4.f);
   const auto half=[&] {
-    const float x=(rng()&1?-1.f:1.f)*magnitude(rng);
+    const float x=(rng()&1?-1.f:1.f)*magnitude(rng)*(b.low?0x1p-10f:1.f);
     if (b.bf16) return std::bit_cast<uint32_t>(x)>>16;
     return uint32_t(std::bit_cast<uint16_t>(static_cast<std::float16_t>(x)));
   };

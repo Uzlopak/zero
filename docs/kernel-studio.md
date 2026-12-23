@@ -31,7 +31,7 @@ its tests); `-DZERO_STUDIO=ON` keeps it in the build.
 Related shipped kernels share one folder (`studio/q8_xmx/`): a stage names one and lists the others under
 `siblings:`, each with its grid and group, and its own `args` where it reads them differently. Variant folders
 stay under the kernel's entry name (`studio/<kernel>/variants/`).
-Cases take 2 to 16 kernel arguments. Buffers fill with `noise`, `edges`, `bits`, `bf16`, `fp16`, `small`, `iq4xs`
+Cases take 2 to 16 kernel arguments. Buffers fill with `noise`, `edges`, `bits`, `bf16`, `fp16`, `fp16_low`, `small`, `iq4xs`
 or `words`; an input that is also an output is restored before every run. A packed output says what
 it holds (`as: fp16`, `bf16`, `i16` or `i8`), so the error figure compares its elements.
 

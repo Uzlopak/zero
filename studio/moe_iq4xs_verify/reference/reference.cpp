@@ -9,6 +9,7 @@
 // indexing the 16-value codebook. Sub-block j's low nibbles are columns 0..15 of its 32, high nibbles 16..31.
 // The tile's word for lane l and channel ch is first * (n / 2) + (ch / 32) * 128 + ((ch / 16) & 1) * 64 +
 // 8 * l + (ch % 16) / 2, with the FP16 value in half ch & 1. Routes after the first of an expert leave it alone.
+#include "studio/dpas.hpp"
 #include "studio/reference.hpp"
 #include <algorithm>
 #include <array>
@@ -69,21 +70,20 @@ float activation(const std::vector<char>& x, size_t first_entry, size_t k, size_
 }
 
 // Sums of the eight lanes of one weight row against the tile's inputs xs[lane][column]. Per 32-column step the
-// dot products run in column order, then one fused multiply-add with the block scale.
+// dot products run as in studio/dpas.hpp, then one fused multiply-add with the block scale.
 std::array<float,8> project(const std::vector<char>& w, const std::vector<float>& xs, size_t row, size_t k) {
   std::array<float,8> sums{};
   const size_t blocks=k/256;
   for (size_t g=0;g<k/32;++g) {
     const Row r=locate(row,blocks,g/8);
     const size_t j=g%8;
-    std::array<float,8> prod{};
+    float value[32];
     for (size_t c=0;c<32;++c) {
       const uint8_t byte=raw_qs(w,r,16*j+c%16);
-      const float value=float(kCodebook[c<16 ? byte&0xf : byte>>4]);
-      for (size_t lane=0;lane<8;++lane) prod[lane]+=xs[lane*k+32*g+c]*value;
+      value[c]=float(kCodebook[c<16 ? byte&0xf : byte>>4]);
     }
     const float scale=weight_scale(w,r,j);
-    for (size_t lane=0;lane<8;++lane) sums[lane]=std::fma(prod[lane],scale,sums[lane]);
+    for (size_t lane=0;lane<8;++lane) sums[lane]=std::fma(Dpas::add32(0.f,&xs[lane*k+32*g],value),scale,sums[lane]);
   }
   return sums;
 }

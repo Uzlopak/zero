@@ -46,6 +46,15 @@ outputs: [c]
         test_require((half&exponent) && (half&exponent)!=exponent,std::string("special value in ")+kind);
   }
   // Small noise keeps a dot with large weights in the range where a sigmoid still bends.
+  { std::string rest=good; rest.replace(rest.find("fill: noise"),11,"fill: fp16_low");
+    const auto buffer=test_value(parse_studio_case(rest)).buffers.front();
+    std::vector<uint32_t> words(256);
+    std::mt19937 rng(1);
+    studio_fill(buffer,words.data(),words.size(),rng,0);
+    bool fits=true;
+    // Normal FP16 numbers from 2^-14 to 2^-8: exponent fields 1 to 7.
+    for (const uint32_t word:words) for (const uint32_t half:{word&0xffffu,word>>16}) { const uint32_t e=(half>>10)&31u; fits=fits && e>=1 && e<=7; }
+    test_require(buffer.input() && buffer.fp16 && fits,"small halves"); }
   { std::string little=good; little.replace(little.find("fill: noise"),11,"fill: small");
     const auto buffer=test_value(parse_studio_case(little)).buffers[0];
     std::vector<uint32_t> words(4096);

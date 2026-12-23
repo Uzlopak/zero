@@ -5,9 +5,9 @@
 // of 6-bit scales and minimums, 32 bytes of fifth bits, 128 bytes of nibbles. Value i of sub-block j (32 values, channels
 // b*256+j*32+i) is w = d*scale_j*q - dmin*min_j with q = nibble + 16 * fifth bit.
 // The sum follows the shipped asm: per sub-block, P = sum of q*(hi+lo) and M = sum of (hi+lo) accumulate as dot products
-// on the matrix engine, then acc = fma(d*scale_j, P, acc) and acc = fma(-dmin*min_j, M, acc). The order of the sixteen
-// products inside one dpas is not documented; this reference adds them in ascending channel order, the two 16-channel
-// hi chunks before the two lo chunks in P, and keeps the hi and lo sums of M apart.
+// on the matrix engine, then acc = fma(d*scale_j, P, acc) and acc = fma(-dmin*min_j, M, acc). P takes the two
+// 16-channel hi chunks before the two lo chunks, and the hi and lo sums of M stay apart. Inside a dpas: studio/dpas.hpp.
+#include "studio/dpas.hpp"
 #include "studio/reference.hpp"
 #include <bit>
 #include <cmath>
@@ -85,22 +85,18 @@ Result<std::vector<char>> studio_reference_dense_q5k_verify(const StudioCase& sp
         uint32_t scale, minimum;
         scale_min(blk+4,j,scale,minimum);
         const float ds=d*float(scale), dm=dmin*float(minimum);
-        unsigned q[32];
+        float q[32];
         for (uint32_t i=0;i<32;++i) {
           const unsigned byte=blk[48+32*(j/2)+i];
           const unsigned nibble=(j&1)?byte>>4:byte&15u;
-          q[i]=nibble|(((blk[16+i]>>j)&1u)<<4);
+          q[i]=float(nibble|(((blk[16+i]>>j)&1u)<<4));
         }
         const size_t base=size_t(b)*256+j*32;
         for (uint32_t t=0;t<live;++t) {
           const float* h=&hv[size_t(t)*kChannels+base];
           const float* l=&lv[size_t(t)*kChannels+base];
-          float P=0.f, Mhi=0.f, Mlo=0.f;
-          for (uint32_t i=0;i<32;++i) P+=float(q[i])*h[i];
-          for (uint32_t i=0;i<32;++i) P+=float(q[i])*l[i];
-          for (uint32_t i=0;i<32;++i) Mhi+=h[i];
-          for (uint32_t i=0;i<32;++i) Mlo+=l[i];
-          const float M=Mhi+Mlo;
+          const float P=Dpas::add32(Dpas::add32(0.f,h,q),l,q);
+          const float M=Dpas::add32(0.f,h,kDpasOnes)+Dpas::add32(0.f,l,kDpasOnes);
           acc[t]=std::fma(ds,P,acc[t]);
           acc[t]=std::fma(-dm,M,acc[t]);
         }

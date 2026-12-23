@@ -7,7 +7,10 @@
 // IQ4_XS as the GGML format defines it: block scale d (FP16), six-bit ls per 32 columns, and 4-bit nibbles
 // indexing the 16-value codebook. Sub-block j's low nibbles are columns 0..15 of its 32, high nibbles 16..31.
 // Tiles beyond the live count within a group are computed from their own input entries, as the kernel does.
+#include "studio/dpas.hpp"
+#include "studio/parallel.hpp"
 #include "studio/reference.hpp"
+#include <atomic>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -67,7 +70,7 @@ float activation(const std::vector<char>& x, size_t first_entry, size_t k, size_
   return float(std::bit_cast<std::float16_t>(load<uint16_t>(x,dword*4+2*half)));
 }
 
-// Sums of the up to eight tiles for weight row `row`: per 32-column step the dot products in column order, then one
+// Sums of the up to eight tiles for weight row `row`: per 32-column step the dot products as in studio/dpas.hpp, then one
 // fused multiply-add with the block scale. xs holds the tiles' inputs, [tile][entry][column].
 Sums project(const std::vector<char>& w, const std::vector<float>& xs, size_t tiles, size_t row, size_t k) {
   Sums sums{};
@@ -75,16 +78,15 @@ Sums project(const std::vector<char>& w, const std::vector<float>& xs, size_t ti
   for (size_t g=0;g<k/32;++g) {
     const Row r=locate(row,blocks,g/8);
     const size_t j=g%8;
-    Sums prod{};
+    float value[32];
     for (size_t c=0;c<32;++c) {
       const uint8_t byte=raw_qs(w,r,16*j+c%16);
-      const float value=float(kCodebook[c<16 ? byte&0xf : byte>>4]);
-      for (size_t t=0;t<tiles;++t)
-        for (size_t entry=0;entry<8;++entry) prod[t][entry]+=xs[(t*8+entry)*k+32*g+c]*value;
+      value[c]=float(kCodebook[c<16 ? byte&0xf : byte>>4]);
     }
     const float scale=weight_scale(w,r,j);
     for (size_t t=0;t<tiles;++t)
-      for (size_t entry=0;entry<8;++entry) sums[t][entry]=std::fma(prod[t][entry],scale,sums[t][entry]);
+      for (size_t entry=0;entry<8;++entry)
+        sums[t][entry]=std::fma(Dpas::add32(0.f,&xs[(t*8+entry)*k+32*g],value),scale,sums[t][entry]);
   }
   return sums;
 }
@@ -122,7 +124,8 @@ Result<std::vector<char>> studio_reference_moe_iq4xs_joint(const StudioCase& spe
         for (size_t lane=0;lane<8;++lane)
           for (size_t col=0;col<k;++col) xs[(t*8+lane)*k+col]=activation(x->second,entry,k,lane,col);
       }
-      for (size_t ch=0;ch<n;++ch) {
+      std::atomic<bool> fits=true;
+      studio_parallel(n,[&](size_t ch) {
         const size_t row=e*n+ch;
         const Sums g=project(gate->second,xs,tiles,row,k);
         const Sums u=project(up->second,xs,tiles,row,k);
@@ -134,11 +137,12 @@ Result<std::vector<char>> studio_reference_moe_iq4xs_joint(const StudioCase& spe
             // Output tile of eight entries and n/2 dwords each. Channel ch is dword (ch/32)*128 + ((ch/16)&1)*64 +
             // 8*entry + (ch%16)/2, and its FP16 half is ch&1: the low half of an even channel, the high half of an odd one.
             const size_t word=tile_entry*(n/2)+(ch/32)*128+((ch/16)&1)*64+8*lane+(ch%16)/2;
-            if (word*4+4>out.size()) return failure("studio: moe_iq4xs_joint output is too small for its tiles");
+            if (word*4+4>out.size()) { fits=false; return; }
             std::memcpy(out.data()+word*4+2*(ch&1),&bits,2);
           }
         }
-      }
+      });
+      if (!fits) return failure("studio: moe_iq4xs_joint output is too small for its tiles");
     }
   }
   if (live*n!=spec.elements) return failure("studio: moe_iq4xs_joint needs elements = (sum of counts) * n");
