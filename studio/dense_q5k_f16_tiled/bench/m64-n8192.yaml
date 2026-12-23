@@ -1,0 +1,21 @@
+# dense_q5k_f16_tiled at the engine's shape: 64 tokens, 8192 rows (QKV), k = 2048.
+name: dense_q5k_f16_tiled-m64-n8192
+reference: dense_q5k_f16_tiled
+elements: 524288
+buffers:
+  x16: {bytes: 262144, fill: fp16}
+  x16lo: {bytes: 262144, fill: fp16}
+  weights: {bytes: 11534336, fill: fp16}
+  y: {bytes: 2097152}
+stages:
+  - kernel: dense_q5k_f16_tiled
+    grid: [1, 32, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 64, 2048, 8192]
+    variants:
+      half-line-stores: {grid: [1, 32, 1], group: [128, 1, 1]}
+      products-chained: {grid: [1, 32, 1], group: [128, 1, 1]}
+      half-line-stores-products-chained: {grid: [1, 32, 1], group: [128, 1, 1]}
+      prefetch-next-block: {grid: [1, 32, 1], group: [128, 1, 1]}
+      sums-in-acc: {grid: [1, 32, 1], group: [128, 1, 1]}
+outputs: [y]

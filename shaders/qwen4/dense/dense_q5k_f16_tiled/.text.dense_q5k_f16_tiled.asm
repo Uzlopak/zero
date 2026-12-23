@@ -572,6 +572,8 @@ Lother:
 // the shared error operands. Start the next value DPAS in r116..123
 // while rows 8..15 use r244..251. Reuse r244..251 after their scale FMAs,
 // keeping the current sum in r112 until the last minimum FMA.
+// A product waits for the one it adds to, so the products of the two row
+// sets alternate, and the sums of the previous tile fill the other gaps.
 // Token tile 0
 (W)     add (1|M0) r110.0<1>:ud r3.5<0;1,0>:ud 4096:ud
 (W)     add (1|M0) r111.0<1>:ud r3.5<0;1,0>:ud 4352:ud
@@ -579,8 +581,8 @@ Lother:
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
         sync.allwr ($2,$3)
         dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
@@ -592,8 +594,8 @@ Lother:
 (W)     send.slm (1|M0) r100 r125 null:0 0x0 0x0280F500 {$3}
 (W)     send.slm (1|M0) r108 r126 null:0 0x0 0x0220D500 {$6}
         dpas.8x8 (8|M0) r116:f r116:f r76:hf r68.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
         sync.allwr ($8)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
@@ -619,7 +621,6 @@ Lother:
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
         sync.allwr ($2,$3)
         dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r9.0<1>:f r9.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r11.0<1>:f r11.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r13.0<1>:f r13.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -628,9 +629,9 @@ Lother:
         mad (8|M0) r19.0<1>:f r19.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r21.0<1>:f r21.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r23.0<1>:f r23.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         sync.nop null {A@1}
         dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r9.0<1>:f r9.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r11.0<1>:f r11.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r13.0<1>:f r13.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -639,6 +640,7 @@ Lother:
         mad (8|M0) r19.0<1>:f r19.0<1;0>:f r253.0<1;0>:f r112.5<0>:f
         mad (8|M0) r21.0<1>:f r21.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r23.0<1>:f r23.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
 // Token tile 1
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
@@ -650,8 +652,8 @@ Lother:
 (W)     send.slm (1|M0) r100 r125 null:0 0x0 0x0280F500 {$3}
 (W)     send.slm (1|M0) r108 r126 null:0 0x0 0x0220D500 {$6}
         dpas.8x8 (8|M0) r116:f r116:f r76:hf r68.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
         sync.allwr ($8)
         mad (8|M0) r24.0<1>:f r24.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
@@ -677,7 +679,6 @@ Lother:
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
         sync.allwr ($2,$3)
         dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r25.0<1>:f r25.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r27.0<1>:f r27.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r29.0<1>:f r29.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -686,9 +687,9 @@ Lother:
         mad (8|M0) r35.0<1>:f r35.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r37.0<1>:f r37.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r39.0<1>:f r39.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         sync.nop null {A@1}
         dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r25.0<1>:f r25.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r27.0<1>:f r27.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r29.0<1>:f r29.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -697,6 +698,7 @@ Lother:
         mad (8|M0) r35.0<1>:f r35.0<1;0>:f r253.0<1;0>:f r112.5<0>:f
         mad (8|M0) r37.0<1>:f r37.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r39.0<1>:f r39.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
 // Token tile 2
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
@@ -708,8 +710,8 @@ Lother:
 (W)     send.slm (1|M0) r100 r125 null:0 0x0 0x0280F500 {$3}
 (W)     send.slm (1|M0) r108 r126 null:0 0x0 0x0220D500 {$6}
         dpas.8x8 (8|M0) r116:f r116:f r76:hf r68.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
         sync.allwr ($8)
         mad (8|M0) r40.0<1>:f r40.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
@@ -735,7 +737,6 @@ Lother:
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
         sync.allwr ($2,$3)
         dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r41.0<1>:f r41.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r43.0<1>:f r43.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r45.0<1>:f r45.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -744,9 +745,9 @@ Lother:
         mad (8|M0) r51.0<1>:f r51.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r53.0<1>:f r53.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r55.0<1>:f r55.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         sync.nop null {A@1}
         dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r41.0<1>:f r41.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r43.0<1>:f r43.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r45.0<1>:f r45.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -755,6 +756,7 @@ Lother:
         mad (8|M0) r51.0<1>:f r51.0<1;0>:f r253.0<1;0>:f r112.5<0>:f
         mad (8|M0) r53.0<1>:f r53.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r55.0<1>:f r55.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
 // Token tile 3
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
@@ -766,8 +768,8 @@ Lother:
 (W)     send.slm (1|M0) r100 r125 null:0 0x0 0x0280F500 {$3}
 (W)     send.slm (1|M0) r108 r126 null:0 0x0 0x0220D500 {$6}
         dpas.8x8 (8|M0) r116:f r116:f r76:hf r68.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
         sync.allwr ($8)
         mad (8|M0) r128.0<1>:f r128.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
@@ -793,7 +795,6 @@ Lother:
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
         sync.allwr ($2,$3)
         dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r129.0<1>:f r129.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r131.0<1>:f r131.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r133.0<1>:f r133.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -802,9 +803,9 @@ Lother:
         mad (8|M0) r139.0<1>:f r139.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r141.0<1>:f r141.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r143.0<1>:f r143.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         sync.nop null {A@1}
         dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r129.0<1>:f r129.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r131.0<1>:f r131.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r133.0<1>:f r133.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -813,6 +814,7 @@ Lother:
         mad (8|M0) r139.0<1>:f r139.0<1;0>:f r253.0<1;0>:f r112.5<0>:f
         mad (8|M0) r141.0<1>:f r141.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r143.0<1>:f r143.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
 // Token tile 4
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
@@ -824,8 +826,8 @@ Lother:
 (W)     send.slm (1|M0) r100 r125 null:0 0x0 0x0280F500 {$3}
 (W)     send.slm (1|M0) r108 r126 null:0 0x0 0x0220D500 {$6}
         dpas.8x8 (8|M0) r116:f r116:f r76:hf r68.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
         sync.allwr ($8)
         mad (8|M0) r144.0<1>:f r144.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
@@ -851,7 +853,6 @@ Lother:
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
         sync.allwr ($2,$3)
         dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r145.0<1>:f r145.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r147.0<1>:f r147.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r149.0<1>:f r149.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -860,9 +861,9 @@ Lother:
         mad (8|M0) r155.0<1>:f r155.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r157.0<1>:f r157.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r159.0<1>:f r159.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         sync.nop null {A@1}
         dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r145.0<1>:f r145.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r147.0<1>:f r147.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r149.0<1>:f r149.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -871,6 +872,7 @@ Lother:
         mad (8|M0) r155.0<1>:f r155.0<1;0>:f r253.0<1;0>:f r112.5<0>:f
         mad (8|M0) r157.0<1>:f r157.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r159.0<1>:f r159.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
 // Token tile 5
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
@@ -882,8 +884,8 @@ Lother:
 (W)     send.slm (1|M0) r100 r125 null:0 0x0 0x0280F500 {$3}
 (W)     send.slm (1|M0) r108 r126 null:0 0x0 0x0220D500 {$6}
         dpas.8x8 (8|M0) r116:f r116:f r76:hf r68.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
         sync.allwr ($8)
         mad (8|M0) r160.0<1>:f r160.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
@@ -909,7 +911,6 @@ Lother:
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
         sync.allwr ($2,$3)
         dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r161.0<1>:f r161.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r163.0<1>:f r163.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r165.0<1>:f r165.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -918,9 +919,9 @@ Lother:
         mad (8|M0) r171.0<1>:f r171.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r173.0<1>:f r173.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r175.0<1>:f r175.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         sync.nop null {A@1}
         dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r161.0<1>:f r161.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r163.0<1>:f r163.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r165.0<1>:f r165.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -929,6 +930,7 @@ Lother:
         mad (8|M0) r171.0<1>:f r171.0<1;0>:f r253.0<1;0>:f r112.5<0>:f
         mad (8|M0) r173.0<1>:f r173.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r175.0<1>:f r175.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
 // Token tile 6
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
@@ -940,8 +942,8 @@ Lother:
 (W)     send.slm (1|M0) r100 r125 null:0 0x0 0x0280F500 {$3}
 (W)     send.slm (1|M0) r108 r126 null:0 0x0 0x0220D500 {$6}
         dpas.8x8 (8|M0) r116:f r116:f r76:hf r68.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
         sync.allwr ($8)
         mad (8|M0) r176.0<1>:f r176.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
@@ -967,7 +969,6 @@ Lother:
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
         sync.allwr ($2,$3)
         dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r177.0<1>:f r177.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r179.0<1>:f r179.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r181.0<1>:f r181.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -976,9 +977,9 @@ Lother:
         mad (8|M0) r187.0<1>:f r187.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r189.0<1>:f r189.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r191.0<1>:f r191.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         sync.nop null {A@1}
         dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r177.0<1>:f r177.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r179.0<1>:f r179.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r181.0<1>:f r181.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -987,13 +988,14 @@ Lother:
         mad (8|M0) r187.0<1>:f r187.0<1;0>:f r253.0<1;0>:f r112.5<0>:f
         mad (8|M0) r189.0<1>:f r189.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r191.0<1>:f r191.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
 // Token tile 7
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
         sync.allrd ($8,$9)
         dpas.8x8 (8|M0) r116:f r116:f r76:hf r68.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
         sync.allwr ($8,$9)
 (W)     add (1|M0) r3.4<1>:ud r3.4<0;1,0>:ud 1:ud
@@ -1050,7 +1052,7 @@ Ldrain:
 (W&f0.0) jmpi Lstep
 (W)     cmp (1|M0) (ge)f0.0 null<1>:ud r3.2<0;1,0>:ud r2.2<0;1,0>:ud
 (W&f0.0) jmpi Ldone
-// Two contiguous 32-byte stores per live token. Address arithmetic stays A64.
+// One 64-byte store, a whole cache line, per live token. Address arithmetic stays A64.
 (W)     mul (1|M0) r5.0<1>:ud r3.1<0;1,0>:ud r2.4<0;1,0>:uw
 (W)     shl (1|M0) r5.1<1>:ud r2.2<0;1,0>:ud 2:ud
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r3.2<0;1,0>:ud {I@2}
@@ -1061,824 +1063,504 @@ Ldrain:
 (W)     addc (1|M0) r56.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r56.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r56 r8:1 0x0 0x0200B784 {A@1,$0}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r64.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r64.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r64 r9:1 0x0 0x0200B784 {A@1,$8}
+(W)     send.ugm (1|M0) null r56 r8:2 0x0 0x0200C784 {A@1,$0}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 1:ud {I@1}
 (W&f0.0) jmpi Ldone
 (W)     addc (1|M0) r57.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r57.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r57 r10:1 0x0 0x0200B784 {A@1,$1}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r65.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r65.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r65 r11:1 0x0 0x0200B784 {A@1,$9}
+(W)     send.ugm (1|M0) null r57 r10:2 0x0 0x0200C784 {A@1,$1}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 2:ud {I@1}
 (W&f0.0) jmpi Ldone
 (W)     addc (1|M0) r58.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r58.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r58 r12:1 0x0 0x0200B784 {A@1,$2}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r66.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r66.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r66 r13:1 0x0 0x0200B784 {A@1,$10}
+(W)     send.ugm (1|M0) null r58 r12:2 0x0 0x0200C784 {A@1,$2}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 3:ud {I@1}
 (W&f0.0) jmpi Ldone
 (W)     addc (1|M0) r59.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r59.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r59 r14:1 0x0 0x0200B784 {A@1,$3}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r67.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r67.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r67 r15:1 0x0 0x0200B784 {A@1,$11}
+(W)     send.ugm (1|M0) null r59 r14:2 0x0 0x0200C784 {A@1,$3}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 4:ud {I@1}
 (W&f0.0) jmpi Ldone
 (W)     addc (1|M0) r60.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r60.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r60 r16:1 0x0 0x0200B784 {A@1,$4}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r68.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r68.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r68 r17:1 0x0 0x0200B784 {A@1,$12}
+(W)     send.ugm (1|M0) null r60 r16:2 0x0 0x0200C784 {A@1,$4}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 5:ud {I@1}
 (W&f0.0) jmpi Ldone
 (W)     addc (1|M0) r61.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r61.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r61 r18:1 0x0 0x0200B784 {A@1,$5}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r69.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r69.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r69 r19:1 0x0 0x0200B784 {A@1,$13}
+(W)     send.ugm (1|M0) null r61 r18:2 0x0 0x0200C784 {A@1,$5}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 6:ud {I@1}
 (W&f0.0) jmpi Ldone
 (W)     addc (1|M0) r62.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r62.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r62 r20:1 0x0 0x0200B784 {A@1,$6}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r70.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r70.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r70 r21:1 0x0 0x0200B784 {A@1,$14}
+(W)     send.ugm (1|M0) null r62 r20:2 0x0 0x0200C784 {A@1,$6}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 7:ud {I@1}
 (W&f0.0) jmpi Ldone
 (W)     addc (1|M0) r63.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r63.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r63 r22:1 0x0 0x0200B784 {A@1,$7}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r71.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r71.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r71 r23:1 0x0 0x0200B784 {A@1,$15}
+(W)     send.ugm (1|M0) null r63 r22:2 0x0 0x0200C784 {A@1,$7}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 8:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($0,$8)
+        sync.allrd ($0)
 (W)     addc (1|M0) r56.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r56.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r56 r24:1 0x0 0x0200B784 {A@1,$0}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r64.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r64.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r64 r25:1 0x0 0x0200B784 {A@1,$8}
+(W)     send.ugm (1|M0) null r56 r24:2 0x0 0x0200C784 {A@1,$0}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 9:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($1,$9)
+        sync.allrd ($1)
 (W)     addc (1|M0) r57.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r57.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r57 r26:1 0x0 0x0200B784 {A@1,$1}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r65.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r65.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r65 r27:1 0x0 0x0200B784 {A@1,$9}
+(W)     send.ugm (1|M0) null r57 r26:2 0x0 0x0200C784 {A@1,$1}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 10:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($2,$10)
+        sync.allrd ($2)
 (W)     addc (1|M0) r58.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r58.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r58 r28:1 0x0 0x0200B784 {A@1,$2}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r66.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r66.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r66 r29:1 0x0 0x0200B784 {A@1,$10}
+(W)     send.ugm (1|M0) null r58 r28:2 0x0 0x0200C784 {A@1,$2}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 11:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($3,$11)
+        sync.allrd ($3)
 (W)     addc (1|M0) r59.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r59.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r59 r30:1 0x0 0x0200B784 {A@1,$3}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r67.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r67.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r67 r31:1 0x0 0x0200B784 {A@1,$11}
+(W)     send.ugm (1|M0) null r59 r30:2 0x0 0x0200C784 {A@1,$3}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 12:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($4,$12)
+        sync.allrd ($4)
 (W)     addc (1|M0) r60.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r60.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r60 r32:1 0x0 0x0200B784 {A@1,$4}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r68.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r68.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r68 r33:1 0x0 0x0200B784 {A@1,$12}
+(W)     send.ugm (1|M0) null r60 r32:2 0x0 0x0200C784 {A@1,$4}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 13:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($5,$13)
+        sync.allrd ($5)
 (W)     addc (1|M0) r61.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r61.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r61 r34:1 0x0 0x0200B784 {A@1,$5}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r69.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r69.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r69 r35:1 0x0 0x0200B784 {A@1,$13}
+(W)     send.ugm (1|M0) null r61 r34:2 0x0 0x0200C784 {A@1,$5}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 14:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($6,$14)
+        sync.allrd ($6)
 (W)     addc (1|M0) r62.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r62.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r62 r36:1 0x0 0x0200B784 {A@1,$6}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r70.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r70.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r70 r37:1 0x0 0x0200B784 {A@1,$14}
+(W)     send.ugm (1|M0) null r62 r36:2 0x0 0x0200C784 {A@1,$6}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 15:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($7,$15)
+        sync.allrd ($7)
 (W)     addc (1|M0) r63.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r63.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r63 r38:1 0x0 0x0200B784 {A@1,$7}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r71.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r71.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r71 r39:1 0x0 0x0200B784 {A@1,$15}
+(W)     send.ugm (1|M0) null r63 r38:2 0x0 0x0200C784 {A@1,$7}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 16:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($0,$8)
+        sync.allrd ($0)
 (W)     addc (1|M0) r56.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r56.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r56 r40:1 0x0 0x0200B784 {A@1,$0}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r64.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r64.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r64 r41:1 0x0 0x0200B784 {A@1,$8}
+(W)     send.ugm (1|M0) null r56 r40:2 0x0 0x0200C784 {A@1,$0}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 17:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($1,$9)
+        sync.allrd ($1)
 (W)     addc (1|M0) r57.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r57.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r57 r42:1 0x0 0x0200B784 {A@1,$1}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r65.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r65.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r65 r43:1 0x0 0x0200B784 {A@1,$9}
+(W)     send.ugm (1|M0) null r57 r42:2 0x0 0x0200C784 {A@1,$1}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 18:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($2,$10)
+        sync.allrd ($2)
 (W)     addc (1|M0) r58.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r58.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r58 r44:1 0x0 0x0200B784 {A@1,$2}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r66.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r66.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r66 r45:1 0x0 0x0200B784 {A@1,$10}
+(W)     send.ugm (1|M0) null r58 r44:2 0x0 0x0200C784 {A@1,$2}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 19:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($3,$11)
+        sync.allrd ($3)
 (W)     addc (1|M0) r59.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r59.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r59 r46:1 0x0 0x0200B784 {A@1,$3}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r67.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r67.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r67 r47:1 0x0 0x0200B784 {A@1,$11}
+(W)     send.ugm (1|M0) null r59 r46:2 0x0 0x0200C784 {A@1,$3}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 20:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($4,$12)
+        sync.allrd ($4)
 (W)     addc (1|M0) r60.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r60.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r60 r48:1 0x0 0x0200B784 {A@1,$4}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r68.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r68.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r68 r49:1 0x0 0x0200B784 {A@1,$12}
+(W)     send.ugm (1|M0) null r60 r48:2 0x0 0x0200C784 {A@1,$4}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 21:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($5,$13)
+        sync.allrd ($5)
 (W)     addc (1|M0) r61.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r61.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r61 r50:1 0x0 0x0200B784 {A@1,$5}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r69.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r69.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r69 r51:1 0x0 0x0200B784 {A@1,$13}
+(W)     send.ugm (1|M0) null r61 r50:2 0x0 0x0200C784 {A@1,$5}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 22:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($6,$14)
+        sync.allrd ($6)
 (W)     addc (1|M0) r62.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r62.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r62 r52:1 0x0 0x0200B784 {A@1,$6}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r70.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r70.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r70 r53:1 0x0 0x0200B784 {A@1,$14}
+(W)     send.ugm (1|M0) null r62 r52:2 0x0 0x0200C784 {A@1,$6}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 23:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($7,$15)
+        sync.allrd ($7)
 (W)     addc (1|M0) r63.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r63.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r63 r54:1 0x0 0x0200B784 {A@1,$7}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r71.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r71.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r71 r55:1 0x0 0x0200B784 {A@1,$15}
+(W)     send.ugm (1|M0) null r63 r54:2 0x0 0x0200C784 {A@1,$7}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 24:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($0,$8)
+        sync.allrd ($0)
 (W)     addc (1|M0) r56.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r56.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r56 r128:1 0x0 0x0200B784 {A@1,$0}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r64.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r64.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r64 r129:1 0x0 0x0200B784 {A@1,$8}
+(W)     send.ugm (1|M0) null r56 r128:2 0x0 0x0200C784 {A@1,$0}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 25:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($1,$9)
+        sync.allrd ($1)
 (W)     addc (1|M0) r57.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r57.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r57 r130:1 0x0 0x0200B784 {A@1,$1}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r65.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r65.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r65 r131:1 0x0 0x0200B784 {A@1,$9}
+(W)     send.ugm (1|M0) null r57 r130:2 0x0 0x0200C784 {A@1,$1}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 26:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($2,$10)
+        sync.allrd ($2)
 (W)     addc (1|M0) r58.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r58.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r58 r132:1 0x0 0x0200B784 {A@1,$2}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r66.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r66.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r66 r133:1 0x0 0x0200B784 {A@1,$10}
+(W)     send.ugm (1|M0) null r58 r132:2 0x0 0x0200C784 {A@1,$2}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 27:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($3,$11)
+        sync.allrd ($3)
 (W)     addc (1|M0) r59.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r59.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r59 r134:1 0x0 0x0200B784 {A@1,$3}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r67.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r67.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r67 r135:1 0x0 0x0200B784 {A@1,$11}
+(W)     send.ugm (1|M0) null r59 r134:2 0x0 0x0200C784 {A@1,$3}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 28:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($4,$12)
+        sync.allrd ($4)
 (W)     addc (1|M0) r60.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r60.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r60 r136:1 0x0 0x0200B784 {A@1,$4}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r68.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r68.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r68 r137:1 0x0 0x0200B784 {A@1,$12}
+(W)     send.ugm (1|M0) null r60 r136:2 0x0 0x0200C784 {A@1,$4}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 29:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($5,$13)
+        sync.allrd ($5)
 (W)     addc (1|M0) r61.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r61.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r61 r138:1 0x0 0x0200B784 {A@1,$5}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r69.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r69.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r69 r139:1 0x0 0x0200B784 {A@1,$13}
+(W)     send.ugm (1|M0) null r61 r138:2 0x0 0x0200C784 {A@1,$5}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 30:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($6,$14)
+        sync.allrd ($6)
 (W)     addc (1|M0) r62.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r62.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r62 r140:1 0x0 0x0200B784 {A@1,$6}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r70.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r70.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r70 r141:1 0x0 0x0200B784 {A@1,$14}
+(W)     send.ugm (1|M0) null r62 r140:2 0x0 0x0200C784 {A@1,$6}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 31:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($7,$15)
+        sync.allrd ($7)
 (W)     addc (1|M0) r63.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r63.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r63 r142:1 0x0 0x0200B784 {A@1,$7}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r71.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r71.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r71 r143:1 0x0 0x0200B784 {A@1,$15}
+(W)     send.ugm (1|M0) null r63 r142:2 0x0 0x0200C784 {A@1,$7}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 32:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($0,$8)
+        sync.allrd ($0)
 (W)     addc (1|M0) r56.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r56.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r56 r144:1 0x0 0x0200B784 {A@1,$0}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r64.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r64.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r64 r145:1 0x0 0x0200B784 {A@1,$8}
+(W)     send.ugm (1|M0) null r56 r144:2 0x0 0x0200C784 {A@1,$0}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 33:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($1,$9)
+        sync.allrd ($1)
 (W)     addc (1|M0) r57.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r57.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r57 r146:1 0x0 0x0200B784 {A@1,$1}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r65.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r65.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r65 r147:1 0x0 0x0200B784 {A@1,$9}
+(W)     send.ugm (1|M0) null r57 r146:2 0x0 0x0200C784 {A@1,$1}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 34:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($2,$10)
+        sync.allrd ($2)
 (W)     addc (1|M0) r58.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r58.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r58 r148:1 0x0 0x0200B784 {A@1,$2}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r66.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r66.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r66 r149:1 0x0 0x0200B784 {A@1,$10}
+(W)     send.ugm (1|M0) null r58 r148:2 0x0 0x0200C784 {A@1,$2}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 35:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($3,$11)
+        sync.allrd ($3)
 (W)     addc (1|M0) r59.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r59.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r59 r150:1 0x0 0x0200B784 {A@1,$3}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r67.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r67.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r67 r151:1 0x0 0x0200B784 {A@1,$11}
+(W)     send.ugm (1|M0) null r59 r150:2 0x0 0x0200C784 {A@1,$3}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 36:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($4,$12)
+        sync.allrd ($4)
 (W)     addc (1|M0) r60.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r60.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r60 r152:1 0x0 0x0200B784 {A@1,$4}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r68.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r68.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r68 r153:1 0x0 0x0200B784 {A@1,$12}
+(W)     send.ugm (1|M0) null r60 r152:2 0x0 0x0200C784 {A@1,$4}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 37:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($5,$13)
+        sync.allrd ($5)
 (W)     addc (1|M0) r61.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r61.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r61 r154:1 0x0 0x0200B784 {A@1,$5}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r69.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r69.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r69 r155:1 0x0 0x0200B784 {A@1,$13}
+(W)     send.ugm (1|M0) null r61 r154:2 0x0 0x0200C784 {A@1,$5}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 38:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($6,$14)
+        sync.allrd ($6)
 (W)     addc (1|M0) r62.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r62.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r62 r156:1 0x0 0x0200B784 {A@1,$6}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r70.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r70.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r70 r157:1 0x0 0x0200B784 {A@1,$14}
+(W)     send.ugm (1|M0) null r62 r156:2 0x0 0x0200C784 {A@1,$6}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 39:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($7,$15)
+        sync.allrd ($7)
 (W)     addc (1|M0) r63.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r63.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r63 r158:1 0x0 0x0200B784 {A@1,$7}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r71.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r71.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r71 r159:1 0x0 0x0200B784 {A@1,$15}
+(W)     send.ugm (1|M0) null r63 r158:2 0x0 0x0200C784 {A@1,$7}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 40:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($0,$8)
+        sync.allrd ($0)
 (W)     addc (1|M0) r56.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r56.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r56 r160:1 0x0 0x0200B784 {A@1,$0}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r64.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r64.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r64 r161:1 0x0 0x0200B784 {A@1,$8}
+(W)     send.ugm (1|M0) null r56 r160:2 0x0 0x0200C784 {A@1,$0}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 41:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($1,$9)
+        sync.allrd ($1)
 (W)     addc (1|M0) r57.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r57.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r57 r162:1 0x0 0x0200B784 {A@1,$1}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r65.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r65.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r65 r163:1 0x0 0x0200B784 {A@1,$9}
+(W)     send.ugm (1|M0) null r57 r162:2 0x0 0x0200C784 {A@1,$1}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 42:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($2,$10)
+        sync.allrd ($2)
 (W)     addc (1|M0) r58.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r58.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r58 r164:1 0x0 0x0200B784 {A@1,$2}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r66.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r66.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r66 r165:1 0x0 0x0200B784 {A@1,$10}
+(W)     send.ugm (1|M0) null r58 r164:2 0x0 0x0200C784 {A@1,$2}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 43:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($3,$11)
+        sync.allrd ($3)
 (W)     addc (1|M0) r59.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r59.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r59 r166:1 0x0 0x0200B784 {A@1,$3}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r67.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r67.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r67 r167:1 0x0 0x0200B784 {A@1,$11}
+(W)     send.ugm (1|M0) null r59 r166:2 0x0 0x0200C784 {A@1,$3}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 44:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($4,$12)
+        sync.allrd ($4)
 (W)     addc (1|M0) r60.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r60.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r60 r168:1 0x0 0x0200B784 {A@1,$4}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r68.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r68.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r68 r169:1 0x0 0x0200B784 {A@1,$12}
+(W)     send.ugm (1|M0) null r60 r168:2 0x0 0x0200C784 {A@1,$4}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 45:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($5,$13)
+        sync.allrd ($5)
 (W)     addc (1|M0) r61.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r61.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r61 r170:1 0x0 0x0200B784 {A@1,$5}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r69.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r69.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r69 r171:1 0x0 0x0200B784 {A@1,$13}
+(W)     send.ugm (1|M0) null r61 r170:2 0x0 0x0200C784 {A@1,$5}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 46:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($6,$14)
+        sync.allrd ($6)
 (W)     addc (1|M0) r62.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r62.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r62 r172:1 0x0 0x0200B784 {A@1,$6}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r70.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r70.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r70 r173:1 0x0 0x0200B784 {A@1,$14}
+(W)     send.ugm (1|M0) null r62 r172:2 0x0 0x0200C784 {A@1,$6}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 47:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($7,$15)
+        sync.allrd ($7)
 (W)     addc (1|M0) r63.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r63.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r63 r174:1 0x0 0x0200B784 {A@1,$7}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r71.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r71.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r71 r175:1 0x0 0x0200B784 {A@1,$15}
+(W)     send.ugm (1|M0) null r63 r174:2 0x0 0x0200C784 {A@1,$7}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 48:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($0,$8)
+        sync.allrd ($0)
 (W)     addc (1|M0) r56.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r56.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r56 r176:1 0x0 0x0200B784 {A@1,$0}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r64.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r64.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r64 r177:1 0x0 0x0200B784 {A@1,$8}
+(W)     send.ugm (1|M0) null r56 r176:2 0x0 0x0200C784 {A@1,$0}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 49:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($1,$9)
+        sync.allrd ($1)
 (W)     addc (1|M0) r57.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r57.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r57 r178:1 0x0 0x0200B784 {A@1,$1}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r65.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r65.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r65 r179:1 0x0 0x0200B784 {A@1,$9}
+(W)     send.ugm (1|M0) null r57 r178:2 0x0 0x0200C784 {A@1,$1}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 50:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($2,$10)
+        sync.allrd ($2)
 (W)     addc (1|M0) r58.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r58.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r58 r180:1 0x0 0x0200B784 {A@1,$2}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r66.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r66.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r66 r181:1 0x0 0x0200B784 {A@1,$10}
+(W)     send.ugm (1|M0) null r58 r180:2 0x0 0x0200C784 {A@1,$2}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 51:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($3,$11)
+        sync.allrd ($3)
 (W)     addc (1|M0) r59.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r59.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r59 r182:1 0x0 0x0200B784 {A@1,$3}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r67.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r67.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r67 r183:1 0x0 0x0200B784 {A@1,$11}
+(W)     send.ugm (1|M0) null r59 r182:2 0x0 0x0200C784 {A@1,$3}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 52:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($4,$12)
+        sync.allrd ($4)
 (W)     addc (1|M0) r60.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r60.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r60 r184:1 0x0 0x0200B784 {A@1,$4}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r68.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r68.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r68 r185:1 0x0 0x0200B784 {A@1,$12}
+(W)     send.ugm (1|M0) null r60 r184:2 0x0 0x0200C784 {A@1,$4}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 53:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($5,$13)
+        sync.allrd ($5)
 (W)     addc (1|M0) r61.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r61.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r61 r186:1 0x0 0x0200B784 {A@1,$5}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r69.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r69.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r69 r187:1 0x0 0x0200B784 {A@1,$13}
+(W)     send.ugm (1|M0) null r61 r186:2 0x0 0x0200C784 {A@1,$5}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 54:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($6,$14)
+        sync.allrd ($6)
 (W)     addc (1|M0) r62.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r62.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r62 r188:1 0x0 0x0200B784 {A@1,$6}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r70.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r70.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r70 r189:1 0x0 0x0200B784 {A@1,$14}
+(W)     send.ugm (1|M0) null r62 r188:2 0x0 0x0200C784 {A@1,$6}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 55:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($7,$15)
+        sync.allrd ($7)
 (W)     addc (1|M0) r63.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r63.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r63 r190:1 0x0 0x0200B784 {A@1,$7}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r71.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r71.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r71 r191:1 0x0 0x0200B784 {A@1,$15}
+(W)     send.ugm (1|M0) null r63 r190:2 0x0 0x0200C784 {A@1,$7}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 56:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($0,$8)
+        sync.allrd ($0)
 (W)     addc (1|M0) r56.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r56.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r56 r192:1 0x0 0x0200B784 {A@1,$0}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r64.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r64.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r64 r193:1 0x0 0x0200B784 {A@1,$8}
+(W)     send.ugm (1|M0) null r56 r192:2 0x0 0x0200C784 {A@1,$0}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 57:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($1,$9)
+        sync.allrd ($1)
 (W)     addc (1|M0) r57.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r57.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r57 r194:1 0x0 0x0200B784 {A@1,$1}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r65.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r65.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r65 r195:1 0x0 0x0200B784 {A@1,$9}
+(W)     send.ugm (1|M0) null r57 r194:2 0x0 0x0200C784 {A@1,$1}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 58:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($2,$10)
+        sync.allrd ($2)
 (W)     addc (1|M0) r58.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r58.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r58 r196:1 0x0 0x0200B784 {A@1,$2}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r66.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r66.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r66 r197:1 0x0 0x0200B784 {A@1,$10}
+(W)     send.ugm (1|M0) null r58 r196:2 0x0 0x0200C784 {A@1,$2}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 59:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($3,$11)
+        sync.allrd ($3)
 (W)     addc (1|M0) r59.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r59.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r59 r198:1 0x0 0x0200B784 {A@1,$3}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r67.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r67.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r67 r199:1 0x0 0x0200B784 {A@1,$11}
+(W)     send.ugm (1|M0) null r59 r198:2 0x0 0x0200C784 {A@1,$3}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 60:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($4,$12)
+        sync.allrd ($4)
 (W)     addc (1|M0) r60.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r60.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r60 r200:1 0x0 0x0200B784 {A@1,$4}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r68.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r68.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r68 r201:1 0x0 0x0200B784 {A@1,$12}
+(W)     send.ugm (1|M0) null r60 r200:2 0x0 0x0200C784 {A@1,$4}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 61:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($5,$13)
+        sync.allrd ($5)
 (W)     addc (1|M0) r61.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r61.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r61 r202:1 0x0 0x0200B784 {A@1,$5}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r69.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r69.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r69 r203:1 0x0 0x0200B784 {A@1,$13}
+(W)     send.ugm (1|M0) null r61 r202:2 0x0 0x0200C784 {A@1,$5}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 62:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($6,$14)
+        sync.allrd ($6)
 (W)     addc (1|M0) r62.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r62.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r62 r204:1 0x0 0x0200B784 {A@1,$6}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r70.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r70.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r70 r205:1 0x0 0x0200B784 {A@1,$14}
+(W)     send.ugm (1|M0) null r62 r204:2 0x0 0x0200C784 {A@1,$6}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r5.2<0;1,0>:ud 63:ud {I@1}
 (W&f0.0) jmpi Ldone
-        sync.allrd ($7,$15)
+        sync.allrd ($7)
 (W)     addc (1|M0) r63.0<1>:ud r5.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r63.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r63 r206:1 0x0 0x0200B784 {A@1,$7}
-(W)     add (1|M0) r127.0<1>:ud r5.0<0;1,0>:ud 32:ud
-(W)     addc (1|M0) r71.0<1>:ud r127.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r71.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) null r71 r207:1 0x0 0x0200B784 {A@1,$15}
+(W)     send.ugm (1|M0) null r63 r206:2 0x0 0x0200C784 {A@1,$7}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 Ldone:
 (W)     send.gtwy (1|M0) null r255 null:0 0x0 0x02000010 {EOT,A@1}

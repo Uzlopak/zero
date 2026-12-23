@@ -191,7 +191,7 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/dense | dense_q4k | 16 | 128 | 235 | 0 | 16 | 0 | 1 |
 | qwen4/dense | dense_q5k | 8 | 128 | 289 | 0 | 13 | 0 | 5 |
 | qwen4/dense | dense_q5k_f16 | 8 | 256 | 637 | 34 | 140 | 0 | 0 |
-| qwen4/dense | dense_q5k_f16_tiled | 8 | 256 | 877 | 66 | 185 | 0 | 2 |
+| qwen4/dense | dense_q5k_f16_tiled | 8 | 256 | 877 | 66 | 121 | 0 | 2 |
 | qwen4/dense | dense_q5k_gdn | 8 | 256 | 527 | 0 | 49 | 0 | 1 |
 | qwen4/dense | dense_q5k_m8 | 8 | 128 | 639 | 0 | 77 | 0 | 5 |
 | qwen4/dense | dense_q5k_row | 8 | 128 | 1115 | 64 | 47 | 0 | 3 |
