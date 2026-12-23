@@ -56,7 +56,7 @@ int main(int argc,char** argv) {
   auto ctx=test_value(ZeContext::create(false));
   const auto load=[&](const char* dir,const char* name){return test_value(Qwen4ZeKernel::load(*ctx,dir,name));};
   auto norm=load(argv[1],"hc_pack"),mix=load(argv[1],"hc_up_mix_batch16"),pack=load(argv[1],"f16_pack_tiled");
-  auto fused=load(argv[1],"hc_up_mix_pack16");
+  auto fused=load(argv[1],"hc_up_mix_gdn");
   const auto& info=fused.kernel.info();
   test_require(info.argument_count==10 && info.subgroup_size==8 && info.registers==256 && !info.spill_bytes &&
                !info.private_bytes,"fused ABI and resources");

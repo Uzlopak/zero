@@ -74,8 +74,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     ZERO_ASSIGN(rates,Qwen4ZeKernel::load(context,directory,"gdn_rates"));
     p->kernels_.emplace("gdn_rates",std::move(rates));
     if (width%32==0 && !pair.peer && !taps && !vision) {
-      ZERO_ASSIGN(pack,Qwen4ZeKernel::load(context,directory,"hc_up_mix_pack16"));
-      p->kernels_.emplace("hc_up_mix_pack16",std::move(pack));
+      ZERO_ASSIGN(pack,Qwen4ZeKernel::load(context,directory,"hc_up_mix_gdn"));
+      p->kernels_.emplace("hc_up_mix_gdn",std::move(pack));
     }
   }
   if (config.key_heads==16 && config.value_heads==32) {

@@ -1199,7 +1199,7 @@ Lfinish:
 (W)     send.ugm (1|M0) null r12 r7:1 a0.4 0x2200C504 {ExBSO,A@1,$2}
 (W)     jmpi Lnext
 Ltiles:
-// hc_up_mix_pack16 loads value r of eight adjacent tokens with one block message.
+// hc_up_mix_gdn loads value r of eight adjacent tokens with one block message.
 // Token t, row r: float (t / 8) * 2048 + r * 8 + t % 8. Lane l is row 8 * group + l.
 (W)     shl (1|M0) r14.0<1>:ud r0.6<0;1,0>:ud 5:w
 (W)     add (1|M0) r14.0<1>:ud r14.0<0;1,0>:ud r244.0<0;1,0>:ud {I@1}

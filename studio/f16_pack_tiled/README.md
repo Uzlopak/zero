@@ -1,6 +1,6 @@
 # f16_pack_tiled
 
-Runs in delta-net layers whose packing is not fused into `hc_up_mix_pack16`: every MTP verify pass, and prompts with DFlash taps, vision, paired
+Runs in delta-net layers whose packing is not fused into `hc_up_mix_gdn`: every MTP verify pass, and prompts with DFlash taps, vision, paired
 sequences or widths that are no multiple of 32.
 
 ## Whole cache lines (2026-12-23): ships `rows2`

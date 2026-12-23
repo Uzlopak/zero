@@ -1,4 +1,4 @@
-// Where hc_up_mix_pack16 differs from the CPU reference: planes alone, their sum, and the sum against the size of its four terms.
+// Where hc_up_mix_gdn differs from the CPU reference: planes alone, their sum, and the sum against the size of its four terms.
 #include "core/file_read.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
@@ -11,7 +11,7 @@
 #include <stdfloat>
 using namespace zero;
 int main(int argc,char** argv){auto ctx=test_value(ZeContext::create());auto& c=*ctx;std::ifstream f(argv[1]);const auto spec=test_value(parse_studio_case(test_value(read_text(f,argv[1]))));
- auto mo=test_value(ZeModule::load(c,argv[2]));auto k=test_value(mo.kernel("hc_up_mix_pack16"));const uint32_t m=40;
+ auto mo=test_value(ZeModule::load(c,argv[2]));auto k=test_value(mo.kernel("hc_up_mix_gdn"));const uint32_t m=40;
  double worst_hi=0,worst_lo=0,worst_sum=0,worst_term=0;size_t n=0,hd=0,ld=0,sd=0;
  for(int seed=1;seed<=atoi(argv[3]);++seed){std::mt19937 rng(seed);StudioBytes in;std::map<std::string,ZeBuffer> b;
   for(const auto& s:spec.buffers){std::vector<char> v(s.bytes,0);if(s.input())studio_fill(s,(uint32_t*)v.data(),s.bytes/4,rng);

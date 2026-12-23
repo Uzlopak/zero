@@ -97,5 +97,5 @@ Measured together with the new `hc_up_mix` kernels: +0.9 % on a 2,048-token prom
 ## Two output orders (2026-12-23)
 
 With `tiled` = 1 the 256 rank rows go to `tiles` in tiles of eight tokens, and only the gates go to `y`. The engine does this before DeltaNet, where
-`hc_up_mix_pack16` reads them. It costs this kernel nothing from 64 tokens up and 1-3 us at 32: see `studio/hc_up_mix_pack16/README.md`.
+`hc_up_mix_gdn` reads them. It costs this kernel nothing from 64 tokens up and 1-3 us at 32: see `studio/hc_up_mix_gdn/README.md`.
 The studio cases run `tiled` = 0; `src/layers/hc_tiled_test.cpp` checks that both orders hold the same bits.

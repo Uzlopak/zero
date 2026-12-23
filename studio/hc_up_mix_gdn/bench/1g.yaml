@@ -1,6 +1,6 @@
-# hc_up_mix_pack16 over about 1 GB: 24576 tokens at hidden 2048 (four streams, activations in tiles of eight tokens).
-name: hc_up_mix_pack16-1g
-reference: hc_up_mix_pack16
+# hc_up_mix_gdn over about 1 GB: 24576 tokens at hidden 2048 (four streams, activations in tiles of eight tokens).
+name: hc_up_mix_gdn-1g
+reference: hc_up_mix_gdn
 elements: 50331648
 buffers:
   low: {bytes: 25165824, fill: small}
@@ -11,7 +11,7 @@ buffers:
   x16: {bytes: 100663296}
   x16lo: {bytes: 100663296}
 stages:
-  - kernel: hc_up_mix_pack16
+  - kernel: hc_up_mix_gdn
     grid: [768, 32, 1]
     group: [64, 1, 1]
     args: [low, up, residual, norm, norms, x16, x16lo, 24576, 2048, 256]

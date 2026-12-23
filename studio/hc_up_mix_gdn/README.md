@@ -1,4 +1,6 @@
-# hc_up_mix_pack16
+# hc_up_mix_gdn
+
+Called `hc_up_mix_pack16` until 2026-12-23; commits and the archive use that name.
 
 Same loop as `hc_up_mix_batch16`. Findings for both, up to the shorter waits, are in `studio/hc_up_mix_batch16/README.md`.
 Runs in prompts only, before DeltaNet, for chunks of 32 to 1,024 tokens. One thread computes 8 channels for 32 tokens.
@@ -24,7 +26,7 @@ where `hc_pack`, `moe_hc_pack` and `hc_combine` read them.
 
 Same values and planes, bit for bit, at 32, 64, 256, 512 and 1,024 tokens. Ranges of the medians of three runs, us (`compare/chain.cpp`):
 
-| Tokens | `hc_down_prefill` before | now | `hc_up_mix_pack16` before | now | both |
+| Tokens | `hc_down_prefill` before | now | `hc_up_mix_gdn` before | now | both |
 |---:|---:|---:|---:|---:|---:|
 | 1,024 | 1,504-1,510 | 1,504-1,509 | 1,420-1,424 | 1,369-1,375 | 1.015-1.016x |
 | 512 | 784-789 | 785-789 | 733-737 | 716-723 | 1.011-1.019x |

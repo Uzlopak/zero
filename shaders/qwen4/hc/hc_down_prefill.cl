@@ -62,7 +62,7 @@ kernel void hc_down_prefill(global const float* restrict packed, global const fl
     const float v = total[i] * 0.25f;
     const uint t = start + token, r = first + row;
     const float out = r < 256 ? v / (1.0f + exp(-v)) : v;
-    // Tiles: value r of eight tokens side by side, for hc_up_mix_pack16. The gates always stay in y.
+    // Tiles: value r of eight tokens side by side, for hc_up_mix_gdn. The gates always stay in y.
     if (tiled && r < 256) tiles[t / 8 * 2048 + r * 8 + t % 8] = out;
     else y[t * 260 + r] = out;
   }

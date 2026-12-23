@@ -8,7 +8,7 @@ passed the checks for inclusion. Other experiments ran in isolated builds.
 
 ## Results
 
-The [recurrent HC mixer](../shaders/qwen4/hc/hc_up_mix_pack16/.text.hc_up_mix_pack16.asm)
+The [recurrent HC mixer](../shaders/qwen4/hc/hc_up_mix_gdn/.text.hc_up_mix_gdn.asm)
 writes the FP16 value and its FP16 rounding error directly into the two
 existing projection inputs. Each native SIMD8 subgroup writes four packed
 words per plane. A full 512-token chunk avoids 30 dispatches and 30 round

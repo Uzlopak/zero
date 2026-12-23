@@ -107,7 +107,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
   const uint32_t lows=rank+streams;
   // Only recurrent attention can consume both FP16 planes without a separate
   // FP32 reader. Verification can borrow this graph for a different row count.
-  const bool fuse_pack=!pending && c_.recurrent[i] && kernels_.contains("hc_up_mix_pack16");
+  const bool fuse_pack=!pending && c_.recurrent[i] && kernels_.contains("hc_up_mix_gdn");
   // The verifier and single-row path need logical IDs and weights, even when
   // the grouped projections later rewrite their histograms in cache-slot order.
   const bool capture_routes=(pending || live==1) && w_.captures_experts();
@@ -130,7 +130,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     // covering 16 tokens can take another eight without an extra dispatch.
     const uint32_t full=m%32==8?m-8:m;
     if (attention_block && fuse_pack)
-      ZERO_CHECK(add("hc_up_mix_pack16",{full/32,hidden/64,1},64,
+      ZERO_CHECK(add("hc_up_mix_gdn",{full/32,hidden/64,1},64,
           {buffer("mixed"),*up,buffer("residual"),*norm,buffer("norms"),buffer("x16"),buffer("x16lo"),
            u(full),u(hidden),u(rank)}));
     else if (full) ZERO_CHECK(add("hc_up_mix_batch16",{(full+31)/32,hidden/64,1},64,

@@ -1,6 +1,6 @@
-# hc_up_mix_pack16 at the engine's shape: 256 tokens, hidden 2048, activations in tiles of eight tokens.
-name: hc_up_mix_pack16-m256
-reference: hc_up_mix_pack16
+# hc_up_mix_gdn at the engine's shape: 256 tokens, hidden 2048, activations in tiles of eight tokens.
+name: hc_up_mix_gdn-m256
+reference: hc_up_mix_gdn
 elements: 524288
 buffers:
   low: {bytes: 262144, fill: small}
@@ -11,7 +11,7 @@ buffers:
   x16: {bytes: 1048576}
   x16lo: {bytes: 1048576}
 stages:
-  - kernel: hc_up_mix_pack16
+  - kernel: hc_up_mix_gdn
     grid: [8, 32, 1]
     group: [64, 1, 1]
     args: [low, up, residual, norm, norms, x16, x16lo, 256, 2048, 256]

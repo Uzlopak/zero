@@ -1,4 +1,4 @@
-// What `hc_up_mix_pack16` computes: hc_up_mix_batch16 fused with the FP16 pack of its output. For token t < full and
+// What `hc_up_mix_gdn` computes: hc_up_mix_batch16 fused with the FP16 pack of its output. For token t < full and
 // channel c < hidden, gate[s] is the dot product of the Q6_K row s * hidden + c with the first 256 values of low[t]
 // (tiles of eight tokens: value i of token t is float (t / 8) * 8 * lows + i * 8 + t % 8). Each quarter of 32 values is eight FMAs from zero, scaled and added into the gate with one
 // FMA, in the order half, octet, quarter. The mix is the mean over the four streams of (residual * norms) * w / (1 + exp(-gate)).
@@ -78,19 +78,19 @@ float float_at(const std::vector<char>& bytes, size_t index) {
 }
 }
 
-Result<std::vector<char>> studio_reference_hc_up_mix_pack16(const StudioCase& spec, const StudioBytes& inputs) {
+Result<std::vector<char>> studio_reference_hc_up_mix_gdn(const StudioCase& spec, const StudioBytes& inputs) {
   const auto& args = spec.stages.front().args;
   if (args.size() != 10 || spec.outputs.size() != 2)
-    return failure("studio: hc_up_mix_pack16 takes low, up, residual, norm, norms, x16, x16lo, full, hidden, lows and outputs x16 and x16lo");
+    return failure("studio: hc_up_mix_gdn takes low, up, residual, norm, norms, x16, x16lo, full, hidden, lows and outputs x16 and x16lo");
   const auto low = inputs.find(args[0]), up = inputs.find(args[1]), residual = inputs.find(args[2]),
              norm = inputs.find(args[3]), norms = inputs.find(args[4]);
   if (low == inputs.end() || up == inputs.end() || residual == inputs.end() || norm == inputs.end() || norms == inputs.end())
-    return failure("studio: hc_up_mix_pack16 needs low, up, residual, norm and norms as inputs");
+    return failure("studio: hc_up_mix_gdn needs low, up, residual, norm and norms as inputs");
   ZERO_ASSIGN(full, parse_number<uint32_t>(args[7], "full"));
   ZERO_ASSIGN(hidden, parse_number<uint32_t>(args[8], "hidden"));
   ZERO_ASSIGN(lows, parse_number<uint32_t>(args[9], "lows"));
   if (full == 0 || hidden == 0 || hidden % 64 != 0 || lows < kValues)
-    return failure("studio: hc_up_mix_pack16 needs full >= 1, hidden a multiple of 64, lows >= 256");
+    return failure("studio: hc_up_mix_gdn needs full >= 1, hidden a multiple of 64, lows >= 256");
 
   const size_t plane_bytes = ((size_t(full) + 7) / 8) * 16 * hidden;
   size_t x16_size = 0, x16lo_size = 0;
@@ -99,13 +99,13 @@ Result<std::vector<char>> studio_reference_hc_up_mix_pack16(const StudioCase& sp
     if (buffer.name == args[6]) x16lo_size = buffer.bytes;
   }
   if (x16_size < plane_bytes || x16lo_size < plane_bytes)
-    return failure("studio: hc_up_mix_pack16 output planes must hold full tokens in f16_pack_tiled order");
+    return failure("studio: hc_up_mix_gdn output planes must hold full tokens in f16_pack_tiled order");
   if (low->second.size() < ((size_t(full) + 7) / 8 * 8) * lows * 4 ||
       up->second.size() < size_t(kStreams) * hidden * kBlock ||
       residual->second.size() < size_t(full) * kStreams * hidden * 4 ||
       norm->second.size() < size_t(kStreams) * hidden * 4 ||
       norms->second.size() < size_t(full) * kStreams * 4)
-    return failure("studio: hc_up_mix_pack16 inputs are shorter than full, hidden and lows imply");
+    return failure("studio: hc_up_mix_gdn inputs are shorter than full, hidden and lows imply");
 
   // Each output buffer is laid end to end in the order of spec.outputs.
   size_t total = 0, base_hi = 0, base_lo = 0;

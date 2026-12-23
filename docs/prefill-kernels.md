@@ -41,7 +41,7 @@ experts, no drafting and one sequence, as recorded by
 
 | # | Kernel | Purpose |
 |---:|---|---|
-| 3 | `hc_up_mix_pack16` | Up projection and stream mix, packed as FP16 value and error |
+| 3 | `hc_up_mix_gdn` | Up projection and stream mix, packed as FP16 value and error |
 | 4 | `dense_q5k_f16_tiled` ×2 | QKV projection, 512 tokens each |
 | 5 | `dense_q5k_f16_tiled` ×2 | Gate projection, 512 tokens each |
 | 6 | `gdn_rates` | Alpha and beta |

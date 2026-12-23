@@ -25,7 +25,7 @@ struct HcPrefill {
     return prepared(layer+1)?"blk."+std::to_string(layer+1)+".hc_attn":"";
   }
 
-  // hc_up_mix_pack16 reads the rank rows from `mixed`, idle until then, in tiles of eight tokens. Others read `low`.
+  // hc_up_mix_gdn reads the rank rows from `mixed`, idle until then, in tiles of eight tokens. Others read `low`.
   [[nodiscard]] Status down(const ZeBuffer& weight,const Qwen4ZeQ8& q8,bool packed,bool tiled) const {
     if (!packed) ZERO_CHECK(pack(weight,false));
     return batch.add("hc_down_prefill",kernels.at("hc_down_prefill").kernel,{(rows+7)/8,(tokens+31)/32,1},{128,1,1},

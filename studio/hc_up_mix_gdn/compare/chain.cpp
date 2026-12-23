@@ -1,4 +1,4 @@
-// hc_down_prefill then hc_up_mix_pack16: the kernels of 46f12c2c, a token a row, against tiles of eight tokens.
+// hc_down_prefill then hc_up_mix_gdn: the kernels of 46f12c2c, a token a row, against tiles of eight tokens.
 // chain TOKENS ROUNDS OLD_DOWN.bin NEW_DOWN.bin OLD_UP.bin NEW_UP.bin
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
@@ -14,7 +14,7 @@ int main(int argc,char** argv){auto ctx=test_value(ZeContext::create());auto& c=
  const auto packed=up(m*8192ull,1.f),norms=up(m*4,1.f),words=bits(264*2048,false),scales=bits(264*256,true),q6=bits(8192*53,true),residual=up(m*8192ull,2.f),w=up(8192,1.f);
  struct S{ZeModule dm,um;ZeKernel d,u;ZeBuffer low,tiles,hi,lo;ZeBatch both,only_d,only_u;std::vector<double> t[3];};std::vector<S> all;
  const char* D[2]={argv[3],argv[4]};const char* U[2]={argv[5],argv[6]};
- for(int i=0;i<2;++i){auto dm=test_value(ZeModule::load(c,D[i])),um=test_value(ZeModule::load(c,U[i]));auto d=test_value(dm.kernel("hc_down_prefill")),u=test_value(um.kernel("hc_up_mix_pack16"));
+ for(int i=0;i<2;++i){auto dm=test_value(ZeModule::load(c,D[i])),um=test_value(ZeModule::load(c,U[i]));auto d=test_value(dm.kernel("hc_down_prefill")),u=test_value(um.kernel(i?"hc_up_mix_gdn":"hc_up_mix_pack16"));
   auto low=zero(m*260),tiles=zero(m*256),hi=zero(m*1024),lo=zero(m*1024);
   auto mk=[&](bool a,bool b){auto t=test_value(ZeBatch::create(c,2));if(a&&i)test_ok(t.add("d",d,{33,(m+31)/32,1},{128,1,1},{packed,norms,words,scales,low,ZeArg::u32(m),tiles,ZeArg::u32(1)}));
    if(a&&!i)test_ok(t.add("d",d,{33,(m+31)/32,1},{128,1,1},{packed,norms,words,scales,low,ZeArg::u32(m)}));

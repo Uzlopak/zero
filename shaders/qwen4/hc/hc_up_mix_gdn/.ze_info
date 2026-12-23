@@ -1,7 +1,7 @@
 ---
 version:         '1.73'
 kernels:
-  - name:            hc_up_mix_pack16
+  - name:            hc_up_mix_gdn
     user_attributes:
       intel_reqd_sub_group_size: 8
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
@@ -134,7 +134,7 @@ kernels:
         addrspace:       global
         access_type:     readwrite
 kernels_misc_info:
-  - name:            hc_up_mix_pack16
+  - name:            hc_up_mix_gdn
     args_info:
       - index:           0
         name:            x

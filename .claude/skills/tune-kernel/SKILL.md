@@ -81,7 +81,7 @@ Beyond the pitfalls in the docs:
   - Keep running sums in `acc0`-`acc7` (`acc0`-`acc3` with 128 registers), so that a `mad` reads two registers and not three.
   - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_prefill` 2-4 %.
   - It matters only where arithmetic sets the pace. At the memory limit it gives nothing.
-  - `hc_up_mix_batch16` and `hc_up_mix_pack16`: 32 partial sums in registers became 8 at a time in `acc0`-`acc7`, 6-9 % faster with the same bits.
+  - `hc_up_mix_batch16` and `hc_up_mix_gdn`: 32 partial sums in registers became 8 at a time in `acc0`-`acc7`, 6-9 % faster with the same bits.
     Renaming the weights alone gave 0-1 % there.
 - Time a version with `{Compacted}` on every instruction that allows it: 8 bytes instead of 16. `ocloc asm` never does it by itself, so
   hand-written code silently grows. In a loop of about 3,000 instructions the code no longer fits close to the threads: the `acc` version above was 9 % *slower*
@@ -109,7 +109,7 @@ Beyond the pitfalls in the docs:
   - Do it with `tighten_waits.py IN.asm OUT.asm` in this folder, not by hand. It first checks the untouched kernel, where it should flag no
     missing wait; the few flags left there involved `acc0` or flags.
   - Run the bits many times. A missing wait can fail only now and then.
-  - It pays where unpacking weights is a real part of the work: `hc_up_mix_batch16` and `hc_up_mix_pack16` 2-3.5 %, `hc_down_prefill` 0.7 %.
+  - It pays where unpacking weights is a real part of the work: `hc_up_mix_batch16` and `hc_up_mix_gdn` 2-3.5 %, `hc_down_prefill` 0.7 %.
     No difference beyond noise in `dense_bf16_prefill`, `dense_q5k_gdn`, `dense_q6k_head`, `gdn`, `gdn_decode`, `gdn_proj`, `hc_down_verify`,
     `hc_up_mix_row`, `moe_hc_pack`, `moe_iq4xs`, `moe_iq4xs_m8`, `moe_q4k_decode`, `moe_q4k_m8`, `moe_tile_a16` and `ple_gate`. `moe_iq4xs_a16`
     showed 1.7 % but jumped between two speeds; it runs only in the first layer and was left alone.

@@ -776,7 +776,7 @@ add_dependencies(qwen4_ze_hc_test ze_kernel_hc_norm ze_kernel_hc_down_decode ze_
 add_test(NAME qwen4_ze_hc COMMAND qwen4_ze_hc_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
 # Batched hyper-connection up projection and mix.
-foreach(name hc_up_mix_batch hc_up_mix_batch16 hc_up_mix_pack16 hc_up_mix_row)
+foreach(name hc_up_mix_batch hc_up_mix_batch16 hc_up_mix_gdn hc_up_mix_row)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_hc_batch_test src/layers/hc_batch_test.cpp)
@@ -787,7 +787,7 @@ set_tests_properties(qwen4_ze_hc_batch PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_hc_pack_test src/layers/hc_pack_test.cpp)
 target_link_libraries(qwen4_ze_hc_pack_test PRIVATE zero_ze)
 add_dependencies(qwen4_ze_hc_pack_test ze_kernel_hc_pack ze_kernel_hc_up_mix_batch16
-  ze_kernel_hc_up_mix_pack16 ze_kernel_f16_pack_tiled)
+  ze_kernel_hc_up_mix_gdn ze_kernel_f16_pack_tiled)
 add_test(NAME qwen4_ze_hc_pack COMMAND qwen4_ze_hc_pack_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc_pack PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_hc_layout_test src/layers/hc_layout_test.cpp)
@@ -1145,7 +1145,7 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_hc_down_prefill ze_kernel_hc_pack ze_kernel_moe_hc_pack
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m8 ze_kernel_screen ze_kernel_screen_pair ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m8 ze_kernel_moe_q4k_m8
-  ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_pack16 ze_kernel_hc_up_mix_row
+  ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_gdn ze_kernel_hc_up_mix_row
   ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_score_nvfp4_pair ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_dense_bf16_verify ze_kernel_ngram_draft)
 add_executable(qwen4_ze_prefill_exact_check src/runner/prefill_exact_check.cpp)
 target_link_libraries(qwen4_ze_prefill_exact_check PRIVATE qwen4_ze)
