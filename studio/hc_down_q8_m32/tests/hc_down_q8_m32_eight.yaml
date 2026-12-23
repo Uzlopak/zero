@@ -2,6 +2,8 @@
 name: hc_down_q8_m32-eight
 reference: hc_down_q8_m32
 elements: 2080
+tolerance: 4e-7
+loose: SiLU rounds differently (3.6e-07 at most over a billion values); the sums are exact, see the gate case
 buffers:
   packed: {bytes: 262144, fill: noise}
   norms: {bytes: 128, fill: noise}
@@ -13,4 +15,10 @@ stages:
     grid: [33, 1, 1]
     group: [128, 1, 1]
     args: [packed, norms, words, scales, y, 8]
+    variants:
+      chains8:                 {grid: [33, 1, 1], group: [128, 1, 1]}
+      rows-in-lanes:           {grid: [33, 1, 1], group: [128, 1, 1]}
+      rows-in-lanes-shifted:   {grid: [33, 1, 1], group: [128, 1, 1]}
+      rows-in-lanes-64-tokens-shifted: {grid: [33, 1, 1], group: [128, 1, 1]}
+      shifted-weights:         {grid: [33, 1, 1], group: [128, 1, 1]}
 outputs: [y]
