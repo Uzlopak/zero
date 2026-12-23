@@ -95,9 +95,9 @@ int main(int argc,char** argv) {
   for (uint32_t m:{8u,16u,24u,32u,40u,48u,56u,64u,72u,128u}) {
     auto x=upload(residual_values),ref=upload(residual_values);
     auto norms=filled(capacity*streams),want_norms=filled(capacity*streams);
-    auto low=filled(capacity*n),want_low=filled(capacity*n);
+    auto low=filled(capacity*n),want_low=filled(capacity*n),gate_rows=filled(capacity*n),tiles=filled(capacity*rank);
     auto products=filled(capacity*wide),want_products=filled(capacity*wide);
-    auto batch=test_value(ZeBatch::create(*context,m+4));
+    auto batch=test_value(ZeBatch::create(*context,m+5));
     test_ok(batch.add("combine",combine.kernel,{width/128,m*streams,1},{128,1,1},
         {ref,block,ZeArg(inject,rank*4),u(width),u(streams),u(n)}));
     test_ok(batch.add("pack",pack.kernel,{m*streams,1,1},{128,1,1},
@@ -109,7 +109,9 @@ int main(int argc,char** argv) {
     test_ok(batch.add("combine_pack",pack.kernel,{m*streams,1,1},{128,1,1},
         {x,weight,products,norms,block,inject,f(1e-6f),u(1)}));
     test_ok(batch.add("down",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},
-        {products,norms,weights,scales,low,u(m)}));
+        {products,norms,weights,scales,low,u(m),low,u(0)}));
+    test_ok(batch.add("tiled",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},
+        {products,norms,weights,scales,gate_rows,u(m),tiles,u(1)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
     const auto at=" for "+std::to_string(m)+" tokens";
@@ -128,14 +130,21 @@ int main(int argc,char** argv) {
       for (uint32_t r=rank;r<n;++r)
         test_require(got[t*n+r]==expected[t*n+r],"partial gate tile changed"+at);
     test_require(got==expected,"down projection or guard changed"+at);
+    // Tiles hold value r of eight tokens side by side. Only the gates stay in the row-major buffer.
+    std::vector<uint32_t> want_gates(capacity*n,sentinel),want_tiles(capacity*rank,sentinel);
+    for (uint32_t t=0;t<m;++t)
+      for (uint32_t r=0;r<n;++r)
+        (r<rank?want_tiles[t/8*8*rank+r*8+t%8]:want_gates[t*n+r])=expected[t*n+r];
+    test_require(read(tiles)==want_tiles,"tiled down projection or guard changed"+at);
+    test_require(read(gate_rows)==want_gates,"gates beside the tiles changed"+at);
   }
   // Groups past the last token, and a call without tokens, must return without a write.
   const auto products=upload(qwen4_test_noise(rng,size_t(capacity)*wide,1.f)),norms=upload(qwen4_test_noise(rng,size_t(capacity)*streams,1.f));
   for (uint32_t m:{0u,8u,32u,40u}) {
     const auto low=filled(capacity*n),want=filled(capacity*n);
     auto batch=test_value(ZeBatch::create(*context,2));
-    if (m) test_ok(batch.add("exact",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},{products,norms,weights,scales,want,u(m)}));
-    test_ok(batch.add("surplus",down.kernel,{(n+7)/8,4,1},{128,1,1},{products,norms,weights,scales,low,u(m)}));
+    if (m) test_ok(batch.add("exact",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},{products,norms,weights,scales,want,u(m),want,u(0)}));
+    test_ok(batch.add("surplus",down.kernel,{(n+7)/8,4,1},{128,1,1},{products,norms,weights,scales,low,u(m),low,u(0)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
     test_require(read(low)==read(want),"HC down wrote past "+std::to_string(m)+" tokens");

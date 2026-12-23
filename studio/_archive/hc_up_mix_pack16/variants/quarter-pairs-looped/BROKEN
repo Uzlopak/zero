@@ -1,0 +1,1 @@
+Reads the activations a token a row. Since 2026-12-23 they come in tiles of eight tokens. Last ran beside the shipped kernel of 46f12c2c.

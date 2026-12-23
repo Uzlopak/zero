@@ -1,6 +1,7 @@
 // What `hc_down_prefill` computes: for token t < m and output row o < 260, with v = 0.25 * sum over the
 // four streams st of norms[t*4+st] * S(st), where S(st) is the sum of the 16 parts of Q8 row o dotted with
 // the packed activations, y = SiLU(v) for o < 256 and y = v for the gate rows.
+// The tiled output, tiled = 1, is the same values in another order; hc_tiled_test covers it.
 // packed holds x*w per channel k = st*2048 + part*128 + lane*16 + j at packed[t*8192 + st*2048 + part*128 + j*8 + lane].
 // Q8 weights are int8 bytes of words at row*8192 + k, with fp16 scales per 32 bytes at row*256 + k/32.
 #include "studio/reference.hpp"
@@ -61,8 +62,8 @@ float part_sum(const std::vector<char>& packed, const std::vector<char>& words, 
 
 Result<std::vector<char>> studio_reference_hc_down_prefill(const StudioCase& spec, const StudioBytes& inputs) {
   const auto& args=spec.stages.front().args;
-  if (args.size()!=6 || spec.outputs.size()!=1)
-    return failure("studio: hc_down_prefill takes packed, norms, words, scales, y, m and outputs y");
+  if (args.size()!=8 || args[7]!="0" || spec.outputs.size()!=1)
+    return failure("studio: hc_down_prefill takes packed, norms, words, scales, y, m, tiles, tiled = 0 and outputs y");
   const auto packed=inputs.find(args[0]), norms=inputs.find(args[1]), words=inputs.find(args[2]), scales=inputs.find(args[3]);
   ZERO_ASSIGN(m,parse_number<uint32_t>(args[5],"m"));
   if (packed==inputs.end() || norms==inputs.end() || words==inputs.end() || scales==inputs.end())

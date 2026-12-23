@@ -12,7 +12,7 @@ int main(int,char** a){auto ctx=test_value(ZeContext::create());auto& c=*ctx;con
  std::vector<int8_t> w(264*8192,0);std::vector<uint16_t> s(264*256,0x3C00);std::vector<float> k(260);
  for(int r=0;r<260;++r){const int q=64+int(rng()%64);w[size_t(r)*8192]=int8_t(q);const int e=int(rng()%4);s[size_t(r)*256]=uint16_t((15-6-e)<<10);k[r]=float(q)*std::ldexp(1.f,-6-e);}
  const auto bp=raw(p.size()*4),bn=raw(n.size()*4),bw=raw(w.size()),bs=raw(s.size()*2),by=raw(y.size()*4);put(bp,p.data(),p.size()*4);put(bw,w.data(),w.size());put(bs,s.data(),s.size()*2);
- auto mo=test_value(ZeModule::load(c,a[1]));auto ke=test_value(mo.kernel("hc_down_prefill"));auto b=test_value(ZeBatch::create(c,1));test_ok(b.add("d",ke,{33,32,1},{128,1,1},{bp,bn,bw,bs,by,ZeArg::u32(m)}));test_ok(b.prepare());
+ auto mo=test_value(ZeModule::load(c,a[1]));auto ke=test_value(mo.kernel("hc_down_prefill"));auto b=test_value(ZeBatch::create(c,1));test_ok(b.add("d",ke,{33,32,1},{128,1,1},{bp,bn,bw,bs,by,ZeArg::u32(m),by,ZeArg::u32(0)}));test_ok(b.prepare());
  const float edge[]={-1e30f,-110,-105,-104,-100,-88,-87,-60,-30,-10,-1,0,1,10,30,60,88,105,110,1e30f,INFINITY};constexpr int E=20;double rel[E]{},gx[E]{},cx[E]{},ab[E]{};size_t cnt[E]{},sumbad=0,special=0;
  for(int d=0;d<atoi(a[2]);++d){for(uint32_t t=0;t<m;++t){float v;const int mode=rng()%8;const float u=float(rng())/4294967296.f*2-1;if(mode<4)v=u*120;else if(mode<6)v=u*12;else if(mode==6){uint32_t q=rng();memcpy(&v,&q,4);if(!std::isfinite(v)||std::abs(v)>1e37f)v=0.f;}else v=u;n[t*4]=v*4;}
   put(bn,n.data(),n.size()*4);test_ok(b.run());test_ok(c.copy(y.data(),by.data<char>(),y.size()*4));

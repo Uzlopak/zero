@@ -8,7 +8,8 @@
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void hc_down_prefill(global const float* restrict packed, global const float* restrict norms,
                            global const uint* restrict words, global const half* restrict scales,
-                           global float* restrict y, uint m) {
+                           global float* restrict y, uint m,
+                           global float* restrict tiles, uint tiled) {
   // In assembly, native SIMD8 lane l stores token l%4 of row l/4 in a row pair.
   // Four words per token put adjacent parts in consecutive banks for d32x4.
   local float partial[2][PARTS / 4][R][TOKENS][4];
@@ -59,6 +60,10 @@ kernel void hc_down_prefill(global const float* restrict packed, global const fl
     const uint token = part + i * PARTS;
     if (token >= live) break;
     const float v = total[i] * 0.25f;
-    y[(start + token) * 260 + first + row] = first + row < 256 ? v / (1.0f + exp(-v)) : v;
+    const uint t = start + token, r = first + row;
+    const float out = r < 256 ? v / (1.0f + exp(-v)) : v;
+    // Tiles: value r of eight tokens side by side, for hc_up_mix_pack16. The gates always stay in y.
+    if (tiled && r < 256) tiles[t / 8 * 2048 + r * 8 + t % 8] = out;
+    else y[t * 260 + r] = out;
   }
 }

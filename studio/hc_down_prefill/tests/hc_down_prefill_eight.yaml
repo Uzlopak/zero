@@ -14,7 +14,7 @@ stages:
   - kernel: hc_down_prefill
     grid: [33, 1, 1]
     group: [128, 1, 1]
-    args: [packed, norms, words, scales, y, 8]
+    args: [packed, norms, words, scales, y, 8, y, 0]
     variants:
       chains8:                 {grid: [33, 1, 1], group: [128, 1, 1]}
       rows-in-lanes:           {grid: [33, 1, 1], group: [128, 1, 1]}

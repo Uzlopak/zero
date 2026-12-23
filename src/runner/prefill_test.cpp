@@ -82,6 +82,12 @@ void check_adjacent_scratch(const Qwen4Config& model) {
             r("low"),r("norms"),l("residual"),r("residual")});
   separate({r("qg"),r("partials"),r("q"),l("mixed"),l("shared"),l("low"),l("gate_sum"),l("routes"),
             r("low"),r("norms")});
+  // Before recurrent attention the down projection leaves its rank rows in `mixed`. The other half's rows,
+  // its expert inputs and everything the up projection reads must survive that.
+  separate({base_range("mixed"),normalized,base_range("residual"),base_range("norms"),base_range("low"),
+            base_range("x16"),base_range("x16lo")});
+  separate({l("mixed"),r("mixed"),l("residual"),r("residual"),l("key_normed"),r("key_normed"),l("norms"),r("norms"),
+            l("low"),r("low"),l("shared"),r("shared"),l("gate_sum"),l("routes"),l("x16"),l("x16lo")});
   separate({both("mixed"),both("x16_tiles"),both("order"),both("counts"),both("routes")});
   separate({both("x16_tiles"),both("slot_tiles"),both("order"),l("shared"),r("shared"),l("low"),r("low")});
   separate({both("outputs"),both("slot_tiles"),both("order"),both("counts"),both("routes"),

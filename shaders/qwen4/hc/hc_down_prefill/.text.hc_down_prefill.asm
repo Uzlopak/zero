@@ -8,7 +8,7 @@ L0:
 (W)     mov (8|M0) r31.0<1>:ud 0x0:ud
 (W)     and (1|M0) r31.2<1>:ud r0.0<0;1,0>:ud 0xFFFFFFC0:ud
 (W)     add (1|M0) r31.2<1>:ud r31.2<0;1,0>:ud 0x0:ud {A@1}
-(W)     send.dc0 (8|M0) r2 r31 null:0 0x0 0x021842FD {A@1,$0}
+(W)     send.dc0 (8|M0) r2 r31 null:0 0x0 0x022843FD {A@1,$0}
 (W)     mov (8|M0) r255.0<1>:ud r0.0<1;1,0>:ud
 (W)     or (1|M0) cr0.0<1>:ud cr0.0<0;1,0>:ud 0x4C0:uw {A@1}
 (W)     mov (8|M0) r1.0<1>:uw 0x76543210:v
@@ -21,6 +21,8 @@ L0:
 (W)     mov (1|M0) r4.5<1>:ud 4:ud
 (W)     mov (4|M0) a0.0<1>:ud r2.3<1;1,0>:ud {$0.dst}
 (W)     mov (1|M0) a0.4<1>:ud r2.7<0;1,0>:ud
+(W)     mov (1|M0) a0.5<1>:ud r3.3<0;1,0>:ud
+(W)     mov (1|M0) r249.2<1>:ud r3.2<0;1,0>:ud
 // Lane r is output row r. The last group has four gate rows: its upper lanes repeat them.
 (W)     cmp (1|M0) (ge)f0.1 null<1>:ud r0.1<0;1,0>:ud 32:uw
 (W)     mov (8|M0) r6.0<1>:ud r1.0<1;1,0>:uw {A@1}
@@ -1192,7 +1194,24 @@ Lfinish:
 (W) not (1|M0) f0.1<1>:uw f0.1<0;1,0>:uw {Compacted}
 (f0.1) cmp (8|M0) (eq)f0.1 null<1>:f r7.0<1;1,0>:f r8.0<1;1,0>:f {I@1}
 (~f0.1) sel (8|M0) r7.0<1>:f acc0.0<1;1,0>:f 1.0:f
+(W)     cmp (1|M0) (ne)f0.0 null<1>:ud r249.2<0;1,0>:ud 0:uw {A@1}
+(W&f0.0) jmpi Ltiles
 (W)     send.ugm (1|M0) null r12 r7:1 a0.4 0x2200C504 {ExBSO,A@1,$2}
+(W)     jmpi Lnext
+Ltiles:
+// hc_up_mix_pack16 loads value r of eight adjacent tokens with one block message.
+// Token t, row r: float (t / 8) * 2048 + r * 8 + t % 8. Lane l is row 8 * group + l.
+(W)     shl (1|M0) r14.0<1>:ud r0.6<0;1,0>:ud 5:w
+(W)     add (1|M0) r14.0<1>:ud r14.0<0;1,0>:ud r244.0<0;1,0>:ud {I@1}
+(W)     and (1|M0) r14.1<1>:ud r14.0<0;1,0>:ud 0xFFFFFFF8:ud {I@1}
+(W)     and (1|M0) r14.2<1>:ud r14.0<0;1,0>:ud 7:ud
+(W)     shl (1|M0) r14.1<1>:ud r14.1<0;1,0>:ud 10:w {I@2}
+(W)     shl (1|M0) r14.2<1>:ud r14.2<0;1,0>:ud 2:w {I@2}
+(W)     shl (1|M0) r14.3<1>:ud r0.1<0;1,0>:ud 8:w
+(W)     add3 (1|M0) r14.4<1>:d r14.1<0;0>:d r14.2<0;0>:d r14.3<0>:d {I@1}
+(W)     shl (8|M0) r15.0<1>:ud r1.0<1;1,0>:uw 5:w
+(W)     add (8|M0) r15.0<1>:ud r15.0<1;1,0>:ud r14.4<0;1,0>:ud {I@1}
+(W)     send.ugm (8|M0) null r15 r7:1 a0.5 0x22000504 {ExBSO,A@1,$2}
 (W)     jmpi Lnext
 Lgate:
 // Only the four gate rows remain. They bypass SiLU and use a four-word store.

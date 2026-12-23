@@ -18,7 +18,7 @@ int main(int argc,char** argv){auto ctx=test_value(ZeContext::create());auto& c=
  const auto p0=load("build/ze/hc_pack.bin","hc_pack"),d0=load("build/ze/hc_down_prefill.bin","hc_down_prefill"),p1=load("build/hp/bin/no-packed-store.bin","hc_pack"),d1=load("build/hp/bin/residual-input.bin","hc_down_prefill");
  auto u=[](uint32_t v){return ZeArg::u32(v);};std::array<ZeBatch,2> b{test_value(ZeBatch::create(c,2)),test_value(ZeBatch::create(c,2))};
  for(int i=0;i<2;++i)test_ok(b[i].add("pack",(i?p1:p0).second,{m*4,1,1},{128,1,1},{x,w,packed,norms,block,low,ZeArg::f32(1e-6f),u(comb)}));
- test_ok(b[0].add("down",d0.second,{33,(m+31)/32,1},{128,1,1},{packed,norms,words,scales,low,u(m)}));test_ok(b[1].add("down",d1.second,{33,(m+31)/32,1},{128,1,1},{x,norms,words,scales,low,u(m),w}));
+ test_ok(b[0].add("down",d0.second,{33,(m+31)/32,1},{128,1,1},{packed,norms,words,scales,low,u(m),low,u(0)}));test_ok(b[1].add("down",d1.second,{33,(m+31)/32,1},{128,1,1},{x,norms,words,scales,low,u(m),w}));
  for(auto& q:b)test_ok(q.prepare());std::vector<char> o[2];int bad=0;
  for(int r=0;r<5;++r)for(int i=0;i<2;++i){put(x,vx);put(low,vl);test_ok(b[i].run());auto& v=o[i];v.resize((vx.size()+vl.size()+m*4)*4);test_ok(c.copy(v.data(),x.data<char>(),vx.size()*4));test_ok(c.copy(v.data()+vx.size()*4,low.data<char>(),vl.size()*4));test_ok(c.copy(v.data()+(vx.size()+vl.size())*4,norms.data<char>(),m*16));if(i)bad+=o[0]!=o[1];}
  std::map<int,std::vector<double>> t[2];for(uint32_t r=0;r<rounds;++r)for(int j=0;j<2;++j){const int i=(j+r)%2;if(only=="old"&&i)continue;if(only=="new"&&!i)continue;put(low,vl);test_ok(b[i].run(true));const auto q=test_value(b[i].timings());t[i][0].push_back(q.total_ms*1e3);t[i][1].push_back(q.dispatch_ms[0]*1e3);t[i][2].push_back(q.dispatch_ms[1]*1e3);}

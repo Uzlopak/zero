@@ -6,7 +6,7 @@
 #include <vector>
 using namespace zero;
 namespace {
-constexpr uint32_t width=2048, streams=4, lows=260, wide=width*streams;
+constexpr uint32_t width=2048, streams=4, lows=260, rank=256, wide=width*streams;
 constexpr size_t guard=64;
 constexpr uint8_t sentinel=0xa5;
 void check(ZeContext& ctx,const ZeKernel& norm,const ZeKernel& mix,const ZeKernel& pack,
@@ -14,7 +14,13 @@ void check(ZeContext& ctx,const ZeKernel& norm,const ZeKernel& mix,const ZeKerne
   std::mt19937 rng(seed);
   auto residual=qwen4_test_upload(ctx,qwen4_test_noise(rng,size_t(m)*wide,2.f));
   auto weight=qwen4_test_upload(ctx,qwen4_test_noise(rng,wide,1.5f));
-  auto low=qwen4_test_upload(ctx,qwen4_test_noise(rng,size_t(m)*lows,1.f));
+  const auto rows=qwen4_test_noise(rng,size_t(m)*lows,1.f);
+  auto low=qwen4_test_upload(ctx,rows);
+  // The fused kernel reads tiles: value r of eight tokens side by side.
+  std::vector<float> tiled(size_t(m)*rank);
+  for (size_t t=0;t<m;++t)
+    for (size_t r=0;r<rank;++r) tiled[t/8*8*rank+r*8+t%8]=rows[t*lows+r];
+  auto tiles=qwen4_test_upload(ctx,tiled);
   auto up=qwen4_test_upload(ctx,qwen4_test_blocks(rng,wide,212,{208},0.001f));
   const auto alloc=[&](size_t n) { return test_value(ZeBuffer::create(ctx,n,ZeMemory::device_unfilled)); };
   const size_t bytes=size_t(m)*width*2;
@@ -33,7 +39,7 @@ void check(ZeContext& ctx,const ZeKernel& norm,const ZeKernel& mix,const ZeKerne
   test_ok(baseline.run());
   auto trial=test_value(ZeBatch::create(ctx,1));
   test_ok(trial.add("fused",fused,{m/32,width/64,1},{64,1,1},
-      {low,up,residual,weight,norms,c,d,u(m),u(width),u(lows)}));
+      {tiles,up,residual,weight,norms,c,d,u(m),u(width),u(rank)}));
   test_ok(trial.prepare());
   test_ok(trial.run());
   test_ok(ctx.copy(av.data(),a.mapped(),av.size()));

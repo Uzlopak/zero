@@ -117,22 +117,22 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_ASSIGN(norm,w_.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
+    const bool attention_block=prefix.ends_with("hc_attn");
     // Both single-row kernels preserve the prefill reduction order going into the router.
     if (live==1) {
       ZERO_CHECK(add("hc_down_decode",{(lows+1)/2,1,1},128,{buffer("residual"),*norm,*down.words,*down.scales,
           buffer("low"),buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon)}));
       ZERO_CHECK(add("hc_up_mix_row",{1,hidden/16,1},64,
           {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(live),u(hidden),u(lows)}));
-    } else ZERO_CHECK(hc.down(*norm,down,prepared));
+    } else ZERO_CHECK(hc.down(*norm,down,prepared,attention_block && fuse_pack));
     // Each SIMD8 lane mixes one channel for up to 32 tokens, two streams at a time.
     // Keep an eight-token remainder on the SLM kernel. A partial tile already
     // covering 16 tokens can take another eight without an extra dispatch.
     const uint32_t full=m%32==8?m-8:m;
-    const bool attention_block=prefix.ends_with("hc_attn");
     if (attention_block && fuse_pack)
       ZERO_CHECK(add("hc_up_mix_pack16",{full/32,hidden/64,1},64,
-          {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("x16"),buffer("x16lo"),
-           u(full),u(hidden),u(lows)}));
+          {buffer("mixed"),*up,buffer("residual"),*norm,buffer("norms"),buffer("x16"),buffer("x16lo"),
+           u(full),u(hidden),u(rank)}));
     else if (full) ZERO_CHECK(add("hc_up_mix_batch16",{(full+31)/32,hidden/64,1},64,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(full),u(hidden),u(lows)},full==m));
     if (live>1 && full<m) {

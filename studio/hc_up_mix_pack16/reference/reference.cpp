@@ -1,6 +1,6 @@
 // What `hc_up_mix_pack16` computes: hc_up_mix_batch16 fused with the FP16 pack of its output. For token t < full and
 // channel c < hidden, gate[s] is the dot product of the Q6_K row s * hidden + c with the first 256 values of low[t]
-// (rows of lows floats). Each quarter of 32 values is eight FMAs from zero, scaled and added into the gate with one
+// (tiles of eight tokens: value i of token t is float (t / 8) * 8 * lows + i * 8 + t % 8). Each quarter of 32 values is eight FMAs from zero, scaled and added into the gate with one
 // FMA, in the order half, octet, quarter. The mix is the mean over the four streams of (residual * norms) * w / (1 + exp(-gate)).
 // Its FP32 value is rounded to FP16 (x16) and the FP32 rounding error to FP16 (x16lo), both in f16_pack_tiled order:
 // element (t, c) sits at byte (t / 8) * 16 * hidden + 16 * (c & ~15) + (t % 8) * 32 + 2 * (c & 15) of each plane.
@@ -100,7 +100,7 @@ Result<std::vector<char>> studio_reference_hc_up_mix_pack16(const StudioCase& sp
   }
   if (x16_size < plane_bytes || x16lo_size < plane_bytes)
     return failure("studio: hc_up_mix_pack16 output planes must hold full tokens in f16_pack_tiled order");
-  if (low->second.size() < ((size_t(full) - 1) * lows + kValues) * 4 ||
+  if (low->second.size() < ((size_t(full) + 7) / 8 * 8) * lows * 4 ||
       up->second.size() < size_t(kStreams) * hidden * kBlock ||
       residual->second.size() < size_t(full) * kStreams * hidden * 4 ||
       norm->second.size() < size_t(kStreams) * hidden * 4 ||
@@ -126,7 +126,7 @@ Result<std::vector<char>> studio_reference_hc_up_mix_pack16(const StudioCase& sp
 
   std::array<float, kValues> x;
   for (uint32_t t = 0; t < full; ++t) {
-    for (uint32_t i = 0; i < kValues; ++i) x[i] = float_at(low->second, size_t(t) * lows + i);
+    for (uint32_t i = 0; i < kValues; ++i) x[i] = float_at(low->second, size_t(t / 8) * 8 * lows + i * 8 + t % 8);
     for (uint32_t c = 0; c < hidden; ++c) {
       float sum = 0.0f;
       for (uint32_t s = 0; s < kStreams; ++s) {
