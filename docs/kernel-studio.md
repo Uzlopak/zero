@@ -59,6 +59,9 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
   - The odd thread comes along and stores the same value again: `hc_pack_f32`, `moe_router_decode`.
 - A float instruction reads its source from the same lane positions as its destination. `mov r38.0<1>:f r38.4<1;1,0>:f` moves nothing useful:
   use `:ud`. Packed `:uw` does not convert to `:f` or `:hf` either: widen to `:ud` first.
+- `mad` reads packed `:bf` directly, eight lanes at a time, but only as its second operand (`mad r1:f r1:f r2:bf r3:f`). As the third it gives
+  wrong values without an error.
+- A thread has 16 message ids (`$0` to `$15`) with 256 registers too. More loads in flight must share them, and wait.
 - `I@n` in a float instruction counts integer instructions only. A run of conversions after a run of integer writes needs `I@1`.
 
 ## Design
@@ -125,7 +128,6 @@ at run time, so it does not prove the kernel is unused.
 | common | greedy | 8 | 128 | 137 | 0 | 14 | 0 | 6 |
 | common | hc_norm | 16 | 128 | 978 | 0 | 77 | 0 | 9 |
 | common | penalties | 8 | 128 | 204 | 0 | 14 | 0 | 1 |
-| common | ple_bf16_batch | 16 | 128 | 130 | 0 | 28 | 0 | 2 |
 | common | read_bw | 16 | 128 | 45 | 0 | 7 | 0 | 1 |
 | common | sample | 8 | 128 | 745 | 0 | 98 | 0 | 13 |
 | common | sample_mass | 8 | 128 | 128 | 0 | 17 | 0 | 2 |
@@ -246,7 +248,7 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/ple | ple_accept | 8 | 128 | 43 | 0 | 7 | 0 | 5 |
 | qwen4/ple | ple_bf16 | 8 | 128 | 86 | 0 | 9 | 0 | 2 |
 | qwen4/ple | ple_bf16_m | 8 | 128 | 418 | 0 | 52 | 0 | 3 |
-| qwen4/ple | ple_bf16_wide | 16 | 128 | 244 | 0 | 52 | 0 | 2 |
+| qwen4/ple | ple_bf16_wide | 8 | 128 | 755 (all) | 0 | 22 | 0 | 2 |
 | qwen4/ple | ple_conv | 8 | 128 | 119 | 0 | 14 | 0 | 1 |
 | qwen4/ple | ple_conv_m | 8 | 128 | 100 | 0 | 22 | 0 | 5 |
 | qwen4/ple | ple_decode | 8 | 128 | 53 | 0 | 7 | 0 | 1 |

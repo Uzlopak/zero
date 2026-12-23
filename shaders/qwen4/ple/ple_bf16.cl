@@ -2,7 +2,7 @@
 // SIMD8, the Arc 140T's native width: one subgroup of 8 takes two rows and shares each load of x between
 // them; sixteen subgroups, 32 rows per group of 128. A row is read in 64-value chunks of 128 bytes: lane l
 // block-reads words l, l + 8, l + 16, l + 24 (word w holds values 2w and 2w + 1, the low half first), each
-// read one contiguous 32-byte row across the eight lanes. ple_bf16_batch, the prompt path, keeps the
+// read one contiguous 32-byte row across the eight lanes. ple_bf16_wide, the prompt path, keeps the
 // summation order of the former SIMD16 kernel; the two agree to rounding.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 #define R 2

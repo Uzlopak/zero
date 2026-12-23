@@ -7,8 +7,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace {
 using namespace zero;
@@ -31,6 +33,21 @@ std::vector<float> reference(GgufType type, std::span<const uint8_t> weights, st
   return want;
 }
 }
+// y = W x on the CPU, W as BF16 bits, in the summation order of the BF16 prompt projection.
+static std::vector<float> bf16_chains(const std::vector<uint16_t>& w, const std::vector<float>& x, uint32_t m, uint32_t k, uint32_t n) {
+  std::vector<float> y(size_t(m)*n);
+  for (uint32_t t=0;t<m;++t)
+    for (uint32_t row=0;row<n;++row) {
+      float lane[16]={};
+      for (uint32_t i=0;i<k;++i)
+        lane[i%16]=std::fma(std::bit_cast<float>(uint32_t(w[size_t(row)*k+i])<<16),x[size_t(t)*k+i],lane[i%16]);
+      for (uint32_t step=8;step;step/=2)
+        for (uint32_t l=0;l<step;++l) lane[l]+=lane[l+step];
+      y[size_t(t)*n+row]=lane[0];
+    }
+  return y;
+}
+
 int main(int argc, char** argv) {
   test_require(argc==2 || argc==3,"usage: qwen4_ze_group_experts_test KERNEL_DIR [BASELINE_KERNEL_DIR]");
   auto context=test_value(ZeContext::create());
@@ -245,7 +262,7 @@ int main(int argc, char** argv) {
   // Batched BF16 projection against ple_bf16, which sums in another order (SIMD8): equal to rounding.
   // Thirteen tokens and 72 rows.
   const auto bf1=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16"));
-  const auto bf8=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16_batch"));
+  const auto bf16=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16_wide"));
   const auto bf_row=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_router_block"));
   constexpr uint32_t pn=72, pk=512;
   std::vector<uint16_t> bits(size_t(pn)*pk);
@@ -260,7 +277,7 @@ int main(int argc, char** argv) {
   for (uint32_t t=0;t<m;++t)
     test_ok(seventh.add("ple_bf16",bf1.kernel,{(pn+31)/32,1,1},{128,1,1},
         {ZeArg(px,size_t(t)*pk*4),pw,ZeArg(apart_bf,size_t(t)*pn*4),ZeArg::u32(pk),ZeArg::u32(pn)}));
-  test_ok(seventh.add("ple_bf16_batch",bf8.kernel,{(pn+15)/16,(m+7)/8,1},{128,1,1},
+  test_ok(seventh.add("ple_bf16_wide",bf16.kernel,{(m+3)/4,(pn+63)/64,1},{64,1,1},
       {px,pw,all_bf,ZeArg::u32(m),ZeArg::u32(pk),ZeArg::u32(pn)}));
   test_ok(seventh.add("single BF16",bf_row.kernel,{(pn+15)/16,1,1},{128,1,1},
       {px,pw,row_bf,ZeArg::u32(pk),ZeArg::u32(pn|0x80000000u)}));
@@ -274,22 +291,28 @@ int main(int argc, char** argv) {
   }
   test_require(bf_largest<=1e-5f*bf_magnitude,"batched ple_bf16 differs by "+std::to_string(bf_largest/bf_magnitude));
 
-  // The sixteen-token form streams each row half as often and must give the same bits, also with a partly
-  // filled group (13 tokens) and a whole one (32).
-  const auto bf16=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16_wide"));
-  for (const uint32_t rows:{m,32u}) {
-    const auto input=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(rows)*pk,1.f));
-    auto narrow=test_value(ZeBuffer::create(*context,size_t(rows)*pn*4));
+  // The prompt form has the bits of sixteen fma chains a sum, value i in chain i % 16, added as l + 8, 4, 2, 1:
+  // a partly filled group (13 tokens, 72 rows), the last eight tokens of a piece, and whole groups (32).
+  for (const uint32_t rows:{m,8u,32u}) {
+    const auto values=qwen4_test_noise(rng,size_t(rows)*pk,1.f);
+    const auto input=qwen4_test_upload(*context,values);
+    const auto expected=bf16_chains(bits,values,rows,pk,pn);
     auto wider=test_value(ZeBuffer::create(*context,size_t(rows)*pn*4));
-    std::memset(narrow.mapped(),0,narrow.size());
     std::memset(wider.mapped(),0,wider.size());
-    auto eighth=test_value(ZeBatch::create(*context,2));
-    test_ok(eighth.add("ple_bf16_batch",bf8.kernel,{(pn+15)/16,(rows+7)/8,1},{128,1,1},
-        {input,pw,narrow,ZeArg::u32(rows),ZeArg::u32(pk),ZeArg::u32(pn)}));
-    test_ok(eighth.add("ple_bf16_wide",bf16.kernel,{(rows+15)/16,(pn+15)/16,1},{128,1,1},
+    auto eighth=test_value(ZeBatch::create(*context,1));
+    test_ok(eighth.add("ple_bf16_wide",bf16.kernel,{(rows+3)/4,(pn+63)/64,1},{64,1,1},
         {input,pw,wider,ZeArg::u32(rows),ZeArg::u32(pk),ZeArg::u32(pn)}));
     test_ok(eighth.prepare());
     test_ok(eighth.run());
-    test_require(!std::memcmp(narrow.mapped(),wider.mapped(),narrow.size()),"ple_bf16_wide differs");
+    test_require(!std::memcmp(expected.data(),wider.mapped(),wider.size()),"ple_bf16_wide differs");
+    // It steps by 64 values: a narrower matrix is left alone, not looped over without end.
+    std::memset(wider.mapped(),0,wider.size());
+    const std::vector<float> untouched(size_t(rows)*pn);
+    auto short_row=test_value(ZeBatch::create(*context,1));
+    test_ok(short_row.add("ple_bf16_wide",bf16.kernel,{1,1,1},{64,1,1},
+        {input,pw,wider,ZeArg::u32(4),ZeArg::u32(32),ZeArg::u32(pn)}));
+    test_ok(short_row.prepare());
+    test_ok(short_row.run());
+    test_require(!std::memcmp(untouched.data(),wider.mapped(),wider.size()),"ple_bf16_wide wrote for 32 values a row");
   }
 }
