@@ -1,0 +1,17 @@
+# dense_bf16_verify over 8 tokens: w is 1 GiB of BF16 rows (262144 of 2048 values), far past any cache; x and y are small.
+name: dense_bf16_verify-1g
+reference: dense_bf16_verify
+elements: 2097152
+buffers:
+  x: {bytes: 65536, fill: noise}
+  w: {bytes: 1073741824, fill: bf16}
+  y: {bytes: 8388608}
+stages:
+  - kernel: dense_bf16_verify
+    grid: [8192, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 2048, 262144, 8]
+    variants:
+      rows4:        {grid: [4096, 1, 1], group: [128, 1, 1]}
+      rows4-grf256: {grid: [4096, 1, 1], group: [128, 1, 1]}
+outputs: [y]

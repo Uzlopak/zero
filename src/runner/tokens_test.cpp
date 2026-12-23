@@ -122,11 +122,11 @@ void shared_embedding(ZeContext& context,const std::string& directory,std::mt199
     }
   }
 }
-// ple_bf16 per token against ple_bf16_m (the engram and indexer projections of every verify row at once), 1 to 8 tokens, odd row counts too.
+// dense_bf16_decode per token against dense_bf16_verify (the engram and indexer projections of every verify row at once), 1 to 8 tokens, odd row counts too.
 void bf16(ZeContext& context, const std::string& directory, std::mt19937& rng) {
-  const auto one=test_value(Qwen4ZeKernel::load(context,directory,"ple_bf16"));
-  const auto all=test_value(Qwen4ZeKernel::load(context,directory,"ple_bf16_m"));
-  test_require(all.kernel.info().spill_bytes==0,"ple_bf16_m spills");
+  const auto one=test_value(Qwen4ZeKernel::load(context,directory,"dense_bf16_decode"));
+  const auto all=test_value(Qwen4ZeKernel::load(context,directory,"dense_bf16_verify"));
+  test_require(all.kernel.info().spill_bytes==0,"dense_bf16_verify spills");
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   for (const auto& [k,n]:{std::pair{64u,33u},{2048u,128u},{2048u,2048u}}) {
     // BF16 weights: the high half of random floats.
@@ -135,12 +135,12 @@ void bf16(ZeContext& context, const std::string& directory, std::mt19937& rng) {
     for (size_t i=0;i<floats.size();++i) halves[i]=uint16_t(std::bit_cast<uint32_t>(floats[i])>>16);
     const auto weights=qwen4_test_upload(context,halves);
     for (uint32_t m=1;m<=8;++m)
-      same(context,"ple_bf16 k="+std::to_string(k)+" n="+std::to_string(n),k,n,m,rng,
+      same(context,"dense_bf16_decode k="+std::to_string(k)+" n="+std::to_string(n),k,n,m,rng,
           [&](ZeBatch& b, const ZeArg& x, const ZeArg& y) {
-            test_ok(b.add("ple_bf16",one.kernel,{(n+31)/32,1,1},{128,1,1},{x,weights,y,u(k),u(n)}));
+            test_ok(b.add("dense_bf16_decode",one.kernel,{(n+31)/32,1,1},{128,1,1},{x,weights,y,u(k),u(n)}));
           },
           [&](ZeBatch& b, const ZeBuffer& x, const ZeBuffer& y) {
-            test_ok(b.add("ple_bf16_m",all.kernel,{(n+31)/32,1,1},{128,1,1},{x,weights,y,u(k),u(n),u(m)}));
+            test_ok(b.add("dense_bf16_verify",all.kernel,{(n+31)/32,1,1},{128,1,1},{x,weights,y,u(k),u(n),u(m)}));
           });
   }
 }

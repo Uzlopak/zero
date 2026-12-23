@@ -84,8 +84,8 @@ int main(int argc, char** argv) {
   interleaves();
   auto context=test_value(ZeContext::create());
   {  // A kernel that is not one of the four dense formats, though it takes the same arguments.
-    auto module=test_value(ZeModule::load(*context,std::string(argv[1])+"/ple_bf16.bin"));
-    auto other=test_value(module.kernel("ple_bf16"));
+    auto module=test_value(ZeModule::load(*context,std::string(argv[1])+"/dense_bf16_decode.bin"));
+    auto other=test_value(module.kernel("dense_bf16_decode"));
     auto buffer=test_value(ZeBuffer::create(*context,1024));
     auto batch=test_value(ZeBatch::create(*context,1));
     test_require(!qwen4_ze_dense(batch,other,buffer,buffer,buffer,256,1),"ran another kernel as a dense one");

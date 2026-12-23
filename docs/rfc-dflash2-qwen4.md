@@ -520,7 +520,7 @@ one-token step.
 ## Verify profile at width 8 and the `hc_down_verify` fix, 2026-12-11
 
 `qwen4_ze_check --speculate 64 --dflash2 DIR --drafts 7 --all-drafts --profile` on the JSON prompt (9 steps, 58/63 accepted): 143.5 ms GPU per
-step. Verify kernels, ms per step: moe_iq4xs 24.9, moe_q4k 15.9, dense_q5k 10.7, hc_down_decode 9.6, output 6.6, ple_bf16 6.4, gdn_proj 6.3,
+step. Verify kernels, ms per step: moe_iq4xs 24.9, moe_q4k 15.9, dense_q5k 10.7, hc_down_decode 9.6, output 6.6, dense_bf16_decode 6.4, gdn_proj 6.3,
 hc_up_q6k 4.6, attn_qg 4.0, moe_router 3.4; drafter: block ple_bf16_batch 13.1, head output 6.8, ingest 3.6, everything else under 2 ms in total.
 Scaling with the verify width (4 / 6 / 8 rows): moe_iq4xs 16.5 / 21.4 / 24.9, moe_q4k 9.9 / 13.3 / 15.9, dense_q5k 8.3 / 9.4 / 10.7.
 One token in plain decode: moe_iq4xs 5.98, moe_q4k 3.43, dense_q5k 7.55 (GPU 47.8 ms per token).
@@ -550,13 +550,13 @@ Tried on `moe_q4k_m8` (width-8 JSON verify, 15.6-15.8 ms before; each variant bi
 ternary issues the load again). None helped; the kernel is back to its baseline. A group of 8 rows reads two 1152-byte blocks (k = 512), so its prologue and the dispatch of groups
 that leave early weigh more than for the gate+up kernel (k = 2048, 86%); the one-token form reaches 55 GB/s (79%) as well.
 
-## `ple_bf16_m`, 2026-12-11
+## `dense_bf16_verify`, 2026-12-11
 
-Found by comparing the width-8 verify profile with plain decode: `ple_bf16` took 6.4 ms against 0.6 ms for one token, because the verify trunk called it once per
-token and re-read the BF16 matrices (the engram key and value, and every attention layer's indexer q and k projections) eight times. `ple_bf16_m` (new kernel,
-used at every verify width) reads each weight row once and sums each token in `ple_bf16`'s own order, so each result is bit-identical to `ple_bf16` on that token
-(`qwen4_ze_tokens`, 1-8 tokens, odd row counts; 128 GRF, no scratch sends). `ple_bf16_batch` (the prompt path) agrees with `ple_bf16` only to rounding, so it could
-not be used. Verify `ple_bf16` 6.4 ms to 2.1 ms at width 8; the step 143.5 to 131.4 ms (together with the `hc_down_verify` fix). Speculation still equals one-token
+Found by comparing the width-8 verify profile with plain decode: `dense_bf16_decode` took 6.4 ms against 0.6 ms for one token, because the verify trunk called it once per
+token and re-read the BF16 matrices (the engram key and value, and every attention layer's indexer q and k projections) eight times. `dense_bf16_verify` (new kernel,
+used at every verify width) reads each weight row once and sums each token in `dense_bf16_decode`'s own order, so each result is bit-identical to `dense_bf16_decode` on that token
+(`qwen4_ze_tokens`, 1-8 tokens, odd row counts; 128 GRF, no scratch sends). `ple_bf16_batch` (the prompt path) agrees with `dense_bf16_decode` only to rounding, so it could
+not be used. Verify `dense_bf16_decode` 6.4 ms to 2.1 ms at width 8; the step 143.5 to 131.4 ms (together with the `hc_down_verify` fix). Speculation still equals one-token
 decoding, greedy and --temp 0.8, at 3 and 7 drafts.
 
 ### `dense_proj_q8_m8` at one row per subgroup

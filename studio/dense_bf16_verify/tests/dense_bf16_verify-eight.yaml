@@ -1,0 +1,18 @@
+# dense_bf16_verify with all eight tokens and k = 2048 (32 chunks), 33 rows (an odd count: the last row of a group is stored alone).
+# y holds 264 values; the 248 past them must stay zero.
+name: dense_bf16_verify-eight
+reference: dense_bf16_verify
+elements: 264
+buffers:
+  x: {bytes: 65536, fill: noise}
+  w: {bytes: 135168, fill: bf16}
+  y: {bytes: 2048}
+stages:
+  - kernel: dense_bf16_verify
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 2048, 33, 8]
+    variants:
+      rows4:        {grid: [1, 1, 1], group: [128, 1, 1]}
+      rows4-grf256: {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [y]

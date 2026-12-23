@@ -54,11 +54,11 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     // The compact router reads BF16 directly and matches the prompt kernel's SIMD16 reduction.
     if (live==1 && hidden%128==0)
       return add("moe_router_block",{(n+15)/16,1,1},128,{x,weight,y,u(hidden),u(n|high_words)},wait);
-    if (hidden%64) return failure("Qwen4: ple_bf16_wide needs a width that is a multiple of 64");
+    if (hidden%64) return failure("Qwen4: dense_bf16_prefill needs a width that is a multiple of 64");
     // A slice's activations (FP32) and one row tile of the weights stay cached while the slice runs.
     for (uint32_t at=0;at<m;at+=512u) {
       const uint32_t slice=std::min<uint32_t>(m-at,512u);
-      ZERO_CHECK(add("ple_bf16_wide",{(slice+3)/4,(n+63)/64,1},64,{ZeArg(*x.buffer(),x.offset()+size_t(at)*hidden*4),weight,
+      ZERO_CHECK(add("dense_bf16_prefill",{(slice+3)/4,(n+63)/64,1},64,{ZeArg(*x.buffer(),x.offset()+size_t(at)*hidden*4),weight,
           ZeArg(y,size_t(at)*n*4),u(slice),u(hidden),u(n)},wait || at+slice<m));
     }
     return {};

@@ -259,10 +259,10 @@ int main(int argc, char** argv) {
   test_ok(fifth.run());
   test_require(!std::memcmp(apart.mapped(),together.mapped(),apart.size()),"batched moe_top differs");
 
-  // Batched BF16 projection against ple_bf16, which sums in another order (SIMD8): equal to rounding.
+  // Batched BF16 projection against dense_bf16_decode, which sums in another order (SIMD8): equal to rounding.
   // Thirteen tokens and 72 rows.
-  const auto bf1=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16"));
-  const auto bf16=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16_wide"));
+  const auto bf1=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_bf16_decode"));
+  const auto bf16=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_bf16_prefill"));
   const auto bf_row=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_router_block"));
   constexpr uint32_t pn=72, pk=512;
   std::vector<uint16_t> bits(size_t(pn)*pk);
@@ -275,9 +275,9 @@ int main(int argc, char** argv) {
   auto row_bf=test_value(ZeBuffer::create(*context,size_t(pn)*4));
   auto seventh=test_value(ZeBatch::create(*context,m+2));
   for (uint32_t t=0;t<m;++t)
-    test_ok(seventh.add("ple_bf16",bf1.kernel,{(pn+31)/32,1,1},{128,1,1},
+    test_ok(seventh.add("dense_bf16_decode",bf1.kernel,{(pn+31)/32,1,1},{128,1,1},
         {ZeArg(px,size_t(t)*pk*4),pw,ZeArg(apart_bf,size_t(t)*pn*4),ZeArg::u32(pk),ZeArg::u32(pn)}));
-  test_ok(seventh.add("ple_bf16_wide",bf16.kernel,{(m+3)/4,(pn+63)/64,1},{64,1,1},
+  test_ok(seventh.add("dense_bf16_prefill",bf16.kernel,{(m+3)/4,(pn+63)/64,1},{64,1,1},
       {px,pw,all_bf,ZeArg::u32(m),ZeArg::u32(pk),ZeArg::u32(pn)}));
   test_ok(seventh.add("single BF16",bf_row.kernel,{(pn+15)/16,1,1},{128,1,1},
       {px,pw,row_bf,ZeArg::u32(pk),ZeArg::u32(pn|0x80000000u)}));
@@ -289,7 +289,7 @@ int main(int argc, char** argv) {
     bf_largest=std::max(bf_largest,std::abs(apart_bf.data<float>()[i]-all_bf.data<float>()[i]));
     bf_magnitude=std::max(bf_magnitude,std::abs(apart_bf.data<float>()[i]));
   }
-  test_require(bf_largest<=1e-5f*bf_magnitude,"batched ple_bf16 differs by "+std::to_string(bf_largest/bf_magnitude));
+  test_require(bf_largest<=1e-5f*bf_magnitude,"batched dense_bf16_decode differs by "+std::to_string(bf_largest/bf_magnitude));
 
   // The prompt form has the bits of sixteen fma chains a sum, value i in chain i % 16, added as l + 8, 4, 2, 1:
   // a partly filled group (13 tokens, 72 rows), the last eight tokens of a piece, and whole groups (32).
@@ -300,19 +300,19 @@ int main(int argc, char** argv) {
     auto wider=test_value(ZeBuffer::create(*context,size_t(rows)*pn*4));
     std::memset(wider.mapped(),0,wider.size());
     auto eighth=test_value(ZeBatch::create(*context,1));
-    test_ok(eighth.add("ple_bf16_wide",bf16.kernel,{(rows+3)/4,(pn+63)/64,1},{64,1,1},
+    test_ok(eighth.add("dense_bf16_prefill",bf16.kernel,{(rows+3)/4,(pn+63)/64,1},{64,1,1},
         {input,pw,wider,ZeArg::u32(rows),ZeArg::u32(pk),ZeArg::u32(pn)}));
     test_ok(eighth.prepare());
     test_ok(eighth.run());
-    test_require(!std::memcmp(expected.data(),wider.mapped(),wider.size()),"ple_bf16_wide differs");
+    test_require(!std::memcmp(expected.data(),wider.mapped(),wider.size()),"dense_bf16_prefill differs");
     // It steps by 64 values: a narrower matrix is left alone, not looped over without end.
     std::memset(wider.mapped(),0,wider.size());
     const std::vector<float> untouched(size_t(rows)*pn);
     auto short_row=test_value(ZeBatch::create(*context,1));
-    test_ok(short_row.add("ple_bf16_wide",bf16.kernel,{1,1,1},{64,1,1},
+    test_ok(short_row.add("dense_bf16_prefill",bf16.kernel,{1,1,1},{64,1,1},
         {input,pw,wider,ZeArg::u32(4),ZeArg::u32(32),ZeArg::u32(pn)}));
     test_ok(short_row.prepare());
     test_ok(short_row.run());
-    test_require(!std::memcmp(untouched.data(),wider.mapped(),wider.size()),"ple_bf16_wide wrote for 32 values a row");
+    test_require(!std::memcmp(untouched.data(),wider.mapped(),wider.size()),"dense_bf16_prefill wrote for 32 values a row");
   }
 }

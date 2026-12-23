@@ -119,8 +119,8 @@ int main(int argc, char** argv) {
     // A record that fails behind a gate must not leave the batch gated: the next dispatch needs no slot.
     auto full=test_value(ZeGate::create(*context,false,1));
     test_require(!record(batch,s,positions/P,full),"recorded past the gate's slots");
-    const auto dense=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16"));
-    test_ok(batch.add("ple_bf16",dense.kernel,{iw/32,1,1},{128,1,1},
+    const auto dense=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_bf16_decode"));
+    test_ok(batch.add("dense_bf16_decode",dense.kernel,{iw/32,1,1},{128,1,1},
         {x_b,index_k,ik,ZeArg::u32(s.hidden),ZeArg::u32(iw)}));
     dense_gate.used=sparse_gate.used=0;
   }

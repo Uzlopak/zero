@@ -36,8 +36,8 @@ void joined(ZeContext& ze,const std::string& directory,std::mt19937& rng) {
   }
 }
 void projection(ZeContext& ze,const std::string& directory,bool bf16,uint32_t k,uint32_t n,std::mt19937& rng) {
-  auto scalar=test_value(Qwen4ZeKernel::load(ze,directory,bf16?"ple_bf16":"dense_q5k"));
-  auto tiled=test_value(Qwen4ZeKernel::load(ze,directory,bf16?"ple_bf16_m":"dense_q5k_m8"));
+  auto scalar=test_value(Qwen4ZeKernel::load(ze,directory,bf16?"dense_bf16_decode":"dense_q5k"));
+  auto tiled=test_value(Qwen4ZeKernel::load(ze,directory,bf16?"dense_bf16_verify":"dense_q5k_m8"));
   const auto& info=tiled.kernel.info();
   test_require(info.registers<=128 && info.registers && !info.spill_bytes && !info.private_bytes &&
       info.required_subgroup_size==8,"SIMD8 within 128 registers, no spills/private memory");

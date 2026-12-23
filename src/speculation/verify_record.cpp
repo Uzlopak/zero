@@ -33,9 +33,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(nc,w_.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
     ZERO_CHECK(add(ple_decoder_,{hidden/128,m,1},{rows_,buffer("embedding"),u(hidden)}));
-    // The engram projections of every row at once: each weight row is read once, each token's sum as ple_bf16 takes it.
-    ZERO_CHECK(add("ple_bf16_m",{(wide+31)/32,1,1},{buffer("embedding"),*key,buffer("key"),u(hidden),u(wide),u(m)},false));
-    ZERO_CHECK(add("ple_bf16_m",{(hidden+31)/32,1,1},{buffer("embedding"),*value,buffer("value"),u(hidden),u(hidden),u(m)}));
+    // The engram projections of every row at once: each weight row is read once, each token's sum as dense_bf16_decode takes it.
+    ZERO_CHECK(add("dense_bf16_verify",{(wide+31)/32,1,1},{buffer("embedding"),*key,buffer("key"),u(hidden),u(wide),u(m)},false));
+    ZERO_CHECK(add("dense_bf16_verify",{(hidden+31)/32,1,1},{buffer("embedding"),*value,buffer("value"),u(hidden),u(hidden),u(m)}));
     ZERO_CHECK(batch.add("ple_gate",kernels_.at("ple_gate").kernel,{streams,m,1},{64,1,1},
         {buffer("key"),buffer("residual"),buffer("value"),buffer("ple_gated"),buffer("ple_normed"),*nk,*nq,*nc,u(hidden),
          f(c_.epsilon),u(streams)}));
@@ -117,7 +117,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(kn,w_.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(keys,w_.cache(p+"keys"));
     ZERO_ASSIGN(values,w_.cache(p+"values"));
-    // The indexer as decode records it (Qwen4ZeAttn): its projections with ple_bf16_m (ple_bf16 per token), its keys, the
+    // The indexer as decode records it (Qwen4ZeAttn): its projections with dense_bf16_verify (dense_bf16_decode per token), its keys, the
     // sparse path behind sparse_gate_ and attn_g8 behind dense_gate_.
     const uint32_t iw=qwen4_qsa_width, iq=qwen4_qsa_heads*iw, blocks=c_.indexer_top_k/c_.pool;
     ZERO_ASSIGN(index_q,w_.plain(p+"indexer.q_proj.weight",GgufType::BF16,iq,hidden));
@@ -129,9 +129,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(q8("attn_qg",buffer("mixed"),*wq.words,*wq.scales,buffer("qg"),hidden,2*d*heads,false));
     ZERO_CHECK(q8("attn_k",buffer("mixed"),*wk.words,*wk.scales,buffer("k"),hidden,d*kv,false));
     ZERO_CHECK(q8("attn_v",buffer("mixed"),*wv.words,*wv.scales,buffer("v"),hidden,d*kv,false));
-    ZERO_CHECK(add("ple_bf16_m",{iw/32,1,1},{buffer("mixed"),*index_k,buffer("index_k"),u(hidden),u(iw),u(m)},false));
+    ZERO_CHECK(add("dense_bf16_verify",{iw/32,1,1},{buffer("mixed"),*index_k,buffer("index_k"),u(hidden),u(iw),u(m)},false));
     batch.set_gate(&*sparse_gate_);
-    ZERO_CHECK(add("ple_bf16_m",{iq/32,1,1},{buffer("mixed"),*index_q,buffer("index_q"),u(hidden),u(iq),u(m)}));
+    ZERO_CHECK(add("dense_bf16_verify",{iq/32,1,1},{buffer("mixed"),*index_q,buffer("index_q"),u(hidden),u(iq),u(m)}));
     batch.set_gate(nullptr);
     if(!segments_.empty())ZERO_CHECK(joint_attn(batch,p,*qn,*kn,*index_qn,*index_kn));
     else {

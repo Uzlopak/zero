@@ -151,7 +151,7 @@ DiT activations are ~0.5 GB, and the prefix K/V is
 | GGUF, safetensors, tokenizer | `src/format/gguf*`, `safetensors.cpp`, `src/text/tokenizer` | DiT tensor map with config taken from shapes, VAE map, `qwen3vl` config |
 | Q8_0 / Q5_K batched GEMM, FP16 activations | `dense_q8_f16`, `dense_q5k_f16(_tiled)`, `q8_xmx_*` | tiles for M = 1k–8k tokens (prefill uses 1024-token chunks), fused epilogues |
 | Q4_K batched GEMM | `moe_q4k_f16` (expert-grouped) | dense fork |
-| BF16 batched GEMM | `ple_bf16_wide` | small projections (`img_in`, `txt_in`, `norm_out`, `proj_out`, time) |
+| BF16 batched GEMM | `dense_bf16_prefill` | small projections (`img_in`, `txt_in`, `norm_out`, `proj_out`, time) |
 | Causal prefill attention | Qwen4 `attn_*` (head 256, QSA, KV cache) | head-128 GQA variant for the text encoder |
 | Non-causal long attention | `vl_attention_*` (vision heads) | XMX flash attention, head 128, queries × [prefix ; image] |
 | Norms, SwiGLU, RoPE | `swiglu`, RMSNorm kernels, `vision_rope` | LayerNorm + modulate, per-head RMSNorm + 3-axis RoPE, gated residual |

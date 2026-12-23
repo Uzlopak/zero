@@ -33,8 +33,8 @@ Status Qwen4ZeAttn::record_cache(ZeBatch& batch,const Qwen4ZeAttnShape& s,const 
 Result<Qwen4ZeAttn> Qwen4ZeAttn::create(ZeContext& context, const std::string& directory, bool nvfp4) {
   // In Kernel order.
   std::vector<Qwen4ZeKernel> kernels;
-  for (const char* name:{"dense_proj_q8","attn_prep","attn_g8","attn_merge","dense_q5k","ple_bf16","qsa_keys","qsa_score",
-       "qsa_select","attn_qsa","dense_q5k_m8","ple_bf16_m"}) {
+  for (const char* name:{"dense_proj_q8","attn_prep","attn_g8","attn_merge","dense_q5k","dense_bf16_decode","qsa_keys","qsa_score",
+       "qsa_select","attn_qsa","dense_q5k_m8","dense_bf16_verify"}) {
     ZERO_ASSIGN(loaded,Qwen4ZeKernel::load(context,directory,qwen4_kv_kernel(name,nvfp4).c_str()));
     kernels.push_back(std::move(loaded));
   }
@@ -63,7 +63,7 @@ Status Qwen4ZeAttn::record(ZeBatch& batch, const Qwen4ZeAttnShape& s, const ZeBu
     ZeBatch* batch;
     ~Ungate() { if (batch) batch->set_gate(nullptr); }
   } const ungate{a.sparse?&batch:nullptr};
-  // The projections of the layer input run side by side, one barrier after them; ple_bf16 takes 32 rows a group.
+  // The projections of the layer input run side by side, one barrier after them; dense_bf16_decode takes 32 rows a group.
   ZERO_CHECK(project("attn_qg",x,w.q,t.qg,s.hidden,2*width*s.heads,false));
   ZERO_CHECK(project("attn_k",x,w.k,t.k,s.hidden,width*s.kv_heads,false));
   ZERO_CHECK(project("attn_v",x,w.v,t.v,s.hidden,width*s.kv_heads,false));

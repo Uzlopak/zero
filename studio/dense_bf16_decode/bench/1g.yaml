@@ -1,0 +1,17 @@
+# dense_bf16_decode over 2 Mi rows of 256: w is 1 GiB of bf16, far past any cache.
+name: dense_bf16_decode-1g
+reference: dense_bf16_decode
+elements: 2097152
+buffers:
+  x: {bytes: 1024, fill: noise}
+  w: {bytes: 1073741824, fill: bf16}
+  y: {bytes: 8388608}
+stages:
+  - kernel: dense_bf16_decode
+    grid: [65536, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 256, 2097152]
+    variants:
+      rows4: {grid: [32768, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [65536, 1, 1], group: [128, 1, 1]}
+outputs: [y]

@@ -86,7 +86,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   for (const char* name:{"embed_q5k","hc_pack","hc_down_prefill","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","dense_q5k_f16_tiled",
        "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
-       "f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
+       "f16_pack_tiled","moe_sum",p->ple_decoder_,"dense_bf16_prefill","ple_gate","ple_conv_m","ple_accept",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const std::string_view op=name;
     auto binary=qwen4_kv_kernel(op,nvfp4);

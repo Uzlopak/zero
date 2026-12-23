@@ -83,7 +83,7 @@ The [release notes](../../granit/docs/changelog/0.9.0.md) describe the paired
 projection and post as producing the same bits in Basalt.
 
 Zero's [`verify_record.cpp`](../src/speculation/verify_record.cpp) issues
-separate `ple_bf16_m` calls for `index_k` and `index_q` from `mixed`, then a
+separate `dense_bf16_verify` calls for `index_k` and `index_q` from `mixed`, then a
 single `qsa_keys` call for their post-processing. Thus the useful new candidate
 is the projection's shared activation loads and potentially one fewer dispatch;
 the post is already combined. Inspect the ordinary decode path too before

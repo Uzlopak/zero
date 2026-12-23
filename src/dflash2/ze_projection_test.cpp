@@ -1,4 +1,4 @@
-// The DFlash2 projection must keep the FP32 accumulation order of the prompt projection, ple_bf16_wide.
+// The DFlash2 projection must keep the FP32 accumulation order of the prompt projection, dense_bf16_prefill.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -10,7 +10,7 @@ using namespace zero;
 int main(int argc, char** argv) {
   test_require(argc==2,"usage: dflash2_ze_projection_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
-  const auto original=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16_wide"));
+  const auto original=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_bf16_prefill"));
   const auto projection=test_value(Qwen4ZeKernel::load(*context,argv[1],"dflash2_bf16"));
   std::mt19937 rng(37);
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };

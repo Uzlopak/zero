@@ -24,8 +24,8 @@ experts, no drafting and one sequence, as recorded by
 | # | Kernel | Purpose |
 |---:|---|---|
 | 1 | `ple_decode_bf16` | Decode the engram rows (`ple_decode` for a Q8_0 table) |
-| 2 | `ple_bf16_wide` ×2 | Key projection, 512 tokens each |
-| 3 | `ple_bf16_wide` ×2 | Value projection, 512 tokens each |
+| 2 | `dense_bf16_prefill` ×2 | Key projection, 512 tokens each |
+| 3 | `dense_bf16_prefill` ×2 | Value projection, 512 tokens each |
 | 4 | `ple_gate` | Normalize key and query, gate the value, normalize the convolution input |
 | 5 | `ple_conv_m` | Causal convolution, added to the residual |
 | 6 | `ple_accept` | Save the convolution history |
@@ -57,8 +57,8 @@ experts, no drafting and one sequence, as recorded by
 | 3 | `hc_up_mix_batch16` | Up projection and stream mix |
 | 4 | `q16_pack` | Pack the input as INT16 |
 | 5 | `q8_xmx_a16` ×3 | Q (with the output gate), K and V projections |
-| 6 | `ple_bf16_wide` ×2 | Index keys, 512 tokens each |
-| 7 | `ple_bf16_wide` ×2 | Index queries, 512 tokens each. Sparse only |
+| 6 | `dense_bf16_prefill` ×2 | Index keys, 512 tokens each |
+| 7 | `dense_bf16_prefill` ×2 | Index queries, 512 tokens each. Sparse only |
 | 8 | `attn_prep`* | Norms, rotary positions, write the KV cache |
 | 9 | `qsa_keys`* | Write and pool the index keys |
 | 10 | `qsa_score`* | Score the blocks. Sparse only; `qsa_score_nvfp4_pair` with NVFP4 |

@@ -33,7 +33,7 @@ Sources: Strata, inferzero, granit, vllm, llama.cpp (see `others.md` for the per
 |---|---|---|---|---|
 | 7 | Idle-gap audit: GPU-busy vs wall per speculative step (host time today: commit 2.0, follow 2.3, draft 11.6 ms) | inferzero I1/I2 | idle GPU between submissions is free time | unknown |
 | 8 | GRF audit (128 vs 256) and per-kernel bandwidth table against 69.5 GB/s | inferzero I18 | targets tuning at kernels under 70% | 1-5% each |
-| 9 | Fuse small verify kernels (ple_bf16 m-token, gdn_accept, hc kernels); fold commit and follow into the next submission | our todo 4-6 | ~3 ms + 1-2 ms of ~100 ms | ~4-5% |
+| 9 | Fuse small verify kernels (dense_bf16_decode m-token, gdn_accept, hc kernels); fold commit and follow into the next submission | our todo 4-6 | ~3 ms + 1-2 ms of ~100 ms | ~4-5% |
 | 10 | Verify trunk tuning for the 8-row forks (75-80 ms of the ~102 ms step; shared with MTP) | ours | biggest block | largest, hard |
 | 11 | Ingest 3.3 ms (all GPU work in ple_bf16_batch): fewer dispatches | ours | drafter-side | small |
 
