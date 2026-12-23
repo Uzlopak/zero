@@ -29,7 +29,7 @@ Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& r
   const uint32_t wide=s.width*s.streams, rows=s.rank+(inject?s.streams:0);
   if (w.q5k) {
     // The MTP block: the norm, the down product, its epilogue (scale, SiLU below rank), the up product, the mix.
-    ZERO_CHECK(batch.add("hc_norm",norm_.kernel,{s.streams,1,1},{128,1,1},
+    ZERO_CHECK(batch.add("hc_norm",norm_.kernel,{s.streams,1,1},{32,1,1},
         {residual,w.norm,state.normed,ZeArg::u32(s.width),ZeArg::f32(s.epsilon),ZeArg::u32(s.streams)}));
     ZERO_CHECK(qwen4_ze_dense(batch,q5k_.kernel,state.normed,w.down_words,state.low,wide,rows));
     ZERO_CHECK(batch.add("hc_low",low_.kernel,{(rows+127)/128,1,1},{128,1,1},
@@ -41,7 +41,7 @@ Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& r
   // The head mixer's Q8_0 up matrix has no fused mix: it needs the normed streams, which hc_norm writes
   // beside hc_down (both only read the residual).
   if (w.up_scales)
-    ZERO_CHECK(batch.add("hc_norm",norm_.kernel,{s.streams,1,1},{128,1,1},
+    ZERO_CHECK(batch.add("hc_norm",norm_.kernel,{s.streams,1,1},{32,1,1},
         {residual,w.norm,state.normed,ZeArg::u32(s.width),ZeArg::f32(s.epsilon),ZeArg::u32(s.streams)},false));
   // Its store scales by 1/streams and puts the first `rank` rows through SiLU; group 0 stores the norms.
   ZERO_CHECK(batch.add("hc_down",down_.kernel,{(rows+down_rows-1)/down_rows,1,1},{128,1,1},

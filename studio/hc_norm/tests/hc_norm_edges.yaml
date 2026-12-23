@@ -1,0 +1,25 @@
+# Extreme values at the engine's width.
+name: hc_norm-edges
+reference: hc_norm
+elements: 16384
+buffers:
+  x: {bytes: 65536, fill: edges}
+  w: {bytes: 32768, fill: noise}
+  y: {bytes: 69632}
+stages:
+  - kernel: hc_norm
+    grid: [8, 1, 1]
+    group: [32, 1, 1]
+    args: [x, w, y, 2048, 0.000001, 4]
+    variants:
+      grf256: {grid: [8, 1, 1], group: [128, 1, 1]}
+      block: {grid: [8, 1, 1], group: [128, 1, 1]}
+      block-grf256: {grid: [8, 1, 1], group: [128, 1, 1]}
+      t8-keep: {grid: [8, 1, 1], group: [64, 1, 1]}
+      t4-keep: {grid: [8, 1, 1], group: [32, 1, 1]}
+      t4-keep-g256: {grid: [8, 1, 1], group: [32, 1, 1]}
+      t2-keep-g256: {grid: [8, 1, 1], group: [16, 1, 1]}
+      t1: {grid: [8, 1, 1], group: [8, 1, 1]}
+      t1-g256: {grid: [8, 1, 1], group: [8, 1, 1]}
+      simd16-t8: {grid: [8, 1, 1], group: [128, 1, 1]}
+outputs: [y]

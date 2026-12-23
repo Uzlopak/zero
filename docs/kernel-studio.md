@@ -126,7 +126,7 @@ at run time, so it does not prove the kernel is unused.
 | common | grammar_prefix | 8 | 128 | 37 | 0 | 16 | 0 | 1 |
 | common | grammar_stack | 8 | 128 | 1452 | 0 | 114 | 0 | 1 |
 | common | greedy | 8 | 128 | 137 | 0 | 14 | 0 | 6 |
-| common | hc_norm | 16 | 128 | 978 | 0 | 77 | 0 | 9 |
+| common | hc_norm | 8 | 128 | 436 | 0 | 62 | 0 | 9 |
 | common | penalties | 8 | 128 | 204 | 0 | 14 | 0 | 1 |
 | common | read_bw | 16 | 128 | 45 | 0 | 7 | 0 | 1 |
 | common | sample | 8 | 128 | 745 | 0 | 98 | 0 | 13 |

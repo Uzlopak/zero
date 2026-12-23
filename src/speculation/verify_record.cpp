@@ -25,7 +25,8 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
         {x,words,scales,y,u(k),u(n),u(m)},wait);
   };
   const auto normed=[&](const ZeArg& in, const ZeBuffer& weight, const ZeArg& out) {
-    return add("hc_norm",{streams*m,1,1},{in,weight,out,u(hidden),f(c_.epsilon),u(streams)});
+    return batch.add("hc_norm",kernels_.at("hc_norm").kernel,{streams*m,1,1},{32,1,1},
+        {in,weight,out,u(hidden),f(c_.epsilon),u(streams)});
   };
 
   if (i==c_.ple.layer) {
@@ -236,8 +237,8 @@ Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
   ZERO_ASSIGN(up,w_.q8("output_hc_up.weight",wide,rank));
   ZERO_ASSIGN(output,w_.packed("output.weight",GgufType::Q6_K,c_.vocab,hidden));
   // The head mixer as one-token decoding runs it (no inject rows, a Q8_0 up matrix and a separate mix).
-  ZERO_CHECK(add("hc_norm",{streams*m,1,1},{buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),
-      u(streams)},false));
+  ZERO_CHECK(batch.add("hc_norm",kernels_.at("hc_norm").kernel,{streams*m,1,1},{32,1,1},
+      {buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),u(streams)},false));
   ZERO_CHECK(add("hc_down_q8_m8",{(rank+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
       buffer("norms"),u(hidden),u(rank),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
   ZERO_CHECK(batch.add("hc_up",kernels_.at("dense_proj_q8_m8").kernel,{(wide+7)/8,1,1},{128,1,1},

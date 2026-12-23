@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
     };
     const auto add_norm=[&](ZeBatch& batch,const ZeArg& in,const ZeBuffer& w,const ZeArg& out,
                             uint32_t tokens,bool wait=true) {
-      return batch.add("hc_norm",norm.kernel,{streams*tokens,1,1},{128,1,1},
+      return batch.add("hc_norm",norm.kernel,{streams*tokens,1,1},{32,1,1},
           {in,w,out,u(hidden),ZeArg::f32(epsilon),u(streams)},wait);
     };
     auto individual=test_value(ZeBatch::create(*context,5*m));

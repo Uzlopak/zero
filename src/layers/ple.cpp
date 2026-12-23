@@ -35,7 +35,8 @@ Status Qwen4ZePle::record(ZeBatch& batch, const Qwen4ZePleShape& s, const ZeBuff
     return batch.add(labels[k],kernels_[k].kernel,{groups,1,1},{128,1,1},args,wait);
   };
   const auto normed=[&](const ZeBuffer& in, const ZeBuffer& weight, const ZeBuffer& out) {
-    return add(norm,s.streams,{in,weight,out,u(s.hidden),ZeArg::f32(s.epsilon),u(s.streams)});
+    return batch.add(labels[norm],kernels_[norm].kernel,{s.streams,1,1},{32,1,1},
+        {in,weight,out,u(s.hidden),ZeArg::f32(s.epsilon),u(s.streams)});
   };
   ZERO_CHECK(add(decode,s.hidden/128,{rows,t.embedding,u(s.hidden)}));
   // The two projections and the residual's norm are independent: they run side by side, one barrier after them.

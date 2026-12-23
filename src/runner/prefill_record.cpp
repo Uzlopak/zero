@@ -77,7 +77,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_CHECK(project(buffer("embedding"),*key,buffer("key"),wide,false));
     ZERO_CHECK(project(buffer("embedding"),*value,buffer("value"),hidden));
     const auto normed=[&](const ZeBuffer& in, const ZeBuffer& weight, const ZeBuffer& out, bool wait=true) {
-      return add("hc_norm",{streams*m,1,1},128,{in,weight,out,u(hidden),f(c_.epsilon),u(streams)},wait);
+      return add("hc_norm",{streams*m,1,1},32,{in,weight,out,u(hidden),f(c_.epsilon),u(streams)},wait);
     };
     ZERO_CHECK(normed(buffer("key"),*nk,buffer("key_normed"),false));
     ZERO_CHECK(normed(buffer("residual"),*nq,buffer("query")));

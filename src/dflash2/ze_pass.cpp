@@ -14,7 +14,8 @@ struct Ops {
         {x,w,y,u(rows),u(k),u(n)});
   }
   Status norm(const ZeBuffer& x, const ZeBuffer& w, const ZeBuffer& y, uint32_t width) {
-    return batch.add("hc_norm",kernels.at("hc_norm").kernel,{rows,1,1},{128,1,1},{x,w,y,u(width),ZeArg::f32(1e-6f),u(1)});
+    return batch.add("hc_norm",kernels.at("hc_norm").kernel,{rows,1,1},{32,1,1},
+        {x,w,y,u(width),ZeArg::f32(1e-6f),u(1)});
   }
   Status conv(const ZeBuffer& x, const ZeBuffer& dynamic, const ZeBuffer& base, const ZeBuffer& y, uint32_t side) {
     return batch.add("dflash2_conv_ze",kernels.at("dflash2_conv_ze").kernel,{2048/128,rows,1},{128,1,1},

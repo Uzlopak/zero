@@ -1,0 +1,27 @@
+# Seven rows over three weight streams: the row number is not a multiple, and three is no power of two.
+name: hc_norm-streams3
+reference: hc_norm
+elements: 14336
+tolerance: 4e-7
+loose: "the GPU's reciprocal square root is at most one float off; two multiplications follow"
+buffers:
+  x: {bytes: 57344, fill: noise}
+  w: {bytes: 24576, fill: noise}
+  y: {bytes: 61440}
+stages:
+  - kernel: hc_norm
+    grid: [7, 1, 1]
+    group: [32, 1, 1]
+    args: [x, w, y, 2048, 0.00001, 3]
+    variants:
+      grf256: {grid: [7, 1, 1], group: [128, 1, 1]}
+      block: {grid: [7, 1, 1], group: [128, 1, 1]}
+      block-grf256: {grid: [7, 1, 1], group: [128, 1, 1]}
+      t8-keep: {grid: [7, 1, 1], group: [64, 1, 1]}
+      t4-keep: {grid: [7, 1, 1], group: [32, 1, 1]}
+      t4-keep-g256: {grid: [7, 1, 1], group: [32, 1, 1]}
+      t2-keep-g256: {grid: [7, 1, 1], group: [16, 1, 1]}
+      t1: {grid: [7, 1, 1], group: [8, 1, 1]}
+      t1-g256: {grid: [7, 1, 1], group: [8, 1, 1]}
+      simd16-t8: {grid: [7, 1, 1], group: [128, 1, 1]}
+outputs: [y]

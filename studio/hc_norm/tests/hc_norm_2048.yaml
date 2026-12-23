@@ -1,0 +1,27 @@
+# The engine's width, four streams and three tokens, with a guard behind y.
+name: hc_norm-2048
+reference: hc_norm
+elements: 24576
+tolerance: 4e-7
+loose: "the GPU's reciprocal square root is at most one float off; two multiplications follow"
+buffers:
+  x: {bytes: 98304, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  y: {bytes: 102400}
+stages:
+  - kernel: hc_norm
+    grid: [12, 1, 1]
+    group: [32, 1, 1]
+    args: [x, w, y, 2048, 0.000001, 4]
+    variants:
+      grf256: {grid: [12, 1, 1], group: [128, 1, 1]}
+      block: {grid: [12, 1, 1], group: [128, 1, 1]}
+      block-grf256: {grid: [12, 1, 1], group: [128, 1, 1]}
+      t8-keep: {grid: [12, 1, 1], group: [64, 1, 1]}
+      t4-keep: {grid: [12, 1, 1], group: [32, 1, 1]}
+      t4-keep-g256: {grid: [12, 1, 1], group: [32, 1, 1]}
+      t2-keep-g256: {grid: [12, 1, 1], group: [16, 1, 1]}
+      t1: {grid: [12, 1, 1], group: [8, 1, 1]}
+      t1-g256: {grid: [12, 1, 1], group: [8, 1, 1]}
+      simd16-t8: {grid: [12, 1, 1], group: [128, 1, 1]}
+outputs: [y]

@@ -16,7 +16,11 @@ Result<std::vector<char>> studio_reference_hc_norm(const StudioCase& spec, const
   ZERO_ASSIGN(width,parse_number<uint32_t>(args[3],"width"));
   ZERO_ASSIGN(epsilon,parse_number<float>(args[4],"epsilon"));
   ZERO_ASSIGN(streams,parse_number<uint32_t>(args[5],"streams"));
-  if (width==0 || width%128!=0 || streams==0) return failure("studio: hc_norm needs width a multiple of 128 and streams > 0");
+  if (width==0) {  // nothing to norm: y stays as it was, zero
+    for (const auto& buffer:spec.buffers) if (buffer.name==spec.outputs[0]) return std::vector<char>(buffer.bytes,0);
+    return failure("studio: hc_norm has no output buffer");
+  }
+  if (width%128!=0 || streams==0) return failure("studio: hc_norm needs width a multiple of 128 and streams > 0");
   if (spec.elements==0 || spec.elements%width!=0) return failure("studio: hc_norm needs elements = groups * width");
   size_t size=0;
   for (const auto& buffer:spec.buffers) if (buffer.name==spec.outputs[0]) size=buffer.bytes;

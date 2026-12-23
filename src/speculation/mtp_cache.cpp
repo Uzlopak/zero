@@ -63,7 +63,8 @@ Status Qwen4ZeMtpCache::record(ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer
   ZERO_ASSIGN(norm,w_.plain(p+"hc_attn_norm.weight",GgufType::F32,1,wide));
   ZERO_ASSIGN(down,q5(p+"hc_attn_down_inject.weight",rank+streams,wide));
   ZERO_ASSIGN(up,q5(p+"hc_attn_up.weight",wide,rank));
-  ZERO_CHECK(add("hc_norm",{streams*m,1,1},{b("residual"),*norm,b("normed"),u(h),f(c_.epsilon),u(streams)}));
+  ZERO_CHECK(batch.add("hc_norm",kernels_.at("hc_norm").kernel,{streams*m,1,1},{32,1,1},
+      {b("residual"),*norm,b("normed"),u(h),f(c_.epsilon),u(streams)}));
   // Injection rows are only used by the discarded attention output. The first rank rows keep their
   // original dot order; packed low rows then apply the same scale and SiLU independently.
   ZERO_CHECK(dense(b("normed"),ZeArg(*down).reads(down->size()/(rank+streams)*rank),b("low"),wide,rank,m));

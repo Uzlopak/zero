@@ -273,14 +273,13 @@ adopt the example's `seq_q`, subgroup or GRF values from PVC as a rule.
 ## 6. Wide vector loads, stores and normalization
 
 The Qwen4 `swiglu` baseline already loads and stores `float4` per work-item.
-In contrast, [`hc_norm`](../shaders/common/hc_norm.cl) assigns each lane
-elements 128 floats apart, accumulating in a fixed order and then reducing
-logical groups of 16. Consecutive lanes already access consecutive floats;
-a wider per-lane load would need a redistribution that preserves each lane's
-existing reduction order and handles the tail. No such exact variant has
-yet been benchmarked.
+[`hc_norm`](../shaders/common/hc_norm.cl) now loads whole blocks too: each of
+its four threads takes 32 neighbouring floats of every 128, which keeps the
+sum's fixed order and its bits. Short dispatches became 1.4 to 1.6 times as
+fast; a prompt piece is limited by memory and did not change
+([measurements](../studio/hc_norm/README.md)).
 
-In the 127-token MTP control trace above, `verify hc_norm` took 2.53 ms and
+In the 127-token MTP control trace above, the earlier `verify hc_norm` took 2.53 ms and
 `draft hc_norm` 5.07 ms of 3,681 ms reported GPU time. That is a scoped
 profile of those dispatches, not a comparison of vector-load variants or a
 measurement of all normalization in the model.
