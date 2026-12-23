@@ -1,0 +1,21 @@
+# dense_q5k_gdn as one layer of a decoded token runs it: 64 rates and 12288 rows, 17.3 MB of weights.
+name: dense_q5k_gdn-m1
+reference: dense_q5k_gdn
+elements: 12288
+buffers:
+  x: {bytes: 8192, fill: noise}
+  weights: {bytes: 17301504, fill: fp16}
+  y: {bytes: 49152}
+  words: {bytes: 131072, fill: bits}
+  scales: {bytes: 8192, fill: fp16}
+  rates: {bytes: 256}
+stages:
+  - kernel: dense_q5k_gdn
+    grid: [1544, 1, 1]
+    group: [64, 1, 1]
+    args: [x, weights, y, words, scales, rates]
+    variants:
+      weights-default: {grid: [1544, 1, 1], group: [64, 1, 1]}
+      weights-l1-cached: {grid: [1544, 1, 1], group: [64, 1, 1]}
+      weights-l3-uncached: {grid: [1544, 1, 1], group: [64, 1, 1]}
+outputs: [y, rates]
