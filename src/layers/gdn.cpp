@@ -55,8 +55,8 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
         {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,step}));
   } else {
     ZERO_CHECK(batch.add("gdn",gdn_.kernel,{width/64,s.value_heads,1},{128,1,1},
-        {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,t.projected /* deltas: unused */,
-         step,ZeArg::u32(s.value_heads),ZeArg::u32(s.key_heads),ZeArg::u32(0)}));
+        {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,step,
+         ZeArg::u32(s.value_heads),ZeArg::u32(s.key_heads)}));
   }
   ZERO_CHECK(batch.add("gdn_out",out_.kernel,{(s.value_heads+15)/16,1,1},{128,1,1},
       {t.out,w.norm,ZeArg(t.projected,channels*sizeof(float)),t.gated,step,ZeArg::u32(s.value_heads)}));

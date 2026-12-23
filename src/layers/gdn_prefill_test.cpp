@@ -45,7 +45,7 @@ int main(int argc,char** argv) {
     auto memory=upload(initial), state=upload(initial), expected=upload(filled), out=upload(filled);
     auto batch=test_value(ZeBatch::create(*context,2));
     test_ok(batch.add("gdn",original.kernel,{2,heads,1},{128,1,1},
-        {x,bias,a,expected,memory,alpha,beta,expected,step,u(heads),u(keys),u(0)}));
+        {x,bias,a,expected,memory,alpha,beta,step,u(heads),u(keys)}));
     test_ok(batch.add("gdn_prefill",tiled.kernel,{1,heads,1},{128,1,1},
         {x,bias,a,out,state,alpha,beta,step}));
     test_ok(batch.prepare());

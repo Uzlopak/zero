@@ -1,6 +1,6 @@
 // GPU time of a verify round's delta nets, 30 layers: gdn_accept then a deferred gdn, against gdn_replay, which applies the
 // round before's accepted tokens itself. Bits are checked by src/layers/gdn_replay_test.cpp. Not part of the build.
-// Usage: check KERNEL_DIR   (a folder with gdn.bin, gdn_accept.bin and gdn_replay.bin)
+// Usage: check KERNEL_DIR   (gdn_replay.bin, and gdn.bin and gdn_accept.bin of the old pair; README.md)
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"

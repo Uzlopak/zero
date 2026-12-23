@@ -356,17 +356,17 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
     }
   }
 }
-// The delta net's recurrences over m tokens with their state writes deferred (conv and gdn flags 2), then
-// committed for the first `accepted` tokens (conv_commit, gdn_accept), against one-token decoding: outputs
+// The delta net's recurrences over m tokens with their state writes deferred (conv flags 2, gdn_replay), then
+// committed for the first `accepted` tokens (conv_commit, gdn_replay without new tokens), against one-token decoding: outputs
 // for every token and the committed states must be bit-identical.
 void recurrent(ZeContext& context, const std::string& directory, std::mt19937& rng,
                uint32_t key_heads, uint32_t vh, const std::vector<uint32_t>& lengths) {
   const uint32_t heads=2*key_heads+vh, channels=heads*128;
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(context,directory,name)); };
-  const auto conv=load("conv"), gdn=load("gdn"), conv_commit=load("conv_commit"), gdn_accept=load("gdn_accept");
-  const auto& info=gdn_accept.kernel.info();
+  const auto conv=load("conv"), gdn=load("gdn"), conv_commit=load("conv_commit"), replay=load("gdn_replay");
+  const auto& info=replay.kernel.info();
   test_require(info.subgroup_size==8 && info.registers==128 && info.spill_bytes==0,
-               "gdn_accept requires SIMD8 with 128 GRFs and no spills");
+               "gdn_replay requires SIMD8 with 128 GRFs and no spills");
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   const auto step=[&](uint32_t tokens) {
     return qwen4_test_upload(context,std::vector<uint32_t>{0,tokens,std::bit_cast<uint32_t>(1e-6f),0});
@@ -398,7 +398,8 @@ void recurrent(ZeContext& context, const std::string& directory, std::mt19937& r
       auto memory=qwen4_test_upload(context,memory0), kept_memory=qwen4_test_upload(context,memory0);
       auto mixed=make(size_t(m)*channels), out=make(size_t(m)*vh*128), scratch=make(size_t(m)*channels+size_t(m)*vh*128);
       auto deferred_history=qwen4_test_upload(context,history0), deferred_memory=qwen4_test_upload(context,memory0);
-      auto mixed_m=make(size_t(m)*channels), out_m=make(size_t(m)*vh*128), deltas=make(size_t(m)*vh*128);
+      auto mixed_m=make(size_t(m)*channels), out_m=make(size_t(m)*vh*128);
+      auto log=make(size_t(2)*8*vh*272);  // two halves of 8 tokens (gdn_pending.cpp)
       const auto one=step(1), all=step(m), commit=step(accepted);
       auto batch=test_value(ZeBatch::create(context,4*m+8));
       for (uint32_t t=0;t<m;++t)
@@ -411,25 +412,27 @@ void recurrent(ZeContext& context, const std::string& directory, std::mt19937& r
           const ZeArg o=full?ZeArg(out,size_t(t)*vh*128*4):ZeArg(scratch,size_t(m)*channels*4);
           test_ok(batch.add("conv",conv.kernel,{heads,1,1},{128,1,1},{x,weights,y,h,one,u(heads),u(2*key_heads),u(0)}));
           test_ok(batch.add("gdn",gdn.kernel,{2,vh,1},{128,1,1},{y,dt,rate,o,s,ZeArg(alpha,size_t(t)*vh*4),
-              ZeArg(beta,size_t(t)*vh*4),deltas,one,u(vh),u(key_heads),u(0)}));
+              ZeArg(beta,size_t(t)*vh*4),one,u(vh),u(key_heads)}));
         }
       test_ok(batch.add("conv",conv.kernel,{heads,1,1},{128,1,1},{qkv,weights,mixed_m,deferred_history,all,u(heads),
           u(2*key_heads),u(2)}));
-      test_ok(batch.add("gdn",gdn.kernel,{2,vh,1},{128,1,1},{mixed_m,dt,rate,out_m,deferred_memory,alpha,beta,deltas,all,
-          u(vh),u(key_heads),u(2)}));
+      const auto none=qwen4_test_upload(context,std::vector<uint32_t>{0,0}), owed=qwen4_test_upload(context,std::vector<uint32_t>{accepted,1});
+      const auto idle=step(0);
+      test_ok(batch.add("gdn_replay",replay.kernel,{2,vh,1},{128,1,1},{mixed_m,dt,rate,out_m,deferred_memory,alpha,beta,log,all,
+          none,u(vh),u(key_heads)}));
       test_ok(batch.add("conv_commit",conv_commit.kernel,{(channels+127)/128,1,1},{128,1,1},
           {qkv,deferred_history,commit,u(channels)}));
-      test_ok(batch.add("gdn_accept",gdn_accept.kernel,{8,vh,1},{128,1,1},
-          {mixed_m,dt,rate,deferred_memory,alpha,deltas,commit,u(vh),u(key_heads)}));
+      test_ok(batch.add("gdn_replay",replay.kernel,{2,vh,1},{128,1,1},{mixed_m,dt,rate,out_m,deferred_memory,alpha,beta,log,idle,
+          owed,u(vh),u(key_heads)}));
       test_ok(batch.prepare());
       test_ok(batch.run());
       const std::string at=" key_heads="+std::to_string(key_heads)+" m="+std::to_string(m)+" accepted="+std::to_string(accepted);
       identical("conv deferred"+at,mixed,mixed_m,size_t(m)*channels);
-      identical("gdn deferred"+at,out,out_m,size_t(m)*vh*128);
+      identical("gdn_replay"+at,out,out_m,size_t(m)*vh*128);
       identical("conv_commit"+at,kept,deferred_history,size_t(channels)*3);
-      identical("gdn_accept"+at,kept_memory,deferred_memory,size_t(vh)*128*128);
+      identical("gdn_replay settled"+at,kept_memory,deferred_memory,size_t(vh)*128*128);
       const auto* tail=deferred_memory.data<float>()+size_t(vh)*128*128;
-      test_require(std::all_of(tail,tail+128,[](float v){return v==-777.f;}),"gdn_accept wrote past state"+at);
+      test_require(std::all_of(tail,tail+128,[](float v){return v==-777.f;}),"gdn_replay wrote past state"+at);
     }
 }
 // The engram convolution over m tokens without history writes (ple_conv_m), then the accepted tokens

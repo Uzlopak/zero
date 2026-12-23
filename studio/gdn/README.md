@@ -1,11 +1,17 @@
 # gdn
 
-The same recurrence and output bits as `gdn_prefill`. What only `gdn` can do is defer: with flag 2 it leaves the state alone and
-records each token's delta, so that `gdn_accept` can apply just the accepted tokens. That is its job in the engine, the verify
-pass of a speculative round of up to 8 tokens (`verify_record.cpp`, `verify_joint_states.cpp`): `bench/m2`, `m4` and `m8` count,
-`1g` is no engine shape. It also takes any head count; `gdn_prefill` and `gdn_decode` are fixed at 32 value heads and 16 key heads.
+The same recurrence and output bits as `gdn_prefill` and `gdn_decode`, for any head count; those two are fixed at 32 value
+heads and 16 key heads. The engine runs `gdn` only for other head counts, so not for Qwen4 itself. The tests use it as the
+reference of `gdn_prefill` and `gdn_replay`.
 
-Ships `rows4-a64` (2026-12-23): a thread takes four rows and shares the gates, K and Q between them, so a head takes 2 groups.
+Ships `rows4-plain` (2026-12-23): a thread takes four rows and shares the gates, K and Q between them, so a head takes 2 groups.
+
+## Without the deferred mode (2026-12-23)
+
+`gdn` had a flag that left the state alone and recorded each token's delta, for the verify passes. `gdn_replay` took that over, so
+`rows4-plain` is `rows4-a64` without the flag and the `deltas` argument. Bit-identical to it over 32/16, 9/3 and 4/2 heads and 0 to
+1024 tokens; speed 0.998 to 1.008 of it at 1, 4, 32 and 1024 tokens, which is noise. The older variants take the old arguments, so
+they are marked `BROKEN` and not built; they last worked at 3769353d, as did the cases behind the tables below (`m2`, `m4`, `m8`).
 
 ## Rows a thread (2026-12-23)
 
@@ -18,7 +24,7 @@ Speed against it, deferred, 32 value heads and 16 key heads, the range over two 
 | rows4 | 4, 128 | surfaces | 0.99-1.02 | 1.01-1.04 | 1.13-1.17 |
 | rows8 | 8, 256 | surfaces | 0.86-0.87 | 0.88-0.91 | 1.04-1.08 |
 | rows2-a64 | 2, 128 | 64-bit pointers | 1.04-1.06 | 1.02-1.04 | 1.10-1.12 |
-| **rows4-a64 (ships)** | 4, 128 | 64-bit pointers | 1.03-1.04 | 1.09-1.10 | 1.22-1.24 |
+| **rows4-a64** | 4, 128 | 64-bit pointers | 1.03-1.04 | 1.09-1.10 | 1.22-1.24 |
 | rows8-a64 | 8, 256 | 64-bit pointers | 0.90-0.91 | 0.93-0.95 | 1.12-1.13 |
 
 Surface addressing costs 4 to 5 us a dispatch before any work: 0.016 to 0.017 ms with no tokens against 0.012 to 0.013 ms.
@@ -51,4 +57,4 @@ negative x. At ssm_a -237 the decay error falls from 1.3e-5 to 3.1e-6 (`tests/gd
 | as-compiled | 1.01, within noise | the bits of `log2` |
 | stateful32 | 0.74 | the bits of `log2` |
 
-`gdn`, `gdn_accept`, `gdn_decode` and `gdn_prefill` must give the same bits, so a softplus change goes into all four.
+`gdn`, `gdn_replay`, `gdn_decode` and `gdn_prefill` must give the same bits, so a softplus change goes into all four.

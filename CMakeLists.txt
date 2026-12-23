@@ -742,7 +742,6 @@ endforeach()
 zero_ze_kernel(dense_q6k_head)
 zero_ze_kernel(dense_q5k_gdn)
 # The verify trunk's m-token kernels, bit-identical per token to the decode ones.
-zero_ze_kernel(gdn_accept NON_RUNTIME)  # the reference of gdn_replay's tests
 foreach(name gdn_replay ple_conv_m ple_accept)
   zero_ze_kernel(${name})
 endforeach()
@@ -753,7 +752,7 @@ target_link_libraries(qwen4_ze_tokens_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_tokens_test ze_kernel_ple_bf16 ze_kernel_ple_bf16_m ze_kernel_dense_q5k ze_kernel_dense_q6k ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kernel_moe_iq4xs_m8 ze_kernel_dense_q5k_m8 ze_kernel_dense_q6k_m8
   ze_kernel_hc_down_q8 ze_kernel_hc_up_q6k ze_kernel_hc_down_q8_m8 ze_kernel_hc_up_q6k_m8 ze_kernel_dense_proj_q8
   ze_kernel_dense_proj_q8_m8 ze_kernel_moe_router_block ze_kernel_moe_router_batch ze_kernel_conv ze_kernel_gdn
-  ze_kernel_conv_commit ze_kernel_gdn_accept ze_kernel_ple_conv ze_kernel_ple_conv_m ze_kernel_ple_accept
+  ze_kernel_conv_commit ze_kernel_gdn_replay ze_kernel_ple_conv ze_kernel_ple_conv_m ze_kernel_ple_accept
   ze_kernel_moe_router_m8 ze_kernel_moe_q4k_m8)
 add_test(NAME qwen4_ze_tokens COMMAND qwen4_ze_tokens_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_tokens PROPERTIES RUN_SERIAL TRUE)
@@ -995,7 +994,7 @@ set_tests_properties(qwen4_ze_gdn_prefill PROPERTIES RUN_SERIAL TRUE)
 
 add_executable(qwen4_ze_gdn_replay_test src/layers/gdn_replay_test.cpp)
 target_link_libraries(qwen4_ze_gdn_replay_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_gdn_replay_test ze_kernel_gdn ze_kernel_gdn_accept ze_kernel_gdn_replay)
+add_dependencies(qwen4_ze_gdn_replay_test ze_kernel_gdn ze_kernel_gdn_replay)
 add_test(NAME qwen4_ze_gdn_replay COMMAND qwen4_ze_gdn_replay_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_gdn_replay PROPERTIES RUN_SERIAL TRUE)
 

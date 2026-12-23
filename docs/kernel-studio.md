@@ -163,7 +163,6 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/deltanet | conv | 16 | 128 | 113 | 0 | 20 | 0 | 10 |
 | qwen4/deltanet | conv_commit | 16 | 128 | 65 | 0 | 8 | 0 | 3 |
 | qwen4/deltanet | gdn | 8 | 128 | 228 | 0 | 26 | 0 | 6 |
-| qwen4/deltanet | gdn_accept | 8 | 128 | 160 | 0 | 39 | 0 | 3 |
 | qwen4/deltanet | gdn_decode | 8 | 128 | 190 | 0 | 33 | 0 | 2 |
 | qwen4/deltanet | gdn_out_q16 | 8 | 128 | 331 | 0 | 28 | 0 | 2 |
 | qwen4/deltanet | gdn_out_sigmoid | 8 | 128 | 149 | 0 | 36 | 0 | 3 |

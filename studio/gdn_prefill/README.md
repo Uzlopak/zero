@@ -2,7 +2,7 @@
 
 Ships `log1p-tree-a0` (2026-12-23), see "By hand". The shipped softplus is log1p(e) = log(w) * e / (w - 1) with w = 1 + e, which keeps the digits `log(1 + e^x)` loses for very
 negative x. At ssm_a -237 the decay error falls from 1.3e-5 to
-3.1e-6 (`tests/gdn_prefill_softplus.yaml`). Its bits must match `gdn`, `gdn_accept` and `gdn_decode`.
+3.1e-6 (`tests/gdn_prefill_softplus.yaml`). Its bits must match `gdn`, `gdn_replay` and `gdn_decode`.
 
 | variant | speed against `log2` (`bench/m1024`, the model's shape) | |
 |---|---|---|

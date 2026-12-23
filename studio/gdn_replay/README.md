@@ -45,7 +45,13 @@ The setup taken from `gdn` reuses `r3` for the lane offsets, so `heads` (r3.4) i
 
 ```sh
 mkdir -p build/studio/replay_check
-cp build/ze/gdn.bin build/ze/gdn_accept.bin build/ze/gdn_replay.bin build/studio/replay_check/
+cp build/ze/gdn_replay.bin build/studio/replay_check/
+# The old pair is no longer in shaders/.
+cp -R studio/_archive/gdn_accept/variants/log1p-ahead build/studio/replay_check/accept
+cp -R studio/gdn/variants/rows4-a64 build/studio/replay_check/deferred
+ocloc asm -file gdn_accept.bin -dump build/studio/replay_check/accept -device arl-h
+ocloc asm -file gdn.bin -dump build/studio/replay_check/deferred -device arl-h
+cp build/studio/replay_check/accept/gdn_accept.bin build/studio/replay_check/deferred/gdn.bin build/studio/replay_check/
 cd build && g++ -O2 -std=gnu++23 -fno-exceptions -march=native -ffp-contract=off -I../src ../studio/gdn_replay/check.cpp \
   -o studio/replay_check/check libqwen4_reference.a libzero_ze.a libreference_ops.a libzero_core.a libzero_jinja.a \
   libjinja_template_json_writer.a libsimdjson.a librapidyaml.a -ldl -lze_loader

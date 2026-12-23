@@ -2,7 +2,7 @@
 
 One token. Ships `rows4-a64` (2026-12-23), see "Rows a thread". The softplus is log1p(e) = log(w) * e / (w - 1) with w = 1 + e, which keeps the digits `log(1 + e^x)` loses for very
 negative x. At ssm_a -237 the decay error falls from 1.3e-5 to
-3.1e-6 (`tests/gdn_decode_softplus.yaml`). Its bits must match `gdn`, `gdn_accept` and `gdn_prefill`.
+3.1e-6 (`tests/gdn_decode_softplus.yaml`). Its bits must match `gdn`, `gdn_replay` and `gdn_prefill`.
 
 | variant | speed against `log2` (`bench/1g`, the model's shape) | |
 |---|---|---|

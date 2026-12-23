@@ -242,7 +242,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
             *alpha,buffer("beta"),chunk}));
       } else {
         ZERO_CHECK(add("gdn",{state/64,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,
-            buffer("beta"),*input /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
+            buffer("beta"),chunk,u(vh),u(c_.key_heads)}));
       }
     }
     ZERO_CHECK(add("gdn_out_q16",{(vh+15)/16,live,1},128,

@@ -15,26 +15,12 @@ buffers:
   state: {bytes: 2097152, fill: noise}
   alpha: {bytes: 128, words: [0]}
   beta: {bytes: 128, words: [0]}
-  deltas: {bytes: 4096}
   step: {bytes: 16, words: [0, 1]}
 stages:
   - kernel: gdn
     grid: [2, 32, 1]
     group: [128, 1, 1]
-    args: [x, dt, a, y, state, alpha, beta, deltas, step, 32, 16, 0]
-    variants:  # a thread takes 1, 2, 4 or 8 rows, so a head takes 8, 4, 2 or 1 groups
-      stateful32: {grid: [8, 32, 1], group: [128, 1, 1]}
-      as-compiled: {grid: [8, 32, 1], group: [128, 1, 1]}
-      log2: {grid: [8, 32, 1], group: [128, 1, 1]}
-      log1p: {grid: [8, 32, 1], group: [128, 1, 1]}
-      rows2: {grid: [4, 32, 1], group: [128, 1, 1]}
-      rows2-a64: {grid: [4, 32, 1], group: [128, 1, 1]}
-      rows4: {grid: [2, 32, 1], group: [128, 1, 1]}
-      rows4-a64: {grid: [2, 32, 1], group: [128, 1, 1]}
-      rows4-self: {grid: [2, 32, 1], group: [128, 1, 1]}
-      rows4-late: {grid: [2, 32, 1], group: [128, 1, 1]}
-      rows4-block: {grid: [2, 32, 1], group: [128, 1, 1]}
-      rows4-wide: {grid: [2, 32, 1], group: [128, 1, 1]}
-      rows8: {grid: [1, 32, 1], group: [128, 1, 1]}
-      rows8-a64: {grid: [1, 32, 1], group: [128, 1, 1]}
+    args: [x, dt, a, y, state, alpha, beta, step, 32, 16]
+    variants:
+      rows4-plain: {grid: [2, 32, 1], group: [128, 1, 1]}
 outputs: [y, state]

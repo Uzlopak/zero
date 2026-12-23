@@ -4,8 +4,7 @@
 // else ln(1 + e^biased); decay = e^(softplus * a[h]); gate = 1 / (1 + e^-beta); product = k . S (a 16-term chain per
 // lane, then eight lanes summed as ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7))); delta = (value - decay * product) * gate;
 // S = k * delta + S * decay; y = scale * (q . S) in the same lane order. Exponentials are the plain functions of
-// the same products (std::exp2 of x * log2 e), not the GPU's approximations. flags bit 1 leaves the state input
-// unchanged and writes deltas[t][h][r] = delta instead.
+// the same products (std::exp2 of x * log2 e), not the GPU's approximations.
 #include "studio/reference.hpp"
 #include <algorithm>
 #include <cmath>
@@ -56,39 +55,36 @@ float dot_row(const float* row, const float* vec) {
 
 Result<std::vector<char>> studio_reference_gdn(const StudioCase& spec, const StudioBytes& inputs) {
   const auto& args = spec.stages.front().args;
-  if (args.size() != 12 || spec.outputs.empty())
-    return failure("studio: gdn takes x, dt, a, y, state, alpha, beta, deltas, step, heads, key_heads, flags");
+  if (args.size() != 10 || spec.outputs.empty())
+    return failure("studio: gdn takes x, dt, a, y, state, alpha, beta, step, heads, key_heads");
   const auto x = inputs.find(args[0]), dt = inputs.find(args[1]), a = inputs.find(args[2]);
   const auto state_in = inputs.find(args[4]), alpha = inputs.find(args[5]), beta = inputs.find(args[6]);
-  const auto step = inputs.find(args[8]);
+  const auto step = inputs.find(args[7]);
   if (x == inputs.end() || dt == inputs.end() || a == inputs.end() || state_in == inputs.end() ||
       alpha == inputs.end() || beta == inputs.end() || step == inputs.end() || step->second.size() < 8)
     return failure("studio: gdn needs x, dt, a, state, alpha, beta and step as inputs");
-  ZERO_ASSIGN(heads, parse_number<uint32_t>(args[9], "heads"));
-  ZERO_ASSIGN(key_heads, parse_number<uint32_t>(args[10], "key_heads"));
-  ZERO_ASSIGN(flags, parse_number<uint32_t>(args[11], "flags"));
+  ZERO_ASSIGN(heads, parse_number<uint32_t>(args[8], "heads"));
+  ZERO_ASSIGN(key_heads, parse_number<uint32_t>(args[9], "key_heads"));
   if (heads == 0 || key_heads == 0) return failure("studio: gdn needs heads and key_heads");
   uint32_t tokens;
   std::memcpy(&tokens, step->second.data() + 4, 4);
 
-  size_t y_size = 0, state_size = 0, deltas_size = 0;
+  size_t y_size = 0, state_size = 0;
   for (const auto& buffer : spec.buffers) {
     if (buffer.name == args[3]) y_size = buffer.bytes;
     if (buffer.name == args[4]) state_size = buffer.bytes;
-    if (buffer.name == args[7]) deltas_size = buffer.bytes;
   }
   const size_t rows = size_t(heads) * 128, channels = (2 * size_t(key_heads) + heads) * 128;
   const size_t live = size_t(tokens) * rows;
-  if (live != spec.elements || live * 4 > y_size || rows * 128 * 4 > state_size || ((flags & 2) && live * 4 > deltas_size))
-    return failure("studio: gdn needs elements = step[1] * heads * 128, within y, deltas and state");
+  if (live != spec.elements || live * 4 > y_size || rows * 128 * 4 > state_size)
+    return failure("studio: gdn needs elements = step[1] * heads * 128, within y and state");
   if (size_t(tokens) * channels * 4 > x->second.size() || size_t(tokens) * heads * 4 > alpha->second.size() ||
       size_t(tokens) * heads * 4 > beta->second.size() || heads * 4 > dt->second.size() || heads * 4 > a->second.size() ||
       rows * 128 * 4 > state_in->second.size())
     return failure("studio: gdn inputs are too small for heads, key_heads and step[1]");
 
-  std::vector<float> state(rows * 128), deltas(live), y(live);
+  std::vector<float> state(rows * 128), y(live);
   for (size_t i = 0; i < state.size(); ++i) state[i] = float_at(state_in->second, i);
-  const bool deferred = (flags & 2) != 0;
   std::vector<float> mixed(size_t(tokens) * channels);
   for (size_t i = 0; i < mixed.size(); ++i) mixed[i] = float_at(x->second, i);
 
@@ -111,7 +107,6 @@ Result<std::vector<char>> studio_reference_gdn(const StudioCase& spec, const Stu
         const float product = dot_row(row, key_vector);
         const float delta = std::fma(-decay, product, value[r]) * gate;
         const size_t out = size_t(t) * rows + size_t(h) * 128 + r;
-        deltas[out] = delta;
         for (size_t c = 0; c < 128; ++c) row[c] = std::fma(key_vector[c], delta, row[c] * decay);
         y[out] = dot_row(row, query) * kScale;
       }
@@ -126,15 +121,10 @@ Result<std::vector<char>> studio_reference_gdn(const StudioCase& spec, const Stu
       out.insert(out.end(), bytes.begin(), bytes.end());
     } else if (name == args[4]) {
       std::vector<char> bytes(state_size, 0);
-      if (deferred) std::memcpy(bytes.data(), state_in->second.data(), std::min(state_size, state_in->second.size()));
-      else std::memcpy(bytes.data(), state.data(), state.size() * 4);
-      out.insert(out.end(), bytes.begin(), bytes.end());
-    } else if (name == args[7]) {
-      std::vector<char> bytes(deltas_size, 0);
-      if (deferred) std::memcpy(bytes.data(), deltas.data(), live * 4);
+      std::memcpy(bytes.data(), state.data(), state.size() * 4);
       out.insert(out.end(), bytes.begin(), bytes.end());
     } else {
-      return failure("studio: gdn outputs are y, state and deltas");
+      return failure("studio: gdn outputs are y and state");
     }
   }
   return out;

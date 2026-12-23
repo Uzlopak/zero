@@ -6,12 +6,11 @@ L0:
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
 (W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     send.dc0 (8|M0)          r2       r127    null:0  0x0            0x022843FD           {A@1,$0} // wr:1h+0, rd:2; oword aligned block read x4
-(W)     mov (8|M0)               r48.0<1>:ud   r0.0<1;1,0>:ud                  
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop null {$0.dst}
-(W)     addc (1|M0) r7.0<1>:ud r3.0<0;1,0>:ud 0x4:ud {AccWrEn,A@1}
+(W)     addc (1|M0) r7.0<1>:ud r2.6<0;1,0>:ud 0x4:ud {AccWrEn,A@1}
 (W)     mov (1|M0) r31.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r7.1<1>:ud r31.0<0;1,0>:ud r3.1<0;1,0>:ud {I@1}
+(W)     add (1|M0) r7.1<1>:ud r31.0<0;1,0>:ud r2.7<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r6 r7 null:0 0x0 0x02108580 {A@1,$2}
 (W)     shl (1|M0) r5.0<1>:ud r0.1<0;1,0>:ud 4:w
 (W)     mov (1|M0) r5.1<1>:ud r0.8<0;1,0>:ub
@@ -21,39 +20,38 @@ L0:
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.2<0;1,0>:ud {I@1}
 (W)     cmp (1|M0) (eq)f0.0 null<1>:ud r6.0<0;1,0>:ud 0:w {$2.dst}
 (W&f0.0) jmpi Ldone
-// A token: x advances by (2 key_heads + heads) * 512 bytes, y and deltas by heads * 512, the gates by heads * 4.
-(W)     shl (1|M0) r6.2<1>:ud r3.2<0;1,0>:ud 9:w
-(W)     shl (1|M0) r6.3<1>:ud r3.2<0;1,0>:ud 2:w
-(W)     shl (1|M0) r5.3<1>:ud r3.3<0;1,0>:ud 10:w
+// A token: x advances by (2 key_heads + heads) * 512 bytes, y by heads * 512, the gates by heads * 4.
+(W)     shl (1|M0) r6.2<1>:ud r3.0<0;1,0>:ud 9:w
+(W)     shl (1|M0) r6.3<1>:ud r3.0<0;1,0>:ud 2:w
+(W)     shl (1|M0) r5.3<1>:ud r3.1<0;1,0>:ud 10:w
 (W)     add (1|M0) r6.1<1>:ud r6.2<0;1,0>:ud r5.3<0;1,0>:ud {I@1}
 (W)     shl (1|M0) r6.6<1>:ud r5.0<0;1,0>:ud 9:w
-(W)     and (1|M0) (ne)f1.1 null<1>:ud r3.4<0;1,0>:ud 2:w
 (W)     shl (1|M0) r24.0<1>:ud r5.0<0;1,0>:ud 2:w
 (W)     add (1|M0) r25.0<1>:ud r24.0<0;1,0>:ud r5.3<0;1,0>:ud {I@1}
 // key = head % key_heads: the quotient by a float reciprocal is at most one off, which the two compares repair.
 (W)     mov (1|M0) r28.0<1>:f r0.6<0;1,0>:ud
-(W)     mov (1|M0) r28.1<1>:f r3.3<0;1,0>:ud
+(W)     mov (1|M0) r28.1<1>:f r3.1<0;1,0>:ud
 (W)     math.inv (1|M0) r29.0<1>:f r28.1<0;1,0>:f {@1,$3}
 (W)     mul (1|M0) r28.2<1>:f r28.0<0;1,0>:f r29.0<0;1,0>:f {$3.dst}
 (W)     mov (1|M0) r28.3<1>:ud r28.2<0;1,0>:f {F@1}
-(W)     mul (1|M0) r28.3<1>:d r28.3<0;1,0>:d r3.6<0;1,0>:uw {A@1}
+(W)     mul (1|M0) r28.3<1>:d r28.3<0;1,0>:d r3.2<0;1,0>:uw {A@1}
 (W)     add (1|M0) r28.3<1>:d r0.6<0;1,0>:d -r28.3<0;1,0>:d {I@1}
 (W)     cmp (1|M0) (lt)f0.0 null<1>:d r28.3<0;1,0>:d 0:w {I@1}
-(W&f0.0) add (1|M0) r28.3<1>:d r28.3<0;1,0>:d r3.3<0;1,0>:d {I@1}
-(W)     cmp (1|M0) (ge)f0.0 null<1>:d r28.3<0;1,0>:d r3.3<0;1,0>:d {I@1}
-(W&f0.0) add (1|M0) r28.3<1>:d r28.3<0;1,0>:d -r3.3<0;1,0>:d {I@1}
+(W&f0.0) add (1|M0) r28.3<1>:d r28.3<0;1,0>:d r3.1<0;1,0>:d {I@1}
+(W)     cmp (1|M0) (ge)f0.0 null<1>:d r28.3<0;1,0>:d r3.1<0;1,0>:d {I@1}
+(W&f0.0) add (1|M0) r28.3<1>:d r28.3<0;1,0>:d -r3.1<0;1,0>:d {I@1}
 (W)     shl (1|M0) r28.3<1>:ud r28.3<0;1,0>:ud 9:w {I@1}
-(W)     shl (1|M0) r28.4<1>:ud r3.3<0;1,0>:ud 9:w
+(W)     shl (1|M0) r28.4<1>:ud r3.1<0;1,0>:ud 9:w
         mov (8|M0) r27.0<1>:uw 0x76543210:v
         shl (8|M0) r3.0<1>:ud r27.0<1;1,0>:uw 4:w {I@1}
 (W)     mov (1|M0) r26.3<1>:ud r28.3<0;1,0>:ud
 (W)     add (1|M0) r26.4<1>:ud r28.3<0;1,0>:ud r28.4<0;1,0>:ud {I@1}
-// Seven pointers advance together: r12 low halves, r14 high halves, r15 a token: alpha, beta, values, Q, K, y, deltas.
+// Six pointers advance together: r12 low halves, r14 high halves, r15 a token: alpha, beta, values, Q, K, y.
 (W)     shl (1|M0) r26.0<1>:ud r0.6<0;1,0>:ud 2:w
 (W)     mov (1|M0) r26.1<1>:ud r26.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r26.2<1>:ud r25.0<0;1,0>:ud
 (W)     mov (1|M0) r26.5<1>:ud r24.0<0;1,0>:ud
-(W)     mov (1|M0) r26.6<1>:ud r24.0<0;1,0>:ud
+(W)     mov (1|M0) r26.6<1>:ud 0:w
 (W)     mov (1|M0) r26.7<1>:ud 0:w
 (W)     mov (1|M0) r12.0<1>:ud r2.2<0;1,0>:ud
 (W)     mov (1|M0) r14.0<1>:ud r2.3<0;1,0>:ud
@@ -73,9 +71,9 @@ L0:
 (W)     mov (1|M0) r12.5<1>:ud r1.6<0;1,0>:ud
 (W)     mov (1|M0) r14.5<1>:ud r1.7<0;1,0>:ud
 (W)     mov (1|M0) r15.5<1>:ud r6.2<0;1,0>:ud
-(W)     mov (1|M0) r12.6<1>:ud r2.6<0;1,0>:ud
-(W)     mov (1|M0) r14.6<1>:ud r2.7<0;1,0>:ud
-(W)     mov (1|M0) r15.6<1>:ud r6.2<0;1,0>:ud
+(W)     mov (1|M0) r12.6<1>:ud 0:w
+(W)     mov (1|M0) r14.6<1>:ud 0:w
+(W)     mov (1|M0) r15.6<1>:ud 0:w
 (W)     mov (1|M0) r12.7<1>:ud 0:w
 (W)     mov (1|M0) r14.7<1>:ud 0:w
 (W)     mov (1|M0) r15.7<1>:ud 0:w
@@ -280,8 +278,6 @@ Ltoken:
         sync.allrd ($0,$1,$2,$7,$8,$9,$10)
 (W)     mov (1|M0) r7.0<1>:ud r12.5<0;1,0>:ud
 (W)     mov (1|M0) r7.1<1>:ud r14.5<0;1,0>:ud
-(W)     mov (1|M0) r16.0<1>:ud r12.6<0;1,0>:ud
-(W)     mov (1|M0) r16.1<1>:ud r14.6<0;1,0>:ud
 (W)     addc (8|M0) r12.0<1>:ud r12.0<1;1,0>:ud r15.0<1;1,0>:ud {AccWrEn}
 (W)     mov (8|M0) r17.0<1>:ud acc0.0<1;1,0>:ud
 (W)     add (8|M0) r14.0<1>:ud r14.0<1;1,0>:ud r17.0<1;1,0>:ud {I@1}
@@ -388,12 +384,10 @@ Ltoken:
 (W)     mov (4|M0) r22.0<1>:ud r3.1<2;1,0>:ud {F@1}
 (W)     mov (4|M0) r23.0<1>:ud r3.0<2;1,0>:ud
 (W)     add (4|M0) r26.0<1>:f r23.0<1;1,0>:f r22.0<1;1,0>:f {I@1}
-// delta = (value - decay * product) * gate. A deferred run keeps the deltas for gdn_accept.
+// delta = (value - decay * product) * gate.
         sync.allwr ($2,$12,$13)
 (W)     mad (4|M0) r27.0<1>:f r28.0<1;0>:f r26.0<1;0>:f -r29.4<0>:f {F@1}
-        sync.nop null {$15.src}
 (W)     mul (4|M0) r31.0<1>:f r27.0<1;1,0>:f r29.1<0;1,0>:f {F@1}
-(W&f1.1) send.ugm (1|M0) null r16 r31:1 0x0 0x0200B584 {A@1,$15}
 // state = state * decay, rounded, then + K * delta fused.
         mul (8|M0) acc0.0<1>:f r32.0<1;1,0>:f r29.4<0;1,0>:f
         mul (8|M0) acc1.0<1>:f r33.0<1;1,0>:f r29.4<0;1,0>:f
@@ -604,11 +598,8 @@ Ltoken:
 (W)     mul (4|M0) r22.0<1>:f r26.0<1;1,0>:f 0x3DB504F3:f {F@1}
 (W)     cmp (1|M0) (ne)f0.0 null<1>:ud r6.0<0;1,0>:ud 0:w {I@1}
 (W)     send.ugm (1|M0) null r7 r22:1 0x0 0x0200B584 {A@1,$14}
-        sync.allrd ($14,$15)
+        sync.allrd ($14)
 (W&f0.0) jmpi Ltoken
-// A deferred run leaves the state as it was.
-        sync.allwr ($14,$15)
-(W&f1.1) jmpi Ldone
         add (8|M0) r7.0<1>:ud r8.0<1;1,0>:ud 0:w
         addc (8|M0) r17.0<1>:ud r7.0<1;1,0>:ud r6.4<0;1,0>:ud {AccWrEn,A@1}
         mov (8|M0) r16.0<1>:ud acc0.0<1;1,0>:ud

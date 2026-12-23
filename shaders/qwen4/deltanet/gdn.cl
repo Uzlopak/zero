@@ -1,8 +1,8 @@
 // Gated delta rule. State [value head][value row][key column]; rows are independent. One subgroup of 8 owns four adjacent
 // rows for all tokens and shares the gates, K and Q: lane L holds the float4 words L, L+8, L+16, L+24 of a row's 128 columns.
-// 128 work-items per group = 16 subgroups = 64 rows; grid (128 / 64, value heads). flags bit 1 defers the state write and
-// records the deltas (gdn_accept applies the accepted tokens). Lowered as: exp(x) = exp2(x * log2 e),
-// log(x) = log2(x) * ln 2, sigmoid(r) = rcp(1 + exp2(-r * log2 e)). step = {position, tokens, epsilon, rope_base}.
+// 128 work-items per group = 16 subgroups = 64 rows; grid (128 / 64, value heads).
+// The state is written at the end; verify passes, whose tokens may be rejected, run gdn_replay instead.
+// Lowered as: exp(x) = exp2(x * log2 e), log(x) = log2(x) * ln 2, sigmoid(r) = rcp(1 + exp2(-r * log2 e)). step = {position, tokens, epsilon, rope_base}.
 // Sum over the 8 lanes of a subgroup: ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)).
 #define ROWS 4
 float sum8(float v) {
@@ -23,8 +23,8 @@ float chain(float4 s0, float4 s1, float4 s2, float4 s3, float4 k0, float4 k1, fl
 // tokens == 0 leaves before the state is read.
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void gdn(global const float4* x4, global const float* dt, global const float* a, global float* y, global float4* state4,
-                global const float* alpha, global const float* beta, global float* deltas, global const uint* step,
-                uint heads, uint key_heads, uint flags) {
+                global const float* alpha, global const float* beta, global const uint* step,
+                uint heads, uint key_heads) {
   const uint tokens = step[1];
   if (tokens == 0) return;
   const uint head = get_group_id(1), lane = get_sub_group_local_id();
@@ -34,7 +34,6 @@ kernel void gdn(global const float4* x4, global const float* dt, global const fl
   for (uint r = 0; r < ROWS; ++r)
     for (uint j = 0; j < 4; ++j) s[r][j] = state4[(row + r) * 32 + lane + 8 * j];
   const float scale = 0.0883883461f, rate = a[head], bias = dt[head];  // 1 / sqrt(128)
-  const bool deferred = (flags & 2) != 0;
   #pragma nounroll
   for (uint t = 0; t < tokens; ++t) {
     const uint at = t * channels4 + (head % key_heads) * 32 + lane, kat = at + key_heads * 32;
@@ -51,14 +50,12 @@ kernel void gdn(global const float4* x4, global const float* dt, global const fl
       const uint out = t * heads * 128 + row + r;
       const float product = sum8(chain(s[r][0], s[r][1], s[r][2], s[r][3], k0, k1, k2, k3));
       const float delta = fma(-decay, product, values[r]) * gate;
-      if (deferred && lane == 0) deltas[out] = delta;
       s[r][0] = fma(k0, (float4)(delta), s[r][0] * decay); s[r][1] = fma(k1, (float4)(delta), s[r][1] * decay);
       s[r][2] = fma(k2, (float4)(delta), s[r][2] * decay); s[r][3] = fma(k3, (float4)(delta), s[r][3] * decay);
       const float answer = sum8(chain(s[r][0], s[r][1], s[r][2], s[r][3], q0, q1, q2, q3));
       if (lane == 0) y[out] = answer * scale;
     }
   }
-  if (!deferred)
-    for (uint r = 0; r < ROWS; ++r)
-      for (uint j = 0; j < 4; ++j) state4[(row + r) * 32 + lane + 8 * j] = s[r][j];
+  for (uint r = 0; r < ROWS; ++r)
+    for (uint j = 0; j < 4; ++j) state4[(row + r) * 32 + lane + 8 * j] = s[r][j];
 }

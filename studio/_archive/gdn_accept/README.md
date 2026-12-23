@@ -50,5 +50,6 @@ token; most of the rest is the store. The compute units are active 2 to 4% of th
 
 ## Replaced in the engine (2026-12-23)
 
-`gdn_replay` now applies the accepted tokens at the start of the next verify pass (`studio/gdn_replay/README.md`). This
-kernel stays as the reference of its tests.
+`gdn_replay` now applies the accepted tokens at the start of the next verify pass (`studio/gdn_replay/README.md`), and this
+kernel is gone from `shaders/`. It last shipped in 3769353d, byte for byte `variants/log1p-ahead`. The cases here need it as
+their baseline, so they no longer run.

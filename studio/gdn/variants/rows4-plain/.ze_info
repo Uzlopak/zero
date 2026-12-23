@@ -1,7 +1,7 @@
 ---
 version:         '1.73'
 kernels:
-  - name:            gdn_accept
+  - name:            gdn
     user_attributes:
       intel_reqd_sub_group_size: 8
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
@@ -50,7 +50,7 @@ kernels:
         arg_index:       4
         addrmode:        stateless
         addrspace:       global
-        access_type:     readonly
+        access_type:     readwrite
       - arg_type:        arg_bypointer
         offset:          40
         size:            8
@@ -65,16 +65,23 @@ kernels:
         addrmode:        stateless
         addrspace:       global
         access_type:     readonly
-      - arg_type:        arg_byvalue
+      - arg_type:        arg_bypointer
         offset:          56
-        size:            4
+        size:            8
         arg_index:       7
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readonly
       - arg_type:        arg_byvalue
-        offset:          60
+        offset:          64
         size:            4
         arg_index:       8
+      - arg_type:        arg_byvalue
+        offset:          68
+        size:            4
+        arg_index:       9
 kernels_misc_info:
-  - name:            gdn_accept
+  - name:            gdn
     args_info:
       - index:           0
         name:            x4
@@ -95,36 +102,42 @@ kernels_misc_info:
         type_name:       'float*;8'
         type_qualifiers: const
       - index:           3
+        name:            y
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float*;8'
+        type_qualifiers: NONE
+      - index:           4
         name:            state4
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'float4*;8'
         type_qualifiers: NONE
-      - index:           4
+      - index:           5
         name:            alpha
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'float*;8'
         type_qualifiers: const
-      - index:           5
-        name:            deltas
+      - index:           6
+        name:            beta
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'float*;8'
         type_qualifiers: const
-      - index:           6
+      - index:           7
         name:            step
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'uint*;8'
         type_qualifiers: const
-      - index:           7
+      - index:           8
         name:            heads
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'
         type_qualifiers: NONE
-      - index:           8
+      - index:           9
         name:            key_heads
         address_qualifier: __private
         access_qualifier: NONE
