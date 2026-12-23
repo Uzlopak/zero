@@ -12,13 +12,13 @@ int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_ple_batch_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
-  const auto norm=load("hc_norm"), gate=load("ple_gate"), conv=load("ple_conv");
+  const auto gate=load("ple_gate"), conv=load("ple_conv");
   const auto conv_m=load("ple_conv_m"), accept=load("ple_accept");
-  test_require(gate.kernel.info().subgroup_size==16 && gate.kernel.info().registers==128 && !gate.kernel.info().spill_bytes,
-      "PLE gate must retain its logical subgroup and have no spills");
+  test_require(gate.kernel.info().subgroup_size==8 && gate.kernel.info().registers==128 && !gate.kernel.info().spill_bytes,
+      "PLE gate must run eight lanes in 128 registers and have no spills");
   constexpr uint32_t streams=4, taps=4, dilation=3, rows=(taps-1)*dilation, guard=32;
   constexpr float epsilon=1e-6f, sentinel=99.25f;
-  enum Field { key_normed,query,gated,normed,residual,history,fields };
+  enum Field { gated,normed,residual,history,fields };
   const auto u=[](uint32_t value) { return ZeArg::u32(value); };
   std::mt19937 rng(89);
   const std::array cases{std::pair{256u,1u},std::pair{2048u,1u},std::pair{2048u,8u},
@@ -42,37 +42,35 @@ int main(int argc, char** argv) {
     const auto arg=[&](const auto& scratch, Field f, uint32_t t=0) {
       return ZeArg(scratch[f],(guard+size_t(t)*wide)*4);
     };
-    const auto add_norm=[&](ZeBatch& batch,const ZeArg& in,const ZeBuffer& w,const ZeArg& out,
-                            uint32_t tokens,bool wait=true) {
-      return batch.add("hc_norm",norm.kernel,{streams*tokens,1,1},{32,1,1},
-          {in,w,out,u(hidden),ZeArg::f32(epsilon),u(streams)},wait);
+    const auto add_gate=[&](ZeBatch& batch,const ZeArg& keys,const ZeArg& input,const ZeArg& values,const ZeArg& g,
+                            const ZeArg& n,uint32_t tokens) {
+      return batch.add("ple_gate",gate.kernel,{streams,tokens,1},{64,1,1},
+          {keys,input,values,g,n,nk,nq,nc,u(hidden),ZeArg::f32(epsilon),u(streams)});
     };
-    auto individual=test_value(ZeBatch::create(*context,5*m));
+    auto individual=test_value(ZeBatch::create(*context,2*m));
     for (uint32_t t=0;t<m;++t) {
-      test_ok(add_norm(individual,ZeArg(key,size_t(t)*wide*4),nk,arg(scalar,key_normed,t),1,false));
-      test_ok(add_norm(individual,arg(scalar,residual,t),nq,arg(scalar,query,t),1));
-      test_ok(individual.add("ple_gate",gate.kernel,{streams,1,1},{128,1,1},
-          {arg(scalar,key_normed,t),arg(scalar,query,t),ZeArg(value,size_t(t)*hidden*4),
-           arg(scalar,gated,t),u(hidden),u(streams)}));
-      test_ok(add_norm(individual,arg(scalar,gated,t),nc,arg(scalar,normed,t),1));
+      test_ok(add_gate(individual,ZeArg(key,size_t(t)*wide*4),arg(scalar,residual,t),ZeArg(value,size_t(t)*hidden*4),
+          arg(scalar,gated,t),arg(scalar,normed,t),1));
       test_ok(individual.add("ple_conv",conv.kernel,{wide/128,1,1},{128,1,1},
           {arg(scalar,normed,t),arg(scalar,gated,t),weights,arg(scalar,history),arg(scalar,residual,t),
            u(wide),u(taps),u(dilation)}));
     }
     test_ok(individual.prepare());
     const auto step=upload(std::vector<uint32_t>{0,m,0,0});
-    auto together=test_value(ZeBatch::create(*context,6));
-    test_ok(add_norm(together,key,nk,arg(batched,key_normed),m,false));
-    test_ok(add_norm(together,arg(batched,residual),nq,arg(batched,query),m));
-    test_ok(together.add("ple_gate",gate.kernel,{streams,m,1},{128,1,1},
-        {arg(batched,key_normed),arg(batched,query),value,arg(batched,gated),u(hidden),u(streams)}));
-    test_ok(add_norm(together,arg(batched,gated),nc,arg(batched,normed),m));
+    auto together=test_value(ZeBatch::create(*context,3));
+    test_ok(add_gate(together,key,arg(batched,residual),value,arg(batched,gated),arg(batched,normed),m));
     test_ok(together.add("ple_conv_m",conv_m.kernel,{wide/128,1,1},{128,1,1},
         {arg(batched,normed),arg(batched,gated),weights,arg(batched,history),arg(batched,residual),
          u(wide),u(taps),u(dilation),u(m)}));
     test_ok(together.add("ple_accept",accept.kernel,{wide/128,1,1},{128,1,1},
         {arg(batched,normed),arg(batched,history),step,u(wide),u(taps),u(dilation)}));
     test_ok(together.prepare());
+    // The engine gives the normed rows the raw key's memory.
+    auto shared=upload(std::vector<float>(size_t(m)*wide)), before=upload(std::vector<float>(size_t(m)*wide));
+    auto spare=upload(std::vector<float>(size_t(m)*wide));
+    auto aliased=test_value(ZeBatch::create(*context,1));
+    test_ok(add_gate(aliased,shared,before,value,spare,shared,m));
+    test_ok(aliased.prepare());
     // Replay with changed inputs and the preceding chunk's nonzero history.
     for (uint32_t round=0;round<2;++round) {
       auto keys=noise(size_t(m)*wide), values=noise(size_t(m)*hidden), input=noise(size_t(m)*wide);
@@ -81,8 +79,14 @@ int main(int argc, char** argv) {
       std::memcpy(value.mapped(),values.data(),values.size()*4);
       for (auto* scratch:{&scalar,&batched})
         std::memcpy((*scratch)[residual].data<float>()+guard,input.data(),input.size()*4);
+      std::memcpy(shared.mapped(),keys.data(),keys.size()*4);
+      std::memcpy(before.mapped(),input.data(),input.size()*4);
       test_ok(individual.run());
       test_ok(together.run());
+      test_ok(aliased.run());
+      test_require(!std::memcmp(shared.mapped(),batched[normed].data<float>()+guard,shared.size()) &&
+                   !std::memcmp(spare.mapped(),batched[gated].data<float>()+guard,spare.size()),
+                   "normed rows over their own key changed bits");
       for (uint32_t f=0;f<fields;++f) {
         const auto* a=scalar[f].data<float>();
         const auto* b=batched[f].data<float>();

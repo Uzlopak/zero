@@ -255,8 +255,8 @@ Normal graph boundary timestamps remain; per-dispatch profiling is disabled.
 Qwen4 embedding and packed engram decode each use one token-grid dispatch per
 physical prompt chunk. Decode and speculative paths reuse these kernels with
 a single token in the grid's second dimension.
-The remaining engram stages use three chunk-wide norms, one gate, one causal
-convolution and one history commit. The verifier also batches its embedding,
+The remaining engram stages use one chunk-wide gate with its three norms, one
+causal convolution and one history commit. The verifier also batches its embedding,
 engram decode and gate dispatches across all candidate tokens.
 Its selection head uses two token-grid greedy passes and, with sampling enabled,
 16 token-grid sampling passes. The rows retain separate state and draws; barriers

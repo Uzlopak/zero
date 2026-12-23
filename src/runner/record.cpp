@@ -27,7 +27,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(history,w.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
     ZERO_CHECK(ple_->record(batch,{c_.hidden,c_.hc_count,c_.ple.conv_taps,c_.ple.ngram,c_.epsilon},*s.residual,rows_,
         {*key,*value,*nk,*nq,*nc,*conv},*history,
-        {*s.embedding,*s.key,*s.key_normed,*s.value,*s.query,*s.ple_gated,*s.ple_normed}));
+        {*s.embedding,*s.key,*s.value,*s.ple_gated,*s.ple_normed}));
   }
   const bool project_residual=c_.recurrent[i] && c_.hidden==2048 && c_.value_heads==32 &&
                               c_.hc_count==4 && c_.hc_rank==256;
@@ -203,8 +203,8 @@ Status Qwen4Ze::initialize(const std::string& directory) {
       {&s.cells,qwen4_qsa_row(c_.indexer_top_k/c_.pool)},
       {&s.logits,c_.experts},{&s.routes,2*c_.experts_used},{&s.gate_sum,16},
       {&s.e_act,acts},{&s.outputs,c_.experts_used*hidden},{&s.s_gate,c_.shared_width},{&s.s_up,c_.shared_width},
-      {&s.s_act,c_.shared_width},{&s.shared,hidden},{&s.embedding,hidden},{&s.key,wide},{&s.key_normed,wide},
-      {&s.value,hidden},{&s.query,wide},{&s.ple_gated,wide},{&s.ple_normed,wide},{&s.vocab_logits,c_.vocab},
+      {&s.s_act,c_.shared_width},{&s.shared,hidden},{&s.embedding,hidden},{&s.key,wide},
+      {&s.value,hidden},{&s.ple_gated,wide},{&s.ple_normed,wide},{&s.vocab_logits,c_.vocab},
       {&s.vocab_partials,(c_.vocab+1023)/1024*2},
       {&s.sample_partials,size_t((c_.vocab+kSampleChunk-1)/kSampleChunk)*kSampleBins}};
   for (const auto& [buffer,count]:sizes) ZERO_CHECK(floats(*buffer,count));

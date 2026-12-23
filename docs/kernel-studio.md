@@ -253,7 +253,7 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/ple | ple_conv_m | 8 | 128 | 100 | 0 | 22 | 0 | 5 |
 | qwen4/ple | ple_decode | 8 | 128 | 53 | 0 | 7 | 0 | 1 |
 | qwen4/ple | ple_decode_bf16 | 8 | 128 | 41 | 0 | 6 | 0 | 1 |
-| qwen4/ple | ple_gate | 16 | 128 | 81 | 0 | 18 | 0 | 5 |
+| qwen4/ple | ple_gate | 8 | 128 | 1012 | 0 | 167 | 0 | 5 |
 | qwen4/speculation | mtp_gate | 8 | 128 | 160 | 0 | 74 | 0 | 1 |
 | qwen4/speculation | mtp_join | 8 | 128 | 369 | 0 | 44 | 0 | 0 |
 | qwen4/speculation | mtp_join_m | 8 | 128 | 263 | 0 | 44 | 0 | 2 |

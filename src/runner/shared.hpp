@@ -12,7 +12,7 @@ struct Qwen4Ze::Shared {
   const ZeBuffer *output=nullptr;  // output matrix
   const ZeBuffer *logits=nullptr, *routes=nullptr, *gate_sum=nullptr, *e_act=nullptr, *outputs=nullptr;  // experts
   const ZeBuffer *s_gate=nullptr, *s_up=nullptr, *s_act=nullptr, *shared=nullptr;
-  const ZeBuffer *embedding=nullptr, *key=nullptr, *key_normed=nullptr, *value=nullptr, *query=nullptr, *ple_gated=nullptr, *ple_normed=nullptr;
+  const ZeBuffer *embedding=nullptr, *key=nullptr, *value=nullptr, *ple_gated=nullptr, *ple_normed=nullptr;
   const ZeBuffer *vocab_logits=nullptr, *vocab_partials=nullptr, *sample_partials=nullptr;
   // The MTP block's own: its residual streams, the token embedding, the joined input, the logits.
   const ZeBuffer *draft_residual=nullptr, *draft_embedding=nullptr, *joined=nullptr, *draft_logits=nullptr,

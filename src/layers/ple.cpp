@@ -5,9 +5,9 @@
 
 namespace zero {
 namespace {
-enum Kernel { decode, bf16, norm, gate, conv, count };
+enum Kernel { decode, bf16, gate, conv, count };
 std::array<const char*,count> names(GgufType type) {
-  return {qwen4_ple_decoder(type),"ple_bf16","hc_norm","ple_gate","ple_conv"};
+  return {qwen4_ple_decoder(type),"ple_bf16","ple_gate","ple_conv"};
 }
 }
 Result<Qwen4ZePle> Qwen4ZePle::create(ZeContext& context, const std::string& directory, GgufType type) {
@@ -34,18 +34,12 @@ Status Qwen4ZePle::record(ZeBatch& batch, const Qwen4ZePleShape& s, const ZeBuff
   const auto add=[&](Kernel k, uint32_t groups, std::initializer_list<ZeArg> args, bool wait=true) {
     return batch.add(labels[k],kernels_[k].kernel,{groups,1,1},{128,1,1},args,wait);
   };
-  const auto normed=[&](const ZeBuffer& in, const ZeBuffer& weight, const ZeBuffer& out) {
-    return batch.add(labels[norm],kernels_[norm].kernel,{s.streams,1,1},{32,1,1},
-        {in,weight,out,u(s.hidden),ZeArg::f32(s.epsilon),u(s.streams)});
-  };
   ZERO_CHECK(add(decode,s.hidden/128,{rows,t.embedding,u(s.hidden)}));
-  // The two projections and the residual's norm are independent: they run side by side, one barrier after them.
+  // The two projections are independent: they run side by side, one barrier after them.
   ZERO_CHECK(add(bf16,(wide+31)/32,{t.embedding,w.key,t.key,u(s.hidden),u(wide)},false));
-  ZERO_CHECK(add(bf16,(s.hidden+31)/32,{t.embedding,w.value,t.value,u(s.hidden),u(s.hidden)},false));
-  ZERO_CHECK(normed(residual,w.norm_query,t.query));
-  ZERO_CHECK(normed(t.key,w.norm_key,t.key_normed));
-  ZERO_CHECK(add(gate,s.streams,{t.key_normed,t.query,t.value,t.gated,u(s.hidden),u(s.streams)}));
-  ZERO_CHECK(normed(t.gated,w.norm_conv,t.normed));
+  ZERO_CHECK(add(bf16,(s.hidden+31)/32,{t.embedding,w.value,t.value,u(s.hidden),u(s.hidden)}));
+  ZERO_CHECK(batch.add(labels[gate],kernels_[gate].kernel,{s.streams,1,1},{64,1,1},
+      {t.key,residual,t.value,t.gated,t.normed,w.norm_key,w.norm_query,w.norm_conv,u(s.hidden),ZeArg::f32(s.epsilon),u(s.streams)}));
   return add(conv,wide/128,{t.normed,t.gated,w.conv,history,residual,u(wide),u(s.taps),u(s.dilation)});
 }
 }

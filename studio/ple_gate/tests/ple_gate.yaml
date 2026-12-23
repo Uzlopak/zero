@@ -1,19 +1,25 @@
-# ple_gate, small, for ctest: 3 streams of 5 tokens, width 256 (two lane passes per row). gated is 4 KiB longer than
-# the grid covers, and that tail must stay zero. The host contract needs width a multiple of 128, so no partial group.
+# The engine's width and streams, three tokens; the 4 KiB behind both outputs must stay zero.
 name: ple_gate-test
 reference: ple_gate
-elements: 3840
+elements: 24576
+tolerance: 2.2e-6
+loose: "the GPU's sqrt, exp and reciprocals are approximate (1.2e-6 off the exact gate), and so is the FP32 reference (0.9e-6)"
 buffers:
-  key: {bytes: 15360, fill: noise}
-  query: {bytes: 15360, fill: noise}
-  value: {bytes: 5120, fill: noise}
-  gated: {bytes: 19456}
+  key: {bytes: 98304, fill: noise}
+  residual: {bytes: 98304, fill: noise}
+  value: {bytes: 24576, fill: noise}
+  gated: {bytes: 102400}
+  normed: {bytes: 102400}
+  norm_key: {bytes: 32768, fill: noise}
+  norm_query: {bytes: 32768, fill: noise}
+  norm_conv: {bytes: 32768, fill: noise}
 stages:
   - kernel: ple_gate
-    grid: [3, 5, 1]
-    group: [128, 1, 1]
-    args: [key, query, value, gated, 256, 3]
+    grid: [4, 3, 1]
+    group: [64, 1, 1]
+    args: [key, residual, value, gated, normed, norm_key, norm_query, norm_conv, 2048, 0.000001, 4]
     variants:
-      block16: {grid: [3, 5, 1], group: [128, 1, 1]}
-      block16-grf256: {grid: [3, 5, 1], group: [128, 1, 1]}
-outputs: [gated]
+      t8-g256: {grid: [4, 3, 1], group: [64, 1, 1]}
+      t4-g256: {grid: [4, 3, 1], group: [32, 1, 1]}
+      t8-nowait: {grid: [4, 3, 1], group: [64, 1, 1]}
+outputs: [gated, normed]

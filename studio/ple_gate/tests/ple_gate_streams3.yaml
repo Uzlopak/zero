@@ -1,0 +1,25 @@
+# Three streams of five tokens, two blocks wide.
+name: ple_gate-streams3
+reference: ple_gate
+elements: 3840
+tolerance: 2.2e-6
+loose: "the GPU's sqrt, exp and reciprocals are approximate (1.2e-6 off the exact gate), and so is the FP32 reference (0.9e-6)"
+buffers:
+  key: {bytes: 15360, fill: noise}
+  residual: {bytes: 15360, fill: noise}
+  value: {bytes: 5120, fill: noise}
+  gated: {bytes: 19456}
+  normed: {bytes: 19456}
+  norm_key: {bytes: 3072, fill: noise}
+  norm_query: {bytes: 3072, fill: noise}
+  norm_conv: {bytes: 3072, fill: noise}
+stages:
+  - kernel: ple_gate
+    grid: [3, 5, 1]
+    group: [64, 1, 1]
+    args: [key, residual, value, gated, normed, norm_key, norm_query, norm_conv, 256, 0.000001, 3]
+    variants:
+      t8-g256: {grid: [3, 5, 1], group: [64, 1, 1]}
+      t4-g256: {grid: [3, 5, 1], group: [32, 1, 1]}
+      t8-nowait: {grid: [3, 5, 1], group: [64, 1, 1]}
+outputs: [gated, normed]

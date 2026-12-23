@@ -1,0 +1,25 @@
+# One token of four streams, as plain decoding runs it.
+name: ple_gate-token
+reference: ple_gate
+elements: 8192
+buffers:
+  key: {bytes: 32768, fill: noise}
+  query: {bytes: 32768, fill: noise}
+  value: {bytes: 8192, fill: noise}
+  gated: {bytes: 32768}
+stages:
+  - kernel: ple_gate
+    grid: [4, 1, 1]
+    group: [128, 1, 1]
+    args: [key, query, value, gated, 2048, 4]
+    variants:
+      block16: {grid: [4, 1, 1], group: [128, 1, 1]}
+      block16-grf256: {grid: [4, 1, 1], group: [128, 1, 1]}
+      t8: {grid: [4, 1, 1], group: [64, 1, 1]}
+      t4: {grid: [4, 1, 1], group: [32, 1, 1]}
+      t4-g256: {grid: [4, 1, 1], group: [32, 1, 1]}
+      t2: {grid: [4, 1, 1], group: [16, 1, 1]}
+      t2-g256: {grid: [4, 1, 1], group: [16, 1, 1]}
+      t1: {grid: [4, 1, 1], group: [8, 1, 1]}
+      t1-g256: {grid: [4, 1, 1], group: [8, 1, 1]}
+outputs: [gated]

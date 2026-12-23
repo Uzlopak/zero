@@ -21,8 +21,8 @@ class Qwen4ZePle {
     const ZeBuffer &norm_key, &norm_query, &norm_conv;    // F32 [streams][hidden]
     const ZeBuffer &conv;                                 // F32 [streams*hidden][taps]
   };
-  // embedding, value: hidden; key, key_normed, query, gated, normed: streams * hidden.
-  struct Scratch { const ZeBuffer &embedding, &key, &key_normed, &value, &query, &gated, &normed; };
+  // embedding, value: hidden; key, gated, normed: streams * hidden.
+  struct Scratch { const ZeBuffer &embedding, &key, &value, &gated, &normed; };
   // `rows`: hidden Q8_0 or BF16 values as read from the engram. `history`, which carries
   // the sequence: [(taps-1)*dilation][streams*hidden]. Adds into `residual`.
   [[nodiscard]] Status record(ZeBatch&, const Qwen4ZePleShape&, const ZeBuffer& residual, const ZeBuffer& rows,

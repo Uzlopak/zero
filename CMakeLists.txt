@@ -1010,7 +1010,7 @@ set_tests_properties(qwen4_ze_gdn_rates PROPERTIES RUN_SERIAL TRUE)
 # Qwen4 engram input, token embedding and output head on Level Zero.
 add_executable(qwen4_ze_ple_batch_test src/layers/ple_batch_test.cpp)
 target_link_libraries(qwen4_ze_ple_batch_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_ple_batch_test ze_kernel_hc_norm ze_kernel_ple_gate ze_kernel_ple_conv
+add_dependencies(qwen4_ze_ple_batch_test ze_kernel_ple_gate ze_kernel_ple_conv
   ze_kernel_ple_conv_m ze_kernel_ple_accept)
 add_test(NAME qwen4_ze_ple_batch COMMAND qwen4_ze_ple_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_ple_batch PROPERTIES RUN_SERIAL TRUE)
@@ -1024,8 +1024,7 @@ add_test(NAME qwen4_ze_input_batch COMMAND qwen4_ze_input_batch_test ${CMAKE_CUR
 set_tests_properties(qwen4_ze_input_batch PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_ple_test src/layers/ple_test.cpp src/layers/ple.cpp)
 target_link_libraries(qwen4_ze_ple_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_ple_test ze_kernel_ple_decode ze_kernel_ple_decode_bf16 ze_kernel_ple_bf16 ze_kernel_ple_gate ze_kernel_ple_conv
-  ze_kernel_hc_norm)
+add_dependencies(qwen4_ze_ple_test ze_kernel_ple_decode ze_kernel_ple_decode_bf16 ze_kernel_ple_bf16 ze_kernel_ple_gate ze_kernel_ple_conv)
 add_executable(qwen4_ze_head_test src/layers/head_test.cpp src/layers/head.cpp src/layers/hc.cpp
   src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_head_test PRIVATE qwen4_reference zero_ze)

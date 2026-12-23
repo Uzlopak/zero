@@ -1,0 +1,26 @@
+# ple_gate, small, for ctest: 3 streams of 5 tokens, width 256 (two lane passes per row). gated is 4 KiB longer than
+# the grid covers, and that tail must stay zero. The host contract needs width a multiple of 128, so no partial group.
+name: ple_gate-test
+reference: ple_gate
+elements: 3840
+buffers:
+  key: {bytes: 15360, fill: noise}
+  query: {bytes: 15360, fill: noise}
+  value: {bytes: 5120, fill: noise}
+  gated: {bytes: 19456}
+stages:
+  - kernel: ple_gate
+    grid: [3, 5, 1]
+    group: [128, 1, 1]
+    args: [key, query, value, gated, 256, 3]
+    variants:
+      block16: {grid: [3, 5, 1], group: [128, 1, 1]}
+      block16-grf256: {grid: [3, 5, 1], group: [128, 1, 1]}
+      t8: {grid: [3, 5, 1], group: [64, 1, 1]}
+      t4: {grid: [3, 5, 1], group: [32, 1, 1]}
+      t4-g256: {grid: [3, 5, 1], group: [32, 1, 1]}
+      t2: {grid: [3, 5, 1], group: [16, 1, 1]}
+      t2-g256: {grid: [3, 5, 1], group: [16, 1, 1]}
+      t1: {grid: [3, 5, 1], group: [8, 1, 1]}
+      t1-g256: {grid: [3, 5, 1], group: [8, 1, 1]}
+outputs: [gated]

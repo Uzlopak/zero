@@ -76,14 +76,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_CHECK(add(ple_decoder_,{hidden/128,live,1},128,{engram_rows,buffer("embedding"),u(hidden)}));
     ZERO_CHECK(project(buffer("embedding"),*key,buffer("key"),wide,false));
     ZERO_CHECK(project(buffer("embedding"),*value,buffer("value"),hidden));
-    const auto normed=[&](const ZeBuffer& in, const ZeBuffer& weight, const ZeBuffer& out, bool wait=true) {
-      return add("hc_norm",{streams*m,1,1},32,{in,weight,out,u(hidden),f(c_.epsilon),u(streams)},wait);
-    };
-    ZERO_CHECK(normed(buffer("key"),*nk,buffer("key_normed"),false));
-    ZERO_CHECK(normed(buffer("residual"),*nq,buffer("query")));
-    ZERO_CHECK(add("ple_gate",{streams,m,1},128,
-        {buffer("key_normed"),buffer("query"),buffer("value"),buffer("ple_gated"),u(hidden),u(streams)}));
-    ZERO_CHECK(normed(buffer("ple_gated"),*nc,buffer("ple_normed")));
+    // ple_normed shares the raw key's memory: a thread writes only the places it alone read.
+    ZERO_CHECK(add("ple_gate",{streams,m,1},64,{buffer("key"),buffer("residual"),buffer("value"),buffer("ple_gated"),
+        buffer("ple_normed"),*nk,*nq,*nc,u(hidden),f(c_.epsilon),u(streams)}));
     if (pair_.peer) {
       ZERO_ASSIGN(other,pair_.peer->state(p+"ple_history",history->size()));
       for (uint32_t slot:{0u,1u}) {

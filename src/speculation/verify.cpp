@@ -101,7 +101,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"attended",m*d*config.heads},{"logits",m*config.experts},{"routes",m*2*config.experts_used},
       {"gate_sum",m*16},{"e_act",acts},{"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},
       {"s_up",m*config.shared_width},{"s_act",m*config.shared_width},{"shared",m*hidden},{"embedding",m*hidden},
-      {"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},{"query",m*wide},{"ple_gated",m*wide},
+      {"key",m*wide},{"value",m*hidden},{"ple_gated",m*wide},
       {"ple_normed",m*wide}};
   for (const auto& [name,count]:sizes) {
     if (packed && packed->buffers_.contains(name)) v->buffers_[name]=packed->buffers_.at(name);

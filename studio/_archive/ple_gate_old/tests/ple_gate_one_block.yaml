@@ -1,0 +1,25 @@
+# The smallest width.
+name: ple_gate-128
+reference: ple_gate
+elements: 1024
+buffers:
+  key: {bytes: 4096, fill: noise}
+  query: {bytes: 4096, fill: noise}
+  value: {bytes: 1024, fill: noise}
+  gated: {bytes: 8192}
+stages:
+  - kernel: ple_gate
+    grid: [4, 2, 1]
+    group: [128, 1, 1]
+    args: [key, query, value, gated, 128, 4]
+    variants:
+      block16: {grid: [4, 2, 1], group: [128, 1, 1]}
+      block16-grf256: {grid: [4, 2, 1], group: [128, 1, 1]}
+      t8: {grid: [4, 2, 1], group: [64, 1, 1]}
+      t4: {grid: [4, 2, 1], group: [32, 1, 1]}
+      t4-g256: {grid: [4, 2, 1], group: [32, 1, 1]}
+      t2: {grid: [4, 2, 1], group: [16, 1, 1]}
+      t2-g256: {grid: [4, 2, 1], group: [16, 1, 1]}
+      t1: {grid: [4, 2, 1], group: [8, 1, 1]}
+      t1-g256: {grid: [4, 2, 1], group: [8, 1, 1]}
+outputs: [gated]

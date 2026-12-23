@@ -68,13 +68,13 @@ void check_adjacent_scratch(const Qwen4Config& model) {
   const auto normalized=base_range("key_normed");
   test_require(normalized.owner==base_range("partials").owner && normalized.end<=base[normalized.owner].capacity,
                "normalized rows must fit in the regular attention workspace");
-  separate({normalized,base_range("query"),base_range("ple_gated"),base_range("key"),base_range("value")});
+  separate({normalized,base_range("ple_gated"),base_range("key"),base_range("value")});
   separate({normalized,base_range("outputs"),base_range("residual"),base_range("shared"),base_range("low")});
   test_require(allocated==(32u<<20) && total(base)+allocated==total(original),
                "move the normalized allocation into the optional graph");
   separate({l("residual"),r("residual"),l("key_normed"),r("key_normed"),l("norms"),r("norms"),
             l("low"),r("low"),both("outputs")});
-  separate({l("residual"),r("residual"),r("query"),r("key_normed"),r("value"),r("ple_gated"),r("ple_normed")});
+  separate({l("residual"),r("residual"),r("key_normed"),r("value"),r("ple_gated"),r("ple_normed")});
   separate({r("qkv"),r("conv"),r("z"),r("delta"),l("mixed"),l("shared"),l("low"),l("key_normed")});
   // Sparse attention scores live in the partials allocation, before attention writes there.
   test_require(r("scores").owner==r("partials").owner,"scores share the attention workspace");
@@ -133,7 +133,7 @@ int main() {
       test_require(layout[b.owner].capacity>=b.words,"undersized shared buffer");
       test_require((b.capacity!=0)==(&b==&layout[b.owner]),"only the owner allocates");
     }
-    if (rows==1024) test_require(original>=allocated+300u*1024*1024/4,"lost scratch savings");
+    if (rows==1024) test_require(original>=allocated+268u*1024*1024/4,"lost scratch savings");
     const auto separate=[&](std::initializer_list<std::string_view> names) {
       for (auto a:names) for (auto b:names) if (a!=b)
         test_require(owner(a)!=owner(b),"overlapping live scratch");
@@ -145,7 +145,7 @@ int main() {
       test_require(owner("scores")!=owner("partials"),"a 4 GiB score buffer cannot back stateful partials");
     else test_require(owner("scores")==owner("partials"),"reuse scores after selection");
     separate({"shared","outputs","slot_tiles","x16_tiles","counts","cells","ple_normed"});
-    separate({"key","embedding","value","query","key_normed","ple_gated"});
+    separate({"key","embedding","value","residual","ple_gated"});
     separate({"ple_gated","ple_normed","residual"});
     test_require(layout[owner("counts")].capacity==2*config.experts*config.layers,"per-layer count views");
   }

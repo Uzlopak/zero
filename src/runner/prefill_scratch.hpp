@@ -12,7 +12,7 @@ namespace zero {
 // lend owners whose every view is dead there and after verification. Keep
 // residuals, HC inputs, pending PLE history and observations per sequence.
 constexpr bool shared_prefill_owner(std::string_view name) {
-  return name=="query" || name=="ple_gated" || name=="value" || name=="embedding" ||
+  return name=="qkv" || name=="ple_gated" || name=="value" || name=="embedding" ||
          name=="block" || name=="mixed" || name=="x16" || name=="x16lo" || name=="wide16";
 }
 
@@ -31,7 +31,7 @@ inline auto prefill_scratch(const Qwen4Config& config,size_t m,size_t stride,siz
   const size_t hidden=config.hidden,wide=hidden*config.hc_count,d=config.head_dim;
   const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner,vh=config.value_heads;
   // The verifier retains ple_normed through acceptance. Its only predecessor
-  // is the raw PLE key, consumed before ple_gate. Retained GDN inputs use
+  // is the raw PLE key, which ple_gate overwrites row by row. Retained GDN inputs use
   // per-layer verifier storage. Counts and selected cells stay observable.
   enum : size_t { separate, attention, gates, queries, shared_expert, ple, groups };
   // On the 1,024-row graph attention consumes the normalized rows before
@@ -39,7 +39,7 @@ inline auto prefill_scratch(const Qwen4Config& config,size_t m,size_t stride,siz
   // allocation while producing normalized rows, so use the last 32 MiB.
   const size_t normalized_at=reuse_partials?3*m*wide:0;
   auto layout=std::to_array<PrefillBuffer>({
-      {"query",m*wide,attention}, {"ple_gated",m*wide,gates},
+      {"ple_gated",m*wide,gates},
       {"value",m*hidden,queries}, {"embedding",m*hidden,shared_expert},
       {"key",m*wide,ple}, {"ple_normed",m*wide,ple},
 

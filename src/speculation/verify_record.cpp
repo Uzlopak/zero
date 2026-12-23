@@ -24,10 +24,6 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     return batch.add(name,kernels_.at("dense_proj_q8_m8").kernel,{(n+7)/8,1,1},{128,1,1},
         {x,words,scales,y,u(k),u(n),u(m)},wait);
   };
-  const auto normed=[&](const ZeArg& in, const ZeBuffer& weight, const ZeArg& out) {
-    return batch.add("hc_norm",kernels_.at("hc_norm").kernel,{streams*m,1,1},{32,1,1},
-        {in,weight,out,u(hidden),f(c_.epsilon),u(streams)});
-  };
 
   if (i==c_.ple.layer) {
     ZERO_ASSIGN(key,w_.plain(p+"ple_key.weight",GgufType::BF16,wide,hidden));
@@ -40,11 +36,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     // The engram projections of every row at once: each weight row is read once, each token's sum as ple_bf16 takes it.
     ZERO_CHECK(add("ple_bf16_m",{(wide+31)/32,1,1},{buffer("embedding"),*key,buffer("key"),u(hidden),u(wide),u(m)},false));
     ZERO_CHECK(add("ple_bf16_m",{(hidden+31)/32,1,1},{buffer("embedding"),*value,buffer("value"),u(hidden),u(hidden),u(m)}));
-    ZERO_CHECK(normed(buffer("key"),*nk,buffer("key_normed")));
-    ZERO_CHECK(normed(buffer("residual"),*nq,buffer("query")));
-    ZERO_CHECK(add("ple_gate",{streams,m,1},
-        {buffer("key_normed"),buffer("query"),buffer("value"),buffer("ple_gated"),u(hidden),u(streams)}));
-    ZERO_CHECK(normed(buffer("ple_gated"),*nc,buffer("ple_normed")));
+    ZERO_CHECK(batch.add("ple_gate",kernels_.at("ple_gate").kernel,{streams,m,1},{64,1,1},
+        {buffer("key"),buffer("residual"),buffer("value"),buffer("ple_gated"),buffer("ple_normed"),*nk,*nq,*nc,u(hidden),
+         f(c_.epsilon),u(streams)}));
     // The history is read, not written; the commit appends the accepted tokens' normed inputs.
     if(!segments_.empty())ZERO_CHECK(joint_ple(batch,p,*conv));
     else {
