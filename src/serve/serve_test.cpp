@@ -199,6 +199,7 @@ struct ScriptModel : ServeModel {
   size_t next = 0;
   bool refuse_rewind = false, fail = false;
   size_t chunk = 1024;
+  size_t pair = 0;  // tokens the model takes in one call when that many are there
   uint32_t width = 0, drafts = 0;  // width 0: no drafting
   Speculation counts;
   Speculation speculation() const override { return counts; }
@@ -216,6 +217,7 @@ struct ScriptModel : ServeModel {
     return out;
   }
   size_t prefill_chunk() const override { return chunk; }
+  size_t prefill_piece(size_t count) const override { return pair && count >= pair ? pair : std::min(count, chunk); }
   bool prompting = true;  // until the first selection of a request
   Status configure(const SamplingParams& params) override {
     configured = params;
@@ -727,6 +729,29 @@ void long_reads() {
   }
 }
 
+// Two pieces at once save reads; where a prompt is split otherwise, and what is kept, stays the same.
+void paired_reads() {
+  std::vector<std::vector<uint32_t>> copies[2];
+  std::vector<size_t> pieces[2];
+  for (const bool paired : {false, true}) {
+    ScriptModel model;
+    model.pair = paired ? 2048 : 0;
+    model.script = {0};
+    SequenceScheduler scheduler;
+    ScheduledModel scheduled(model, scheduler);
+    Session session(scheduled, 32768, [](int32_t t) { return t == 0; });
+    SamplingParams params;
+    params.temperature = 0;
+    test_value(session.run(std::vector<uint32_t>(20000, 1), params, [](int32_t) -> Result<bool> { return true; }));
+    copies[paired] = model.copies;
+    pieces[paired] = model.pieces;
+  }
+  test_require(copies[0] == copies[1], "the same checkpoints");
+  test_require(pieces[1].size() == 12 && pieces[1][0] == 2048 && pieces[1][8] == 18432 && pieces[1][9] == 19456,
+      "a single full piece follows the last pair");
+  for (const size_t at : pieces[1]) test_require(std::ranges::contains(pieces[0], at), "no new split");
+}
+
 // The first message after the leading system blocks: the anchor position for a conversation's shared start.
 void conversation_starts() {
   static constexpr uint32_t mark = 1000, system = 7, user = 8, reply = 9, newline = 10;
@@ -1150,6 +1175,7 @@ int main() {
   snapshot_sessions();
   checkpoint_places();
   long_reads();
+  paired_reads();
   observed_forks();
   placement_variants();
   conversation_starts();

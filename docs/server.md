@@ -691,8 +691,9 @@ exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
   generated were computed one token at a time, which a cold read does in batches, so a later reply can be worded
   differently, as in any continued conversation. With `--model-draft`, a prompt's last 32 tokens are read one
   at a time, but none from before its last message, so that a checkpoint there holds what a cold read computes.
-- A client that disconnects ends its reply, streaming or not: while queued, between 1024-token
-  pieces of a long prompt, or before the next token.
+- A client that disconnects ends its reply, streaming or not: while queued, between the
+  pieces of a long prompt, or before the next token. Pieces are 1024 tokens, or 2048 with one text slot, resident
+  experts and no drafting: the engine then reads the experts once for both halves.
   A client that only shuts down its sending side counts as disconnected.
 - Listening beyond this computer requires `--api-key` or `--api-key-file`. There are no CORS headers, `POST` requires
   `Content-Type: application/json`, and a loopback server refuses other `Host` names.

@@ -28,6 +28,7 @@ int main() {
   PrefillProbe<Model> probe(Model{},32,&events);
   const uint32_t tokens[]={1,2,3};
   test_require(probe.prefill_chunk()==32,"limit the session's scheduling unit");
+  test_require(probe.prefill_piece(100)==32 && probe.prefill_piece(9)==9,"limit each piece too");
   test_ok(probe.feed(tokens,12));
   test_require(events.size()==1 && events[0].tokens==3 && events[0].end>=events[0].begin &&
                probe.seen==3 && probe.left==12,"record the completed call and preserve lookahead");

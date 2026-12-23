@@ -91,6 +91,11 @@ struct WideRunner : StubRunner {
   Status prefill(std::span<const uint32_t> tokens, size_t after) { following = after; return prefill(tokens); }
 };
 
+// A runner that reads two pieces faster together, but only when both are there.
+struct PairingRunner : WideRunner {
+  size_t prompt_piece(size_t count) const { return count >= 2048 ? 2048 : std::min(count, prefill_piece); }
+};
+
 struct PhaseRunner : StubRunner {
   size_t decoded=0;
   Status forward(uint32_t) { ++fed; ++decoded; return {}; }
@@ -123,6 +128,11 @@ void prompt_pieces() {
   test_require(runner->following == 0, "nothing follows a selection");
   RunnerModel<StubRunner> plain(nullptr, std::make_unique<StubRunner>(), 0);
   test_require(plain.prefill_chunk() == 256, "a runner that names no piece");
+  test_require(plain.prefill_piece(1000) == 256 && plain.prefill_piece(7) == 7, "the default piece");
+  test_require(model.prefill_piece(5000) == 1024, "a runner that pairs nothing");
+  RunnerModel<PairingRunner> pairing(nullptr, std::make_unique<PairingRunner>(), 0);
+  test_require(pairing.prefill_piece(5000) == 2048 && pairing.prefill_piece(2047) == 1024 &&
+      pairing.prefill_piece(1000) == 1000, "two pieces only when both are there");
 }
 
 void speculation_counts() {

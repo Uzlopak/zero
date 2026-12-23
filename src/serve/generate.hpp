@@ -113,6 +113,8 @@ class ServeModel {
   [[nodiscard]] virtual Status rewind(uint32_t position) = 0;
   // Prompt tokens fed between checks that the reply is still wanted.
   virtual size_t prefill_chunk() const { return 256; }
+  // How many of the next `count` prompt tokens to feed at once: more than a chunk where the backend reads that faster.
+  virtual size_t prefill_piece(size_t count) const { return std::min(count,prefill_chunk()); }
   // Drafting: the most tokens one step can feed beyond its first (0: none).
   virtual uint32_t draft_width() const { return 0; }
   // Feeds `pending` and returns the following tokens, selected as configured; every input it

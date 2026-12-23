@@ -95,6 +95,14 @@ Result<bool> Qwen4Ze::prefill_layers(std::span<const uint32_t> tokens,size_t fol
   return true;
 }
 
+// Whether two full chunks of one call can share their expert reads.
+bool Qwen4Ze::pairs_chunks() const {
+  return options_.batched && !chunks_.empty() && chunks_.front()->width==adjacent_chunk &&
+      layers_==c_.layers && adjacent_supported(c_,positions_) && !draft_block_ && !options_.ngram && !dflash_ &&
+      !taps_ && !vision_ && !options_.vision_server && !weights_->paged_state() && !weights_->experts() &&
+      !weights_->prefix() && !bound_prefix_ && !prefill_observer_;
+}
+
 Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,bool select_last,bool decode,
                              const std::function<void()>& yield) {
   if (failed_) return failure("Qwen4: an earlier step failed; recreate the model");
@@ -156,9 +164,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
     Qwen4ZePrefill* last=nullptr;
     // Both chunks must already be in this call. Never delay a scheduler
     // yield, cross a saved prefix or change the leading exact rows.
-    if (can_combine && adjacent_supported(c_,positions_) && !weights_->paged_state() && !weights_->experts() &&
-        !weights_->prefix() && !bound_prefix_ && !options_.vision_server && !yield && !taps_ && !dflash_ &&
-        !prefill_observer_ && tokens.size()-i>=adjacent_width) {
+    if (!yield && tokens.size()-i>=adjacent_width && pairs_chunks()) {
       if (!adjacent_) {
         const auto free=available_memory();
         const auto reserve=std::max(minimum_sequence_free_bytes,uint64_t(options_.expert_cache_memory_reserve_mib)<<20);
@@ -171,6 +177,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
                    graph.error().native_code!=ZE_RESULT_ERROR_OUT_OF_HOST_MEMORY)
             return failed(std::unexpected(graph.error()));
         }
+        adjacent_refused_=!adjacent_;
       }
       for (;adjacent_ && tokens.size()-i>=adjacent_width;i+=adjacent_width) {
         last=adjacent_.get();

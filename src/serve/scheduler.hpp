@@ -113,6 +113,7 @@ class ScheduledModel final:public ServeModel {
   }
   [[nodiscard]] Status rewind(uint32_t p) override { auto t=scheduler_.turn();return model_.rewind(p); }
   size_t prefill_chunk() const override { return model_.prefill_chunk(); }
+  size_t prefill_piece(size_t count) const override { return model_.prefill_piece(count); }
   uint32_t draft_width() const override { return model_.draft_width(); }
   [[nodiscard]] Result<std::vector<uint32_t>> draft(uint32_t p) override { return draft(p,UINT32_MAX); }
   [[nodiscard]] Result<std::vector<uint32_t>> draft(uint32_t p,uint32_t maximum) override {

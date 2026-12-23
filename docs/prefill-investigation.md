@@ -429,7 +429,15 @@ experts resident, versions interleaved, `-b 8192 -n 0`:
 | FP32, 8,192 | 2 | 561.63 (558.40-564.87) | 567.02 (565.98-568.06) | +1.0% |
 
 One run at 602.79 lifts the first row. Its medians are 568.68 and 581.06
-(+2.2%). `zero serve` feeds 1,024-token pieces and never pairs.
+(+2.2%).
+
+`zero serve` with one text slot now feeds 2,048 tokens at once when that
+many remain, so it pairs too. State, logits and tokens equal those of
+1,024-token pieces, also when a read starts at 13, 1,032 or 3,077 tokens
+(`qwen4_ze_prefill_exact_check ... --served`). A 6,815-token request took
+13.44 s before and 13.01 s after with NVFP4 (six requests each), 13.44 s
+and 12.90 s with FP32 (three each). A short request sent after a cancelled
+long one waited 0.6-1.1 s before and 2.4-2.8 s after.
 
 ### Isolating the scratch layout from the paired schedule
 

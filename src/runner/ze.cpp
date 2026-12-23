@@ -135,6 +135,7 @@ Result<ZeBatch*> Qwen4Ze::batch(uint32_t capacity) {
 void Qwen4Ze::reset() {
   // A new sequence writes its rows from the start.
   if (const Status kept=rewind(0);!kept) failed_=true;
+  adjacent_refused_=false;
   bind_prefix({});
   clear_sequence_metadata();
   // Reset and checkpoint restore use the same whole-state classification.

@@ -19,6 +19,7 @@ class PrefillProbe final:public Base {
   PrefillProbe(Base&& base,size_t chunk,std::vector<PrefillSpan>* events,bool slices_only=false)
       :Base(std::move(base)),chunk_(chunk),events_(events),slices_only_(slices_only) {}
   size_t prefill_chunk() const override { return std::min(chunk_,Base::prefill_chunk()); }
+  size_t prefill_piece(size_t count) const override { return Base::prefill_piece(std::min(count,chunk_)); }
   [[nodiscard]] Result<bool> feed_layers(std::span<const uint32_t> tokens,size_t following,
                                          const std::function<void()>& yield) override {
     if (slices_only_) return false;

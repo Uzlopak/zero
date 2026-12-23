@@ -119,6 +119,10 @@ class RunnerModel : public ServeModel {
     if constexpr (requires { Runner::prefill_piece; }) return Runner::prefill_piece;
     else return ServeModel::prefill_chunk();
   }
+  size_t prefill_piece(size_t count) const override {
+    if constexpr (requires { runner_->prompt_piece(count); }) return runner_->prompt_piece(count);
+    else return ServeModel::prefill_piece(count);
+  }
   uint32_t draft_width() const override { return draft_; }
   const void* prefill_group() const override {
     if constexpr(requires {runner_->prefill_group();}) return runner_->prefill_group();

@@ -135,6 +135,10 @@ class Qwen4Ze {
   [[nodiscard]] Result<bool> prefill_layers(std::span<const uint32_t>,size_t following,
                                             const std::function<void()>& yield);
   static constexpr size_t prefill_piece=Qwen4ZePrefill::widths.front();  // tokens a call best brings
+  // How many of the next `count` prompt tokens one call should bring: two pieces when they can share expert reads.
+  size_t prompt_piece(size_t count) const {
+    return count>=adjacent_width && !adjacent_refused_ && pairs_chunks()?adjacent_width:std::min(count,prefill_piece);
+  }
   [[nodiscard]] Status forward(uint32_t token) { return prefill_impl({&token,1},0,true,true); }
   [[nodiscard]] Result<int32_t> selected() const;
   [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed, PenaltyParams penalties={});
@@ -389,6 +393,8 @@ class Qwen4Ze {
   PromptGraphs<Qwen4ZeVerify,3> prefixes_;
   PromptGraphs<Qwen4ZePrefill,3> combined_;
   std::unique_ptr<Qwen4ZePrefill> adjacent_;
+  bool adjacent_refused_=false;  // memory was short; callers bring single pieces until the next reset
+  bool pairs_chunks() const;
   PromptGraphs<Qwen4ZePrefill,4> split_chunks_;
   std::shared_ptr<Segment> bound_prefix_;
   VisionBuffers vision_inputs_;

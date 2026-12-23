@@ -130,7 +130,6 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     flight=nullptr;
   }
   size_t snapshot_from=common;
-  const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
   const auto messages = !vision && message_starts_ ? message_starts_(prompt) : PromptMessages{};
   const auto& starts = messages.starts;
@@ -182,12 +181,13 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       result.interrupted = true;
       return result;
     }
-    size_t take = std::min(prompt.size() - at, chunk);
+    size_t take = prompt.size() - at;
     // Text checkpoints end before the final token. Vision can select directly from the last batch.
     if (!vision && at + 1 < prompt.size()) take = std::min(take, prompt.size() - 1 - at);
     if (split > at) take = std::min(take, split - at);
     if (fork > at) take=std::min(take,fork-at);
     if (anchor_split > at) take=std::min(take,anchor_split-at);
+    take=std::max<size_t>(1,model_.prefill_piece(take));
     const size_t offer=flight?flight->plan(at+take):0;
     if (offer) take=offer-at;
     const auto part = prompt.subspan(at, take);

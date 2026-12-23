@@ -54,6 +54,7 @@ class TracedModel final:public ServeModel {
   }
   [[nodiscard]] Status rewind(uint32_t p) override {return model_->rewind(p);}
   size_t prefill_chunk() const override {return model_->prefill_chunk();}
+  size_t prefill_piece(size_t count) const override {return model_->prefill_piece(count);}
   uint32_t draft_width() const override {return model_->draft_width();}
   Speculation speculation() const override {return model_->speculation();}
   [[nodiscard]] Status checkpoint(bool end) override {return model_->checkpoint(end);}

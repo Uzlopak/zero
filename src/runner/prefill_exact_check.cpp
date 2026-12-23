@@ -32,12 +32,14 @@ struct Snapshot {
   ~Snapshot() { if (created) std::remove(path); }
 };
 [[nodiscard]] Result<std::vector<uint32_t>> inspect(Qwen4Ze& gpu,std::span<const uint32_t> input,
-                                                   bool reference,Snapshot& state,size_t tail,bool nvfp4) {
+                                                   bool reference,Snapshot& state,size_t tail,bool nvfp4,size_t start) {
   gpu.reset();
   ZERO_CHECK(gpu.set_sampling(0,1,42));
   // End on a complete QSA pool. The cache file also stores unused bytes of a partial pool.
   for (size_t i=0;i<(4-input.size()%4)%4;++i) ZERO_CHECK(gpu.forward(103));
   const bool adjacent=input.size()>=adjacent_width;
+  if (start) ZERO_CHECK(gpu.prefill_only(input.first(start),1));
+  input=input.subspan(start);
   if (!adjacent) {
     if (reference && (tail || nvfp4)) {
       for (const uint32_t token:input.first(8)) ZERO_CHECK(gpu.forward(token));
@@ -49,7 +51,14 @@ struct Snapshot {
   // Exercise a full exact tail without selection, both within dense attention and across the QSA switch.
   const bool complete_tail=tail && (input.size()==72 || input.size()==264);
   const size_t following=select || complete_tail?0:1;
-  if (reference) ZERO_CHECK(original(gpu,input,tail,following));
+  if (start) while (!input.empty()) {
+    // As the server feeds the rest of a prompt, against single pieces.
+    const auto count=reference?std::min(input.size(),Qwen4Ze::prefill_piece):gpu.prompt_piece(input.size());
+    if (count==input.size()) ZERO_CHECK(gpu.prefill(input));
+    else ZERO_CHECK(gpu.prefill_only(input.first(count),input.size()-count));
+    input=input.subspan(count);
+  }
+  else if (reference) ZERO_CHECK(original(gpu,input,tail,following));
   else if (select) ZERO_CHECK(gpu.prefill(input));
   else {
     ZERO_CHECK(gpu.prefill_only(input,following));
@@ -75,7 +84,7 @@ struct Snapshot {
   }
   return bits;
 }
-[[nodiscard]] Status check_mode(char** argv,const char* drafter,bool nvfp4,bool exact_tail,bool adjacent=false) {
+[[nodiscard]] Status check_mode(char** argv,const char* drafter,bool nvfp4,bool exact_tail,bool adjacent=false,bool served=false) {
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
@@ -96,14 +105,18 @@ struct Snapshot {
   constexpr int draft[]{1,8,11,14,31,32,39,40,43,62,70,72,264,520};
   // The first two cross into sparse attention within the second chunk. Later pairs are sparse throughout.
   constexpr int paired[]{2053,2055,2048,2304,4096,5131,8192};
-  const auto lengths=adjacent?std::span<const int>(paired):drafter?std::span<const int>(draft):std::span<const int>(plain);
+  // Starts: a pair that turns sparse in its first chunk, one in its second, and one after a long read.
+  constexpr int resumed[]{3080,3013,5128};
+  constexpr size_t starts[]{1032,13,3077};
+  const auto lengths=served?std::span<const int>(resumed):adjacent?std::span<const int>(paired):drafter?std::span<const int>(draft):std::span<const int>(plain);
   for (int count:lengths) {
     const auto input=std::span(tokens).subspan(offset%8,size_t(count)+(adjacent?0:8));
+    const size_t start=served?starts[offset]:0;
     ++offset;
     Snapshot a,b;
     // Run the candidate first so a missing tap write cannot reuse the reference's rows.
-    ZERO_ASSIGN(after,inspect(*gpu,input,false,b,tail,nvfp4));
-    ZERO_ASSIGN(before,inspect(*gpu,input,true,a,tail,nvfp4));
+    ZERO_ASSIGN(after,inspect(*gpu,input,false,b,tail,nvfp4,start));
+    ZERO_ASSIGN(before,inspect(*gpu,input,true,a,tail,nvfp4,start));
     std::ifstream left(a.path,std::ios::binary),right(b.path,std::ios::binary);
     if (!left || !right) return failure("cannot open saved states");
     char x[8192],y[8192];
@@ -120,14 +133,15 @@ struct Snapshot {
   return {};
 }
 [[nodiscard]] Status run(int argc,char** argv) {
-  if (argc!=4 && argc!=5) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR [DFLASH2_DIR|--adjacent]");
-  const bool adjacent=argc==5 && std::string_view(argv[4])=="--adjacent";
+  if (argc!=4 && argc!=5) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR [DFLASH2_DIR|--adjacent|--served]");
+  const bool served=argc==5 && std::string_view(argv[4])=="--served";
+  const bool adjacent=served || (argc==5 && std::string_view(argv[4])=="--adjacent");
   // Release the driver's allocation pool before loading the next full model.
   for (bool nvfp4:{false,true}) for (bool exact_tail:{false,true}) {
     if (exact_tail && (argc!=5 || adjacent)) continue;
     const auto child=fork();
     if (child<0) return failure("cannot start prefill check");
-    if (child==0) return check_mode(argv,argc==5 && !adjacent?argv[4]:nullptr,nvfp4,exact_tail,adjacent);
+    if (child==0) return check_mode(argv,argc==5 && !adjacent?argv[4]:nullptr,nvfp4,exact_tail,adjacent,served);
     int status=0;
     while (waitpid(child,&status,0)<0)
       if (errno!=EINTR) return failure("cannot wait for prefill check");
