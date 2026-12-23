@@ -41,6 +41,15 @@ for results near zero) with `loose:` giving the reason, which the run prints. Ou
 the shipped ones. A variant keeps the shipped bits or hits the reference exactly; one whose numbers
 differ on purpose, such as a more precise one, says `numerics: own` and is held to the case's limits.
 
+### Writing variants by hand
+
+- A thread with 128 registers has only `acc0..3`; `acc4..7` need 256. Using them anyway hangs the GPU.
+- A carry leaves `acc0` through a `mov`. As the source of an `add` it gives wrong address bits, and not on every run.
+- Read `acc0.0` into the same position of a register: `mov r9.0 acc0.0`, not `mov r7.1 acc0.0`. Both operands of `addc` are
+  `:ud`, constants too. Either mistake gives wrong addresses now and then, and resets the GPU.
+- The thread-end message must not sit in a register a store is still reading: with 256 registers use `r240`, not `r127`.
+- `ocloc asm` exits 0 on a parse error; the module then fails to load.
+
 ## Design
 
 - One binary, `ze_studio`, driven by a case file per kernel: grid, arguments, buffers
@@ -62,6 +71,7 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
 Every variant that was built and measured is committed, winner or not.
 
 ```
+studio/<kernel>/README.md           what was tried, how fast it was, what ships and why
 studio/<kernel>/reference/          what the kernel computes, on the CPU
 studio/<kernel>/tests/*.yaml        small cases with edge values; ctest runs them
 studio/<kernel>/bench/*.yaml        large cases for timing

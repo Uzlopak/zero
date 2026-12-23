@@ -1,0 +1,21 @@
+# step[1] = 0: nothing is accepted and the state stays as it was.
+name: gdn_accept-zero_tokens
+reference: gdn_accept
+elements: 65536
+buffers:
+  mixed: {bytes: 8192, fill: noise}
+  dt: {bytes: 16, fill: noise}
+  a: {bytes: 16, words: [3222819308, 3278711030, 3199884853, 3147647314]}
+  memory: {bytes: 262656, fill: noise}
+  alpha: {bytes: 32, fill: noise}
+  deltas: {bytes: 4096, fill: noise}
+  step: {bytes: 16, words: [0, 0, 897988541, 0]}
+stages:
+  - kernel: gdn_accept
+    grid: [8, 4, 1]
+    group: [128, 1, 1]
+    args: [mixed, dt, a, memory, alpha, deltas, step, 4, 2]
+    variants:  # more rows a thread, so fewer groups a head
+      rows4: {grid: [2, 4, 1], group: [128, 1, 1]}
+      rows8: {grid: [1, 4, 1], group: [128, 1, 1]}
+outputs: [memory]

@@ -33,7 +33,7 @@ Status Qwen4ZeVerify::joint_gdn(ZeBatch& batch,const std::string& p,const ZeBuff
   for(auto& s:segments_) {
     ZERO_ASSIGN(memory,s.weights->cache(p+"memory"));
     const auto y=at(s,mixed,channels),rates=at(s,alpha,vh),d=at(s,deltas,size_t(vh)*state);
-    ZERO_CHECK(batch.add("gdn",kernels_.at("gdn").kernel,{state/16,vh,1},{128,1,1},
+    ZERO_CHECK(batch.add("gdn",kernels_.at("gdn").kernel,{state/64,vh,1},{128,1,1},
       {y,dt,a,at(s,*buffers_.at("delta"),c_.inner),*memory,rates,at(s,*buffers_.at("beta"),vh),d,s.step,
        u(vh),u(kh),u(2)},s.first+s.count==width));
     ZERO_CHECK(commit_->add("gdn_accept",kernels_.at("gdn_accept").kernel,{state/16,vh,1},{128,1,1},

@@ -1,0 +1,36 @@
+# The decay alone: x is 0, so no delta and state = state * 2^(softplus(dt) * log2 e * a). One token, alpha 0. Heads 0-23 have
+# the model's steepest ssm_a (-237) and dt from -2 to -200.5, where log(1 + e^x) loses digits and below -17 is 0;
+# heads 24-31 have ssm_a -0.364 and dt from -1 to 20.5, across the switch at 20.
+name: gdn_decode-softplus
+reference: gdn_decode
+elements: 4096
+tolerance: 7e-6
+absolute: 7e-6
+loose: "the gates use the GPU's approximate exp2, log2 and reciprocal; about twice the shipped error"
+buffers:
+  x: {bytes: 32768, words: [0]}
+  dt: {bytes: 128, words: [3221225472, 3223322624, 3225419776, 3227516928, 3229068820, 3230662656, 3231711232, 3233808384, 3235905536, 3238002688, 3239051264, 3240099840, 3241148416, 3242196992, 3243245568, 3244294144, 3245342720, 3246391296, 3246915584, 3247439872, 3248750592, 3257008128, 3265265664, 3276308480, 3212836864, 0, 1065353216, 1073741824, 1084227584, 1092616192, 1100742656, 1101266944]}
+  a: {bytes: 128, words: [3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3278700544, 3199884853, 3199884853, 3199884853, 3199884853, 3199884853, 3199884853, 3199884853, 3199884853]}
+  y: {bytes: 16640}
+  state: {bytes: 2097152, fill: noise}
+  alpha: {bytes: 128, words: [0]}
+  beta: {bytes: 128, words: [0]}
+  step: {bytes: 16, words: [0, 1]}
+stages:
+  - kernel: gdn_decode
+    grid: [2, 32, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, step]
+    variants:  # 2, 4 or 8 rows a thread
+      grf256: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-a0: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-bank1: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-bank2: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-tree: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-wide: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-wide-tree: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log2: {grid: [4, 32, 1], group: [128, 1, 1]}
+      rows2-a64: {grid: [4, 32, 1], group: [128, 1, 1]}
+      rows4-a64: {grid: [2, 32, 1], group: [128, 1, 1]}
+outputs: [y, state]

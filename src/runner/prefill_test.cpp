@@ -218,8 +218,8 @@ int main() {
                "only split full resident paged NVFP4 graphs at a layer boundary");
   const auto row=Qwen4ZePrefill::gdn_dispatch(1);
   const auto tile=Qwen4ZePrefill::gdn_dispatch(8);
-  test_require(std::string_view(row.kernel)=="gdn_decode" && row.groups_per_head==4,
-               "one-token DeltaNet must cover all 128 rows in pairs");
+  test_require(std::string_view(row.kernel)=="gdn_decode" && row.groups_per_head==2,
+               "one-token DeltaNet must cover all 128 rows in fours");
   test_require(std::string_view(tile.kernel)=="gdn_prefill" && tile.groups_per_head==1,
                "batched DeltaNet must advance the full tile per head");
   for (const uint32_t width:{0u,4u,12u,1032u,0x80000000u}) test_require(!accepted(40,4096,width),"a bad chunk width");

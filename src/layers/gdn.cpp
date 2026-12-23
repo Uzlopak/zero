@@ -50,11 +50,11 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
       {t.projected,w.conv,t.mixed,state.history,step,ZeArg::u32(heads),ZeArg::u32(2*s.key_heads),ZeArg::u32(0)}));
   const ZeArg alpha(t.beta_alpha,s.value_heads*sizeof(float));
   if (paired_heads) {
-    // Sixteen SIMD8 subgroups advance two adjacent state rows each.
-    ZERO_CHECK(batch.add("gdn_decode",paired_.kernel,{width/32,s.value_heads,1},{128,1,1},
+    // Sixteen SIMD8 subgroups advance four adjacent state rows each.
+    ZERO_CHECK(batch.add("gdn_decode",paired_.kernel,{width/64,s.value_heads,1},{128,1,1},
         {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,step}));
   } else {
-    ZERO_CHECK(batch.add("gdn",gdn_.kernel,{width/16,s.value_heads,1},{128,1,1},
+    ZERO_CHECK(batch.add("gdn",gdn_.kernel,{width/64,s.value_heads,1},{128,1,1},
         {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,t.projected /* deltas: unused */,
          step,ZeArg::u32(s.value_heads),ZeArg::u32(s.key_heads),ZeArg::u32(0)}));
   }

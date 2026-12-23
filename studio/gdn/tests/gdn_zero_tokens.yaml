@@ -1,0 +1,35 @@
+# gdn without tokens: nothing may be written.
+name: gdn-zero-tokens-test
+reference: gdn
+elements: 0
+buffers:
+  x: {bytes: 4096, fill: noise}
+  dt: {bytes: 16, fill: noise}
+  a: {bytes: 16, fill: noise}
+  y: {bytes: 2048}
+  state: {bytes: 262144, fill: noise}
+  alpha: {bytes: 16, fill: noise}
+  beta: {bytes: 16, fill: noise}
+  deltas: {bytes: 2048}
+  step: {bytes: 16, words: [0, 0, 0, 0]}
+stages:
+  - kernel: gdn
+    grid: [2, 4, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, deltas, step, 4, 2, 0]
+    variants:  # a thread takes 1, 2, 4 or 8 rows, so a head takes 8, 4, 2 or 1 groups
+      stateful32: {grid: [8, 4, 1], group: [128, 1, 1]}
+      as-compiled: {grid: [8, 4, 1], group: [128, 1, 1]}
+      log2: {grid: [8, 4, 1], group: [128, 1, 1]}
+      log1p: {grid: [8, 4, 1], group: [128, 1, 1]}
+      rows2: {grid: [4, 4, 1], group: [128, 1, 1]}
+      rows2-a64: {grid: [4, 4, 1], group: [128, 1, 1]}
+      rows4: {grid: [2, 4, 1], group: [128, 1, 1]}
+      rows4-a64: {grid: [2, 4, 1], group: [128, 1, 1]}
+      rows4-self: {grid: [2, 4, 1], group: [128, 1, 1]}
+      rows4-late: {grid: [2, 4, 1], group: [128, 1, 1]}
+      rows4-block: {grid: [2, 4, 1], group: [128, 1, 1]}
+      rows4-wide: {grid: [2, 4, 1], group: [128, 1, 1]}
+      rows8: {grid: [1, 4, 1], group: [128, 1, 1]}
+      rows8-a64: {grid: [1, 4, 1], group: [128, 1, 1]}
+outputs: [y, state]

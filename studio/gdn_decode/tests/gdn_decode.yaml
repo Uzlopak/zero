@@ -3,6 +3,9 @@
 name: gdn_decode-test
 reference: gdn_decode
 elements: 4096
+tolerance: 2e-3
+absolute: 2e-3
+loose: "the gates use the GPU's approximate exp2, log2 and reciprocal; about twice the shipped error"
 buffers:
   x: {bytes: 32768, fill: noise}
   dt: {bytes: 128, fill: noise}
@@ -14,9 +17,19 @@ buffers:
   step: {bytes: 16, words: [0, 1]}
 stages:
   - kernel: gdn_decode
-    grid: [4, 32, 1]
+    grid: [2, 32, 1]
     group: [128, 1, 1]
     args: [x, dt, a, y, state, alpha, beta, step]
     variants:
+      log1p: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-a0: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-bank1: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-bank2: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-tree: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-wide: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log1p-wide-tree: {grid: [4, 32, 1], group: [128, 1, 1]}
+      log2: {grid: [4, 32, 1], group: [128, 1, 1]}
+      rows2-a64: {grid: [4, 32, 1], group: [128, 1, 1]}
+      rows4-a64: {grid: [2, 32, 1], group: [128, 1, 1]}
       grf256:     {grid: [4, 32, 1], group: [128, 1, 1]}
 outputs: [y, state]

@@ -15,7 +15,7 @@ namespace {
 constexpr uint32_t kHeads=32, kKeyHeads=16, kWidth=128;
 constexpr size_t kXPerToken=8192, kYPerToken=4096, kGatesPerToken=kHeads;
 constexpr float kScale=0.0883883461f;  // 1 / sqrt(128)
-constexpr float kLog2e=1.44269504f, kLn2=0.693147182f;
+constexpr float kLog2e=1.44269504f;
 
 float load(const std::vector<char>& bytes, size_t index) {
   float value;
@@ -73,7 +73,8 @@ Result<std::vector<char>> studio_reference_gdn_prefill(const StudioCase& spec, c
     for (uint32_t h=0;h<kHeads;++h) {
       const size_t base=size_t(t)*kXPerToken, gate_at=size_t(t)*kGatesPerToken+h;
       const float biased=load(alpha->second,gate_at)+load(dt->second,h);
-      const float softplus=biased>20.f ? biased : std::log2(1.f+std::exp2(biased*kLog2e))*kLn2;
+      // log1p keeps the digits that log(1 + exp(x)) loses for very negative x.
+      const float softplus=biased>20.f ? biased : std::log1p(std::exp(biased));
       const float decay=std::exp2((softplus*kLog2e)*load(a->second,h));
       const float gate=1.f/(1.f+std::exp2(load(beta->second,gate_at)*-kLog2e));
       const uint32_t key=h%kKeyHeads;

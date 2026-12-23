@@ -110,23 +110,26 @@ L0:
         send.ugm (8|M0) r152 r216 null:0 a0.0 0x22403500 {ExBSO,$0}
         send.ugm (8|M0) r156 r217 null:0 a0.0 0x22403500 {ExBSO,$1}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+// Every surface of the loop keeps its own address register.
+(W)     mov (1|M0) a0.1<1>:ud r3.5<0;1,0>:ud
+(W)     mov (1|M0) a0.2<1>:ud r3.6<0;1,0>:ud
+(W)     mov (1|M0) a0.3<1>:ud r3.0<0;1,0>:ud
+(W)     mov (1|M0) a0.4<1>:ud r3.3<0;1,0>:ud
+        sync.nop null {A@1}
 
 // Fetch the contiguous values together. QKV advances by 8192 floats per token.
 Ltoken:
-(W)     mov (1|M0) a0.0<1>:ud r3.5<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) r26 r7 null:0 a0.0 0x22108500 {ExBSO,A@1,$0}
-(W)     mov (1|M0) a0.0<1>:ud r3.6<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) r27 r7 null:0 a0.0 0x22108500 {ExBSO,A@1,$1}
-(W)     mov (1|M0) a0.0<1>:ud r3.0<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) r28 r25 null:0 a0.0 0x2210C500 {ExBSO,A@1,$2}
-        send.ugm (8|M0) r162 r8 null:0 a0.0 0x22403500 {ExBSO,$3}
-        send.ugm (8|M0) r166 r9 null:0 a0.0 0x22403500 {ExBSO,$4}
-        send.ugm (8|M0) r170 r10 null:0 a0.0 0x22403500 {ExBSO,$5}
-        send.ugm (8|M0) r174 r11 null:0 a0.0 0x22403500 {ExBSO,$6}
-        send.ugm (8|M0) r178 r12 null:0 a0.0 0x22403500 {ExBSO,$7}
-        send.ugm (8|M0) r182 r13 null:0 a0.0 0x22403500 {ExBSO,$8}
-        send.ugm (8|M0) r186 r14 null:0 a0.0 0x22403500 {ExBSO,$9}
-        send.ugm (8|M0) r190 r15 null:0 a0.0 0x22403500 {ExBSO,$10}
+(W)     send.ugm (1|M0) r26 r7 null:0 a0.1 0x22108500 {ExBSO,$0}
+(W)     send.ugm (1|M0) r27 r7 null:0 a0.2 0x22108500 {ExBSO,$1}
+(W)     send.ugm (1|M0) r28 r25 null:0 a0.3 0x2210C500 {ExBSO,$2}
+        send.ugm (8|M0) r162 r8 null:0 a0.3 0x22403500 {ExBSO,$3}
+        send.ugm (8|M0) r166 r9 null:0 a0.3 0x22403500 {ExBSO,$4}
+        send.ugm (8|M0) r170 r10 null:0 a0.3 0x22403500 {ExBSO,$5}
+        send.ugm (8|M0) r174 r11 null:0 a0.3 0x22403500 {ExBSO,$6}
+        send.ugm (8|M0) r178 r12 null:0 a0.3 0x22403500 {ExBSO,$7}
+        send.ugm (8|M0) r182 r13 null:0 a0.3 0x22403500 {ExBSO,$8}
+        send.ugm (8|M0) r186 r14 null:0 a0.3 0x22403500 {ExBSO,$9}
+        send.ugm (8|M0) r190 r15 null:0 a0.3 0x22403500 {ExBSO,$10}
         sync.allrd ($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 128:w
 (W)     add (1|M0) r25.0<1>:ud r25.0<0;1,0>:ud 32768:ud
@@ -145,19 +148,10 @@ Ltoken:
 (W)     mul (1|M0) r1.0<1>:f r27.0<0;1,0>:f -1.442695e+00:f {$1.dst}
 (W)     cmp (1|M0) (gt)f0.0 null<1>:f r31.0<0;1,0>:f 20.0:f {F@2}
 (W)     math.exp (1|M0) r2.0<1>:f r1.0<0;1,0>:f {@2,$11}
-(W&f0.0) jmpi Lscale
+// Nothing reads the decay before the first dot product is reduced, so the rest of the gates runs between its
+// instructions. Above 20 the softplus is the biased input: selected at the end instead of a jump.
 (W)     mul (1|M0) r26.0<1>:f r31.0<0;1,0>:f 1.442695e+00:f
 (W)     math.exp (1|M0) r27.0<1>:f r26.0<0;1,0>:f {@1,$12}
-(W)     add (1|M0) r31.0<1>:f r27.0<0;1,0>:f 1.0:f {$12.dst}
-        sync.nop null {$11.src}
-(W)     math.log (1|M0) r1.0<1>:f r31.0<0;1,0>:f {@1,$13}
-(W)     mul (1|M0) r31.0<1>:f r1.0<0;1,0>:f 6.931472e-01:f {$13.dst}
-Lscale:
-(W)     mul (1|M0) r26.0<1>:f r31.0<0;1,0>:f 1.442695e+00:f {F@1}
-(W)     add (1|M0) r27.0<1>:f r2.0<0;1,0>:f 1.0:f {$11.dst}
-(W)     mul (1|M0) r26.0<1>:f r26.0<0;1,0>:f r5.0<0;1,0>:f {F@2}
-(W)     math.inv (1|M0) r29.0<1>:f r27.0<0;1,0>:f {@2,$12}
-(W)     math.exp (1|M0) r30.0<1>:f r26.0<0;1,0>:f {@1,$13}
 
 // acc0..7 each track one row in the original float4 order (1, 0, 2, 3 from w to x).
         sync.allwr ($3,$4,$5,$6)
@@ -193,6 +187,14 @@ Lscale:
         mad (8|M0) acc5.0<1>:f acc5.0<1;0>:f r166.0<1;0>:f r116.0<1>:f
         mad (8|M0) acc6.0<1>:f acc6.0<1;0>:f r166.0<1;0>:f r132.0<1>:f
         mad (8|M0) acc7.0<1>:f acc7.0<1;0>:f r166.0<1;0>:f r148.0<1>:f
+// w = 1 + e, its log, and beside it 1 / (w - 1); the sigmoid's reciprocal.
+(W)     add (1|M0) r160.0<1>:f r27.0<0;1,0>:f 1.0:f {$12.dst}
+(W)     add (1|M0) r220.0<1>:f r2.0<0;1,0>:f 1.0:f {$11.dst}
+(W)     add (1|M0) r218.0<1>:f r160.0<0;1,0>:f -1.0:f {F@2}
+(W)     math.log (1|M0) r161.0<1>:f r160.0<0;1,0>:f {@3,$13}
+(W)     math.inv (1|M0) r29.0<1>:f r220.0<0;1,0>:f {@2,$12}
+(W)     cmp (1|M0) (eq)f1.0 null<1>:f r218.0<0;1,0>:f 0.0:f {F@1}
+(W)     math.inv (1|M0) r219.0<1>:f r218.0<0;1,0>:f {@2,$14}
         mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r165.0<1;0>:f r35.0<1>:f
         mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r165.0<1;0>:f r51.0<1>:f
         mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r165.0<1;0>:f r67.0<1>:f
@@ -233,6 +235,16 @@ Lscale:
         mad (8|M0) acc5.0<1>:f acc5.0<1;0>:f r173.0<1;0>:f r123.0<1>:f
         mad (8|M0) acc6.0<1>:f acc6.0<1;0>:f r173.0<1;0>:f r139.0<1>:f
         mad (8|M0) acc7.0<1>:f acc7.0<1;0>:f r173.0<1;0>:f r155.0<1>:f
+// log1p(e) = log(w) * e / (w - 1): the digits lost in 1 + e cancel. e itself where w is 1.
+(W)     mul (1|M0) r221.0<1>:f r161.0<0;1,0>:f r27.0<0;1,0>:f {$13.dst}
+        sync.nop null {$14.dst}
+(W)     mul (1|M0) r221.0<1>:f r221.0<0;1,0>:f r219.0<0;1,0>:f {F@1}
+(W&f1.0) mov (1|M0) r221.0<1>:f r27.0<0;1,0>:f {F@1}
+(W)     mul (1|M0) r221.0<1>:f r221.0<0;1,0>:f 6.931472e-01:f {F@1}
+(W&f0.0) mov (1|M0) r221.0<1>:f r31.0<0;1,0>:f {F@1}
+(W)     mul (1|M0) r221.0<1>:f r221.0<0;1,0>:f 1.442695e+00:f {F@1}
+(W)     mul (1|M0) r221.0<1>:f r221.0<0;1,0>:f r5.0<0;1,0>:f {F@1}
+(W)     math.exp (1|M0) r30.0<1>:f r221.0<0;1,0>:f {@1,$13}
         mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r172.0<1;0>:f r42.0<1>:f
         mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r172.0<1;0>:f r58.0<1>:f
         mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r172.0<1;0>:f r74.0<1>:f
@@ -291,27 +303,27 @@ Lscale:
         mad (8|M0) r231.0<1>:f acc7.0<1;0>:f r174.0<1;0>:f r156.0<1>:f
 // Gather even and odd lanes as raw words before each FP32 pairwise add.
 // The three stages reduce eight lane sums per row to one vector of eight results.
-        mov (8|M0) r31.0<1>:ud r224.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r224.0<2;1,0>:ud {A@1}
-        add (8|M0) r232.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r226.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r226.0<2;1,0>:ud {A@1}
-        add (8|M0) r233.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r228.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r228.0<2;1,0>:ud {A@1}
-        add (8|M0) r234.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r230.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r230.0<2;1,0>:ud {A@1}
-        add (8|M0) r235.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r232.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r232.0<2;1,0>:ud {A@1}
-        add (8|M0) r236.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r234.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r234.0<2;1,0>:ud {A@1}
-        add (8|M0) r237.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r236.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r236.0<2;1,0>:ud {A@1}
-        add (8|M0) r1.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
+        mov (8|M0) r241.0<1>:ud r224.1<2;1,0>:ud {F@7}
+        mov (8|M0) r242.0<1>:ud r224.0<2;1,0>:ud
+        mov (8|M0) r243.0<1>:ud r226.1<2;1,0>:ud {F@5}
+        mov (8|M0) r244.0<1>:ud r226.0<2;1,0>:ud
+        mov (8|M0) r245.0<1>:ud r228.1<2;1,0>:ud {F@3}
+        mov (8|M0) r246.0<1>:ud r228.0<2;1,0>:ud
+        mov (8|M0) r247.0<1>:ud r230.1<2;1,0>:ud {F@1}
+        mov (8|M0) r248.0<1>:ud r230.0<2;1,0>:ud
+        add (8|M0) r232.0<1>:f r242.0<1;1,0>:f r241.0<1;1,0>:f {I@7}
+        add (8|M0) r233.0<1>:f r244.0<1;1,0>:f r243.0<1;1,0>:f {I@5}
+        add (8|M0) r234.0<1>:f r246.0<1;1,0>:f r245.0<1;1,0>:f {I@3}
+        add (8|M0) r235.0<1>:f r248.0<1;1,0>:f r247.0<1;1,0>:f {I@1}
+        mov (8|M0) r241.0<1>:ud r232.1<2;1,0>:ud {F@3}
+        mov (8|M0) r242.0<1>:ud r232.0<2;1,0>:ud
+        mov (8|M0) r243.0<1>:ud r234.1<2;1,0>:ud {F@1}
+        mov (8|M0) r244.0<1>:ud r234.0<2;1,0>:ud
+        add (8|M0) r236.0<1>:f r242.0<1;1,0>:f r241.0<1;1,0>:f {I@3}
+        add (8|M0) r237.0<1>:f r244.0<1;1,0>:f r243.0<1;1,0>:f {I@1}
+        mov (8|M0) r241.0<1>:ud r236.1<2;1,0>:ud {F@1}
+        mov (8|M0) r242.0<1>:ud r236.0<2;1,0>:ud
+        add (8|M0) r1.0<1>:f r242.0<1;1,0>:f r241.0<1;1,0>:f {I@1}
 
 // Round state * decay before the fused update.
         sync.allwr ($2,$12,$13)
@@ -705,32 +717,31 @@ Lscale:
         mad (8|M0) r229.0<1>:f acc5.0<1;0>:f r190.0<1;0>:f r124.0<1>:f
         mad (8|M0) r230.0<1>:f acc6.0<1;0>:f r190.0<1;0>:f r140.0<1>:f
         mad (8|M0) r231.0<1>:f acc7.0<1;0>:f r190.0<1;0>:f r156.0<1>:f
-        mov (8|M0) r31.0<1>:ud r224.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r224.0<2;1,0>:ud {A@1}
-        add (8|M0) r232.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r226.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r226.0<2;1,0>:ud {A@1}
-        add (8|M0) r233.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r228.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r228.0<2;1,0>:ud {A@1}
-        add (8|M0) r234.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r230.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r230.0<2;1,0>:ud {A@1}
-        add (8|M0) r235.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r232.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r232.0<2;1,0>:ud {A@1}
-        add (8|M0) r236.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r234.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r234.0<2;1,0>:ud {A@1}
-        add (8|M0) r237.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-        mov (8|M0) r31.0<1>:ud r236.1<2;1,0>:ud {A@1}
-        mov (8|M0) r2.0<1>:ud r236.0<2;1,0>:ud {A@1}
-        add (8|M0) r1.0<1>:f r2.0<1;1,0>:f r31.0<1;1,0>:f {A@1}
-(W)     mov (1|M0) a0.0<1>:ud r3.3<0;1,0>:ud {A@1}
+        mov (8|M0) r241.0<1>:ud r224.1<2;1,0>:ud {F@7}
+        mov (8|M0) r242.0<1>:ud r224.0<2;1,0>:ud
+        mov (8|M0) r243.0<1>:ud r226.1<2;1,0>:ud {F@5}
+        mov (8|M0) r244.0<1>:ud r226.0<2;1,0>:ud
+        mov (8|M0) r245.0<1>:ud r228.1<2;1,0>:ud {F@3}
+        mov (8|M0) r246.0<1>:ud r228.0<2;1,0>:ud
+        mov (8|M0) r247.0<1>:ud r230.1<2;1,0>:ud {F@1}
+        mov (8|M0) r248.0<1>:ud r230.0<2;1,0>:ud
+        add (8|M0) r232.0<1>:f r242.0<1;1,0>:f r241.0<1;1,0>:f {I@7}
+        add (8|M0) r233.0<1>:f r244.0<1;1,0>:f r243.0<1;1,0>:f {I@5}
+        add (8|M0) r234.0<1>:f r246.0<1;1,0>:f r245.0<1;1,0>:f {I@3}
+        add (8|M0) r235.0<1>:f r248.0<1;1,0>:f r247.0<1;1,0>:f {I@1}
+        mov (8|M0) r241.0<1>:ud r232.1<2;1,0>:ud {F@3}
+        mov (8|M0) r242.0<1>:ud r232.0<2;1,0>:ud
+        mov (8|M0) r243.0<1>:ud r234.1<2;1,0>:ud {F@1}
+        mov (8|M0) r244.0<1>:ud r234.0<2;1,0>:ud
+        add (8|M0) r236.0<1>:f r242.0<1;1,0>:f r241.0<1;1,0>:f {I@3}
+        add (8|M0) r237.0<1>:f r244.0<1;1,0>:f r243.0<1;1,0>:f {I@1}
+        mov (8|M0) r241.0<1>:ud r236.1<2;1,0>:ud {F@1}
+        mov (8|M0) r242.0<1>:ud r236.0<2;1,0>:ud
+        add (8|M0) r1.0<1>:f r242.0<1;1,0>:f r241.0<1;1,0>:f {I@1}
 (W)     add (1|M0) r4.1<1>:d r4.1<0;1,0>:d -1:w
 (W)     mul (8|M0) r2.0<1>:f r1.0<1;1,0>:f 0x3DB504F3:f {F@1}
 (W)     cmp (1|M0) (ne)f0.0 null<1>:ud r4.1<0;1,0>:ud 0:w {I@1}
-(W)     send.ugm (1|M0) null r24 r2:1 a0.0 0x2200C504 {ExBSO,A@1,$14}
+(W)     send.ugm (1|M0) null r24 r2:1 a0.4 0x2200C504 {ExBSO,A@1,$14}
 (W)     add (1|M0) r24.0<1>:ud r24.0<0;1,0>:ud 16384:w {$14.src}
 (W&f0.0) jmpi Ltoken
 

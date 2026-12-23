@@ -410,12 +410,12 @@ void recurrent(ZeContext& context, const std::string& directory, std::mt19937& r
           const ZeArg y=full?ZeArg(mixed,size_t(t)*channels*4):ZeArg(scratch,0);
           const ZeArg o=full?ZeArg(out,size_t(t)*vh*128*4):ZeArg(scratch,size_t(m)*channels*4);
           test_ok(batch.add("conv",conv.kernel,{heads,1,1},{128,1,1},{x,weights,y,h,one,u(heads),u(2*key_heads),u(0)}));
-          test_ok(batch.add("gdn",gdn.kernel,{8,vh,1},{128,1,1},{y,dt,rate,o,s,ZeArg(alpha,size_t(t)*vh*4),
+          test_ok(batch.add("gdn",gdn.kernel,{2,vh,1},{128,1,1},{y,dt,rate,o,s,ZeArg(alpha,size_t(t)*vh*4),
               ZeArg(beta,size_t(t)*vh*4),deltas,one,u(vh),u(key_heads),u(0)}));
         }
       test_ok(batch.add("conv",conv.kernel,{heads,1,1},{128,1,1},{qkv,weights,mixed_m,deferred_history,all,u(heads),
           u(2*key_heads),u(2)}));
-      test_ok(batch.add("gdn",gdn.kernel,{8,vh,1},{128,1,1},{mixed_m,dt,rate,out_m,deferred_memory,alpha,beta,deltas,all,
+      test_ok(batch.add("gdn",gdn.kernel,{2,vh,1},{128,1,1},{mixed_m,dt,rate,out_m,deferred_memory,alpha,beta,deltas,all,
           u(vh),u(key_heads),u(2)}));
       test_ok(batch.add("conv_commit",conv_commit.kernel,{(channels+127)/128,1,1},{128,1,1},
           {qkv,deferred_history,commit,u(channels)}));

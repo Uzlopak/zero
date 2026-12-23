@@ -15,7 +15,6 @@
 namespace zero {
 namespace {
 constexpr float kLog2e = 1.44269504f;
-constexpr float kLn2 = 0.693147182f;
 constexpr float kScale = 0.0883883461f;  // 1 / sqrt(128)
 
 float float_at(const std::vector<char>& bytes, size_t index) {
@@ -103,7 +102,8 @@ Result<std::vector<char>> studio_reference_gdn(const StudioCase& spec, const Stu
       const float bias = float_at(dt->second, h), rate = float_at(a->second, h);
       const float biased = float_at(alpha->second, size_t(t) * heads + h) + bias;
       const float raw = float_at(beta->second, size_t(t) * heads + h);
-      const float softplus = biased > 20.0f ? biased : std::log2(1.0f + std::exp2(biased * kLog2e)) * kLn2;
+      // log1p keeps the digits that log(1 + exp(x)) loses for very negative x.
+      const float softplus = biased > 20.0f ? biased : std::log1p(std::exp(biased));
       const float decay = std::exp2((softplus * kLog2e) * rate);
       const float gate = 1.0f / (1.0f + std::exp2(raw * -kLog2e));
       for (uint32_t r = 0; r < 128; ++r) {

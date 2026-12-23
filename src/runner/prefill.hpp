@@ -90,11 +90,11 @@ class Qwen4ZePrefill {
   const ZeBuffer* layer_histograms() const {
     return layer_counts_.empty()?nullptr:buffers_.at("counts");
   }
-  // The fixed 16-key/32-value-head kernels advance two or eight state
+  // The fixed 16-key/32-value-head kernels advance four or eight state
   // rows per SIMD8 subgroup, with 16 subgroups in each workgroup.
   struct GdnDispatch { const char* kernel; uint32_t groups_per_head; };
   static constexpr GdnDispatch gdn_dispatch(uint32_t tokens) {
-    return tokens==1?GdnDispatch{"gdn_decode",4}:GdnDispatch{"gdn_prefill",1};
+    return tokens==1?GdnDispatch{"gdn_decode",2}:GdnDispatch{"gdn_prefill",1};
   }
   // One graph opens the same attention gate for all its rows.
   static constexpr uint32_t exact_width(uint32_t start,uint32_t count,uint32_t blocks) {

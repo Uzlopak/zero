@@ -1,7 +1,7 @@
 // What `gdn_accept` computes: the first step.tokens updates of a deferred gdn run applied to the delta-net memory.
 // For each token t in order, value head h, row r and key column c (x is [token][channels], with the key of head
 // h at channel 128 * (key_heads + h % key_heads) + c):
-//   softplus = alpha[t][h] + dt[h], kept as is above 20, else log2(1 + exp2(softplus * log2 e)) * ln 2
+//   softplus = alpha[t][h] + dt[h], kept as is above 20, else ln(1 + e^softplus), as the engine's CPU reference has it
 //   decay = exp2(softplus * log2 e * a[h])
 //   state[h][r][c] = fma(key[t][c], deltas[t][h][r], state[h][r][c] * decay)
 // The state is the in-place output: bytes past the heads it covers keep their input values.
@@ -41,7 +41,8 @@ Result<std::vector<char>> studio_reference_gdn_accept(const StudioCase& spec, co
   for (uint32_t t=0;t<tokens;++t)
     for (uint32_t h=0;h<heads;++h) {
       const float biased=word(alpha->second,size_t(t)*heads+h)+word(dt->second,h);
-      const float softplus=biased>20.0f?biased:std::log2(1.0f+std::exp2(biased*1.44269504f))*0.693147182f;
+      // log1p keeps the digits that log(1 + exp(x)) loses for very negative x.
+      const float softplus=biased>20.0f?biased:std::log1p(std::exp(biased));
       const float decay=std::exp2(softplus*1.44269504f*word(a->second,h));
       const size_t key=t*channels+size_t(128)*(key_heads+h%key_heads);
       for (uint32_t r=0;r<128;++r) {

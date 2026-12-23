@@ -1,0 +1,26 @@
+# gdn_prefill at the model's prefill shape: 256 tokens, 32 value heads. ssm_a is negative, log-spread over the model's
+# range (-0.005 to -237), so the state decays as it does in the model.
+name: gdn_prefill-m256
+reference: gdn_prefill
+elements: 1048576
+tolerance: 2e-2
+absolute: 2e-2
+loose: "the gates use the GPU's approximate exp2, log2 and reciprocal; about twice the shipped error"
+buffers:
+  x: {bytes: 33554432, fill: noise}
+  dt: {bytes: 128, fill: noise}
+  a: {bytes: 128, words: [3165528322, 3258305238, 3247694331, 3181340599, 3213105343, 3206624007, 3232828440, 3250676521, 3160492683, 3151938038, 3256900334, 3204885205, 3247539822, 3148348830, 3206167947, 3241922204, 3178250825, 3271697433, 3265425651, 3152294346, 3151489574, 3218641646, 3270751066, 3197809539, 3176320476, 3203412112, 3152047281, 3177098061, 3205384779, 3213140523, 3178999910, 3178611176]}
+  y: {bytes: 16777216}
+  state: {bytes: 2097152, fill: noise}
+  alpha: {bytes: 131072, fill: noise}
+  beta: {bytes: 131072, fill: noise}
+  step: {bytes: 16, words: [0, 256]}
+stages:
+  - kernel: gdn_prefill
+    grid: [1, 32, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, step]
+    variants:  # 2, 4 or 8 rows a thread
+      rows4-a64: {grid: [2, 32, 1], group: [128, 1, 1]}
+      rows8-a64: {grid: [1, 32, 1], group: [128, 1, 1]}
+outputs: [y, state]

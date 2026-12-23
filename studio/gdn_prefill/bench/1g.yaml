@@ -1,4 +1,6 @@
 # gdn_prefill over 20000 tokens: x is 625 MiB and y 312 MiB, about 1 GB over all buffers. Correctness run only.
+# For speed only: over this many random tokens rounding differences grow as large as the values, so the CPU reference
+# always reports WRONG. Judge the output by "same" (the shipped bits).
 name: gdn_prefill-1g
 reference: gdn_prefill
 elements: 81920000
@@ -16,4 +18,7 @@ stages:
     grid: [1, 32, 1]
     group: [128, 1, 1]
     args: [x, dt, a, y, state, alpha, beta, step]
+    variants:  # 2, 4 or 8 rows a thread
+      rows4-a64: {grid: [2, 32, 1], group: [128, 1, 1]}
+      rows8-a64: {grid: [1, 32, 1], group: [128, 1, 1]}
 outputs: [y, state]

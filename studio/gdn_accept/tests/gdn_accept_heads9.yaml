@@ -1,0 +1,24 @@
+# 9 value heads on 3 key heads: head % key_heads is not a bit mask. 4 of 5 tokens accepted.
+name: gdn_accept-heads9
+reference: gdn_accept
+elements: 147456
+tolerance: 6e-6
+absolute: 6e-6
+loose: "the gates use the GPU's approximate exp2, log2 and reciprocal; about twice the shipped error"
+buffers:
+  mixed: {bytes: 38400, fill: noise}
+  dt: {bytes: 36, fill: noise}
+  a: {bytes: 36, words: [3222819308, 3278711030, 3199884853, 3147647314, 3222819308, 3199884853, 3147647314, 3222819308, 3199884853]}
+  memory: {bytes: 590336, fill: noise}
+  alpha: {bytes: 180, fill: noise}
+  deltas: {bytes: 23040, fill: noise}
+  step: {bytes: 16, words: [0, 4, 897988541, 0]}
+stages:
+  - kernel: gdn_accept
+    grid: [8, 9, 1]
+    group: [128, 1, 1]
+    args: [mixed, dt, a, memory, alpha, deltas, step, 9, 3]
+    variants:  # more rows a thread, so fewer groups a head
+      rows4: {grid: [2, 9, 1], group: [128, 1, 1]}
+      rows8: {grid: [1, 9, 1], group: [128, 1, 1]}
+outputs: [memory]

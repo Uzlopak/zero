@@ -223,7 +223,7 @@ Status Qwen4ZeVerify::defer_gdn(ZeBatch& batch,const std::string& p,const ZeBuff
   const uint32_t state=c_.state_size,vh=c_.value_heads,kh=c_.key_heads,channels=(2*kh+vh)*state;
   const auto u=[](uint32_t x){return ZeArg::u32(x);};
   ZERO_ASSIGN(deltas,scratch(p+"deltas",size_t(width)*vh*state));
-  ZERO_CHECK(batch.add("gdn",kernels_.at("gdn").kernel,{state/16,vh,1},{128,1,1},
+  ZERO_CHECK(batch.add("gdn",kernels_.at("gdn").kernel,{state/64,vh,1},{128,1,1},
       {mixed,dt,a,*buffers_.at("delta"),memory,alpha,*buffers_.at("beta"),*deltas,step_,u(vh),u(kh),u(2)}));
   ZERO_CHECK(commit_->add("conv_commit",kernels_.at("conv_commit").kernel,{(channels+127)/128,1,1},{128,1,1},
       {input,history,commit_step_,u(channels)},false));

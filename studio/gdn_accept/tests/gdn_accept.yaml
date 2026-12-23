@@ -3,10 +3,15 @@
 name: gdn_accept-test
 reference: gdn_accept
 elements: 65536
+tolerance: 2e-6
+absolute: 2e-6
+loose: "the gates use the GPU's approximate exp2, log2 and reciprocal; about twice the shipped error"
 buffers:
   mixed: {bytes: 20480, fill: noise}
   dt: {bytes: 16, fill: noise}
-  a: {bytes: 16, fill: noise}
+  # ssm_a is negative in the model (-237 to -0.005 over its 30 layers): the state only decays. Four such values:
+  # -2.38, -237.16, -0.364, -0.0048. Positive rates grow the state and turn rounding into large differences.
+  a: {bytes: 16, words: [3222819308, 3278711030, 3199884853, 3147647314]}
   memory: {bytes: 262656, fill: noise}
   alpha: {bytes: 80, fill: noise}
   deltas: {bytes: 10240, fill: noise}
@@ -16,4 +21,7 @@ stages:
     grid: [8, 4, 1]
     group: [128, 1, 1]
     args: [mixed, dt, a, memory, alpha, deltas, step, 4, 2]
+    variants:  # more rows a thread, so fewer groups a head
+      rows4: {grid: [2, 4, 1], group: [128, 1, 1]}
+      rows8: {grid: [1, 4, 1], group: [128, 1, 1]}
 outputs: [memory]

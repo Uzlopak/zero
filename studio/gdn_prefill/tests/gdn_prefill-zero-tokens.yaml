@@ -16,4 +16,7 @@ stages:
     grid: [1, 32, 1]
     group: [128, 1, 1]
     args: [x, dt, a, y, state, alpha, beta, step]
+    variants:  # 2, 4 or 8 rows a thread
+      rows4-a64: {grid: [2, 32, 1], group: [128, 1, 1]}
+      rows8-a64: {grid: [1, 32, 1], group: [128, 1, 1]}
 outputs: [y, state]
