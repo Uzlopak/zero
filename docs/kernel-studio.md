@@ -49,8 +49,14 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
   `:ud`, constants too. Either mistake gives wrong addresses now and then, and resets the GPU.
 - The thread-end message must not sit in a register a store is still reading: with 256 registers use `r240`, not `r127`.
 - `ocloc asm` exits 0 on a parse error; the module then fails to load.
-- Hardware threads run in pairs that follow one `jmpi`. A condition that can differ between threads (id out of range, idle group) must not
-  steer a `jmpi`: use `goto`/`join`, or run on with the stores predicated off (`embed_q5k` variants). Loop counts equal in all threads are fine.
+- EU fusion, on by default, runs threads in pairs (0 and 1, 2 and 3, and so on; one-thread groups pair up with their neighbour), and the even
+  thread's flag decides a `jmpi` for both. A condition that can differ within a pair needs `goto`/`join`, stores predicated off
+  (`embed_q5k`), or `require_disable_eufusion: true` under `execution_env` in `.ze_info`, which lets each thread jump on its own. Loop counts
+  equal in all threads are fine. Eight kernels keep fusion on with a thread-dependent `jmpi` and are right only for their present sizes:
+  - The limit falls between two pairs: `dense_q5k_gdn` (row 64), `hc_up_mix_row` (thread 2), `moe_q4k_decode` (thread 4).
+  - Sizes keep pairs together: `dense_q5k_f16_tiled` (rows a multiple of 32), `hc_down_q8_m32` (tokens a multiple of 8).
+  - `typical_probe`: the loop limit leaves room for the odd thread's next 8 logits.
+  - The odd thread comes along and stores the same value again: `hc_pack_f32`, `moe_router_decode`.
 - A float instruction reads its source from the same lane positions as its destination. `mov r38.0<1>:f r38.4<1;1,0>:f` moves nothing useful:
   use `:ud`. Packed `:uw` does not convert to `:f` or `:hf` either: widen to `:ud` first.
 - `I@n` in a float instruction counts integer instructions only. A run of conversions after a run of integer writes needs `I@1`.

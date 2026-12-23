@@ -1,0 +1,25 @@
+# moe_hc_pack at the engine's prompt piece: 1024 tokens (4096 streams).
+# Sizes as the engine lays them out: x and packed hold four rows per token, experts eight per token.
+name: moe_hc_pack-m1024
+reference: moe_hc_pack
+elements: 1024
+buffers:
+  x: {bytes: 33554432, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  packed: {bytes: 33554432}
+  norms: {bytes: 16384}
+  shared: {bytes: 8388608, fill: noise}
+  low: {bytes: 1064960, fill: noise}
+  gate: {bytes: 65536, fill: noise}
+  experts: {bytes: 67108864, fill: noise}
+  routes: {bytes: 65536, fill: noise}
+stages:
+  - kernel: moe_hc_pack
+    grid: [1024, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, shared, low, gate, experts, routes, 0.000001]
+    variants:
+      fused:            {grid: [1024, 1, 1], group: [128, 1, 1]}
+      grf256:           {grid: [1024, 1, 1], group: [128, 1, 1]}
+      grf256-stateless: {grid: [1024, 1, 1], group: [128, 1, 1]}
+outputs: [x, packed, norms]

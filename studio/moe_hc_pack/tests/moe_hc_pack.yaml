@@ -19,6 +19,7 @@ stages:
     group: [128, 1, 1]
     args: [x, w, packed, norms, shared, low, gate, experts, routes, 0.000001]
     variants:
+      fused: {grid: [3, 1, 1], group: [128, 1, 1]}
       grf256:           {grid: [3, 1, 1], group: [128, 1, 1]}
       grf256-stateless: {grid: [3, 1, 1], group: [128, 1, 1]}
 outputs: [x, packed, norms]
