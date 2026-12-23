@@ -20,6 +20,11 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 - Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left.
   At the limit, stop: rows that threads share already come from the cache, so keeping them in registers saved `ple_conv_m` nothing.
 - Look at the kernels right before and after. Fusing `ple_gate` with its three norms gave far more than tuning it alone.
+  Work moved into a kernel that reads its input many times is repeated as often: `hc_down_q8_m32` reads each token 33 times, so taking over the
+  packing of `hc_pack` gained nothing.
+- Below the memory limit, find what sets the pace: time throwaway copies in `build/`, one without the arithmetic and one without the loads (keep
+  every address valid). Read `fpu%` and `stall%` in the counters. A full-looking instruction count proves nothing: `hc_down_q8_m32` seemed
+  saturated and was stalled 22 % of the time.
 
 ## 2. Check every claim of a review
 
@@ -51,6 +56,15 @@ Beyond the pitfalls in the docs:
 - A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a
   dispatch. Remove `per_thread_payload_arguments` and `offset_to_skip_per_thread_data_load` from `.ze_info` with it.
 - Keep short dispatches short in code too: 240 instructions started 0.8 us later than 102, even with nothing to do.
+- Two operands of one `mul` or `mad` in registers with equal low bits (`r35` and `r163`) share a bank, and the instruction stalls. Moving one side
+  by 2 or 4 registers (channel `c` in register `c ^ 4`) gave `hc_down_q8_m32` 2-4 % for a renaming. A shift by 1 gave nothing.
+- Fewer instructions help only in the unit that is busy. Integer `mov`s run beside float work: dropping a tenth of all instructions gave 0-2 %.
+- Put in the lanes what is summed separately (output rows), not what is summed together (channels). Then the sum needs no moves between lanes.
+- Count groups against the threads the GPU holds (512 with 256 registers, 1,024 with 128). One group too many runs alone: 33 groups of 16 threads
+  were 10 % slower than 66 of half the length. Time every width the engine uses, not only the largest.
+- After a winning change, time the earlier losers and winners again with it: with shifted weights the 64-token groups were no longer worth it.
+- `F@n` counts back from the reader. In an unrolled loop the distance can shrink from one copy to the next: use the smallest.
+- Wait for a store's source registers (`sync.allrd`) before a jump to code that loads into them.
 - Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.
 - `sync.allwr` waits for registers, not for stores. The barrier between kernels makes stores visible, so none is needed before the thread ends.
 - 64-bit pointers save 4-5 us a dispatch, which helps short dispatches; surfaces were faster for long ones. Measure both.
@@ -66,6 +80,8 @@ Beyond the pitfalls in the docs:
 - Derive `tolerance` and `absolute` from those measured errors and keep them close to what is observed. Get the user's agreement, then
   confirm that a deliberately wrong kernel still shows `WRONG`.
   Try a coarse and a fine mistake, and note in the README what the limit misses.
+  To measure one step alone, feed the kernel inputs that make everything before it exact (`studio/hc_down_q8_m32/compare/silu.cpp`: one live
+  channel), and keep one case exact for the part that is.
 - A shortcut in the arithmetic (a dropped scaling, a clamp) needs the old kernel's bits for every float, not only for the test noise.
 - Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.
 - Cover edge values, 0 tokens, width 0, other head counts, and guards behind each output. An output that is also an input must be listed in
@@ -89,6 +105,9 @@ Beyond the pitfalls in the docs:
   55-90 us there and 16 in a loop without the reset. Time short dispatches in such a loop too, as the engine's inputs were just written.
 - Time the kernel with nothing to do (0 tokens) as well. That is its start; the rest is the work, to compare with the memory limit.
 - Repeat, interleave old and new, and give the range. Within the range of repeated runs is "no difference", not a gain.
+  Interleaving can also mislead: a version that ran after a much slower one looked 1 ms slower than alone. Confirm a surprise with each version in
+  its own process.
+- Two dispatches without a wait between them still ran one after the other here. Do not count on overlap.
 - A studio gain may not show in the model. Claim a speedup for the engine only from `zero bench`, for pp and tg, and MTP if touched.
 - The model runs with all experts resident. Free memory is `MemAvailable` + `GPUReclaim`.
 
