@@ -99,6 +99,21 @@ Beyond the pitfalls in the docs:
 - After a winning change, time the earlier losers and winners again with it: with shifted weights the 64-token groups were no longer worth it.
 - `A@n` counts back in each unit separately: `A@4` waits for the fourth-last integer *and* the fourth-last float instruction, not for the last four.
   Name the unit instead (`I@3`). `{A@1}` on every conversion of a weight unpack costs 0.7 % of `hc_down_prefill`.
+- Hand-written code often has `{A@1}` on every instruction, which waits for everything before it. To find such kernels, count it on lines that are
+  not a `send`. Then give each instruction only the wait its registers need:
+  - Count back to the last instruction in the same unit that wrote a register it reads. A conversion from integer to float counts as float.
+  - Later instructions without a wait may have relied on the `{A@1}` you loosen. Check every one up to the next full wait and give it its own.
+  - Keep the first and the last `{A@1}` of a stretch between labels or jumps, so that loops and jumps still find the registers finished.
+  - Keep it on loads and stores, whose address was usually computed just before.
+  - An instruction that needs two results waits for the later one. Taking the older one broke half of the kernels.
+  - Do it with `tighten_waits.py IN.asm OUT.asm` in this folder, not by hand. It first checks the untouched kernel, where it should flag no
+    missing wait; the few flags left there involved `acc0` or flags.
+  - Run the bits many times. A missing wait can fail only now and then.
+  - It pays where unpacking weights is a real part of the work: `hc_up_mix_batch16` and `hc_up_mix_pack16` 2-3.5 %, `hc_down_prefill` 0.7 %.
+    No difference beyond noise in `dense_bf16_prefill`, `dense_q5k_gdn`, `dense_q6k_head`, `gdn`, `gdn_decode`, `gdn_proj`, `hc_down_verify`,
+    `hc_up_mix_row`, `moe_hc_pack`, `moe_iq4xs`, `moe_iq4xs_m8`, `moe_q4k_decode`, `moe_q4k_m8`, `moe_tile_a16` and `ple_gate`. `moe_iq4xs_a16`
+    showed 1.7 % but jumped between two speeds; it runs only in the first layer and was left alone.
+  - Time an unchanged copy beside the new version when the gain is this small.
 - `F@n` counts back from the reader. In an unrolled loop the distance can shrink from one copy to the next: use the smallest.
 - Wait for a store's source registers (`sync.allrd`) before a jump to code that loads into them.
 - Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.
