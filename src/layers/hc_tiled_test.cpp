@@ -19,7 +19,7 @@ int main(int argc,char** argv) {
         std::string(name)+" uses scratch");
     return loaded;
   };
-  const auto pack=load("hc_pack_f32"),down=load("hc_down_q8_m32");
+  const auto pack=load("hc_pack"),down=load("hc_down_q8_m32");
   const auto& pi=pack.kernel.info();
   const auto& di=down.kernel.info();
   test_require(pi.registers==128 && pi.subgroup_size==8 && pi.local_bytes==64,"unexpected HC pack resources");

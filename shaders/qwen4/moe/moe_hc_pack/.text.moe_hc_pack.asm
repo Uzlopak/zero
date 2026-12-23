@@ -295,7 +295,7 @@ L0:
 (W)     mad (8|M0) r95.0<1>:f r95.0<1;0>:f r63.0<1;0>:f r107.7<0>:f
 (W)     shl (1|M0) r24.0<1>:ud r0.1<0;1,0>:ud 2:w
         sync.nop null {A@1}
-// Match hc_pack_f32 reduction order. Each stream writes an 8x16 transpose
+// Match hc_pack reduction order. Each stream writes an 8x16 transpose
 // and one sum per part, with a single barrier after all four streams.
 Lstream:
 (W)     and (1|M0) r4.1<1>:ud r24.0<0;1,0>:ud 3:uw

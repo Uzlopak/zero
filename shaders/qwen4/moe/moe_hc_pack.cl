@@ -1,6 +1,6 @@
 // ze-options:
 // One group per token, with the same FP32 summation order as moe_sum followed
-// by hc_pack_f32. Each SIMD8 lane keeps 16 adjacent channels across four streams.
+// by hc_pack. Each SIMD8 lane keeps 16 adjacent channels across four streams.
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void moe_hc_pack(global float* restrict x, global const float* restrict w,
                         global float* restrict packed, global float* restrict norms,

@@ -217,7 +217,7 @@ both the busy experts and the many short tails.
   activation across eight channels and reuse it for two streams. Fetch the
   next weight octet as the second stream finishes. All four gate vectors
   stay in 256 GRFs through mixing. The historical `batch16` name remains.
-* **[HC combine and pack](../shaders/qwen4/hc/hc_pack_f32/.text.hc_pack_f32.asm)**
+* **[HC combine and pack](../shaders/qwen4/hc/hc_pack/.text.hc_pack.asm)**
   uses 128 GRFs. Combine the residual once, then use it for the sum of
   squares and the FP32 product with the next norm weight. Store the
   product as 16 vectors of eight lanes in the engram's key scratch.

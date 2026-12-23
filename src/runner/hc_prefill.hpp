@@ -59,7 +59,7 @@ struct HcPrefill {
  private:
   const ZeBuffer& buffer(const char* name) const { return *buffers.at(name); }
   [[nodiscard]] Status pack(const ZeBuffer& weight,bool combine) const {
-    return batch.add("hc_pack_f32",kernels.at("hc_pack_f32").kernel,{tokens*streams,1,1},{128,1,1},
+    return batch.add("hc_pack",kernels.at("hc_pack").kernel,{tokens*streams,1,1},{128,1,1},
         {buffer("residual"),weight,buffer("key_normed"),buffer("norms"),buffer("block"),buffer("low"),
          ZeArg::f32(epsilon),ZeArg::u32(combine)});
   }

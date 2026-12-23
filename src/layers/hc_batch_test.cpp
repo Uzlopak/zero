@@ -11,7 +11,7 @@ int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_hc_batch_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
-  const auto pack=load("hc_pack_f32"), up_mix=load("hc_up_mix_batch");
+  const auto pack=load("hc_pack"), up_mix=load("hc_up_mix_batch");
   const auto single=load("hc_up_mix_row"), fast=load("hc_up_mix_batch16");
   const auto& info=single.kernel.info();
   test_require(info.registers==128 && info.subgroup_size==8 && info.local_bytes==256 && !info.spill_bytes && !info.private_bytes,"HC row resources");
@@ -37,7 +37,7 @@ int main(int argc, char** argv) {
   const auto u=ZeArg::u32;
   auto one=zeros((width+8)*4), prefill=zeros(m*width*4);
   auto batch=test_value(ZeBatch::create(*context,4));
-  test_ok(batch.add("hc_pack_f32",pack.kernel,{streams*m,1,1},{128,1,1},
+  test_ok(batch.add("hc_pack",pack.kernel,{streams*m,1,1},{128,1,1},
       {residual_b,weight_b,products,norms,mixed,low_b,ZeArg::f32(epsilon),u(0)}));
   test_ok(batch.add("hc_up_mix_batch",up_mix.kernel,{(m+7)/8,width/32,1},{128,1,1},
       {low_b,up_b,residual_b,weight_b,norms,mixed,u(m),u(width),u(lows)}));

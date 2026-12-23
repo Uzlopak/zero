@@ -1080,7 +1080,7 @@ flowchart LR
   combined --> next["hc_down_q8_m32"]
   fuse -->|No| sum["moe_sum"]
   sum --> block["FP32 block"]
-  block --> pack["hc_pack_f32"]
+  block --> pack["hc_pack"]
   pack --> next
   block --> other["hc_combine before PLE or output"]
 ```
@@ -1125,7 +1125,7 @@ tokens/s. Keep the existing six-group schedule for this image.
 The fusion reduced median image prefill by 2.86 ms (0.48%). Two samples
 above 637 ms in its first run pushed up the mean. Median total request
 time moved by less than 1 ms. The generation paths did not change.
-In a separate profile, the sum of `moe_sum`, `hc_pack_f32` and
+In a separate profile, the sum of `moe_sum`, `hc_pack` and
 `moe_hc_pack` fell from 60.33 to 55.30 ms. The median PP512 sample
 rose from 670.20 to 674.76 tokens/s, but a 630.93 tokens/s sample
 pulled the first fused run down.

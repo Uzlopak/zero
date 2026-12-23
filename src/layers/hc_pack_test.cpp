@@ -49,7 +49,7 @@ int main(int argc,char** argv) {
   test_require(argc==2,"usage: hc_pack_test KERNEL_DIR");
   auto ctx=test_value(ZeContext::create(false));
   const auto load=[&](const char* dir,const char* name){return test_value(Qwen4ZeKernel::load(*ctx,dir,name));};
-  auto norm=load(argv[1],"hc_pack_f32"),mix=load(argv[1],"hc_up_mix_batch16"),pack=load(argv[1],"f16_pack_tiled");
+  auto norm=load(argv[1],"hc_pack"),mix=load(argv[1],"hc_up_mix_batch16"),pack=load(argv[1],"f16_pack_tiled");
   auto fused=load(argv[1],"hc_up_mix_pack16");
   const auto& info=fused.kernel.info();
   test_require(info.argument_count==10 && info.subgroup_size==8 && info.registers==256 && !info.spill_bytes &&

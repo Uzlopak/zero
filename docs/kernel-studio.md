@@ -56,7 +56,7 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
   - The limit falls between two pairs: `dense_q5k_gdn` (row 64), `hc_up_mix_row` (thread 2), `moe_q4k_decode` (thread 4).
   - Sizes keep pairs together: `dense_q5k_f16_tiled` (rows a multiple of 32), `hc_down_q8_m32` (tokens a multiple of 8).
   - `typical_probe`: the loop limit leaves room for the odd thread's next 8 logits.
-  - The odd thread comes along and stores the same value again: `hc_pack_f32`, `moe_router_decode`.
+  - The odd thread comes along and stores the same value again: `hc_pack`, `moe_router_decode`.
 - A float instruction reads its source from the same lane positions as its destination. `mov r38.0<1>:f r38.4<1;1,0>:f` moves nothing useful:
   use `:ud`. Packed `:uw` does not convert to `:f` or `:hf` either: widen to `:ud` first.
 - `mad` reads packed `:bf` directly, eight lanes at a time, but only as its second operand (`mad r1:f r1:f r2:bf r3:f`). As the third it gives
@@ -210,7 +210,7 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/hc | hc_down_q8_m8 | 8 | 128 | 8362 | 0 | 273 | 0 | 2 |
 | qwen4/hc | hc_low | 8 | 128 | 53 | 0 | 6 | 0 | 2 |
 | qwen4/hc | hc_mix | 8 | 128 | 96 | 0 | 7 | 0 | 4 |
-| qwen4/hc | hc_pack_f32 | 8 | 128 | 10 | 0 | 18 | 0 | 2 |
+| qwen4/hc | hc_pack | 8 | 128 | 10 | 0 | 18 | 0 | 2 |
 | qwen4/hc | hc_up_mix_batch16 | 8 | 256 | 2912 | 0 | 44 | 0 | 2 |
 | qwen4/hc | hc_up_mix_batch | 8 | 128 | 772 | 0 | 75 | 0 | 2 |
 | qwen4/hc | hc_up_mix_pack16 | 8 | 256 | 2917 | 0 | 45 | 0 | 2 |

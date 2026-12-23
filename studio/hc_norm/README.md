@@ -4,7 +4,7 @@ RMS norm of one stream: y = x * rsqrt(sum(x^2) / width + epsilon) * w. The sum k
 
 ## Where it runs
 
-Rows of 2,048 values, four streams a token (one for DFlash 2). The per-layer norms are built into `hc_pack_f32`, `moe_hc_pack` and the
+Rows of 2,048 values, four streams a token (one for DFlash 2). The per-layer norms are built into `hc_pack`, `moe_hc_pack` and the
 `hc_down` kernels, so only these are left:
 
 - Prompt: three times around the engram layer (4,096 rows for 1,024 tokens), and once for the last token. About 3 ms of roughly 1,700 a piece.

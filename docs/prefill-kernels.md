@@ -34,7 +34,7 @@ experts, no drafting and one sequence, as recorded by
 
 | # | Kernel | Purpose |
 |---:|---|---|
-| 1 | `hc_pack_f32` | Normalize and pack the residual. Only layers 0 and 1: later layers get this from the end of the previous layer |
+| 1 | `hc_pack` | Normalize and pack the residual. Only layers 0 and 1: later layers get this from the end of the previous layer |
 | 2 | `hc_down_q8_m32` | Hyper-connection down projection |
 
 ### DeltaNet, 30 layers (all except 3, 7, 11 … 39)
@@ -73,7 +73,7 @@ token.
 
 | # | Kernel | Purpose |
 |---:|---|---|
-| 1 | `hc_pack_f32` | Add the attention output to the residual, normalize and pack |
+| 1 | `hc_pack` | Add the attention output to the residual, normalize and pack |
 | 2 | `hc_down_q8_m32` | Hyper-connection down projection |
 | 3 | `hc_up_mix_batch16` | Up projection and stream mix |
 | 4 | `moe_router_batch` ×2 | Router logits, then the shared expert's gate |
