@@ -19,8 +19,8 @@ struct ZeCopyBatch::State {
   ze_command_queue_handle_t queue{};
   ze_command_list_handle_t list{};
   ~State() {
-    if(list) zeCommandListDestroy(list);
-    if(queue) zeCommandQueueDestroy(queue);
+    if(list) ze_release(zeCommandListDestroy,list);
+    if(queue) ze_release(zeCommandQueueDestroy,queue);
   }
 
   [[nodiscard]] Status create(ZeContext& context) {

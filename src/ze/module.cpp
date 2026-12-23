@@ -36,7 +36,7 @@ Result<ZeModule> ZeModule::load(ZeContext& ctx, const std::string& path) {
 }
 
 ZeModule::~ZeModule() {
-  if (handle_) zeModuleDestroy(handle_);
+  if (handle_) ze_release(zeModuleDestroy,handle_);
 }
 
 Result<ZeKernel> ZeModule::kernel(std::string_view name) const {
@@ -60,6 +60,6 @@ Result<ZeKernel> ZeModule::kernel(std::string_view name) const {
 
 namespace zero {
 ZeKernel::~ZeKernel() {
-  if (handle_) zeKernelDestroy(handle_);
+  if (handle_) ze_release(zeKernelDestroy,handle_);
 }
 }

@@ -441,7 +441,9 @@ add_test(NAME ze_batch_gate COMMAND ze_batch_gate_test ${CMAKE_CURRENT_BINARY_DI
 add_executable(ze_batch_failure_test src/ze/batch_failure_test.cpp ${zero_ze_batch_sources})
 target_link_libraries(ze_batch_failure_test PRIVATE zero_ze)
 target_link_options(ze_batch_failure_test PRIVATE -Wl,--wrap=zeCommandListAppendLaunchKernelIndirect
-  -Wl,--wrap=zeCommandListAppendBarrier -Wl,--wrap=zeCommandQueueSynchronize -Wl,--wrap=zeEventQueryKernelTimestamp)
+  -Wl,--wrap=zeCommandListAppendBarrier -Wl,--wrap=zeCommandQueueSynchronize -Wl,--wrap=zeEventQueryKernelTimestamp
+  -Wl,--wrap=zeCommandQueueDestroy -Wl,--wrap=zeCommandListDestroy -Wl,--wrap=zeKernelDestroy -Wl,--wrap=zeModuleDestroy
+  -Wl,--wrap=zeContextDestroy -Wl,--wrap=zeMemFree)
 add_dependencies(ze_batch_failure_test ze_kernel_add)
 add_test(NAME ze_batch_failure COMMAND ze_batch_failure_test ${CMAKE_CURRENT_BINARY_DIR}/ze/add.bin)
 set_tests_properties(ze_batch_gate ze_batch_failure PROPERTIES RUN_SERIAL TRUE TIMEOUT 30)

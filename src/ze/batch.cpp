@@ -31,6 +31,7 @@ ZeBatch& ZeBatch::operator=(ZeBatch&&) noexcept = default;
 
 Status ZeBatch::usable() const {
   if (!state_) return failure("batch was moved from");
+  ZERO_CHECK(ze_usable());
   if (broken_) return failure("batch is unusable: an earlier operation failed while recording");
   return {};
 }

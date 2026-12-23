@@ -47,6 +47,6 @@ Result<ZeBuffer> ZeBuffer::view(const ZeBuffer& owner, size_t offset, size_t byt
 }
 
 ZeBuffer::~ZeBuffer() {
-  if (pointer_ && owns_) zeMemFree(context_,pointer_);
+  if (pointer_ && owns_) ze_release(zeMemFree,context_,pointer_);
 }
 }

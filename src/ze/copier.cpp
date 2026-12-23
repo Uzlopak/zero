@@ -26,11 +26,11 @@ struct ZeCopier::State {
   ~State() {
     // The GPU may still be reading a slot, which the buffers below free.
     for (Slot& slot:slots)
-      if (slot.pending) zeEventHostSynchronize(slot.done,UINT64_MAX);
+      if (slot.pending) ze_release(zeEventHostSynchronize,slot.done,UINT64_MAX);
     for (Slot& slot:slots)
-      if (slot.done) zeEventDestroy(slot.done);
-    if (pool) zeEventPoolDestroy(pool);
-    if (list) zeCommandListDestroy(list);
+      if (slot.done) ze_release(zeEventDestroy,slot.done);
+    if (pool) ze_release(zeEventPoolDestroy,pool);
+    if (list) ze_release(zeCommandListDestroy,list);
   }
 };
 

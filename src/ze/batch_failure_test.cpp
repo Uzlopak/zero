@@ -5,8 +5,9 @@
 #include <cstring>
 using namespace zero;
 namespace {
-enum class Fault {none,indirect,barrier,synchronize,timestamp};
+enum class Fault {none,indirect,barrier,synchronize,lost,timestamp};
 Fault fault=Fault::none;int countdown=0;
+int releases=0;  // driver calls that free something
 bool fail(Fault kind) {
   if(fault!=kind || countdown--!=0)return false;
   fault=Fault::none;return true;
@@ -22,8 +23,19 @@ extern "C" ze_result_t ZE_APICALL __wrap_zeCommandListAppendBarrier(ze_command_l
 }
 extern "C" ze_result_t ZE_APICALL __real_zeCommandQueueSynchronize(ze_command_queue_handle_t,uint64_t);
 extern "C" ze_result_t ZE_APICALL __wrap_zeCommandQueueSynchronize(ze_command_queue_handle_t q,uint64_t timeout) {
+  if(fail(Fault::lost)) { __real_zeCommandQueueSynchronize(q,timeout);return ZE_RESULT_ERROR_DEVICE_LOST; }
   return fail(Fault::synchronize)?ZE_RESULT_ERROR_UNKNOWN:__real_zeCommandQueueSynchronize(q,timeout);
 }
+#define COUNT_RELEASE(name,type) \
+  extern "C" ze_result_t ZE_APICALL __real_##name(type); \
+  extern "C" ze_result_t ZE_APICALL __wrap_##name(type handle) { ++releases;return __real_##name(handle); }
+COUNT_RELEASE(zeCommandQueueDestroy,ze_command_queue_handle_t)
+COUNT_RELEASE(zeCommandListDestroy,ze_command_list_handle_t)
+COUNT_RELEASE(zeKernelDestroy,ze_kernel_handle_t)
+COUNT_RELEASE(zeModuleDestroy,ze_module_handle_t)
+COUNT_RELEASE(zeContextDestroy,ze_context_handle_t)
+extern "C" ze_result_t ZE_APICALL __real_zeMemFree(ze_context_handle_t,void*);
+extern "C" ze_result_t ZE_APICALL __wrap_zeMemFree(ze_context_handle_t c,void* p) { ++releases;return __real_zeMemFree(c,p); }
 extern "C" ze_result_t ZE_APICALL __real_zeEventQueryKernelTimestamp(ze_event_handle_t,ze_kernel_timestamp_result_t*);
 extern "C" ze_result_t ZE_APICALL __wrap_zeEventQueryKernelTimestamp(ze_event_handle_t e,ze_kernel_timestamp_result_t* t) {
   return fail(Fault::timestamp)?ZE_RESULT_ERROR_UNKNOWN:__real_zeEventQueryKernelTimestamp(e,t);
@@ -67,8 +79,27 @@ void execute(ZeContext& ctx,const ZeKernel& add,const ZeBuffer& data) {
   batches[0]=test_value(ZeBatch::create(ctx,1));test_ok(batches[1].finish());
 }
 }
+namespace {
+// After a reset every release waits about half a second in the driver, minutes for a model's buffers. The process
+// must report the loss, refuse more work and leave the memory to its exit.
+void lose(const char* path) {
+  {
+    auto ctx=test_value(ZeContext::create());auto module=test_value(ZeModule::load(*ctx,path));auto add=test_value(module.kernel("add"));
+    auto data=test_value(ZeBuffer::create(*ctx,32));
+    auto batch=test_value(ZeBatch::create(*ctx,1)),other=test_value(ZeBatch::create(*ctx,1));
+    for(auto* b:{&batch,&other}){test_ok(b->add("run",add,grid,group,{data,data,data}));test_ok(b->prepare());}
+    fault=Fault::lost;countdown=0;
+    const auto lost=batch.run(),next=other.run(),fill=ctx->fill_zero(data.mapped(),4);
+    for(const auto* status:{&lost,&next,&fill})
+      test_require(!*status&&status->error().code==ErrorCode::level_zero&&status->error().message.contains("GPU was reset"),"a lost GPU was not reported");
+    releases=0;
+  }
+  test_require(releases==0,"cleanup called the driver after the GPU was lost");
+}
+}
 int main(int argc,char** argv) {
   test_require(argc==2,"usage: ze_batch_failure_test add.bin");
   auto ctx=test_value(ZeContext::create());auto module=test_value(ZeModule::load(*ctx,argv[1]));auto add=test_value(module.kernel("add"));
   auto data=test_value(ZeBuffer::create(*ctx,32));record(*ctx,add,data);execute(*ctx,add,data);
+  lose(argv[1]);  // last: the loss holds for the rest of the process
 }

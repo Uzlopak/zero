@@ -15,6 +15,16 @@ namespace zero {
 // Level Zero failure with the call named; `what` is the expression text.
 [[nodiscard]] Status ze_check(ze_result_t result, std::string_view what);
 
+// The driver has reported a lost device to ze_check. That holds for the rest of the process.
+[[nodiscard]] bool ze_lost() noexcept;
+[[nodiscard]] Status ze_usable();  // the error to report once it is lost
+
+// Destroy or free a driver object, for destructors. After a reset each such call waits about half a second in the
+// driver, minutes for a model's buffers, so a lost device's objects are left to the end of the process.
+template<class Call,class... Arguments> void ze_release(Call* call, Arguments... arguments) {
+  if (!ze_lost()) (void)call(arguments...);
+}
+
 // The first Arc 140T of any driver: its context and its first compute queue group. Other
 // objects borrow it and must not outlive it.
 class ZeContext {

@@ -110,9 +110,9 @@ Status ZePagedMemory::trim(size_t keep) {
 ZePagedMemory::~ZePagedMemory() {
   for (auto& page:pages_) {
     page.dma.reset();
-    if (page.bytes) zeVirtualMemUnmap(context_.context(),buffer_.data<char>()+page.offset,page.bytes);
-    zePhysicalMemDestroy(context_.context(),page.handle);
+    if (page.bytes) ze_release(zeVirtualMemUnmap,context_.context(),buffer_.data<char>()+page.offset,page.bytes);
+    ze_release(zePhysicalMemDestroy,context_.context(),page.handle);
   }
-  if (buffer_.mapped()) zeVirtualMemFree(context_.context(),buffer_.mapped(),reserved_);
+  if (buffer_.mapped()) ze_release(zeVirtualMemFree,context_.context(),buffer_.mapped(),reserved_);
 }
 }

@@ -9,8 +9,8 @@ struct PendingPool {
 };
 }
 ZeQueries::~ZeQueries() {
-  for (const auto query:queries_) zetMetricQueryDestroy(query);
-  for (const auto pool:pools_) zetMetricQueryPoolDestroy(pool);
+  for (const auto query:queries_) ze_release(zetMetricQueryDestroy,query);
+  for (const auto pool:pools_) ze_release(zetMetricQueryPoolDestroy,pool);
 }
 
 Result<zet_metric_query_handle_t> ZeQueries::make(const ZeMetrics& metrics) {

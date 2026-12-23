@@ -7,7 +7,7 @@ namespace zero {
 struct ZeBatch::State {
   struct Queue {
     ze_command_queue_handle_t handle{};
-    ~Queue() { if (handle) zeCommandQueueDestroy(handle); }
+    ~Queue() { if (handle) ze_release(zeCommandQueueDestroy,handle); }
   };
   ZeContext* ctx{};
   std::vector<std::shared_ptr<const void>> pins;
@@ -49,20 +49,20 @@ struct ZeBatch::State {
   std::vector<zet_metric_query_handle_t> counted;  // per dispatch; null: not counted
   ~State() {
     // Recorded commands borrow kernels, buffers and events until their queue completes, including a held run.
-    if (pending) {
+    if (pending && !ze_lost()) {
       if (hold) zeEventHostSignal(hold);
       if (conditional) (void)conditional->cancel();
       zeCommandQueueSynchronize(execution_queue(),std::numeric_limits<uint64_t>::max());
     }
     relinquish();
-    for (auto event : events) zeEventDestroy(event);
-    if (hold) zeEventDestroy(hold);
-    if (hold_pool) zeEventPoolDestroy(hold_pool);
-    if (flush) zeEventDestroy(flush);
-    if (flush_pool) zeEventPoolDestroy(flush_pool);
-    for (auto list:plain) zeCommandListDestroy(list);
-    for (auto list:timed) zeCommandListDestroy(list);
-    for (auto pool : pools) zeEventPoolDestroy(pool);
+    for (auto event : events) ze_release(zeEventDestroy,event);
+    if (hold) ze_release(zeEventDestroy,hold);
+    if (hold_pool) ze_release(zeEventPoolDestroy,hold_pool);
+    if (flush) ze_release(zeEventDestroy,flush);
+    if (flush_pool) ze_release(zeEventPoolDestroy,flush_pool);
+    for (auto list:plain) ze_release(zeCommandListDestroy,list);
+    for (auto list:timed) ze_release(zeCommandListDestroy,list);
+    for (auto pool : pools) ze_release(zeEventPoolDestroy,pool);
   }
 };
 }

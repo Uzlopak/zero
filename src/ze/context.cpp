@@ -1,11 +1,28 @@
 #include "ze/context.hpp"
-#include <cstdlib>
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
+#include <cstdlib>
 
 namespace zero {
+namespace {
+std::atomic<bool> device_lost=false;
+}
+
+bool ze_lost() noexcept { return device_lost; }
+
+Status ze_usable() {
+  if (!ze_lost()) return {};
+  return failure("the GPU was reset after a fault or a hang (see `journalctl -k`); start zero again",
+                 ErrorCode::level_zero,static_cast<int32_t>(ZE_RESULT_ERROR_DEVICE_LOST));
+}
+
 Status ze_check(ze_result_t result, std::string_view what) {
   if (result==ZE_RESULT_SUCCESS) return {};
+  if (result==ZE_RESULT_ERROR_DEVICE_LOST) {
+    device_lost=true;
+    return ze_usable();
+  }
   char code[16];
   std::snprintf(code,sizeof code,"0x%x",static_cast<unsigned>(result));
   return failure(std::string(what)+" failed with "+code,ErrorCode::level_zero,static_cast<int32_t>(result));
@@ -92,6 +109,7 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create(bool query_metrics) {
 
 Status ZeContext::fill_zero(void* destination, size_t bytes) {
   if (!bytes) return {};
+  ZERO_CHECK(ze_usable());
   const std::lock_guard lock(immediate_mutex_);
   const uint8_t zero=0;
   return ze_check(zeCommandListAppendMemoryFill(immediate_,destination,&zero,1,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryFill");
@@ -99,6 +117,7 @@ Status ZeContext::fill_zero(void* destination, size_t bytes) {
 
 Status ZeContext::copy(void* destination, const void* source, size_t bytes) {
   if (!bytes) return {};
+  ZERO_CHECK(ze_usable());
   const std::lock_guard lock(immediate_mutex_);
   return ze_check(zeCommandListAppendMemoryCopy(immediate_,destination,source,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryCopy");
 }
@@ -106,6 +125,7 @@ Status ZeContext::copy(void* destination, const void* source, size_t bytes) {
 Status ZeContext::copy_rows(void* dst, size_t dst_pitch, const void* src, size_t src_pitch,
                             size_t row_bytes, uint32_t rows) {
   if (!row_bytes || !rows) return {};
+  ZERO_CHECK(ze_usable());
   if (!dst || !src || dst_pitch < row_bytes || src_pitch < row_bytes ||
       dst_pitch > UINT32_MAX || src_pitch > UINT32_MAX)
     return failure("invalid pitched copy dimensions",ErrorCode::validation);
@@ -117,7 +137,7 @@ Status ZeContext::copy_rows(void* dst, size_t dst_pitch, const void* src, size_t
 
 ZeContext::~ZeContext() {
   metrics_.reset();  // deactivates its group on the context
-  if (immediate_) zeCommandListDestroy(immediate_);
-  if (context_) zeContextDestroy(context_);
+  if (immediate_) ze_release(zeCommandListDestroy,immediate_);
+  if (context_) ze_release(zeContextDestroy,context_);
 }
 }

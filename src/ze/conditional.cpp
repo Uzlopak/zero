@@ -53,9 +53,9 @@ Result<std::unique_ptr<ZeConditional>> ZeConditional::create(ZeContext& ctx) {
 }
 
 ZeConditional::~ZeConditional() {
-  if (request_) zeEventDestroy(request_);
-  if (reply_) zeEventDestroy(reply_);
-  if (pool_) zeEventPoolDestroy(pool_);
+  if (request_) ze_release(zeEventDestroy,request_);
+  if (reply_) ze_release(zeEventDestroy,reply_);
+  if (pool_) ze_release(zeEventPoolDestroy,pool_);
 }
 
 Result<ZeConditional::Label*> ZeConditional::label(ze_command_list_handle_t list,const std::string& name) {
