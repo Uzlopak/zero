@@ -16,6 +16,9 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 - Find which kernel the engine really picks for Qwen4 (16 key heads, 32 value heads), in which phase (prompt, plain decode, MTP verify)
   and at how many tokens. Bench cases must have those shapes; a `1g` case may match no engine shape.
 - Say how much of a token or round the kernel takes. That bounds what tuning can give.
+- Measure a baseline at the engine's shapes before building anything. `ple_conv_m`'s old `1g` case favoured `simd16` by 20 %; at 4 tokens it lost.
+- Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left.
+- Look at the kernels right before and after. Fusing `ple_gate` with its three norms gave far more than tuning it alone.
 
 ## 2. Check every claim of a review
 
@@ -25,6 +28,7 @@ Look each claim up in the `.asm`. Fix the true ones without asking, build what i
 ## 3. Build variants
 
 Build every reasonable variant without asking; guesses about speed are often wrong.
+Vary the split of the work first: channels and tokens a thread, message size, group size. Then try 256 registers.
 
 1. Copy the shipped dump to `studio/<kernel>/variants/<name>/` and edit `.text.<kernel>.asm`. Name it after what it does.
 2. List it under `variants:` in the case files, with its grid and group.
@@ -35,6 +39,8 @@ Beyond the pitfalls in the docs:
 - A register written by an in-order instruction needs its wait (`I@n`, `F@n`, `A@1`) even 3 or 4 instructions later.
 - A transposed load writes the whole register: wait for its `$n.dst` before writing another part of it.
 - Check that setup code has not overwritten a payload register before reading it.
+- Carry from `acc0.0` arrives only in the same lane (`.0`). A wrong lane fails only now and then, often after the GPU was idle.
+- Every variant folder runs in every case, listed or not, so all test shapes must fit all variants.
 - 64-bit pointers save 4-5 us a dispatch, which helps short dispatches; surfaces were faster for long ones. Measure both.
 
 ## 4. Prove the bits
@@ -42,9 +48,13 @@ Beyond the pitfalls in the docs:
     build/ze_studio studio/<kernel>/tests/<case>.yaml --kernels build/ze --variants build/studio
 
 - The `shipped` column must say `same`. Run it several times: a missing wait can fail only now and then.
-- `WRONG` compares with the CPU reference. With `same` beside it, the shipped kernel differs equally, so it is not the variant's fault.
+- `WRONG` compares with the CPU reference. With `same` beside it, the shipped kernel differs equally, so it is not the variant's fault. Find the
+  source: compare the GPU and the FP32 reference with the exact result in double. A function of one float can be tested for all 4.3 billion
+  inputs in about 30 s.
+- Derive `tolerance` and `absolute` from those measured errors and keep them close to what is observed. Get the user's agreement, then
+  confirm that a deliberately wrong kernel still shows `WRONG`.
 - Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.
-- Cover edge values, 0 tokens, other head counts, and guards behind each output. An output that is also an input must be listed in
+- Cover edge values, 0 tokens, width 0, other head counts, and guards behind each output. An output that is also an input must be listed in
   `outputs:`, or it is not reset between variants.
 - New arguments: a case passes the same arguments to every variant, so compare old and new in a small C++ check
   (`studio/gdn_replay/check.cpp` is an example).
@@ -63,13 +73,16 @@ Beyond the pitfalls in the docs:
 
 ## 6. Ship the winner
 
-1. Copy the variant over `shaders/<group>/<kernel>/`, update the `.cl`, and update grid and arguments in every caller and test.
+1. Keep the old `zero` with its `ze` folder for step 3. Copy the variant over `shaders/<group>/<kernel>/`, update the `.cl`, and update grid
+   and arguments in every caller and test. Compile the `.cl` and check that it gives the assembly's bits.
 2. Build with `--parallel 4`, then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
-3. If the engine changed, compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--nvfp4`, `--dflash2`,
-   checkpoints. Say which paths were not run.
+3. If the engine changed, compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--draft`,
+   `-md <DFlash 2 folder>` with `-ctk nvfp4 -ctv nvfp4`, f32 greedy, checkpoints. First check that the old and new kernel files differ. Say
+   which paths were not run.
 4. For a new "must call X first" rule, take the call out once and see a test fail, then restore it.
+   After removing a buffer, check the scratch-memory test and the memory really allocated.
 5. A kernel the engine no longer runs leaves `shaders/`: confirm its assembly is kept as a variant, move the tests to a simpler reference,
-   and `git mv` its folder to `studio/_archive/`.
+   and `git mv` its folder to `studio/_archive/`. A replaced kernel is archived as `<kernel>_old`.
 
 ## 7. Record it
 
@@ -80,5 +93,6 @@ Beyond the pitfalls in the docs:
 ## 8. Report and commit
 
 - Lead with the result in plain words, then a small table of before and after. Name what failed, what was not tested, and what is noise.
+- The inventory's send count is lines in the file, not messages sent. Loops and unused paths distort it: compare messages a row.
 - Commit only when asked, on master, and leave the user's staged files alone until then. Separate an engine change from a cleanup.
   Never push unasked.
