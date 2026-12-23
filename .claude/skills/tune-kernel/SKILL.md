@@ -8,6 +8,15 @@ description: Improve a Level Zero kernel of this repo through the kernel studio 
 New code starts in `studio/`, never in `shaders/`. Only a measured winner is copied to `shaders/`, under the kernel's own name.
 No second production kernel such as `<kernel>_log1p`.
 
+A kernel in `shaders/` is named after its job: `<family>_<step>_<phase>`, such as `hc_down_prefill`.
+
+- Phase, where versions of one step differ by it: `_prefill` (prompts), `_decode` (one token at a time), `_verify` (MTP check, 1-8 tokens).
+- Look up every caller before naming. `hc_down_prefill` runs before attention, DeltaNet and the experts, so `attn_` would be wrong.
+- Leave out number formats, token counts and techniques, unless two kernels for the same job differ only in that (`dense_q5k`, `dense_q6k`).
+  They change with tuning: `hc_up_mix_batch16` takes 32 tokens today.
+- Older names such as `_m8` or `_row` stay until the user asks for a rename. A rename changes only names: kernel, engine, profile labels, tests,
+  build, docs and studio. The assembly stays byte-identical; `evidence/` and `studio/_archive/` keep the old names.
+
 Read first: `docs/kernel-studio.md` (layout, case format, assembly pitfalls), `studio/<kernel>/README.md` (what was already tried,
 so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 
@@ -20,10 +29,10 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 - Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left.
   At the limit, stop: rows that threads share already come from the cache, so keeping them in registers saved `ple_conv_m` nothing.
 - Look at the kernels right before and after. Fusing `ple_gate` with its three norms gave far more than tuning it alone.
-  Work moved into a kernel that reads its input many times is repeated as often: `hc_down_q8_m32` reads each token 33 times, so taking over the
+  Work moved into a kernel that reads its input many times is repeated as often: `hc_down_prefill` reads each token 33 times, so taking over the
   packing of `hc_pack` gained nothing.
 - Below the memory limit, find what sets the pace: time throwaway copies in `build/`, one without the arithmetic and one without the loads (keep
-  every address valid). Read `fpu%` and `stall%` in the counters. A full-looking instruction count proves nothing: `hc_down_q8_m32` seemed
+  every address valid). Read `fpu%` and `stall%` in the counters. A full-looking instruction count proves nothing: `hc_down_prefill` seemed
   saturated and was stalled 22 % of the time.
 
 ## 2. Check every claim of a review
@@ -69,7 +78,7 @@ Beyond the pitfalls in the docs:
   - `rA` and `rB` collide when `A / 2` and `B / 2` (rounded down) are equal mod 16: 32 or 64 apart, or the two halves of a pair such as `r34` and
     `r35`. A scalar such as `r35.3<0>` counts as its whole register. `dpas` hardly cares (up to 4 %).
   - Keep running sums in `acc0`-`acc7` (`acc0`-`acc3` with 128 registers), so that a `mad` reads two registers and not three.
-  - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_q8_m32` 2-4 %.
+  - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_prefill` 2-4 %.
   - It matters only where arithmetic sets the pace. At the memory limit it gives nothing.
   - `hc_up_mix_batch16` and `hc_up_mix_pack16`: 32 partial sums in registers became 8 at a time in `acc0`-`acc7`, 6-9 % faster with the same bits.
     Renaming the weights alone gave 0-1 % there.
@@ -104,7 +113,7 @@ Beyond the pitfalls in the docs:
 - Derive `tolerance` and `absolute` from those measured errors and keep them close to what is observed. Get the user's agreement, then
   confirm that a deliberately wrong kernel still shows `WRONG`.
   Try a coarse and a fine mistake, and note in the README what the limit misses.
-  To measure one step alone, feed the kernel inputs that make everything before it exact (`studio/hc_down_q8_m32/compare/silu.cpp`: one live
+  To measure one step alone, feed the kernel inputs that make everything before it exact (`studio/hc_down_prefill/compare/silu.cpp`: one live
   channel), and keep one case exact for the part that is.
 - A shortcut in the arithmetic (a dropped scaling, a clamp) needs the old kernel's bits for every float, not only for the test noise.
 - Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.

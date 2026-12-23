@@ -4,7 +4,7 @@
 namespace zero {
 Result<Qwen4ZeHc> Qwen4ZeHc::create(ZeContext& context, const std::string& directory) {
   ZERO_ASSIGN(norm,Loaded::load(context,directory,"hc_norm"));
-  ZERO_ASSIGN(down,Loaded::load(context,directory,"hc_down_q8"));
+  ZERO_ASSIGN(down,Loaded::load(context,directory,"hc_down_decode"));
   ZERO_ASSIGN(dense,Loaded::load(context,directory,"dense_proj_q8"));
   ZERO_ASSIGN(up,Loaded::load(context,directory,"hc_up_q6k"));
   ZERO_ASSIGN(mix,Loaded::load(context,directory,"hc_mix"));
@@ -17,7 +17,7 @@ Result<Qwen4ZeHc> Qwen4ZeHc::create(ZeContext& context, const std::string& direc
 
 Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& residual, const Weights& w,
                       const State& state, bool inject) const {
-  // hc_down_q8 takes two rows per group; hc_up_q6k eight rows per subgroup of 8 and four subgroups per
+  // hc_down_decode takes two rows per group; hc_up_q6k eight rows per subgroup of 8 and four subgroups per
   // stream, so 32 values of each stream per group (both fixed in the kernels, as are the four streams).
   constexpr uint32_t down_rows=2, up_values=32;
   if (s.streams!=4 || !s.rank || s.rank>UINT32_MAX-s.streams || !s.width || s.width%128 ||
@@ -39,12 +39,12 @@ Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& r
         {state.normed,state.gate,state.mixed,ZeArg::u32(s.width),ZeArg::u32(s.streams)});
   }
   // The head mixer's Q8_0 up matrix has no fused mix: it needs the normed streams, which hc_norm writes
-  // beside hc_down (both only read the residual).
+  // beside hc_down_decode (both only read the residual).
   if (w.up_scales)
     ZERO_CHECK(batch.add("hc_norm",norm_.kernel,{s.streams,1,1},{32,1,1},
         {residual,w.norm,state.normed,ZeArg::u32(s.width),ZeArg::f32(s.epsilon),ZeArg::u32(s.streams)},false));
   // Its store scales by 1/streams and puts the first `rank` rows through SiLU; group 0 stores the norms.
-  ZERO_CHECK(batch.add("hc_down",down_.kernel,{(rows+down_rows-1)/down_rows,1,1},{128,1,1},
+  ZERO_CHECK(batch.add("hc_down_decode",down_.kernel,{(rows+down_rows-1)/down_rows,1,1},{128,1,1},
       {residual,w.norm,w.down_words,w.down_scales,state.low,state.norms,ZeArg::u32(s.width),ZeArg::u32(rows),
        ZeArg::u32(s.rank),ZeArg::f32(1.f/float(s.streams)),ZeArg::f32(s.epsilon)}));
   if (w.up_scales) {

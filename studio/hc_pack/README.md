@@ -2,7 +2,7 @@
 
 Called `hc_pack_f32` until 2026-12-23.
 
-Runs in the prompt path, before every `hc_down_q8_m32` that `moe_hc_pack` does not already serve: once a layer after attention, and at the start of layers 0 and 1. It adds the attention
+Runs in the prompt path, before every `hc_down_prefill` that `moe_hc_pack` does not already serve: once a layer after attention, and at the start of layers 0 and 1. It adds the attention
 output to the residual (`combine`), writes residual x norm weight in a rearranged copy (`packed`), and writes one norm per stream.
 
 ## At the memory limit (2026-12-23): nothing shipped
@@ -19,7 +19,7 @@ Times in a loop with warm caches, three runs each, 128 threads a stream as in th
 The limit is about 69.5 GB/s, so faster instructions give nothing. That is why `grf256`, `grf256-stateful` and the three `sq-*` orders were all level or slower.
 Only moving less data can help. Without the packed copy, or without the residual's store, it takes 1.06 ms.
 
-## Together with hc_down_q8_m32 (1,024 tokens, combine)
+## Together with hc_down_prefill (1,024 tokens, combine)
 
 | what | pack | down | pair | bits |
 |---|---|---|---|---|

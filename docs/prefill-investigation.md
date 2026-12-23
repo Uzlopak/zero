@@ -461,7 +461,7 @@ The results support a modest benefit over separate chunks under some
 conditions. They do not establish parity with the original paired layout.
 
 In four separate profiles per layout, the second chunk's attention
-`hc_down_q8_m32` took 2.46 ms per layer at the median, up from 1.71 ms
+`hc_down_prefill` took 2.46 ms per layer at the median, up from 1.71 ms
 across 160 dispatches per layout. Overall HC projection time rose from
 320.23 to 353.10 ms. The two embedding dispatches together cost under
 2 ms in the initial profiles. Swapping the normalized input with a
@@ -475,7 +475,7 @@ I also tested recording each chunk's next attention down projection
 immediately after its fused expert sum and normalization. This moved
 work across the layer boundary only after the first joint layer and
 skipped the transition into PLE. Both real-model exact checks passed.
-Over two profiles per schedule, total `hc_down_q8_m32` time fell from
+Over two profiles per schedule, total `hc_down_prefill` time fell from
 358.57 to 333.62 ms. Moving only the second chunk's projection yielded
 348.52 ms. The two-chunk change lost its advantage in unprofiled
 `zero bench` runs, winning one comparison and losing the other. Four

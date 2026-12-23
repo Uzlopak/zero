@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
     }
     test_ok(qwen4_hc_mix(n,g,m));
     const std::string at=q5k?" (Q5_K)":"";
-    // The trunk keeps the norm and the gates inside its kernels; hc_down stores the per-stream norms for the
+    // The trunk keeps the norm and the gates inside its kernels; hc_down_decode stores the per-stream norms for the
     // mix. The Q5_K path writes the normed streams and the gates.
     if (q5k) {
       close(("normed"+at).c_str(),{normed.data<float>(),wide},n);

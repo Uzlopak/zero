@@ -1,0 +1,25 @@
+# hc_down_prefill with eight tokens: one partial tile holding two full four-token panels.
+name: hc_down_prefill-eight
+reference: hc_down_prefill
+elements: 2080
+tolerance: 4e-7
+loose: SiLU rounds differently (3.6e-07 at most over a billion values); the sums are exact, see the gate case
+buffers:
+  packed: {bytes: 262144, fill: noise}
+  norms: {bytes: 128, fill: noise}
+  words: {bytes: 2129920, fill: bits}
+  scales: {bytes: 133120, fill: fp16}
+  y: {bytes: 8448}
+stages:
+  - kernel: hc_down_prefill
+    grid: [33, 1, 1]
+    group: [128, 1, 1]
+    args: [packed, norms, words, scales, y, 8]
+    variants:
+      chains8:                 {grid: [33, 1, 1], group: [128, 1, 1]}
+      rows-in-lanes:           {grid: [33, 1, 1], group: [128, 1, 1]}
+      shipped-channels-in-lanes:   {grid: [33, 1, 1], group: [128, 1, 1]}
+      rows-in-lanes-shifted-compacted:   {grid: [33, 1, 1], group: [128, 1, 1]}
+      rows-in-lanes-64-tokens-shifted: {grid: [33, 1, 1], group: [128, 1, 1]}
+      shifted-weights:         {grid: [33, 1, 1], group: [128, 1, 1]}
+outputs: [y]

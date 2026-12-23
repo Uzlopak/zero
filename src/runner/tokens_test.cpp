@@ -177,11 +177,11 @@ void down_edges(ZeContext& context, const Qwen4ZeKernel& one, const Qwen4ZeKerne
   }
 }
 
-// hc_down_q8 and hc_up_q6k per token against hc_down_q8_m8 and hc_up_q6k_m8, at the model's shape.
+// hc_down_decode and hc_up_q6k per token against hc_down_verify and hc_up_q6k_m8, at the model's shape.
 void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) {
   constexpr uint32_t streams=4, width=2048, total=streams*width, rank=256, n=rank+streams;
-  const auto down=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_q8"));
-  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_q8_m8"));
+  const auto down=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_decode"));
+  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_verify"));
   const auto up=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k"));
   const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k_m8"));
   down_edges(context,down,down_m);
@@ -215,10 +215,10 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
     auto batch=test_value(ZeBatch::create(context,2*m+2));
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (uint32_t t=0;t<m;++t)
-      test_ok(batch.add("hc_down_q8",down.kernel,{(n+1)/2,1,1},{128,1,1},
+      test_ok(batch.add("hc_down_decode",down.kernel,{(n+1)/2,1,1},{128,1,1},
           {ZeArg(residual,size_t(t)*total*4),norm,q8,q8_scales,ZeArg(low,size_t(t)*n*4),ZeArg(norms,size_t(t)*streams*4),
            u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f)}));
-    test_ok(batch.add("hc_down_q8_m8",down_m.kernel,{(n+1)/2,1,1},{128,1,1},
+    test_ok(batch.add("hc_down_verify",down_m.kernel,{(n+1)/2,1,1},{128,1,1},
         {residual,norm,q8,q8_scales,low_m,norms_m,u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(m)}));
     // Both up kernels read the same (per-token) low rows and norms.
     for (uint32_t t=0;t<m;++t)
@@ -230,8 +230,8 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
     test_ok(batch.prepare());
     test_ok(batch.run());
     const std::string at=" m="+std::to_string(m);
-    identical("hc_down_q8_m8"+at,low,low_m,size_t(m)*n);
-    identical("hc_down_q8_m8 norms"+at,norms,norms_m,size_t(m)*streams);
+    identical("hc_down_verify"+at,low,low_m,size_t(m)*n);
+    identical("hc_down_verify norms"+at,norms,norms_m,size_t(m)*streams);
     identical("hc_up_q6k_m8"+at,mixed,mixed_m,size_t(m)*width);
     const auto check_tail=[&](const ZeBuffer& out,size_t stride,const char* name) {
       const auto* tail=out.data<float>()+m*stride;

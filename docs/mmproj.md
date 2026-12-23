@@ -1077,7 +1077,7 @@ flowchart LR
   shared["Shared expert"] --> fuse{"Eligible FFN with next attention?"}
   routed["Eight routed outputs"] --> fuse
   fuse -->|Yes| combined["moe_hc_pack"]
-  combined --> next["hc_down_q8_m32"]
+  combined --> next["hc_down_prefill"]
   fuse -->|No| sum["moe_sum"]
   sum --> block["FP32 block"]
   block --> pack["hc_pack"]

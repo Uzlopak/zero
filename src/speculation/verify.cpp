@@ -49,7 +49,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     ZERO_ASSIGN(pending,weights.pending_gdn(directory,config));
     v->pending_=pending;
   }
-  for (const char* name:{"embed_q5k","hc_norm","hc_down_q8_m8","hc_up_q6k_m8","hc_mix","hc_combine","dense_q5k_m8",
+  for (const char* name:{"embed_q5k","hc_norm","hc_down_verify","hc_up_q6k_m8","hc_mix","hc_combine","dense_q5k_m8",
        "dense_proj_q8_m8","dense_q6k_m8","conv","gdn_out_sigmoid","conv_commit","attn_prep","attn_g8",
        "attn_merge","ple_bf16_m","moe_router_m8","moe_top","moe_iq4xs_m8","moe_q4k_m8","swiglu","moe_sum",v->ple_decoder_,
        "ple_gate","ple_conv_m","ple_accept","greedy","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {

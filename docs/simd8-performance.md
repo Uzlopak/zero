@@ -203,7 +203,7 @@ both the busy experts and the many short tails.
 
 ## Reuse work outside matrix multiplication
 
-* **[HC down](../shaders/qwen4/hc/hc_down_q8_m32/.text.hc_down_q8_m32.asm)**
+* **[HC down](../shaders/qwen4/hc/hc_down_prefill/.text.hc_down_prefill.asm)**
   uses 256 GRFs for up to 32 tokens × 8 rows. Each input feeds two
   sets of four independent dots. Keep four inputs in flight by reusing
   the address and unpack registers once the weights are ready. Refill
@@ -542,7 +542,7 @@ preserve the stored numbers exactly.
   Eight unprofiled samples per variant averaged 630.8 PP512 for 8 × 32,
   628.7 for the previous 32 × 32 and 626.0 for the revised 32 × 32.
   TG128 averaged 23.67, 23.67 and 23.68 respectively. Five-token
-  verification dispatches `hc_down_q8_m8` separately.
+  verification dispatches `hc_down_verify` separately.
 * **Separate the short-tile gain from the model result.** The 8 × 32
   port loaded four scales at a time, converted the aligned low byte
   of each Q8 word directly to FP32, and fetched the third stream while

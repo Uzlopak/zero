@@ -27,7 +27,7 @@ struct HcPrefill {
 
   [[nodiscard]] Status down(const ZeBuffer& weight,const Qwen4ZeQ8& q8,bool packed) const {
     if (!packed) ZERO_CHECK(pack(weight,false));
-    return batch.add("hc_down_q8_m32",kernels.at("hc_down_q8_m32").kernel,{(rows+7)/8,(tokens+31)/32,1},{128,1,1},
+    return batch.add("hc_down_prefill",kernels.at("hc_down_prefill").kernel,{(rows+7)/8,(tokens+31)/32,1},{128,1,1},
         {buffer("key_normed"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),ZeArg::u32(tokens)});
   }
 

@@ -1,0 +1,19 @@
+# hc_down_verify for one token (the decode path, m <= 2), same rows and width as hc_down_verify.yaml.
+name: hc_down_verify-one-token
+reference: hc_down_verify
+elements: 5
+buffers:
+  x: {bytes: 262144, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  words: {bytes: 40960, fill: bits}
+  scales: {bytes: 2560, fill: fp16}
+  y: {bytes: 4096}
+  norms: {bytes: 256}
+stages:
+  - kernel: hc_down_verify
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, words, scales, y, norms, 2048, 5, 3, 0.25, 0.000001, 1]
+    variants:
+      grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y, norms]

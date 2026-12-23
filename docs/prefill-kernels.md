@@ -35,7 +35,7 @@ experts, no drafting and one sequence, as recorded by
 | # | Kernel | Purpose |
 |---:|---|---|
 | 1 | `hc_pack` | Normalize and pack the residual. Only layers 0 and 1: later layers get this from the end of the previous layer |
-| 2 | `hc_down_q8_m32` | Hyper-connection down projection |
+| 2 | `hc_down_prefill` | Hyper-connection down projection |
 
 ### DeltaNet, 30 layers (all except 3, 7, 11 … 39)
 
@@ -74,7 +74,7 @@ token.
 | # | Kernel | Purpose |
 |---:|---|---|
 | 1 | `hc_pack` | Add the attention output to the residual, normalize and pack |
-| 2 | `hc_down_q8_m32` | Hyper-connection down projection |
+| 2 | `hc_down_prefill` | Hyper-connection down projection |
 | 3 | `hc_up_mix_batch16` | Up projection and stream mix |
 | 4 | `moe_router_batch` ×2 | Router logits, then the shared expert's gate |
 | 5 | `moe_top` | Pick 8 of 256 experts per token |
@@ -93,7 +93,7 @@ token.
 | # | Kernel | Purpose |
 |---:|---|---|
 | 1 | `hc_norm` | Normalize the last token's residual |
-| 2 | `hc_down_q8` | Down projection |
+| 2 | `hc_down_decode` | Down projection |
 | 3 | `dense_proj_q8` | Up projection |
 | 4 | `hc_mix` | Mix the four streams |
 | 5 | `dense_q6k_head` | Logits |

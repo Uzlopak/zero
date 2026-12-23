@@ -1,0 +1,19 @@
+# hc_down_verify over 8 tokens, width 2560 and 100000 rows: words are 1.02 GB, about 1.07 GB in all. Correctness only.
+name: hc_down_verify-1g
+reference: hc_down_verify
+elements: 800000
+buffers:
+  x: {bytes: 327680, fill: noise}
+  w: {bytes: 40960, fill: noise}
+  words: {bytes: 1024000000, fill: bits}
+  scales: {bytes: 64000000, fill: fp16}
+  y: {bytes: 3200000}
+  norms: {bytes: 128}
+stages:
+  - kernel: hc_down_verify
+    grid: [50000, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, words, scales, y, norms, 2560, 100000, 256, 0.25, 0.000001, 8]
+    variants:
+      grf256: {grid: [50000, 1, 1], group: [128, 1, 1]}
+outputs: [y, norms]

@@ -56,7 +56,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     if (rank!=256 || hidden%32) return failure("Qwen4: unsupported hyper-connection shape");
-    ZERO_CHECK(add("hc_down_q8_m8",{(lows+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
+    ZERO_CHECK(add("hc_down_verify",{(lows+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
         buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
     // Four SIMD8 subgroups per stream each project two columns of the same gate tile.
     ZERO_CHECK(add("hc_up_q6k_m8",{hidden/8,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
@@ -233,7 +233,7 @@ Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
   // The head mixer as one-token decoding runs it (no inject rows, a Q8_0 up matrix and a separate mix).
   ZERO_CHECK(batch.add("hc_norm",kernels_.at("hc_norm").kernel,{streams*m,1,1},{32,1,1},
       {buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),u(streams)},false));
-  ZERO_CHECK(add("hc_down_q8_m8",{(rank+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
+  ZERO_CHECK(add("hc_down_verify",{(rank+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
       buffer("norms"),u(hidden),u(rank),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
   ZERO_CHECK(batch.add("hc_up",kernels_.at("dense_proj_q8_m8").kernel,{(wide+7)/8,1,1},{128,1,1},
       {buffer("low"),*up.words,*up.scales,buffer("gate"),u(rank),u(wide),u(m)}));

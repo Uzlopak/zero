@@ -1,1 +1,1 @@
-Leaves the packed copy unwritten on purpose, so every case fails. Runs only with hc_down_q8_m32/variants/residual-input: see hc_pack/pair/check.cpp.
+Leaves the packed copy unwritten on purpose, so every case fails. Runs only with hc_down_prefill/variants/residual-input: see hc_pack/pair/check.cpp.

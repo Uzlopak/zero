@@ -19,13 +19,13 @@ int main(int argc,char** argv) {
         std::string(name)+" uses scratch");
     return loaded;
   };
-  const auto pack=load("hc_pack"),down=load("hc_down_q8_m32");
+  const auto pack=load("hc_pack"),down=load("hc_down_prefill");
   const auto& pi=pack.kernel.info();
   const auto& di=down.kernel.info();
   test_require(pi.registers==128 && pi.subgroup_size==8 && pi.local_bytes==64,"unexpected HC pack resources");
   test_require(di.registers==256 && di.subgroup_size==8 && di.local_bytes==2*16*32*8*sizeof(float),
                "unexpected HC down resources");
-  const auto combine=load("hc_combine"),scalar=load("hc_down_q8");
+  const auto combine=load("hc_combine"),scalar=load("hc_down_decode");
   constexpr uint32_t capacity=136,width=2048,streams=4,wide=width*streams,n=260,rank=256;
   constexpr uint32_t sentinel=0x7fc0cd00u;
   std::mt19937 rng(193);

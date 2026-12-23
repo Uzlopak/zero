@@ -22,7 +22,7 @@ class Qwen4ZeHc {
     // run as plain dense products between hc_norm, hc_low and hc_mix, and `normed` and `gate` are written.
     bool q5k=false;
   };
-  // norms: the per-stream RMS scales hc_down stores for the mix (at least `streams` floats). normed and
+  // norms: the per-stream RMS scales hc_down_decode stores for the mix (at least `streams` floats). normed and
   // gate are written only by the head mixer (up_scales) and the MTP block (q5k).
   struct State { const ZeBuffer &normed, &low, &gate, &mixed, &norms; };
   // mixed = the block input. `inject` is false for the head mixer, whose down
@@ -37,7 +37,7 @@ class Qwen4ZeHc {
   Qwen4ZeHc(Loaded n, Loaded d, Loaded q, Loaded u, Loaded m, Loaded c, Loaded q5, Loaded l)
       : norm_(std::move(n)), down_(std::move(d)), dense_(std::move(q)), up_(std::move(u)), mix_(std::move(m)),
         combine_(std::move(c)), q5k_(std::move(q5)), low_(std::move(l)) {}
-  // down_: hc_down_q8, the stream norm folded in, with the scale and SiLU; up_: hc_up_q6k with the mix
+  // down_: hc_down_decode, the stream norm folded in, with the scale and SiLU; up_: hc_up_q6k with the mix
   // folded in; dense_: dense_proj_q8, for a Q8_0 up matrix (then norm_ and mix_ run separately).
   // q5k_: dense_q5k; low_: hc_low, the down epilogue after it.
   Loaded norm_, down_, dense_, up_, mix_, combine_, q5k_, low_;

@@ -1,7 +1,7 @@
 // The hyper-connection up projection with the stream mix folded in, for one token. The up matrix is Q6_K,
 // one block (256 values) wide, STREAMS * width rows, row s * width + c giving gate[s][c] = dot(row, x).
 // mixed[c] = mean over s of normed[s][c] * sigmoid(gate[s][c]), normed[s][c] = residual[s][c] * norms[s] *
-// w[s][c] as hc_norm computes it (hc_down_q8 stores norms). Blocks are padded to 212 bytes: 128 bytes of low
+// w[s][c] as hc_norm computes it (hc_down_decode stores norms). Blocks are padded to 212 bytes: 128 bytes of low
 // nibbles, 64 of high bit pairs, 16 int8 scales, d (half) at 208. In each 128-value half h, byte l of the 32
 // at 64h + 32 * part holds values l + 32 * part (low nibble) and l + 32 * (part + 2) (high nibble), with high
 // bits 2p of byte l of the 32 at 128 + 32h for value l + 32p; scale h * 8 + 2p + l / 16 covers 16 of them.

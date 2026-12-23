@@ -119,7 +119,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     // Both single-row kernels preserve the prefill reduction order going into the router.
     if (live==1) {
-      ZERO_CHECK(add("hc_down_q8",{(lows+1)/2,1,1},128,{buffer("residual"),*norm,*down.words,*down.scales,
+      ZERO_CHECK(add("hc_down_decode",{(lows+1)/2,1,1},128,{buffer("residual"),*norm,*down.words,*down.scales,
           buffer("low"),buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon)}));
       ZERO_CHECK(add("hc_up_mix_row",{1,hidden/16,1},64,
           {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(live),u(hidden),u(lows)}));
