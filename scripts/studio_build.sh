@@ -14,7 +14,10 @@ for dir in "$here"/studio/*/variants/*/; do
   out="$root/$kernel/$variant"
   [ ! -e "$dir/BROKEN" ] || { rm -rf "$out"; continue; }
   rm -rf "$out"; mkdir -p "$out/work"; cp -R "$dir/." "$out/work/"
-  ocloc asm -file "$kernel.bin" -dump "$out/work" -device "$device" > /dev/null
+  ocloc asm -file "$kernel.bin" -dump "$out/work" -device "$device" > "$out/log"
+  # ocloc returns 0 when the assembler rejects an instruction, and still writes a file.
+  if grep -qi error "$out/log"; then echo "$kernel/$variant does not assemble:" >&2; cat "$out/log" >&2; exit 1; fi
+  rm "$out/log"
   cp "$out/work/$kernel.bin" "$out/$kernel.bin"
   echo "built $kernel/$variant"
 done
