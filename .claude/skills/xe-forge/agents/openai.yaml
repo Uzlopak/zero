@@ -1,0 +1,4 @@
+interface:
+  display_name: "Xe-Forge"
+  short_description: "Benchmark and tune GPU kernels with Xe-Forge"
+  default_prompt: "Use $xe-forge to compare these GPU kernel variants and verify the result on the target workload."
