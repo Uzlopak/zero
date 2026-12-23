@@ -11,6 +11,29 @@ tables below "shipped" is the kernel before it, kept as `group128`. Real-model a
 with 160 generated tokens: greedy (saved state too), sampled, MTP and DFlash 2 with `nvfp4`; greedy and MTP with `f32`. No `zero bench` was
 run: the gain is under a microsecond a token.
 
+## Ten one-change trials on the shipped `lean8-g32` (2026-12-23): nothing faster
+
+Ideas from the `xpu-kernels` skill that apply to assembly, plus EU fusion. Its Triton tools do not apply, and storing the table as BF16 would
+change the numbers. Same bits in 55 check runs each. Speed against today's shipped kernel, two runs of 60 rounds:
+
+| variant | 1,024 tokens | 8 tokens | 1 token | 8 tokens, 1 stream | 1 token, 1 stream |
+|---|---|---|---|---|---|
+| shipped | 0.58 ms | 8 us | 4 us | 6 us | 3 us |
+| fusion-off (`require_disable_eufusion: true`) | 0.88-0.89 | 0.89 | 1.00 | 0.83 | 1.00 |
+| grf256 (half the threads) | 0.94 | 0.90-0.91 | 1.00 | 0.85-0.86 | 1.00 |
+| load-l3 (table loads skip L1) | 0.94 | 0.92-0.93 | 0.93-0.95 | 0.89 | 0.91 |
+| load-cached (L1 and L3) | 1.00 | 1.00 | 1.00 | 1.00-1.02 | 1.00-1.03 |
+| load-stream (L1 streaming) | 1.00 | 1.00-1.01 | 1.00 | 1.00 | 1.00 |
+| load2 (scales and fifth bits in one load) | 1.00 | 1.01 | 1.00 | 1.02 | 1.00 |
+| store-default | 1.00 | 1.01 | 1.00 | 1.00-1.02 | 1.00 |
+| store-wt (L1 write-through) | 0.98 | 1.00 | 1.00 | 1.00-1.02 | 1.00 |
+| store-stream (L1 streaming) | 0.99 | 0.96 | 0.97-1.00 | 0.98 | 1.00 |
+| store-wb (L1 write-back) | 0.98 | 0.96-0.97 | 0.97-0.98 | 0.98 | 1.00 |
+
+- Everything from 0.96 to 1.03 is within or close to the range of the rounds. Shipped stores skip L1 and are written back from L3.
+- EU fusion off costs 11 to 17 % here from 8 tokens up, so do not switch it off to make a jump safe in a kernel like this one.
+- The threads of a group need the same table bytes: skipping L1 for them costs time at every size.
+
 ## Starting from the shipped kernel (2026-12-23): `lean8` is faster at every size
 
 One change at a time, same bits in 240 check runs each. Speed against the shipped kernel, two runs of 40 rounds:

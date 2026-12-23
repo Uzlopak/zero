@@ -31,4 +31,14 @@ stages:
       lean16: {grid: [8, 1, 1], group: [128, 1, 1]}
       lean32: {grid: [4, 1, 1], group: [128, 1, 1]}
       block128-line: {grid: [16, 1, 1], group: [8, 1, 1]}
+      fusion-off: {grid: [64, 1, 1], group: [32, 1, 1]}
+      store-default: {grid: [64, 1, 1], group: [32, 1, 1]}
+      store-wt: {grid: [64, 1, 1], group: [32, 1, 1]}
+      store-stream: {grid: [64, 1, 1], group: [32, 1, 1]}
+      store-wb: {grid: [64, 1, 1], group: [32, 1, 1]}
+      load-l3: {grid: [64, 1, 1], group: [32, 1, 1]}
+      load-cached: {grid: [64, 1, 1], group: [32, 1, 1]}
+      load-stream: {grid: [64, 1, 1], group: [32, 1, 1]}
+      grf256: {grid: [64, 1, 1], group: [32, 1, 1]}
+      load2: {grid: [64, 1, 1], group: [32, 1, 1]}
 outputs: [y]
