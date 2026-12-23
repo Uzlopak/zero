@@ -1,0 +1,22 @@
+# One eight-token tile, as every MTP verify pass packs it.
+name: f16_pack_tiled-m8
+reference: f16_pack_tiled
+elements: 16384
+buffers:
+  x: {bytes: 65536, fill: noise}
+  words: {bytes: 32768}
+  low: {bytes: 32768}
+stages:
+  - kernel: f16_pack_tiled
+    grid: [16, 1, 1]
+    group: [128, 1, 1]
+    args: [x, words, low, 8, 2048]
+    variants:
+      tile8: {grid: [8, 1, 1], group: [128, 1, 1]}
+      tile8-grf256: {grid: [8, 1, 1], group: [128, 1, 1]}
+      rows1: {grid: [64, 1, 1], group: [128, 1, 1]}
+      lines: {grid: [4, 1, 1], group: [128, 1, 1]}
+      lines-grf256: {grid: [4, 1, 1], group: [128, 1, 1]}
+      rows2: {grid: [16, 1, 1], group: [128, 1, 1]}
+      rows4: {grid: [8, 1, 1], group: [128, 1, 1]}
+outputs: [words, low]

@@ -9,10 +9,10 @@ namespace zero {
 // dense_q5k_m8 only. Bit 31 of the row count shares the first k/2 inputs across
 // streams. Both halves must consist of whole 256-element blocks.
 inline constexpr uint32_t qwen4_shared_embedding=1u<<31;
-// Each q16_pack group covers 16 blocks of 32 channels. The tile stride
-// stays padded to eight rows even when only one row needs packing.
-constexpr uint32_t qwen4_q16_pack_groups(uint32_t rows,uint32_t k) {
-  return (rows*k+511)/512;
+// Groups of q16_pack and f16_pack_tiled. Each covers 16 blocks of 32 channels by two rows, so that every store
+// fills whole cache lines. The tile stride stays padded to eight rows even when only one row needs packing.
+constexpr uint32_t qwen4_pack_groups(uint32_t rows,uint32_t k) {
+  return ((rows+1)/2*k+511)/512;
 }
 // moe_top selects each expert at most once per token. The second X group
 // of moe_q4k_f16 starts at entry 32 and alternates chunks with the first.

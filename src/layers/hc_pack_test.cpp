@@ -1,3 +1,4 @@
+#include "layers/dense.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -27,7 +28,7 @@ void check(ZeContext& ctx,const ZeKernel& norm,const ZeKernel& mix,const ZeKerne
       {residual,weight,products,norms,mixed,low,ZeArg::f32(1e-6f),u(0)}));
   test_ok(baseline.add("mix",mix,{m/32,width/64,1},{64,1,1},
       {low,up,residual,weight,norms,mixed,u(m),u(width),u(lows)}));
-  test_ok(baseline.add("pack",pack,{m*width/256,1,1},{128,1,1},{mixed,a,b,u(m),u(width)}));
+  test_ok(baseline.add("pack",pack,{qwen4_pack_groups(m,width),1,1},{128,1,1},{mixed,a,b,u(m),u(width)}));
   test_ok(baseline.prepare());
   test_ok(baseline.run());
   auto trial=test_value(ZeBatch::create(ctx,1));

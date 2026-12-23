@@ -1,4 +1,5 @@
 // DeltaNet output normalization, sigmoid and projection packing in one dispatch.
+#include "layers/dense.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -36,7 +37,7 @@ int main(int argc,char** argv) {
     const auto want=dev(size),got=dev(size);
     auto a=test_value(ZeBatch::create(*context,2)),b=test_value(ZeBatch::create(*context,1));
     test_ok(a.add("gdn_out_sigmoid",gate.kernel,{(heads+15)/16,m,1},{128,1,1},{x,w,z,y,step,u(heads)}));
-    test_ok(a.add("q16_pack",pack.kernel,{m*k/512,1,1},{128,1,1},{y,y,want,step,u(m),u(k),u(5)}));
+    test_ok(a.add("q16_pack",pack.kernel,{qwen4_pack_groups(m,k),1,1},{128,1,1},{y,y,want,step,u(m),u(k),u(5)}));
     test_ok(b.add("gdn_out_q16",fused.kernel,{(heads+15)/16,m,1},{128,1,1},{x,w,ZeArg(joined,offset),got,step,u(heads)}));
     test_ok(a.prepare());
     test_ok(b.prepare());

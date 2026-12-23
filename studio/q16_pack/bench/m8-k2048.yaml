@@ -1,0 +1,24 @@
+# One eight-token tile of 2048 channels, as every MTP verify pass packs it.
+name: q16_pack-m8-k2048
+reference: q16_pack
+elements: 16384
+buffers:
+  x: {bytes: 65536, fill: noise}
+  up: {bytes: 65536, fill: noise}
+  words: {bytes: 34816, as: i8}
+  step: {bytes: 16, words: [0, 8]}
+stages:
+  - kernel: q16_pack
+    grid: [16, 1, 1]
+    group: [128, 1, 1]
+    args: [x, up, words, step, 8, 2048, 5]
+    variants:
+      grf256: {grid: [32, 1, 1], group: [128, 1, 1]}
+      pair: {grid: [16, 1, 1], group: [128, 1, 1]}
+      rows1: {grid: [32, 1, 1], group: [128, 1, 1]}
+      lines: {grid: [4, 1, 1], group: [128, 1, 1]}
+      lines-grf256: {grid: [4, 1, 1], group: [128, 1, 1]}
+      rows2: {grid: [16, 1, 1], group: [128, 1, 1]}
+      rows2-staged: {grid: [16, 1, 1], group: [128, 1, 1]}
+      rows4: {grid: [8, 1, 1], group: [128, 1, 1]}
+outputs: [words]

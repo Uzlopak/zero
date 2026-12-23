@@ -60,7 +60,7 @@ int main(int argc,char** argv) {
   test_ok(context->fill_zero(output.mapped(),output.size()));
   auto batch=test_value(ZeBatch::create(*context,4));
   test_ok(batch.add("group",group.kernel,{1,1,1},{experts,1,1},{rb,counts,order,starts,u(m),u(used),u(m)}));
-  test_ok(batch.add("pack",pack.kernel,{m*k/512,1,1},{128,1,1},{xb,xb,packed,step,u(m),u(k),u(5)}));
+  test_ok(batch.add("pack",pack.kernel,{qwen4_pack_groups(m,k),1,1},{128,1,1},{xb,xb,packed,step,u(m),u(k),u(5)}));
   test_ok(batch.add("tile",tile.kernel,{experts,m/8,1},{64,1,1},
       {packed,counts,order,starts,input,u(k),u(m),u(used)}));
   test_ok(batch.add("joint",joint.kernel,{(m+31)/32,n/64,experts},{64,1,1},

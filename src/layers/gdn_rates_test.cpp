@@ -1,5 +1,6 @@
 // The DeltaNet gate projections consume the Q5_K activation tiles, including their rounding errors.
 #include "format/q8_codec.hpp"
+#include "layers/dense.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -42,7 +43,7 @@ int main(int argc,char** argv) {
     const std::vector<float> filled(size_t(m+1)*heads,guard);
     auto beta=qwen4_test_upload(*context,filled),alpha=qwen4_test_upload(*context,filled);
     auto batch=test_value(ZeBatch::create(*context,2));
-    test_ok(batch.add("pack",pack.kernel,{m*k/256,1,1},{128,1,1},{input,high,low,u(m),u(k)}));
+    test_ok(batch.add("pack",pack.kernel,{qwen4_pack_groups(m,k),1,1},{128,1,1},{input,high,low,u(m),u(k)}));
     test_ok(batch.add("rates",rates.kernel,{4,m/8,1},{64,1,1},{high,low,weights,scales,beta,alpha}));
     test_ok(batch.prepare());
     test_ok(batch.run());
@@ -53,7 +54,7 @@ int main(int argc,char** argv) {
       test_ok(context->fill_zero(high.mapped(),high.size()));
       test_ok(context->fill_zero(low.mapped(),low.size()));
       auto one=test_value(ZeBatch::create(*context,2));
-      test_ok(one.add("pack row",pack.kernel,{k/256,1,1},{128,1,1},{input,high,low,u(m),u(k)}));
+      test_ok(one.add("pack row",pack.kernel,{qwen4_pack_groups(1,k),1,1},{128,1,1},{input,high,low,u(m),u(k)}));
       test_ok(one.add("rates",rates.kernel,{4,1,1},{64,1,1},{high,low,weights,scales,b,a}));
       test_ok(one.prepare());
       test_ok(one.run());

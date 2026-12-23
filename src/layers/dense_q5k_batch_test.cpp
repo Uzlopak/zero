@@ -1,4 +1,5 @@
 // Tiled activation loads against the existing native Q5_K kernel bit for bit and an independent CPU decode.
+#include "layers/dense.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -45,7 +46,7 @@ int main(int argc, char** argv) {
     auto batch=test_value(ZeBatch::create(*context,4));
     test_ok(batch.add("f16_pack",pack.kernel,{m*k/256,1,1},{128,1,1},
         {xb,xb,ZeArg(high,offset),ZeArg(low,offset),u(2)}));
-    test_ok(batch.add("f16_pack_tiled",tiled_pack.kernel,{padded_m*k/256,1,1},{128,1,1},
+    test_ok(batch.add("f16_pack_tiled",tiled_pack.kernel,{qwen4_pack_groups(padded_m,k),1,1},{128,1,1},
         {xb,ZeArg(tiled_high,offset),ZeArg(tiled_low,offset),u(m),u(k)}));
     test_ok(batch.add("baseline Q5_K",original.kernel,{(m+63)/64,n/128,1},{128,1,1},
         {ZeArg(high,offset),ZeArg(low,offset),ZeArg(wb,offset),ZeArg(expected,offset),u(m),u(k),u(n)}));

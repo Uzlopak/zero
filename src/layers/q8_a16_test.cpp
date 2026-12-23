@@ -48,7 +48,7 @@ int main(int argc,char** argv) {
     constexpr float guard=321.f;
     auto out=qwen4_test_upload(*context,std::vector<float>((m+1)*n,guard));
     auto batch=test_value(ZeBatch::create(*context,2));
-    test_ok(batch.add("pack",pack.kernel,{m*k/512,1,1},{128,1,1},{xb,ub,packed,step,u(m),u(k),u(flags)}));
+    test_ok(batch.add("pack",pack.kernel,{qwen4_pack_groups(m,k),1,1},{128,1,1},{xb,ub,packed,step,u(m),u(k),u(flags)}));
     test_ok(batch.add("proj",proj.kernel,{(m+15)/16,(n+511)/512,1},{128,1,1},
         {packed,words,scales,out,step,u(m),u(k),u(n)}));
     test_ok(batch.prepare());
@@ -57,7 +57,7 @@ int main(int argc,char** argv) {
     for (uint32_t live=2;live<=8;++live) {
       auto partial=qwen4_test_upload(*context,std::vector<float>(9*n,guard));
       auto check=test_value(ZeBatch::create(*context,2));
-      test_ok(check.add("pack",pack.kernel,{8*k/512,1,1},{128,1,1},
+      test_ok(check.add("pack",pack.kernel,{qwen4_pack_groups(8,k),1,1},{128,1,1},
           {xb,ub,packed,step,u(8),u(k),u(flags)}));
       test_ok(check.add("verify",verify.kernel,{(n+31)/32,1,1},{32,1,1},
           {packed,words,scales,partial,step,u(live),u(k),u(n)}));
@@ -73,7 +73,7 @@ int main(int argc,char** argv) {
       auto one=test_value(ZeBatch::create(*context,2));
       // Start from empty scratch so a skipped block cannot reuse an earlier pack.
       test_ok(context->fill_zero(packed.mapped(),packed.size()));
-      const auto groups=qwen4_q16_pack_groups(1,k);
+      const auto groups=qwen4_pack_groups(1,k);
       test_require(groups*512>=k && groups*512<k+512,"decode should pack just the first row");
       test_ok(one.add("pack",pack.kernel,{groups,1,1},{128,1,1},
           {ZeArg(xb,k*4),ZeArg(ub,k*4),packed,step,u(8),u(k),u(flags)}));

@@ -10,10 +10,15 @@ buffers:
   low: {bytes: 8192}
 stages:
   - kernel: f16_pack_tiled
-    grid: [8, 1, 1]
+    grid: [2, 1, 1]
     group: [128, 1, 1]
     args: [x, words, low, 13, 128]
     variants:
+      rows1: {grid: [8, 1, 1], group: [128, 1, 1]}
       tile8: {grid: [1, 1, 1], group: [128, 1, 1]}
       tile8-grf256: {grid: [1, 1, 1], group: [128, 1, 1]}
+      lines: {grid: [1, 2, 1], group: [128, 1, 1]}
+      lines-grf256: {grid: [1, 2, 1], group: [128, 1, 1]}
+      rows2: {grid: [2, 1, 1], group: [128, 1, 1]}
+      rows4: {grid: [1, 1, 1], group: [128, 1, 1]}
 outputs: [words, low]

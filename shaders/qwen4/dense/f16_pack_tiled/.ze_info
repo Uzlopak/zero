@@ -81,7 +81,7 @@ kernels_misc_info:
         name:            x
         address_qualifier: __global
         access_qualifier: NONE
-        type_name:       'float2*;8'
+        type_name:       'float*;8'
         type_qualifiers: restrict const
       - index:           1
         name:            words

@@ -35,7 +35,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
   const auto& tiles=buffer("wide16");
   const uint32_t pack_rows=live==1?1:m;
   const auto pack=[&](const ZeBuffer& in, const ZeBuffer& up, uint32_t k, uint32_t flags, bool wait=true) {
-    return add("q16_pack",{qwen4_q16_pack_groups(pack_rows,k),1,1},128,{in,up,tiles,chunk,u(m),u(k),u(flags)},wait);
+    return add("q16_pack",{qwen4_pack_groups(pack_rows,k),1,1},128,{in,up,tiles,chunk,u(m),u(k),u(flags)},wait);
   };
   const auto xmx=[&](const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,
                      uint32_t n, bool wait=true)->Status {
@@ -184,7 +184,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     // The recurrent state amplifies FP16 rounding of these activations, so each goes to the matrix
     // engine as FP16 value plus FP16 rounding error, both in one pass over the weights.
     // Eight-token tiles let each copy subgroup read both halves in two block reads.
-    if (!fuse_pack) ZERO_CHECK(add("f16_pack_tiled",{pack_rows*hidden/256,1,1},128,
+    if (!fuse_pack) ZERO_CHECK(add("f16_pack_tiled",{qwen4_pack_groups(pack_rows,hidden),1,1},128,
         {buffer("mixed"),buffer("x16"),buffer("x16lo"),u(m),u(hidden)}));
     const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n, bool wait=true)->Status {
       if (live==1 && hidden==2048 && n%32==0)

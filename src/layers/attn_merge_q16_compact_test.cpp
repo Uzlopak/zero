@@ -1,5 +1,6 @@
 // The fused merge must produce the exact scales and both byte planes of the
 // separate attention merge and Q16 pack, including across prompt slices.
+#include "layers/dense.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -40,7 +41,7 @@ int main(int argc,char** argv) {
       test_ok(b.add("attn_merge_q16_compact",fused.kernel,{heads,count,1},{64,1,1},
           {compact,gates,got,u(m),u(heads),u(at),grid}));
     }
-    test_ok(a.add("q16_pack",pack.kernel,{m*k/512,1,1},{128,1,1},{y,y,want,step,u(m),u(k),u(5)}));
+    test_ok(a.add("q16_pack",pack.kernel,{qwen4_pack_groups(m,k),1,1},{128,1,1},{y,y,want,step,u(m),u(k),u(5)}));
     test_ok(a.prepare());
     test_ok(b.prepare());
     for (uint32_t live:{1u,7u,8u,9u,16u,31u,32u,0u}) {

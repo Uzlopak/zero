@@ -74,12 +74,12 @@ struct Fixture {
     ZERO_ASSIGN(s, upload(ctx, std::vector<uint32_t>{0, 1, 0, 0}));
     step = std::move(s);
     ZERO_CHECK(ctx.fill_zero(input.mapped(), input.size()));
-    ZERO_CHECK(batch.add("pack", pack.kernel, {qwen4_q16_pack_groups(1, k), 1, 1}, {128, 1, 1},
+    ZERO_CHECK(batch.add("pack", pack.kernel, {qwen4_pack_groups(1, k), 1, 1}, {128, 1, 1},
                          {src, src, input, step, u(m), u(k), u(5)}));
   } else {
     ZERO_ASSIGN(l, device(ctx, size_t(m) * k * 2));
     low = std::move(l);
-    ZERO_CHECK(batch.add("pack", pack.kernel, {k / 256, 1, 1}, {128, 1, 1},
+    ZERO_CHECK(batch.add("pack", pack.kernel, {qwen4_pack_groups(1, k), 1, 1}, {128, 1, 1},
                          {src, input, low, u(m), u(k)}));
   }
   ZERO_CHECK(batch.prepare()); ZERO_CHECK(batch.run());

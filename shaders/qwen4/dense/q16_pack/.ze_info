@@ -26,14 +26,14 @@ kernels:
         arg_index:       0
         addrmode:        stateless
         addrspace:       global
-        access_type:     readonly
+        access_type:     readwrite
       - arg_type:        arg_bypointer
         offset:          24
         size:            8
         arg_index:       1
         addrmode:        stateless
         addrspace:       global
-        access_type:     readonly
+        access_type:     readwrite
       - arg_type:        arg_bypointer
         offset:          32
         size:            8
@@ -66,14 +66,14 @@ kernels:
         arg_index:       0
         addrmode:        bindless
         addrspace:       global
-        access_type:     readonly
+        access_type:     readwrite
       - arg_type:        arg_bypointer
         offset:          64
         size:            4
         arg_index:       1
         addrmode:        bindless
         addrspace:       global
-        access_type:     readonly
+        access_type:     readwrite
       - arg_type:        arg_bypointer
         offset:          68
         size:            4
@@ -93,19 +93,19 @@ kernels_misc_info:
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'float4*;8'
-        type_qualifiers: const
+        type_qualifiers: restrict const
       - index:           1
         name:            up
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'float4*;8'
-        type_qualifiers: const
+        type_qualifiers: restrict const
       - index:           2
         name:            words
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'uint*;8'
-        type_qualifiers: NONE
+        type_qualifiers: restrict
       - index:           3
         name:            step
         address_qualifier: __global

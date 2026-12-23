@@ -9,10 +9,16 @@ buffers:
   step: {bytes: 16, words: [0, 11]}
 stages:
   - kernel: q16_pack
-    grid: [3, 1, 1]
+    grid: [2, 1, 1]
     group: [128, 1, 1]
     args: [x, up, words, step, 11, 96, 7]
     variants:
+      rows1: {grid: [3, 1, 1], group: [128, 1, 1]}
       grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
       pair:   {grid: [2, 1, 1], group: [128, 1, 1]}
+      lines: {grid: [1, 2, 1], group: [128, 1, 1]}
+      lines-grf256: {grid: [1, 2, 1], group: [128, 1, 1]}
+      rows2: {grid: [2, 1, 1], group: [128, 1, 1]}
+      rows2-staged: {grid: [2, 1, 1], group: [128, 1, 1]}
+      rows4: {grid: [1, 1, 1], group: [128, 1, 1]}
 outputs: [words]

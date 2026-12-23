@@ -1,5 +1,6 @@
 // Native Q5_K pipeline variants must preserve every FP32 output bit, including
 // short token tiles, multiple K blocks, arena offsets and repeated buffer use.
+#include "layers/dense.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -47,7 +48,7 @@ int main(int argc,char** argv) {
     auto want=filled(size_t(capacity)*n),got=filled(size_t(capacity)*n);
     auto prepare=test_value(ZeBatch::create(*context,2));
     // The full capacity is packed so an inactive short-tile copy never leaves the allocation.
-    test_ok(prepare.add("pack",pack.kernel,{capacity*k/256,1,1},{128,1,1},
+    test_ok(prepare.add("pack",pack.kernel,{qwen4_pack_groups(capacity,k),1,1},{128,1,1},
         {x,ZeArg(high,offset),ZeArg(low,offset),u(capacity),u(k)}));
     test_ok(prepare.add("linear pack",linear_pack.kernel,{capacity*k/256,1,1},{128,1,1},
         {x,x,ZeArg(linear_high,offset),ZeArg(linear_low,offset),u(2)}));
