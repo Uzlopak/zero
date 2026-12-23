@@ -56,8 +56,32 @@ Beyond the pitfalls in the docs:
 - A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a
   dispatch. Remove `per_thread_payload_arguments` and `offset_to_skip_per_thread_data_load` from `.ze_info` with it.
 - Keep short dispatches short in code too: 240 instructions started 0.8 us later than 102, even with nothing to do.
-- Two operands of one `mul` or `mad` in registers with equal low bits (`r35` and `r163`) share a bank, and the instruction stalls. Moving one side
-  by 2 or 4 registers (channel `c` in register `c ^ 4`) gave `hc_down_q8_m32` 2-4 % for a renaming. A shift by 1 gave nothing.
+- Registers read by one instruction can collide. Measured on the Arc 140T with 640 instructions in a row, loop overhead included:
+
+  | Reads of one `mul`, `mad` or `add` | Time |
+  |---|---:|
+  | two registers (the sum in `acc`), no collision | 1.43 |
+  | two registers, collision | 1.92-2.48 |
+  | three different registers, no collision, odd and even mixed | 2.00 |
+  | three different registers, all odd or all even, or two of them colliding | 2.49-2.57 |
+  | three different registers, all colliding | 3.68 |
+
+  - `rA` and `rB` collide when `A / 2` and `B / 2` (rounded down) are equal mod 16: 32 or 64 apart, or the two halves of a pair such as `r34` and
+    `r35`. A scalar such as `r35.3<0>` counts as its whole register. `dpas` hardly cares (up to 4 %).
+  - Keep running sums in `acc0`-`acc7` (`acc0`-`acc3` with 128 registers), so that a `mad` reads two registers and not three.
+  - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_q8_m32` 2-4 %.
+  - It matters only where arithmetic sets the pace. At the memory limit it gives nothing.
+  - `hc_up_mix_batch16` and `hc_up_mix_pack16`: 32 partial sums in registers became 8 at a time in `acc0`-`acc7`, 6-9 % faster with the same bits.
+    Renaming the weights alone gave 0-1 % there.
+- Time a version with `{Compacted}` on every instruction that allows it: 8 bytes instead of 16. `ocloc asm` never does it by itself, so
+  hand-written code silently grows. In a loop of about 3,000 instructions the code no longer fits close to the threads: the `acc` version above was 9 % *slower*
+  until it was compacted, and the shipped kernel without its tags lost 10-13 %.
+  - Do not compact blindly. Of 12 other shipped kernels (7-32 KB) 10 did not change, `moe_q4k_decode` gained 2 %, and `gdn_prefill` *lost* 8 % at
+    1,024 tokens, every time, cause unknown.
+  - The sign is a low `act%` with a high `stall%` although the arithmetic got cheaper. Compare the size of the `.bin` files, not only the instruction count.
+  - `ocloc asm` stops with "unable to compact instruction" and gives no line. `libiga64` can choose for you: assemble with
+    `IGA_ENCODER_OPT_AUTO_COMPACT` for `XE_VER(1,2)`; bit 29 of an instruction's first word says whether it was compacted.
+  - A test loop of a few hundred instructions does not show this. Check a result from such a loop in the real kernel.
 - Fewer instructions help only in the unit that is busy. Integer `mov`s run beside float work: dropping a tenth of all instructions gave 0-2 %.
 - Put in the lanes what is summed separately (output rows), not what is summed together (channels). Then the sum needs no moves between lanes.
 - Count groups against the threads the GPU holds (512 with 256 registers, 1,024 with 128). One group too many runs alone: 33 groups of 16 threads
