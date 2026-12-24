@@ -9,7 +9,8 @@
 // its own bitmap in token order and reads each slot back, so it touches its own entries only.
 __attribute__((intel_reqd_sub_group_size(8)))
 kernel void moe_group(global const uint* routes, global uint* counts, global uint* order, global uint* starts,
-                      uint tokens, uint used, uint capacity) {
+                      global const uint* live, uint used, uint capacity) {
+  const uint tokens = *live;  // in memory, so that one recording serves every number of tokens
   local uint bits[2048];   // [expert][words]: bit t % 32 of word t / 32 = token base + t chose the expert
   local uint slots[8192];  // [expert][4 * words]: nibble t % 8 of word t / 8 = that choice's slot
   local uint totals[128];

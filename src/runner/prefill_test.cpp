@@ -194,6 +194,11 @@ int main() {
   test_require(!plan(523,2049,512,1024).prefix,"keep the original steps across the sparse boundary");
   test_require(!plan(520,1532,512,1024).combined,"never move the sparse gate to an earlier chunk");
   test_require(!plan(7,0,512,1024).prefix,"short prompts retain their last-token selection");
+  const auto piece=Qwen4ZePrefill::flexible_piece;
+  test_require(piece(5125,720,512)==720 && piece(1024,472,512)==472,"a tail runs as one piece on either attention path");
+  test_require(piece(5125,3000,512)==1024 && piece(5125,8,512)==8,"a piece never exceeds the graph");
+  test_require(piece(2048,616,512)==512 && piece(1531,520,512)==520,"only a change of the attention path cuts a piece");
+  test_require(piece(1532,1016,512)==512 && piece(2040,8,512)==8,"a cut piece has a fixed width");
   test_require(accepted(1,4096,8),"a one-layer graph was refused");
   test_require(accepted(40,1,1),"packed decode needs a single live row");
   const auto padded=Qwen4ZePrefill::projection_width;

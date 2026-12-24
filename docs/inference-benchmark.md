@@ -352,6 +352,12 @@ can share a single graph when they fit the available scratch space.
 A final eight-row tile keeps its original kernels while full sixteen-row
 tiles use the wide kernels.
 
+Without drafting, images or several sequences, only two prompt graphs are
+recorded: one for eight tokens and one for up to 1024. The host sets the
+group counts of the large one before each run, so it takes any multiple of
+eight, and what follows the full chunks runs as one piece. Only a change
+from dense to sparse attention within a piece still cuts it.
+
 DFlash 2 defaults to an exact tail of zero. It reserves no final prompt
 tokens for decode arithmetic. For diagnostics, `qwen4_ze_check --dflash2 DIR
 --exact-tail N` runs the final N tokens through the existing verifier in

@@ -32,7 +32,7 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, const Qwen4Engram& engram, uint32_t positions,
     uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair, const VisionBuffers* vision,
-    bool vision_server,Pair pair) {
+    bool vision_server,Pair pair,bool flexible) {
   const bool adjacent=width==adjacent_width;
   if (adjacent && (!wider || wider->width!=adjacent_chunk || !adjacent_supported(config,positions) ||
       layers!=config.layers || pair.peer || vision || vision_server || taps || weights.experts() ||
@@ -138,6 +138,14 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   }
   p->stride_=std::max(1u,positions/config.pool);
 
+  p->live_=width;
+  p->flexible_=flexible && width==widths.front() && !wider && !vision && !vision_server && !taps && !pair.peer &&
+      !weights.experts() && !weights.prefix() && !weights.paged_state();
+  if (p->flexible_) {
+    ZERO_ASSIGN(base,ZeGate::create(context,false,64*layers));
+    p->base_gate_.emplace(std::move(base));
+  }
+
   // Allow a short tail to share the largest graph even in a tight context.
   p->capacity_=wider?wider->capacity():std::max(projection_width(width),std::min({positions/8*8,tile+64,widths.front()}));
   const bool stream=weights.experts()!=nullptr;
@@ -198,12 +206,14 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       ZERO_ASSIGN(batch,ZeBatch::create(context,(40*width+64)*count,stream));
       p->batches_.push_back(std::move(batch));
     }
+    if (p->flexible_) p->batches_.back().set_base(&*p->base_gate_);
     if (!i) {
       // The adjacent graph keeps two independent residual spans. Embed
       // directly into each so neither a contiguous copy nor a gather is needed.
       const auto count=adjacent?adjacent_chunk:width;
       for (uint32_t start=0;start<width;start+=count) {
         const auto& buffers=adjacent?p->adjacent_->halves[start/count].buffers:p->buffers_;
+        p->batches_.back().spread({.axis=1});
         ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/32,count,1},
             {32,1,1},{ZeArg(p->ids_,start*4),ZeArg(*table).reads(table->size()/config.vocab*count),
              *buffers.at("residual"),ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)}));
@@ -220,7 +230,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   const float epsilon=config.epsilon, base=config.rope_base;
   for (uint32_t at=0;at<headers;++at) {
     const auto local=at%adjacent_steps;
-    const uint32_t tokens=adjacent?(local && local<=adjacent_chunk?1:adjacent_chunk):
+    // The last header of an adjacent graph is for moe_group, which takes both chunks.
+    const uint32_t tokens=adjacent?(at+1==headers?adjacent_width:local && local<=adjacent_chunk?1:adjacent_chunk):
                           at==0?width:at<=width?1:at==width+1?projection_width(width):
                           at==width+2?pair.split:width-pair.split;
     const uint32_t start=adjacent?(at/adjacent_steps)*adjacent_chunk+(local?local-1:0):0;
@@ -247,13 +258,20 @@ const void* Qwen4ZePrefill::residual(uint32_t t) const {
 Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
                            ZeProfile* profile,const std::function<void()>& yield,
                            std::span<const uint32_t> peer,uint32_t peer_position,const Observer* observer) {
-  if (tokens.size()!=(pair_.peer?pair_.split:width) || peer.size()!=width-tokens.size())
+  const bool part=flexible_ && !peer.size() && tokens.size() && tokens.size()<width && tokens.size()%widths.back()==0;
+  if (!part && (tokens.size()!=(pair_.peer?pair_.split:width) || peer.size()!=width-tokens.size()))
     return failure("Qwen4: a prompt chunk has a fixed width");
   if (w_.gdn_owed() || (pair_.peer && pair_.peer->gdn_owed()))
     return failure("Qwen4: unsettled delta-net state",ErrorCode::internal);
   std::memcpy(ids_.mapped(),tokens.data(),tokens.size_bytes());
   uint32_t* step=step_.data<uint32_t>();
   if (adjacent_ && (observer || yield)) return failure("invalid adjacent prompt submission");
+  live_=part?uint32_t(tokens.size()):width;
+  if (flexible_) {
+    step[1]=live_;
+    for (const auto* gate:{&*base_gate_,&*dense_gate_,&*sparse_gate_,&*full_gate_,&*merge_gate_,&*list_gate_}) gate->resize(live_);
+    ZERO_CHECK(base_gate_->open());
+  }
   // Each half of an adjacent graph has its own step header, followed by its tokens' entries.
   const uint32_t rows=adjacent_?adjacent_chunk:uint32_t(tokens.size());
   for (uint32_t first=0;first<tokens.size();first+=rows) {
@@ -298,7 +316,7 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   if (adjacent_) for (uint32_t i=0;i<adjacent_->halves.size();++i) {
     auto& half=adjacent_->halves[i];
     ZERO_CHECK(open(*half.dense,*half.sparse,*half.full,*half.merge,*half.list,adjacent_chunk,position+(i+1)*adjacent_chunk-1));
-  } else ZERO_CHECK(open(*dense_gate_,*sparse_gate_,*full_gate_,*merge_gate_,*list_gate_,width,end-1));
+  } else ZERO_CHECK(open(*dense_gate_,*sparse_gate_,*full_gate_,*merge_gate_,*list_gate_,live_,end-1));
   if (yield) {
     if (!midpoint_ || profile) return failure("invalid prefill layer yield",ErrorCode::internal);
     ZERO_CHECK(batches_.front().run());
@@ -339,11 +357,11 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
         const auto blocks=c_.indexer_top_k/c_.pool;
         std::span<const uint32_t> cells;
         if (!c_.recurrent[layer] && qwen4_qsa_selects_at(end-1,blocks)) {
-          selected.resize(size_t(width)*qwen4_qsa_row(blocks));
+          selected.resize(size_t(live_)*qwen4_qsa_row(blocks));
           ZERO_CHECK(context_.copy(selected.data(),buffers_.at("cells")->mapped(),selected.size()*4));
           cells=selected;
         }
-        ZERO_CHECK((*observer)(position,uint32_t(layer),width,{counts,c_.experts},cells));
+        ZERO_CHECK((*observer)(position,uint32_t(layer),live_,{counts,c_.experts},cells));
       }
       if (midpoint_ && layer) counts+=midpoint_*c_.experts;
     }

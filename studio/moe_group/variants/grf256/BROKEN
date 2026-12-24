@@ -1,0 +1,2 @@
+Takes the number of tokens as a value; since 2026-12-24 moe_group reads it from a buffer, so that one recorded prompt graph serves
+every number of tokens. Last commit where it ran: 1cacc15c.

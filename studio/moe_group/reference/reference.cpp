@@ -21,7 +21,10 @@ Result<std::vector<char>> studio_reference_moe_group(const StudioCase& spec, con
   const auto& args=stage.args;
   if (args.size()!=7 || spec.outputs.size()!=3 || spec.outputs[0]!=args[1] || spec.outputs[1]!=args[2] || spec.outputs[2]!=args[3])
     return failure("studio: moe_group takes routes, counts, order, starts, tokens, used, capacity and outputs counts, order, starts");
-  ZERO_ASSIGN(tokens,parse_number<uint32_t>(args[4],"tokens"));
+  const auto live=inputs.find(args[4]);
+  if (live==inputs.end() || live->second.size()<4) return failure("studio: moe_group reads the number of tokens from a buffer");
+  uint32_t tokens;
+  std::memcpy(&tokens,live->second.data(),4);
   ZERO_ASSIGN(used,parse_number<uint32_t>(args[5],"used"));
   ZERO_ASSIGN(capacity,parse_number<uint32_t>(args[6],"capacity"));
   const uint32_t experts=stage.launch.group[0];

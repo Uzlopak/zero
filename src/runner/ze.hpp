@@ -339,7 +339,7 @@ class Qwen4Ze {
                              const std::function<void()>& yield={},bool decode=false);
   // Copies a chunk's last residual into the one-token path's, for the head.
   [[nodiscard]] Status adopt(const void* last);
-  [[nodiscard]] Status adopt(const Qwen4ZePrefill& graph) { return adopt(graph.residual(graph.width-1)); }
+  [[nodiscard]] Status adopt(const Qwen4ZePrefill& graph) { return adopt(graph.residual(graph.live()-1)); }
   // Runs the head on the residual: greedy or sampled token selection.
   [[nodiscard]] Status select();
   // The next uniform draw of the sampling sequence.

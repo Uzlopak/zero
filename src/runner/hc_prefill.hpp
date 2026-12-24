@@ -29,16 +29,19 @@ struct HcPrefill {
   // `low` always gets the gates, and without `tiles` the rank rows too.
   [[nodiscard]] Status down(const ZeBuffer& weight,const Qwen4ZeQ8& q8,bool packed,const ZeBuffer* tiles) const {
     if (!packed) ZERO_CHECK(pack(weight,false));
+    batch.spread({.axis=1,.per=32});
     return batch.add("hc_down_prefill",kernels.at("hc_down_prefill").kernel,{(rows+7)/8,(tokens+31)/32,1},{128,1,1},
         {buffer("key_normed"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),ZeArg::u32(tokens),
          tiles?*tiles:buffer("low"),ZeArg::u32(tiles!=nullptr)});
   }
 
   [[nodiscard]] Status combine(Qwen4ZeWeights& weights,const std::string& next) const {
-    if (next.empty())
+    if (next.empty()) {
+      batch.spread({.axis=1,.times=streams});
       return batch.add("hc_combine",kernels.at("hc_combine").kernel,{hidden/128,tokens*streams,1},{128,1,1},
           {buffer("residual"),buffer("block"),ZeArg(buffer("low"),rank*sizeof(float)),
            ZeArg::u32(hidden),ZeArg::u32(streams),ZeArg::u32(rows)});
+    }
     ZERO_ASSIGN(weight,weights.plain(next+"_norm.weight",GgufType::F32,1,hidden*streams));
     return pack(*weight,true);
   }
@@ -49,10 +52,12 @@ struct HcPrefill {
     // the final layer need the standalone combination.
     if (fuse && !next.empty() && kernels.contains("moe_hc_pack")) {
       ZERO_ASSIGN(weight,weights.plain(next+"_norm.weight",GgufType::F32,1,hidden*streams));
+      batch.spread({.axis=0});
       return batch.add("moe_hc_pack",kernels.at("moe_hc_pack").kernel,{live,1,1},{128,1,1},
           {buffer("residual"),*weight,buffer("key_normed"),buffer("norms"),buffer("shared"),buffer("low"),
            buffer("gate_sum"),buffer("outputs"),routes,ZeArg::f32(epsilon)});
     }
+    batch.spread({.axis=1});
     ZERO_CHECK(batch.add("moe_sum",kernels.at("moe_sum").kernel,{hidden/128,live,1},{128,1,1},
         {buffer("shared"),buffer("gate_sum"),buffer("outputs"),routes,buffer("block"),
          ZeArg::u32(hidden),ZeArg::u32(used)}));
@@ -62,6 +67,7 @@ struct HcPrefill {
  private:
   const ZeBuffer& buffer(const char* name) const { return *buffers.at(name); }
   [[nodiscard]] Status pack(const ZeBuffer& weight,bool combine) const {
+    batch.spread({.axis=0,.times=streams});
     return batch.add("hc_pack",kernels.at("hc_pack").kernel,{tokens*streams,1,1},{128,1,1},
         {buffer("residual"),weight,buffer("key_normed"),buffer("norms"),buffer("block"),buffer("low"),
          ZeArg::f32(epsilon),ZeArg::u32(combine)});

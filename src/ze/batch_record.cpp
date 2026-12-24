@@ -1,4 +1,5 @@
 #include "ze/batch_state.hpp"
+#include <utility>
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -13,17 +14,19 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   if (arguments.size()!=kernel.info().argument_count)
     return failure(name+": kernel "+kernel.info().name+" takes "+std::to_string(kernel.info().argument_count)+
                    " arguments, got "+std::to_string(arguments.size()));
-  if (gate_ && gate_->used>=gate_->slots) return failure("gate has no free slot");
-  if (gate_ && (!gate_->args.mapped() || !gate_->grids.mapped() ||
-      gate_->args.size()/ZeGate::kStrideBytes<gate_->slots || gate_->grids.size()/ZeGate::kStrideBytes<gate_->slots))
+  ZeGate* const gate=gate_?gate_:base_;
+  const auto spread=std::exchange(spread_,std::nullopt);
+  if (gate && gate->used>=gate->slots) return failure("gate has no free slot");
+  if (gate && (!gate->args.mapped() || !gate->grids.mapped() ||
+      gate->args.size()/ZeGate::kStrideBytes<gate->slots || gate->grids.size()/ZeGate::kStrideBytes<gate->slots))
     return failure("invalid or moved-from gate");
   uint64_t weights=0;
   for (const ZeArg& argument : arguments) {
     ZERO_CHECK(argument.validate());
-    if (gate_ && gate_->on_gpu && argument.buffer()) {
+    if (gate && gate->on_gpu && argument.buffer()) {
       const auto pointer=reinterpret_cast<uintptr_t>(argument.buffer()->mapped())+argument.offset();
-      const auto base=reinterpret_cast<uintptr_t>(gate_->args.mapped());
-      if (pointer>=base && pointer-base<gate_->args.size())
+      const auto base=reinterpret_cast<uintptr_t>(gate->args.mapped());
+      if (pointer>=base && pointer-base<gate->args.size())
         return failure("a GPU gate producer must be recorded outside its own gate");
     }
     if (argument.weight_bytes()>UINT64_MAX-weights) return failure("dispatch weight traffic overflows");
@@ -61,7 +64,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   description.signal=ZE_EVENT_SCOPE_FLAG_HOST;
   ZERO_CHECK(ze_check(zeEventCreate(state.pools.back(),&description,&event),"zeEventCreate"));
   state.events.push_back(event);
-  if (gate_ && flush_gate_) {
+  if (gate && flush_gate_) {
     ZERO_CHECK(state.flush_device());
     flush_gate_=false;
   }
@@ -74,9 +77,9 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
     if (auto made_query=state.queries.make(*metrics)) query=*made_query;
   if (query)
     ZERO_CHECK(ze_check(zetCommandListAppendMetricQueryBegin(state.timed.back(),query),"zetCommandListAppendMetricQueryBegin"));
-  if (gate_) {
-    const size_t offset=size_t(gate_->used)*ZeGate::kStrideBytes;
-    const auto* count=reinterpret_cast<const ze_group_count_t*>(static_cast<const char*>(gate_->args.mapped())+offset);
+  if (gate) {
+    const size_t offset=size_t(gate->used)*ZeGate::kStrideBytes;
+    const auto* count=reinterpret_cast<const ze_group_count_t*>(static_cast<const char*>(gate->args.mapped())+offset);
     for (const auto& [list,signal]:{std::pair{state.plain.back(),ze_event_handle_t{}},{state.timed.back(),event}})
       ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernelIndirect(list,kernel.handle(),count,signal,0,nullptr),
                           "zeCommandListAppendLaunchKernelIndirect"));
@@ -93,15 +96,16 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
     ZERO_CHECK(ze_check(zetCommandListAppendMetricQueryEnd(state.timed.back(),query,nullptr,0,nullptr),
                         "zetCommandListAppendMetricQueryEnd"));
   state.counted.push_back(query);
-  if (gate_) {
-    const size_t offset=size_t(gate_->used)*ZeGate::kStrideBytes;
-    std::memcpy(static_cast<char*>(gate_->grids.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
-    if (!gate_->on_gpu) std::memcpy(static_cast<char*>(gate_->args.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
-    ++gate_->used;
+  if (gate) {
+    const size_t offset=size_t(gate->used)*ZeGate::kStrideBytes;
+    std::memcpy(static_cast<char*>(gate->grids.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
+    if (!gate->on_gpu) std::memcpy(static_cast<char*>(gate->args.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
+    if (spread) gate->followers.push_back({gate->used,*spread,grid});
+    ++gate->used;
   }
   broken_=false;
   DispatchLaunch shape{grid,group,kernel.info().local_bytes,kernel.info().registers,kernel.info().subgroup_size};
-  shape.indirect=gate_ && gate_->on_gpu;
+  shape.indirect=gate && gate->on_gpu;
   shape.spill_bytes=kernel.info().spill_bytes;
   shape.beside=metrics && !alone;
   shape.occupancy=occupancy_percent(shape,state.ctx->threads());
@@ -110,8 +114,8 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   sections_.push_back(section_);
   waits_.push_back(wait);
   weight_bytes_.push_back(weights);
-  launch_.push_back(gate_ && !gate_->on_gpu ? reinterpret_cast<const uint32_t*>(
-      static_cast<const char*>(gate_->args.mapped())+size_t(gate_->used-1)*ZeGate::kStrideBytes) : nullptr);
+  launch_.push_back(gate && !gate->on_gpu ? reinterpret_cast<const uint32_t*>(
+      static_cast<const char*>(gate->args.mapped())+size_t(gate->used-1)*ZeGate::kStrideBytes) : nullptr);
   return {};
 }
 }

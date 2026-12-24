@@ -2,6 +2,7 @@
 #include "core/dispatch_trace.hpp"
 #include "ze/buffer.hpp"
 #include "ze/module.hpp"
+#include <cstdint>
 #include <array>
 #include <bit>
 #include <functional>
@@ -73,6 +74,12 @@ struct ZeGate {
   ZeBuffer args, grids;
   uint32_t used = 0, slots = kSlots;
   bool on_gpu = false;
+  // A dispatch whose group count along `axis` follows the rows of a run: ceil(rows * times / per), of the rows from `at` on, at most `rows`.
+  struct Spread { uint32_t axis=0, per=1, times=1, at=0, rows=UINT32_MAX; };
+  struct Follower { uint32_t slot; Spread spread; std::array<uint32_t,3> grid; };
+  std::vector<Follower> followers;
+  // Between submissions: sets the grids for a run of `rows` rows. open() then applies them.
+  void resize(uint32_t rows) const;
   [[nodiscard]] Status open() const;   // between submissions: the gated dispatches run; GPU gates are rejected
   [[nodiscard]] Status close() const;  // ... or are skipped
 };
@@ -112,6 +119,10 @@ class ZeBatch {
   // Dispatches added while a gate is set launch indirectly through it; nullptr ends.
   // Record a GPU producer outside the gate, then set_gate() after every write to rearm its flush.
   void set_gate(ZeGate* gate) { gate_ = gate; flush_gate_ = gate && gate->on_gpu; }
+  // Dispatches outside any gate launch through this one instead, so that their group counts can follow a run's rows.
+  void set_base(ZeGate* gate) { base_ = gate; }
+  // The next dispatch follows the rows. Ignored without a base gate.
+  void spread(ZeGate::Spread next) { if (base_) spread_ = next; }
   // The part of the model the following dispatches belong to, for --trace-graph.
   void set_section(std::string section) { section_ = std::move(section); }
   [[nodiscard]] Status prepare();
@@ -154,7 +165,8 @@ class ZeBatch {
   std::vector<uint64_t> weight_bytes_;
   std::vector<DispatchLaunch> shapes_;  // for --trace-graph
   std::vector<const uint32_t*> launch_;  // a host gate's launch arguments for the dispatch, else null
-  ZeGate* gate_ = nullptr;
+  ZeGate *gate_ = nullptr, *base_ = nullptr;
+  std::optional<ZeGate::Spread> spread_;
   bool flush_gate_ = false;
   bool prepared_ = false, profiled_ = false, started_ = false, profiling_ = false;
   bool broken_ = false;

@@ -27,10 +27,11 @@ int main(int argc, char** argv) {
   auto order=test_value(ZeBuffer::create(*context,size_t(experts)*capacity*4));
   auto starts=test_value(ZeBuffer::create(*context,experts*4));
   for (const uint32_t tokens:{capacity,uint32_t(257),uint32_t(37),uint32_t(1)}) {
+    const auto live=qwen4_test_upload(*context,std::vector<uint32_t>{tokens});
     auto batch=test_value(ZeBatch::create(*context,1));
     // One work-group, a work-item per expert.
     test_ok(batch.add("moe_group",group.kernel,{1,1,1},{experts,1,1},
-        {in,counts,order,starts,ZeArg::u32(tokens),ZeArg::u32(used),ZeArg::u32(capacity)}));
+        {in,counts,order,starts,live,ZeArg::u32(used),ZeArg::u32(capacity)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
     uint32_t start=0;

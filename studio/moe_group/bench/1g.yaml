@@ -8,12 +8,10 @@ buffers:
   counts: {bytes: 1024}
   order: {bytes: 1073741824}
   starts: {bytes: 1024}
+  tokens: {bytes: 4, words: [4096]}
 stages:
   - kernel: moe_group
     grid: [1, 1, 1]
     group: [256, 1, 1]
-    args: [routes, counts, order, starts, 4096, 8, 1048576]
-    variants:
-      sg16:   {grid: [1, 1, 1], group: [256, 1, 1]}
-      grf256: {grid: [1, 1, 1], group: [256, 1, 1]}
+    args: [routes, counts, order, starts, tokens, 8, 1048576]
 outputs: [counts, order, starts]

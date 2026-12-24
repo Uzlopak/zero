@@ -143,8 +143,9 @@ int main(int argc, char** argv) {
       39u,40u,41u,47u,48u,49u,55u,56u,57u,63u,64u,65u,95u,96u,97u,127u,128u,129u,191u,192u,193u,255u,256u,257u,517u,1025u,0u}) {
     for (const auto* out:{&expected,&got,&expected_down,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));
     auto batch=test_value(ZeBatch::create(*context,8));
+    const auto live=upload(std::vector<uint32_t>{tokens});
     test_ok(batch.add("group",group.kernel,{1,1,1},{experts,1,1},
-        {rb,counts,order,starts,u(tokens),u(used),u(capacity)}));
+        {rb,counts,order,starts,live,u(used),u(capacity)}));
     const std::array<uint32_t,3> packing{experts,(capacity+7)/8,1}, products{(capacity+31)/32,width/128,experts};
     test_ok(batch.add("input pack",pack.kernel,packing,{64,1,1},
         {xb,xb,counts,order,starts,input,u(hidden),u(capacity),u(used),u(0)}));
@@ -176,7 +177,7 @@ int main(int argc, char** argv) {
       for (const auto* out:{&got,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));
       auto packed=test_value(ZeBatch::create(*context,3));
       test_ok(packed.add("short lists",group.kernel,{1,1,1},{experts,1,1},
-          {rb,counts,order,starts,u(tokens),u(used),u(stride)}));
+          {rb,counts,order,starts,live,u(used),u(stride)}));
       test_ok(packed.add("verify",verify.kernel,{1,width/32,tokens*used},{32,1,1},
           {input,gate_weights,rb,up_weights,starts,got,u(hidden),u(width),u(stride),order}));
       test_ok(packed.add("down",down.kernel,{1,hidden/256,experts},{64,1,1},

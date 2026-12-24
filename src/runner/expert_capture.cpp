@@ -50,6 +50,6 @@ Status Qwen4Ze::collect_prompt(const Qwen4ZePrefill& graph) {
   if (adjacent) {
     for (size_t e=0;e<c_.experts;++e) words[e]+=words[layers_*stride+e];
   }
-  return activity_->groups({words,layers_*stride},stride,graph.width);
+  return activity_->groups({words,layers_*stride},stride,graph.live());
 }
 }

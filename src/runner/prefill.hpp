@@ -15,6 +15,7 @@
 #include "runner/weights.hpp"
 #include "ze/batch.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <functional>
@@ -62,6 +63,13 @@ class Qwen4ZePrefill {
       result.combined=batch;
     return result;
   }
+  // The widest graph takes any multiple of eight tokens, so a prompt runs in as few pieces as possible. Only where the attention path
+  // changes within the piece it is cut like the fixed widths, which keeps the bits. Eight tokens are faster in their own graph.
+  static constexpr uint32_t flexible_piece(uint32_t start,uint32_t left,uint32_t blocks) {
+    const uint32_t piece=std::min(left,widths.front());
+    if (piece<=widths.back() || qwen4_qsa_selects_at(start,blocks)==qwen4_qsa_selects_at(start+piece-1,blocks)) return piece;
+    return std::bit_floor(piece);
+  }
   // Keep the original leading exact rows in this piece. The graph chooses
   // its attention path by its last row, including at the sparse transition.
   static constexpr size_t scheduled_width(uint32_t start,size_t count,size_t limit,uint32_t blocks) {
@@ -73,6 +81,7 @@ class Qwen4ZePrefill {
   }
   uint32_t capacity() const { return capacity_; }
   const uint32_t width;  // live rows, including short visual tails
+  static constexpr bool flexible_for(uint32_t positions) { return positions>=widths.front(); }
   static constexpr bool group_layers(bool paged,bool nvfp4,bool vision_server) {
     return paged && (nvfp4 || vision_server);
   }
@@ -124,13 +133,17 @@ class Qwen4ZePrefill {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,
-      bool qsa_pair=true, const VisionBuffers* vision=nullptr, bool vision_server=false,Pair pair={nullptr,0});  // wider: lends its activation buffers; nvfp4: the
+      bool qsa_pair=true, const VisionBuffers* vision=nullptr, bool vision_server=false,Pair pair={nullptr,0},
+      bool flexible=false);  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
   // What create() refuses before loading anything.
   [[nodiscard]] static Status check(const Qwen4Config&, uint32_t layers, uint32_t positions, uint32_t width,
                                     const Qwen4ZePrefill* wider);
   // Engram rows of the chunk's token t, to be filled by the host before run().
   std::span<uint8_t> rows(uint32_t t);
+  // Any multiple of eight tokens up to the width: the host sets every dispatch's group count before a run.
+  bool flexible() const { return flexible_; }
+  uint32_t live() const { return live_; }  // rows of the last run
   // Device address of token t's residual after the last run(), hidden * streams floats.
   const void* residual(uint32_t t) const;
   const ZeBuffer& residuals() const { return *buffers_.at("residual"); }
@@ -172,6 +185,9 @@ class Qwen4ZePrefill {
   std::optional<ZeGate> full_gate_, merge_gate_, list_gate_;
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   uint32_t capacity_=0;
+  bool flexible_=false;
+  uint32_t live_=0;
+  std::optional<ZeGate> base_gate_;
   bool qsa_pair_=false;                           // two exact E4M3 queries per score subgroup
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
   // then the padded tile width for gdn_out_q16.

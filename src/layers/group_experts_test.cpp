@@ -85,9 +85,10 @@ int main(int argc, char** argv) {
   const std::array<uint32_t,3> tiling{experts,(capacity+7)/8,1};
   auto y=test_value(ZeBuffer::create(*context,size_t(slots)*n*4));
   std::memset(y.mapped(),0,y.size());
+  const auto live=qwen4_test_upload(*context,std::vector<uint32_t>{tokens});
   auto batch=test_value(ZeBatch::create(*context,3));
   test_ok(batch.add("moe_group",group.kernel,{1,1,1},{experts,1,1},
-      {rb,counts,order,starts,ZeArg::u32(tokens),ZeArg::u32(used),ZeArg::u32(capacity)}));
+      {rb,counts,order,starts,live,ZeArg::u32(used),ZeArg::u32(capacity)}));
   // Each list entry takes its token's row of x.
   test_ok(batch.add("moe_tile_f16",tile.kernel,tiling,{64,1,1},
       {xb,xb,counts,order,starts,tiles,ZeArg::u32(k),ZeArg::u32(capacity),ZeArg::u32(used),ZeArg::u32(0)}));

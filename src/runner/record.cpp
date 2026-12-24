@@ -236,10 +236,14 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     current->set_gate(nullptr);
   }
   for (auto& b:trunk_) ZERO_CHECK(b.prepare());
+  // The other modes keep one graph a width: their blocks follow each graph by its width, or need buffers of their own.
+  const bool flexible=Qwen4ZePrefill::flexible_for(positions_) && layers_==c_.layers && !options_.draft && !options_.ngram &&
+      options_.dflash2.empty() && !taps_ && !options_.vision_server && !weights_->experts() && !weights_->paged_state();
   if (!options_.trace) for (const uint32_t width:Qwen4ZePrefill::widths_for(positions_)) {
+    if (flexible && width!=Qwen4ZePrefill::widths.front() && width!=Qwen4ZePrefill::widths.back()) continue;
     ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_,positions_,width,
         chunks_.empty()?nullptr:chunks_.front().get(),options_.nvfp4_kv,taps_?&*taps_:nullptr,options_.qsa_pair,
-        nullptr,options_.vision_server));
+        nullptr,options_.vision_server,{nullptr,0},flexible));
     chunks_.push_back(std::move(chunks));
   }
   if (layers_==c_.layers) {

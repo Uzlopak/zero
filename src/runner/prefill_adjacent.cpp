@@ -99,7 +99,7 @@ Status Qwen4ZePrefill::record_adjacent(ZeBatch& batch,uint32_t layer,uint32_t la
   // Group by expert in token order. Down scatters to the original token and
   // route slot, so each half still sums exactly its own eight contributions.
   ZERO_CHECK(batch.add("moe_group",kernels_.at("moe_group").kernel,{1,1,1},{n,1,1},
-      {b("routes"),counts,b("order"),b("starts"),u(m),u(used),u(m)}));
+      {b("routes"),counts,b("order"),b("starts"),ZeArg(step_,size_t(2*adjacent_steps-1)*16+4),u(used),u(m)}));
   ZERO_CHECK(batch.add("moe_tile_f16",kernels_.at("moe_tile_f16").kernel,{n,m/8,1},{64,1,1},
       {b("mixed"),b("mixed"),counts,b("order"),b("starts"),b("x16_tiles"),u(k),u(m),u(used),u(0)}));
   ZERO_CHECK(batch.add("moe_iq4xs_joint",kernels_.at("moe_iq4xs_joint").kernel,{m/64,w/32,n},{32,1,1},

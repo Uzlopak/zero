@@ -101,10 +101,12 @@ struct Snapshot {
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
   // Change the input when revisiting a cached width, including after eviction.
   size_t offset=0;
-  constexpr int plain[]{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530};
-  constexpr int draft[]{1,8,11,14,31,32,39,40,43,62,70,72,264,520};
+  constexpr int plain[]{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530,632};
+  constexpr int draft[]{1,8,11,14,31,32,39,40,43,62,70,72,264,520,632};
   // The first two cross into sparse attention within the second chunk. Later pairs are sparse throughout.
-  constexpr int paired[]{2053,2055,2048,2304,4096,5131,8192};
+  // From 2664 on: tails that join once they are past the switch (2664, 2456), wholly sparse ones, a recorded width (5840) and one too
+  // short to join (3112).
+  constexpr int paired[]{2053,2055,2048,2304,4096,5131,8192,2664,5845,3176,2456,5840,3112};
   // Starts: a pair that turns sparse in its first chunk, one in its second, and one after a long read.
   constexpr int resumed[]{3080,3013,5128};
   constexpr size_t starts[]{1032,13,3077};

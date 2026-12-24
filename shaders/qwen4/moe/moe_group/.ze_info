@@ -46,10 +46,13 @@ kernels:
         addrmode:        stateless
         addrspace:       global
         access_type:     readwrite
-      - arg_type:        arg_byvalue
-        offset:          32
-        size:            4
+      - arg_type:        arg_bypointer
+        offset:          56
+        size:            8
         arg_index:       4
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readonly
       - arg_type:        arg_byvalue
         offset:          36
         size:            4
@@ -94,10 +97,10 @@ kernels_misc_info:
         type_qualifiers: NONE
       - index:           4
         name:            tokens
-        address_qualifier: __private
+        address_qualifier: __global
         access_qualifier: NONE
-        type_name:       'uint;4'
-        type_qualifiers: NONE
+        type_name:       'uint*;8'
+        type_qualifiers: const
       - index:           5
         name:            used
         address_qualifier: __private

@@ -1,6 +1,8 @@
 // GPU-written gates are refreshed at producer boundaries, never by the host.
 #include "ze/batch.hpp"
 #include "core/test_support.hpp"
+#include <span>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstring>
@@ -17,6 +19,33 @@ void scalars(ZeContext& ctx,const ZeKernel& low) {
   const uint32_t nan=0x7fc00123;
   test_require(ZeArg::f32(std::bit_cast<float>(nan)).word()==nan&&ZeArg::u32(UINT32_MAX).word()==UINT32_MAX,
                "scalar helper changed the argument bits");
+}
+// One recording runs with a different number of rows each time.
+void rows(ZeContext& ctx,const ZeKernel& add) {
+  auto base=test_value(ZeGate::create(ctx)),inner=test_value(ZeGate::create(ctx));
+  constexpr size_t count=32;
+  auto ones=test_value(ZeBuffer::create(ctx,count*4));
+  for (size_t i=0;i<count;++i) ones.data<float>()[i]=1;
+  std::array<ZeBuffer,4> out;
+  for (auto& b:out) b=test_value(ZeBuffer::create(ctx,count*4));
+  auto batch=test_value(ZeBatch::create(ctx,4));
+  batch.spread({.per=8});  // ignored: there is no base gate yet
+  batch.set_base(&base);
+  const auto record=[&](size_t i) { test_ok(batch.add("rows",add,{4,1,1},{8,1,1},{ones,ones,out[i]})); };
+  record(0);
+  batch.spread({.per=8}); record(1);
+  batch.spread({.per=8,.at=16,.rows=8}); record(2);
+  batch.set_gate(&inner); batch.spread({.per=16,.times=2}); record(3);
+  test_ok(batch.prepare());
+  test_require(base.used==3 && inner.used==1 && base.followers.size()==2 && inner.followers.size()==1,"a dispatch went to the wrong gate");
+  for (const uint32_t live:{32u,9u,8u,17u,25u,32u}) {
+    for (auto& b:out) std::memset(b.mapped(),0,b.size());
+    base.resize(live); inner.resize(live);
+    test_ok(base.open()); test_ok(inner.open()); test_ok(batch.run());
+    const std::array<size_t,4> want{32,(live+7)/8*8,live>16?8u:0u,(live+7)/8*8};
+    for (size_t i=0;i<out.size();++i)
+      test_require(size_t(std::ranges::count(std::span(out[i].data<float>(),count),2.f))==want[i],"group counts did not follow the rows");
+  }
 }
 void producer(ZeContext& ctx,const ZeKernel& add,const ZeKernel& copy) {
   auto gate=test_value(ZeGate::create(ctx,true));
@@ -57,5 +86,5 @@ int main(int argc,char** argv) {
   auto a=test_value(ZeModule::load(*ctx,directory+"/add.bin"));auto add=test_value(a.kernel("add"));
   auto t=test_value(ZeModule::load(*ctx,directory+"/tap_copy.bin"));auto copy=test_value(t.kernel("tap_copy"));
   auto h=test_value(ZeModule::load(*ctx,directory+"/hc_low.bin"));auto low=test_value(h.kernel("hc_low"));
-  scalars(*ctx,low);producer(*ctx,add,copy);
+  scalars(*ctx,low);rows(*ctx,add);producer(*ctx,add,copy);
 }

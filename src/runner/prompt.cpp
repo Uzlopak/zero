@@ -184,7 +184,14 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens,size_t following,b
         ZERO_CHECK(failed(chunk(*last,tokens.subspan(i,adjacent_width))));
       }
     }
-    if (plan.combined && !last) {
+    if (chunks_.front()->flexible()) {
+      while (i<tokens.size()) {
+        const auto piece=Qwen4ZePrefill::flexible_piece(uint32_t(tokens_.size()),uint32_t(tokens.size()-i),qsa_blocks());
+        last=(piece==narrowest?chunks_.back():chunks_.front()).get();
+        ZERO_CHECK(failed(chunk(*last,tokens.subspan(i,piece),yield)));
+        i+=piece;
+      }
+    } else if (plan.combined && !last) {
       auto graph=combined_.get(plan.combined,[&] {
         return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
             plan.combined,chunks_.front().get(),options_.nvfp4_kv,taps_?&*taps_:nullptr,options_.qsa_pair);

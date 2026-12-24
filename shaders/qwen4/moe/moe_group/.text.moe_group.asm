@@ -19,6 +19,9 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$2.dst}
+(W)     mov (2|M0)               r28.0<1>:ud   r5.6<1;1,0>:ud                   {A@1} // the address of the token count, at byte 56 of the arguments
+(W)     send.ugm (1|M0)          r29      r28    null:0  0x0            0x02108580           {A@1,$5} // load.ugm.d32x1t.a64
+(W)     mov (1|M0)               r5.0<1>:ud    r29.0<0;1,0>:ud                  {$5.dst}
 (W)     cmp (8|M0)    (eq)f1.1   null<1>:d     r5.3<0;1,0>:d     0:w               {A@1}
 (~f1.1) goto (8|M0)                          L368                  L368                
 L336:
