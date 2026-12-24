@@ -1,0 +1,18 @@
+name: conv-zero-tokens
+reference: conv
+elements: 0
+tolerance: 5e-7
+absolute: 5e-7
+loose: "SiLU and the norm use the GPU's approximate exp2, reciprocal and rsqrt; about twice the shipped error"
+buffers:
+  x: {bytes: 15360, fill: noise}
+  w: {bytes: 12288, fill: noise}
+  y: {bytes: 32768}
+  history: {bytes: 9216, fill: noise}
+  step: {bytes: 16, words: [0, 0, 897988541, 0]}
+stages:
+  - kernel: conv
+    grid: [6, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, history, step, 6, 4, 0]
+outputs: [y, history]

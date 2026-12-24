@@ -3,6 +3,9 @@
 name: conv-deferred
 reference: conv
 elements: 2304
+tolerance: 5e-7
+absolute: 5e-7
+loose: "SiLU and the norm use the GPU's approximate exp2, reciprocal and rsqrt; about twice the shipped error"
 buffers:
   x: {bytes: 9216, fill: noise}
   w: {bytes: 12288, fill: noise}

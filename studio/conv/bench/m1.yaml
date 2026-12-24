@@ -1,0 +1,19 @@
+# conv at the engine's shape, 64 heads, 1 token(s). Short runs: time them with timing/layers.cpp instead.
+name: conv-m1
+reference: conv
+elements: 8192
+tolerance: 5e-7
+absolute: 5e-7
+loose: "SiLU and the norm use the GPU's approximate exp2, reciprocal and rsqrt; about twice the shipped error"
+buffers:
+  x: {bytes: 32768, fill: noise}
+  w: {bytes: 131072, fill: noise}
+  y: {bytes: 32768}
+  history: {bytes: 98304, fill: noise}
+  step: {bytes: 16, words: [0, 1, 897988541, 0]}
+stages:
+  - kernel: conv
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, history, step, 64, 32, 0]
+outputs: [y, history]

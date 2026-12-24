@@ -3,6 +3,9 @@
 name: conv-test
 reference: conv
 elements: 3840
+tolerance: 5e-7
+absolute: 5e-7
+loose: "SiLU and the norm use the GPU's approximate exp2, reciprocal and rsqrt; about twice the shipped error"
 buffers:
   x: {bytes: 15360, fill: noise}
   w: {bytes: 12288, fill: noise}
