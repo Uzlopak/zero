@@ -6,8 +6,17 @@ loaders, the sigma schedules, the noise generator and the PNG writer;
 decoder. The references were checked against stable-diffusion.cpp (step 0,
 `tests/qwen-image/oracle.dgl`, 256x256): with F32 weights and one-block models
 the text encoder agrees to 2e-6 and the DiT to 3e-5 once ggml's remaining
-rounding is mimicked; the VAE agrees to 3e-4. There are no GPU kernels and no
-`zero image` command yet.
+rounding is mimicked; the VAE agrees to 3e-4.
+
+The VAE decoder runs on the GPU (step 2): `shaders/qwen-image/vae/`, recorded
+as one batch by `src/qwen-image/vae_gpu.cpp`, FP16 convolution inputs and
+weights on the matrix engine. On sd.cpp's 256x256 latent its pixels differ from
+sd.cpp's by 3e-5, and at 512x512 it differs from the FP32 reference by 3e-4
+(`qwen_image_vae_check` writes the PNG). Not done yet: activation
+buffers are one per role and shape, 2.1 GB at 512x512 and 6.9 GB at 1024x1024
+where the plan expects 1.5-2 GB, so they need reuse; the middle attention
+stores its whole score matrix; nothing is timed or tuned. There is no DiT or
+text encoder kernel and no `zero image` command.
 
 D1 is decided: INT16 (A16) for the large weight GEMMs, FP16/BF16 for attention
 and the VAE convolutions. D2-D5 follow the recommendations below.

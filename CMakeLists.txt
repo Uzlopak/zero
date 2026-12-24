@@ -103,7 +103,7 @@ add_test(NAME screen_codec COMMAND screen_codec_test)
 # Qwen-Image 2.1: model files and host steps, and the FP32 CPU reference.
 add_library(qwen_image STATIC src/qwen-image/config.cpp src/qwen-image/schedule.cpp
   src/qwen-image/noise.cpp src/qwen-image/png.cpp src/qwen-image/text_config.cpp src/qwen-image/vae_config.cpp
-  src/qwen-image/prompt.cpp src/format/npy.cpp)
+  src/qwen-image/prompt.cpp src/qwen-image/vae_planes.cpp src/format/npy.cpp)
 target_link_libraries(qwen_image PUBLIC zero_core)
 add_dependencies(qwen_image no_exceptions_policy)
 add_library(qwen_image_reference STATIC src/reference/qwen-image/ops.cpp src/reference/qwen-image/dit.cpp
@@ -1482,3 +1482,23 @@ foreach(case ${zero_studio_tests})
   set_tests_properties(ze_studio_case_${name} PROPERTIES RUN_SERIAL TRUE)
 endforeach()
 endif()
+
+zero_ze_kernel(vae_conv)
+add_executable(qwen_image_vae_conv_test src/qwen-image/vae_conv_test.cpp)
+target_link_libraries(qwen_image_vae_conv_test PRIVATE qwen_image_reference zero_ze)
+add_dependencies(qwen_image_vae_conv_test ze_kernel_vae_conv)
+add_test(NAME qwen_image_vae_conv COMMAND qwen_image_vae_conv_test ${CMAKE_BINARY_DIR}/ze)
+set_tests_properties(qwen_image_vae_conv PROPERTIES RUN_SERIAL TRUE)
+foreach(name vae_prep vae_dup vae_latent vae_rgba vae_attn_pack vae_attn_scores vae_softmax vae_attn_values)
+  zero_ze_kernel(${name})
+endforeach()
+add_library(qwen_image_ze src/qwen-image/vae_gpu.cpp src/qwen-image/vae_gpu_blocks.cpp)
+target_link_libraries(qwen_image_ze PUBLIC qwen_image zero_ze)
+add_dependencies(qwen_image_ze ze_kernel_vae_conv ze_kernel_vae_prep ze_kernel_vae_dup ze_kernel_vae_latent
+  ze_kernel_vae_rgba ze_kernel_vae_attn_pack ze_kernel_vae_attn_scores ze_kernel_vae_softmax ze_kernel_vae_attn_values)
+add_executable(qwen_image_vae_gpu_test src/qwen-image/vae_gpu_test.cpp)
+target_link_libraries(qwen_image_vae_gpu_test PRIVATE qwen_image_ze qwen_image_reference)
+add_test(NAME qwen_image_vae_gpu COMMAND qwen_image_vae_gpu_test ${CMAKE_BINARY_DIR}/ze)
+set_tests_properties(qwen_image_vae_gpu PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen_image_vae_check src/qwen-image/vae_check.cpp)
+target_link_libraries(qwen_image_vae_check PRIVATE qwen_image_ze)
