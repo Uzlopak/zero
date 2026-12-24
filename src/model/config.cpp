@@ -71,6 +71,11 @@ namespace {
   for (size_t h=0;h<heads;++h)
     if (!p.sizes[h] || p.sizes[h]>INT32_MAX || p.offsets[h]>INT32_MAX-p.sizes[h])
       return failure("Qwen4 GGUF: PLE head range out of bounds");
+  // Each head owns its rows. Shared ones mean corrupt metadata, such as offsets rounded through a float type.
+  for (size_t a=0;a<heads;++a)
+    for (size_t b=a+1;b<heads;++b)
+      if (p.offsets[a]<p.offsets[b]+p.sizes[b] && p.offsets[b]<p.offsets[a]+p.sizes[a])
+        return failure("Qwen4 GGUF: PLE heads "+std::to_string(a)+" and "+std::to_string(b)+" have overlapping row ranges");
   return p;
 }
 }

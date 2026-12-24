@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <iostream>
 #include <limits>
+#include <numeric>
 
 namespace {
 using namespace zero;
@@ -166,6 +167,12 @@ void layer_patterns() {
   c=load(field("ple.layers",metadata_array(4,{0})));
   check(c && c->ple.layer==0,"valid recurrent PLE placement rejected");
 }
+// Offsets of `heads` one-row PLE heads, each on its own row.
+std::vector<uint64_t> first_rows(size_t heads) {
+  std::vector<uint64_t> offsets(heads);
+  std::iota(offsets.begin(),offsets.end(),uint64_t{0});
+  return offsets;
+}
 void ple_limits() {
   for (const auto ngram:{0u,1u,9u,UINT32_MAX})
     rejected({.changed={{"ple.ngram_size",ngram}}},"accepted unsupported PLE ngram size");
@@ -181,15 +188,19 @@ void ple_limits() {
   rejected(field("ple.head_offsets",metadata_array(10,{0,11,24,uint64_t(INT32_MAX)-18})),"accepted head past signed row limit");
   const auto edge=load(field("ple.head_offsets",metadata_array(10,{0,11,24,uint64_t(INT32_MAX)-19})));
   check(edge && edge->ple.rows()==INT32_MAX,"valid head ending at signed row limit rejected");
+  // Each head owns its rows; adjacent and reordered ranges are fine, shared rows mean corrupt metadata.
+  check(bool(load(field("ple.head_offsets",metadata_array(10,{49,36,19,0})))),"reordered PLE heads rejected");
+  for (const auto& offsets:{std::vector<uint64_t>{0,0,24,41},{0,10,24,41},{25,11,24,41},{0,11,24,40},{41,11,24,41}})
+    rejected(field("ple.head_offsets",metadata_array(10,offsets)),"accepted overlapping PLE heads");
   Model maximum{.changed={{"embedding_length",2048},{"ple.ngram_size",2},{"ple.heads_per_ngram",64}}};
   maximum.metadata["qwen4exp.ple.layer_multipliers"]=metadata_array(10,{0,UINT64_MAX});
-  maximum.metadata["qwen4exp.ple.head_offsets"]=metadata_array(10,std::vector<uint64_t>(64,0));
+  maximum.metadata["qwen4exp.ple.head_offsets"]=metadata_array(10,first_rows(64));
   maximum.metadata["qwen4exp.ple.head_vocab_sizes"]=metadata_array(10,std::vector<uint64_t>(64,1));
   const auto heads=load(maximum);
   check(heads && heads->ple.heads()==64,"valid maximum PLE head count rejected");
   maximum.changed={{"embedding_length",224},{"ple.ngram_size",8},{"ple.heads_per_ngram",1}};
   maximum.metadata["qwen4exp.ple.layer_multipliers"]=metadata_array(10,std::vector<uint64_t>(8,0));
-  maximum.metadata["qwen4exp.ple.head_offsets"]=metadata_array(10,std::vector<uint64_t>(7,0));
+  maximum.metadata["qwen4exp.ple.head_offsets"]=metadata_array(10,first_rows(7));
   maximum.metadata["qwen4exp.ple.head_vocab_sizes"]=metadata_array(10,std::vector<uint64_t>(7,1));
   const auto ngram=load(maximum);
   check(ngram && ngram->ple.ngram==8 && ngram->ple.heads()==7,"valid maximum ngram size rejected");
