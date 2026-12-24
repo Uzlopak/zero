@@ -33,6 +33,11 @@ int main() {
   test_require(!read("\"num_hidden_layers\":2,\"layer_types\":[\"sliding_attention\"]"),"accepted a short layer_types");
   for (const char* ids:{"5","[]","[3,3]","[\"3\"]"})
     test_require(!read("",std::string("\"target_layer_ids\":")+ids),std::string("accepted target_layer_ids ")+ids);
+  // Only the attention input is tapped, which is also what a drafter that does not name its tap was trained on.
+  for (const char* tap:{"\"feature_tap_mode\":\"attn_mix\"","\"feature_tap_mode\":null"})
+    test_require(bool(read("",tap)),std::string("refused ")+tap);
+  for (const char* tap:{"\"hc_mean\"","\"ATTN_MIX\"","\"\"","1","[\"attn_mix\"]"})
+    test_require(!read("",std::string("\"feature_tap_mode\":")+tap),std::string("accepted feature_tap_mode ")+tap);
 
   // No file keeps the defaults; one that is there but cannot be read is an error.
   Dflash2Config defaults;

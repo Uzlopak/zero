@@ -101,6 +101,12 @@ Status dflash2_read_config(const std::string& path, Dflash2Config& c) {
     return invalid("only GQA attention runs");
   if (simdjson::dom::element projector; !flash["projector_type"].get(projector) && !projector.is_null())
     return invalid("unsupported projector_type");
+  // The engine taps the mixed attention input. Another tap has the same shape, so it would load and only draft badly.
+  if (simdjson::dom::element tap; !flash["feature_tap_mode"].get(tap) && !tap.is_null()) {
+    std::string_view name;
+    if (tap.get_string().get(name)) return invalid("invalid feature_tap_mode");
+    if (name!="attn_mix") return invalid("unsupported feature_tap_mode \""+std::string(name)+"\", only attn_mix runs");
+  }
   if (simdjson::dom::element list; !flash["target_layer_ids"].get(list) && !list.is_null()) {
     simdjson::dom::array ids;
     if (list.get_array().get(ids) || !ids.size()) return invalid("invalid target_layer_ids");
