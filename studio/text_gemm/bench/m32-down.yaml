@@ -1,0 +1,25 @@
+# The down projection of a text layer: 32 tokens, 12288 columns, 4096 rows, launched as text_gpu_record.cpp does.
+name: text_gemm-m32-down
+reference: text_gemm
+elements: 131072
+tolerance: 1e-5
+absolute: 1.0
+loose: "float accumulation over blocks may be fused; the integer dots are exact"
+buffers:
+  x: {bytes: 1572864, fill: noise}
+  words: {bytes: 884736}
+  w: {bytes: 56623104, fill: noise}
+  y: {bytes: 524544}
+stages:
+  - kernel: dit_pack
+    grid: [32, 384, 1]
+    group: [8, 1, 1]
+    args: [x, words, 32, 12288, 12288, 0]
+  - kernel: text_gemm
+    grid: [1, 256, 1]
+    group: [8, 1, 1]
+    args: [words, w, y, 32, 12288, 4096]
+    variants:
+      paired:       {grid: [1, 128, 1], group: [16, 1, 1]}
+      paired-dpasw: {grid: [1, 128, 1], group: [16, 1, 1]}
+outputs: [y]

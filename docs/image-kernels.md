@@ -11,8 +11,21 @@ The order for one Qwen-Image 2.1 Turbo image, as recorded by
   frees them when it ends.
 - `×3` means called that many times in a row.
 - Every dispatch waits for the one before it. None overlap, not even Q, K and V.
-- Kernels are in `shaders/qwen-image/{text,dit,vae}/`. `dit_pack`, `dit_rows`
-  and `dit_attn` also serve the text encoder.
+- Kernels are in `shaders/qwen-image/{text,dit,vae}/`. `dit_rows` and `dit_attn` also
+  serve the text encoder; `dit_attn` runs only there.
+- The DiT, `text_gemm` and `vae_conv` kernels are written by hand and have no `.cl`.
+
+One 1024×1024 image, 8 steps, GPU time from `--trace-graph` (2026-12-24). The image
+is the same, byte for byte:
+
+| Stage | Before | Now |
+|---|---:|---:|
+| Text encoder, 39 tokens | 0.36 s | 0.19 s |
+| DiT | 239.7 s | 28.0 s |
+| VAE decoder | 10.2 s | 1.4 s |
+
+Wall time of the three stages: 272.8 s before, 47.7 s now, of which about 17 s are
+loading weights.
 
 ## Stage 1: text encoder, once per image
 
@@ -31,11 +44,11 @@ layer's weights into the same buffers before each run.
 | # | Kernel | Purpose |
 |---:|---|---|
 | 1 | `dit_rows` | RMS norm of the residual |
-| 2 | `dit_pack` | Pack it as INT16 |
+| 2 | `text_pack` | Pack it as INT16 |
 | 3 | `text_gemm` ×3 | Q, K and V projections |
 | 4 | `text_qkv` | Query and key norms, rotary positions, FP16 attention operands |
 | 5 | `dit_attn` | Causal attention; 32 query heads share 8 key/value heads |
-| 6 | `dit_pack` | Pack as INT16 |
+| 6 | `text_pack` | Pack as INT16 |
 | 7 | `text_gemm` | Output projection |
 | 8 | `dit_rows` | Add to the residual |
 
@@ -44,9 +57,9 @@ layer's weights into the same buffers before each run.
 | # | Kernel | Purpose |
 |---:|---|---|
 | 1 | `dit_rows` | RMS norm |
-| 2 | `dit_pack` | Pack as INT16 |
+| 2 | `text_pack` | Pack as INT16 |
 | 3 | `text_gemm` | Gate and up projections, as one weight |
-| 4 | `dit_pack` | SiLU(gate) × up, packed as INT16 |
+| 4 | `text_pack` | SiLU(gate) × up, packed as INT16 |
 | 5 | `text_gemm` | Down projection |
 | 6 | `dit_rows` | Add to the residual |
 
@@ -68,7 +81,8 @@ to the text's saved keys and values.
 | 3 | `dit_rows` | GELU |
 | 4 | `dit_dense` | Second text projection |
 | 5 | time embedding | For time 0, see below |
-| 6 | 32 blocks | See below, causal; each block saves its K and V |
+| 6 | `dit_rope` ×2 | Rotary tables of the text and the image |
+| 7 | 32 blocks | See below, causal; each block saves its K and V |
 
 ### Then `dit_rows`, once
 
@@ -99,30 +113,38 @@ After the last step `dit_rows` turns the rows back into planar channels.
 | 4 | `dit_dense` | Second time projection |
 | 5 | `dit_rows` | SiLU |
 | 6 | `dit_dense` | Modulation: four rows shared by all blocks |
+| 7 | `dit_rows` ×5 | 1 + scale and tanh(gate) of them, for `dit_norm_pack` |
 
 ### Each of the 32 blocks
 
 | # | Kernel | Purpose |
 |---:|---|---|
-| 1 | `dit_rows` | LayerNorm and scale |
-| 2 | `dit_pack` | Pack as INT16 |
-| 3 | `dit_gemm` ×3 | Q, K and V projections |
-| 4 | `dit_qkv` | Query and key norms, 3-axis rotary positions, FP16 attention operands |
-| 5 | `dit_attn` | Attention to the text's keys, then the image's |
-| 6 | `dit_pack` | Pack as INT16 |
-| 7 | `dit_gemm` | Output projection |
-| 8 | `dit_rows` | Gated add to the residual |
-| 9 | `dit_rows` | LayerNorm and scale |
-| 10 | `dit_pack` | Pack as INT16 |
-| 11 | `dit_gemm` | Gate and up projections, as one weight |
-| 12 | `dit_pack` | SiLU(gate) × up, packed as INT16 |
-| 13 | `dit_gemm` | Down projection |
-| 14 | `dit_rows` | Gated add to the residual |
+| 1 | `dit_norm_pack` | Gated add of the block before; LayerNorm and scale; pack as INT16 |
+| 2 | `dit_heads_q4k` or `_q5k` | Q, K and V projections, query and key norms, rotary positions, FP16 attention operands |
+| 3 | `dit_attn_pack` | Attention to the text's keys, then the image's; pack as INT16 |
+| 4 | `dit_proj_q4k` or `_q5k` | Output projection |
+| 5 | `dit_norm_pack` | Gated add; LayerNorm and scale; pack as INT16 |
+| 6 | `dit_swiglu` | Gate and up projections, SiLU(gate) × up, pack as INT16 |
+| 7 | `dit_proj_q4k` | Down projection |
+
+The last block's gated add is a `dit_rows` after it. In the text pass the last block
+stops after `dit_heads`, as only its keys and values are read again.
+
+### Data between them
+
+- INT16 activations: per 16 tokens and 32 channels 1,152 bytes: 16 scales, 16 sums,
+  then high and low bytes of tokens 0-3, 8-11, 4-7 and 12-15.
+- Weights: per 64 rows and 32 columns one piece, see `dit_tiles.hpp`. Q4_K nibbles go
+  to `dpasw` as they are.
+- Keys and values share a buffer: 8,192 bytes per head and 16 tokens, in the order
+  `dit_attn_pack` reads them.
+- Positions: `dit_rope` writes a table of cos and sin once per image, for the text
+  and for the image.
 
 ## Stage 3: VAE decoder, once per image
 
 One recording, from the latent to RGBA pixels. Convolution inputs are FP16 and
-outputs FP32, both blocked by 16 channels with a zero border. Every `vae_prep`
+outputs FP32, both blocked by 16 channels, [row][group][column][16], with a zero border. Every `vae_prep`
 that feeds a convolution is followed by `vae_border`, which clears that border;
 the tables leave it out.
 

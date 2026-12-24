@@ -42,13 +42,21 @@ Status TextGpu::State::load_layer(const TextBlock& block) {
   const std::pair<ZeBuffer*,const Matrix*> single[]={{wq,&block.q},{wk,&block.k},{wv,&block.v},{wo,&block.output},
       {wdown,&block.down}};
   for (const auto& [to,matrix]:single) {
-    ZERO_ASSIGN(tiled,tile_q8(*matrix));
-    ZERO_CHECK(copy(*to,tiled.data(),tiled.size()*4));
+    ZERO_ASSIGN(tiled,tile_q8(*matrix,std::move(staging)));
+    staging=std::move(tiled);
+    ZERO_CHECK(copy(*to,staging.data(),staging.size()*4));
   }
-  ZERO_ASSIGN(both,tile_q8(block.gate));
-  ZERO_ASSIGN(up,tile_q8(block.up));
-  both.insert(both.end(),up.begin(),up.end());
-  ZERO_CHECK(copy(*wup,both.data(),both.size()*4));
+  // Gate above up, as one weight.
+  size_t at=0;
+  for (const Matrix* part:{&block.gate,&block.up}) {
+    ZERO_ASSIGN(tiled,tile_q8(*part,std::move(staging)));
+    staging=std::move(tiled);
+    const size_t bytes=staging.size()*4;
+    if (bytes>wup->size()-at) return failure("Qwen-Image text: a layer's weight differs in size",ErrorCode::validation);
+    ZERO_CHECK(context->copy(wup->data<char>()+at,staging.data(),bytes));
+    at+=bytes;
+  }
+  if (at!=wup->size()) return failure("Qwen-Image text: a layer's weight differs in size",ErrorCode::validation);
   const std::pair<ZeBuffer*,const Matrix*> vectors[]={{attn_norm,&block.attn_norm},{ffn_norm,&block.ffn_norm},
       {q_norm,&block.q_norm},{k_norm,&block.k_norm}};
   for (const auto& [to,matrix]:vectors) {
@@ -73,7 +81,7 @@ Result<std::unique_ptr<TextGpu>> TextGpu::create(ZeContext& context, const std::
   std::unique_ptr<TextGpu> gpu(new TextGpu);
   State& s=*gpu->state_;
   s.context=&context; s.weights=&w; s.tokens=tokens;
-  constexpr std::array<const char*,State::kernels> names{"text_embed","dit_pack","text_gemm","dit_rows","text_qkv",
+  constexpr std::array<const char*,State::kernels> names{"text_embed","text_pack","text_gemm","dit_rows","text_qkv",
       "dit_attn"};
   for (const char* name:names) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));

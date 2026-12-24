@@ -4,46 +4,117 @@
 #include <cstring>
 
 namespace zero::qwen_image {
-Result<TiledWeight> tile_weight(const Matrix& w) {
-  if (w.type!=GgufType::Q4_K && w.type!=GgufType::Q5_K)
-    return failure("Qwen-Image: the DiT kernels take Q4_K and Q5_K weights",ErrorCode::unsupported);
-  const bool five=w.type==GgufType::Q5_K;
-  const size_t block=five?176:144, blocks=w.columns/256;
-  if (!w.rows || w.rows%8 || !blocks || w.columns%256 || w.raw.size()!=size_t(w.rows)*blocks*block)
-    return failure("Qwen-Image: bad weight shape for tiling",ErrorCode::validation);
-  TiledWeight out{w.rows,w.columns,five,std::vector<uint32_t>(w.raw.size()/4)};
-  const size_t dwords=block/4;
-  ZERO_CHECK(parallel_ranges(w.rows/8,4,[&](size_t first,size_t last)->Status {
-    for (size_t tile=first;tile<last;++tile)
-      for (size_t b=0;b<blocks;++b) {
-        uint32_t* to=out.words.data()+(tile*blocks+b)*dwords*8;
-        for (size_t lane=0;lane<8;++lane) {
-          const uint8_t* from=w.raw.data()+((tile*8+lane)*blocks+b)*block;
-          for (size_t d=0;d<dwords;++d) std::memcpy(to+d*8+lane,from+d*4,4);
-        }
+namespace {
+float half(const uint8_t* at) {
+  uint16_t bits;
+  std::memcpy(&bits,at,2);
+  return static_cast<float>(std::bit_cast<_Float16>(bits));
+}
+
+// One row's 256-column block into lane `lane` of row tile `tile`; `to` is the block's first 32 columns, `size` dwords a piece.
+void tile_block(const uint8_t* at, bool five, size_t tile, size_t lane, uint32_t* to, size_t size) {
+  // d, dmin (FP16), then eight 6-bit scales and eight 6-bit minima packed in 12 bytes: the first four of each keep their
+  // low six bits in a byte, whose top two bits belong to the last four.
+  const float d=half(at), dmin=half(at+2);
+  const uint8_t *s=at+4, *bits=at+16, *nibbles=at+(five?48:16);
+  for (size_t j=0;j<8;++j, to+=size) {
+    const uint32_t scale=j<4?s[j]&63u:(s[4+j]&15u)|((s[j-4]>>6)<<4), minimum=j<4?s[4+j]&63u:(s[4+j]>>4)|((s[j]>>6)<<4);
+    const float step=d*float(scale), low=-(dmin*float(minimum));
+    std::memcpy(to+256+tile*16+lane,&step,4);
+    std::memcpy(to+264+tile*16+lane,&low,4);
+    // Columns 32j.. and the next 32 share 32 bytes: the even piece has the low nibbles.
+    const uint8_t* n=nibbles+j/2*32;
+    const uint32_t shift=4*(j&1);
+    for (size_t q=0;q<4;++q) {
+      uint32_t first, second;
+      std::memcpy(&first,n+(five?4*q:8*q),4);
+      std::memcpy(&second,n+(five?4*q+16:8*q+4),4);
+      first=(first>>shift)&0x0f0f0f0fu;
+      second=(second>>shift)&0x0f0f0f0fu;
+      if (five) first|=second<<4;
+      else {
+        // Four bytes with a nibble each to 16 bits.
+        const auto close=[](uint32_t v) { v=(v|v>>4)&0x00ff00ffu; return (v|v>>8)&0xffffu; };
+        first=close(first)|close(second)<<16;
+      }
+      to[tile*32+q*8+lane]=first;
+    }
+    if (!five) continue;
+    uint32_t word=0;
+    for (size_t e=0;e<8;++e) {
+      uint32_t four;
+      std::memcpy(&four,bits+4*e,4);
+      word|=((four>>j)&0x01010101u)<<e;
+    }
+    to[384+tile*8+lane]=word;
+  }
+}
+
+template<class Row> Result<TiledWeight> tile(GgufType type, uint32_t rows, uint32_t columns, std::vector<uint32_t> reuse, Row row) {
+  const bool five=type==GgufType::Q5_K;
+  const size_t bytes=five?176:144, size=five?448:384, blocks=columns/256;
+  TiledWeight out{rows,columns,five,std::move(reuse)};
+  out.words.resize(size_t(rows/64)*(columns/32)*size);
+  ZERO_CHECK(parallel_ranges(rows/64,1,[&](size_t first,size_t last)->Status {
+    for (size_t r=first;r<last;++r)
+      for (size_t i=0;i<64;++i) {
+        const uint8_t* from=row(r,i);
+        for (size_t b=0;b<blocks;++b)
+          tile_block(from+b*bytes,five,i/8,i%8,out.words.data()+(r*(columns/32)+b*8)*size,size);
       }
     return {};
   }));
   return out;
 }
 
-Result<std::vector<uint32_t>> tile_q8(const Matrix& w) {
+Status check(const Matrix& w) {
+  if (w.type!=GgufType::Q4_K && w.type!=GgufType::Q5_K)
+    return failure("Qwen-Image: the DiT kernels take Q4_K and Q5_K weights",ErrorCode::unsupported);
+  const size_t bytes=w.type==GgufType::Q5_K?176:144;
+  if (!w.rows || w.rows%64 || !w.columns || w.columns%256 || w.raw.size()!=size_t(w.rows)*(w.columns/256)*bytes)
+    return failure("Qwen-Image: bad weight shape for tiling",ErrorCode::validation);
+  return {};
+}
+}
+
+Result<TiledWeight> tile_weight(std::span<const Matrix* const> parts, std::vector<uint32_t> reuse) {
+  if (parts.empty()) return failure("Qwen-Image: no weight to tile",ErrorCode::validation);
+  const Matrix& w=*parts[0];
+  for (const Matrix* part:parts) {
+    ZERO_CHECK(check(*part));
+    if (part->type!=w.type || part->rows!=w.rows || part->columns!=w.columns)
+      return failure("Qwen-Image: q, k and v differ in type or shape",ErrorCode::unsupported);
+  }
+  const size_t row_bytes=w.raw.size()/w.rows, tiles=w.rows/64;
+  return tile(w.type,static_cast<uint32_t>(w.rows*parts.size()),w.columns,std::move(reuse),[&](size_t r,size_t i) {
+    return parts[r/tiles]->raw.data()+(r%tiles*64+i)*row_bytes;
+  });
+}
+
+Result<TiledWeight> tile_gate_up(const Matrix& w, std::vector<uint32_t> reuse) {
+  ZERO_CHECK(check(w));
+  if (w.rows%128) return failure("Qwen-Image: the MLP's width is not a multiple of 64",ErrorCode::unsupported);
+  const size_t row_bytes=w.raw.size()/w.rows;
+  return tile(w.type,w.rows,w.columns,std::move(reuse),[&](size_t r,size_t i) {
+    return w.raw.data()+((i<32?0:w.rows/2)+r*32+i%32)*row_bytes;
+  });
+}
+
+Result<std::vector<uint32_t>> tile_q8(const Matrix& w, std::vector<uint32_t> out) {
   const size_t blocks=w.columns/32;
   if (w.type!=GgufType::Q8_0) return failure("Qwen-Image: the text encoder kernels take Q8_0 weights",ErrorCode::unsupported);
-  if (!w.rows || w.rows%8 || !blocks || w.columns%32 || w.raw.size()!=size_t(w.rows)*blocks*34)
+  if (!w.rows || w.rows%16 || !blocks || w.columns%32 || w.raw.size()!=size_t(w.rows)*blocks*34)
     return failure("Qwen-Image: bad weight shape for tiling",ErrorCode::validation);
-  std::vector<uint32_t> out(size_t(w.rows/8)*blocks*72);
-  ZERO_CHECK(parallel_ranges(w.rows/8,4,[&](size_t first,size_t last)->Status {
-    for (size_t tile=first;tile<last;++tile)
+  out.resize(size_t(w.rows/16)*blocks*144);
+  ZERO_CHECK(parallel_ranges(w.rows/16,2,[&](size_t first,size_t last)->Status {
+    for (size_t r=first;r<last;++r)
       for (size_t b=0;b<blocks;++b) {
-        uint32_t* to=out.data()+(tile*blocks+b)*72;
-        for (size_t lane=0;lane<8;++lane) {
-          const uint8_t* from=w.raw.data()+((tile*8+lane)*blocks+b)*34;
-          uint16_t half;
-          std::memcpy(&half,from,2);
-          const float scale=static_cast<float>(std::bit_cast<_Float16>(half));
-          std::memcpy(to+lane,&scale,4);
-          for (size_t d=0;d<8;++d) std::memcpy(to+8+d*8+lane,from+2+d*4,4);
+        uint32_t* to=out.data()+(r*blocks+b)*144;
+        for (size_t row=0;row<16;++row) {
+          const uint8_t* from=w.raw.data()+((r*16+row)*blocks+b)*34;
+          const float scale=half(from);
+          std::memcpy(to+row,&scale,4);
+          for (size_t d=0;d<8;++d) std::memcpy(to+16+row/8*64+d*8+row%8,from+2+d*4,4);
         }
       }
     return {};

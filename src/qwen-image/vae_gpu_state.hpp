@@ -17,9 +17,9 @@ struct VaeGpu::State {
   std::optional<ZeBatch> recording;
   bool planning=false;  // record() runs once to size the activations' block, then for real
   [[nodiscard]] Status dispatch(const char* name, Kernel kernel, std::array<uint32_t,3> grid,
-                           std::initializer_list<ZeArg> args) {
+                           std::initializer_list<ZeArg> args, uint32_t group=8) {
     if (planning) return {};
-    return recording->add(name,loaded[kernel].kernel,grid,{8,1,1},args);
+    return recording->add(name,loaded[kernel].kernel,grid,{group,1,1},args);
   }
   uint32_t latent_height{}, latent_width{}, latent_channels{};
   Planes output;              // the last convolution's

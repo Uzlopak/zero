@@ -34,14 +34,19 @@ Result<PackedConv> pack_conv(const Conv& c) {
   for (size_t tile=0;tile<tiles;++tile)
     for (size_t tap=0;tap<taps;++tap)
       for (size_t g=0;g<groups;++g)
-        for (size_t odd=0;odd<2;++odd)
+        for (size_t upper=0;upper<2;++upper)
           for (size_t i=0;i<8;++i)
             for (size_t lane=0;lane<8;++lane)
               for (size_t half=0;half<2;++half) {
-                const size_t o=tile*16+2*lane+odd, in=g*16+2*i+half;
+                const size_t o=tile*16+upper*8+lane, in=g*16+2*i+half;
                 out.weights[at++]=o<c.outputs?static_cast<_Float16>(c.weight[(o*c.inputs+in)*taps+tap]):_Float16(0);
               }
-  for (size_t o=0;o<c.outputs;++o) out.bias[o/16*16+o%2*8+o%16/2]=c.bias[o];
+  for (size_t o=0;o<c.outputs;++o) out.bias[o]=c.bias[o];
   return out;
+}
+
+ConvGrid conv_grid(uint32_t height, uint32_t width, uint32_t output_groups) {
+  const uint32_t pairs=(output_groups+1)/2, chunks=(pairs+8)/9, chunk=(pairs+chunks-1)/chunks;
+  return {chunk,{((width+63)/64*height*chunk+31)/32,1,chunks}};
 }
 }

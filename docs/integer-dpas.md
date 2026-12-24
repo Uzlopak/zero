@@ -30,7 +30,9 @@ channel arithmetic.
 
 `ocloc asm` accepts `dpas.8x8` with u4×u4, s4×s4, u4×b and u2×u2 for `arl-h`,
 as tested on a scratch copy of `screen`. The draft screen already runs u2×b on
-this GPU. No timing exists for the 4-bit forms.
+this GPU. `dpasw.8x8` with u4 weights and 8-bit
+activations takes as long as with 8-bit weights and saves widening them: it runs in
+`dit_proj_q4k`, `dit_heads_q4k` and `dit_swiglu` (2026-12-24).
 
 ## Exact integer weights
 

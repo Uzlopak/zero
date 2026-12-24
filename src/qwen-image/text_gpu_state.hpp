@@ -13,6 +13,7 @@ struct TextGpu::State {
   const TextWeights* weights{};
   std::vector<Qwen4ZeKernel> loaded;
   std::deque<ZeBuffer> buffers;  // ZeArg keeps their addresses, which a deque does not move
+  std::vector<uint32_t> staging;  // tiled weights on their way to the device
   size_t device_total{};
   uint32_t tokens{};
   std::optional<ZeBatch> embed_run, layer_run;

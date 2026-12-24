@@ -9,7 +9,7 @@ DitGpu::~DitGpu()=default;
 Result<std::unique_ptr<DitGpu>> DitGpu::create(ZeContext& context, const std::string& directory,
     const DitWeights& w, uint32_t text_tokens, uint32_t latent_height, uint32_t latent_width) {
   const DitConfig& c=w.config;
-  if (c.head_dim!=128 || c.hidden%256 || c.ffn%256 || !c.heads || !c.layers || w.blocks.size()!=c.layers ||
+  if (c.head_dim!=128 || c.hidden%256 || c.ffn%256 || c.heads*c.head_dim!=c.hidden || !c.layers || w.blocks.size()!=c.layers ||
       c.latent_channels%8 || c.output_channels!=c.latent_channels || c.context%8 || w.time_in.columns%8)
     return failure("Qwen-Image DiT: unsupported model widths",ErrorCode::unsupported);
   if (!text_tokens || text_tokens>8192 || !latent_height || !latent_width || latent_height>256 || latent_width>256)
@@ -19,8 +19,8 @@ Result<std::unique_ptr<DitGpu>> DitGpu::create(ZeContext& context, const std::st
   s.context=&context;
   s.config=c;
   s.text=text_tokens; s.height=latent_height; s.width=latent_width; s.image=latent_height*latent_width;
-  constexpr std::array<const char*,State::kernels> names{"dit_pack","dit_gemm","dit_dense","dit_rows","dit_qkv",
-      "dit_attn"};
+  constexpr std::array<const char*,State::kernels> names{"dit_proj_q4k","dit_proj_q5k","dit_heads_q4k",
+      "dit_heads_q5k","dit_swiglu","dit_attn_pack","dit_norm_pack","dit_rope","dit_dense","dit_rows"};
   for (const char* name:names) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     s.loaded.push_back(std::move(kernel));

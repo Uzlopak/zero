@@ -1,0 +1,25 @@
+# The key projection of a text layer: 128 tokens, 4096 columns, 1024 rows, launched as text_gpu_record.cpp does.
+name: text_gemm-m128-key
+reference: text_gemm
+elements: 131072
+tolerance: 1e-5
+absolute: 1.0
+loose: "float accumulation over blocks may be fused; the integer dots are exact"
+buffers:
+  x: {bytes: 2097152, fill: noise}
+  words: {bytes: 1179648}
+  w: {bytes: 4718592, fill: noise}
+  y: {bytes: 524544}
+stages:
+  - kernel: dit_pack
+    grid: [128, 128, 1]
+    group: [8, 1, 1]
+    args: [x, words, 128, 4096, 4096, 0]
+  - kernel: text_gemm
+    grid: [2, 64, 1]
+    group: [8, 1, 1]
+    args: [words, w, y, 128, 4096, 1024]
+    variants:
+      paired:       {grid: [2, 32, 1], group: [16, 1, 1]}
+      paired-dpasw: {grid: [2, 32, 1], group: [16, 1, 1]}
+outputs: [y]

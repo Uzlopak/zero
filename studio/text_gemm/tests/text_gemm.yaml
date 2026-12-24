@@ -19,4 +19,7 @@ stages:
     grid: [2, 2, 1]
     group: [8, 1, 1]
     args: [words, w, y, 70, 256, 32]
+    variants:
+      paired:       {grid: [2, 1, 1], group: [16, 1, 1]}
+      paired-dpasw: {grid: [2, 1, 1], group: [16, 1, 1]}
 outputs: [y]

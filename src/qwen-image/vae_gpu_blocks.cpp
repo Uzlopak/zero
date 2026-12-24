@@ -23,9 +23,11 @@ Status VaeGpu::State::convolve(const std::string& name, const Conv& c, const ZeB
   ZERO_ASSIGN(packed,pack_conv(c));
   ZERO_ASSIGN(weights,upload(name+".weight",packed.weights.data(),packed.weights.size()*sizeof(_Float16)));
   ZERO_ASSIGN(bias,upload(name+".bias",packed.bias.data(),packed.bias.size()*sizeof(float)));
-  return dispatch("vae_conv",conv,{(in.width+31)/32,in.height,(c.outputs+15)/16},
-      {x,*weights,*bias,y,ZeArg::u32(in.width),ZeArg::u32(in.stride()),ZeArg::u32(uint32_t(in.plane())),
-       ZeArg::u32(in.groups()),ZeArg::u32(c.kernel),ZeArg::u32(add)});
+  const uint32_t tiles=(c.outputs+15)/16;
+  const ConvGrid split=conv_grid(in.height,in.width,tiles);
+  return dispatch("vae_conv",conv,split.groups,
+      {x,*weights,*bias,y,ZeArg::u32(in.width),ZeArg::u32(in.height),ZeArg::u32(in.plane()),ZeArg::u32(in.groups()),
+       ZeArg::u32(tiles),ZeArg::u32(c.kernel),ZeArg::u32(add),ZeArg::u32(split.chunk)},ConvGrid::threads*8);
 }
 
 Result<ZeBuffer*> VaeGpu::State::prepare(const std::string& name, Prep mode, const ZeBuffer& x, const Planes& in,
@@ -87,7 +89,7 @@ Status VaeGpu::State::attend(const VaeDecoder& v, ZeBuffer& x, const Planes& sha
   ZERO_ASSIGN(score,device("scores",size_t(tokens)*tokens*4));
   ZERO_ASSIGN(p,device("p",size_t(tiles)*key_groups*128*2));
   ZERO_CHECK(dispatch("vae_attn_pack",pack,{tiles,groups,1},
-      {*qkv,*q,*k,*value,ZeArg::u32(wide),ZeArg::u32(shape.stride()),ZeArg::u32(uint32_t(shape.plane())),
+      {*qkv,*q,*k,*value,ZeArg::u32(wide),ZeArg::u32(qkv_shape.stride()),ZeArg::u32(qkv_shape.plane()),
        ZeArg::u32(groups)}));
   ZERO_CHECK(dispatch("vae_attn_scores",scores,{tiles,tiles,1},
       {*q,*k,*score,ZeArg::u32(tiles),ZeArg::u32(groups),ZeArg::f32(1.0f/std::sqrt(float(shape.channels)))}));

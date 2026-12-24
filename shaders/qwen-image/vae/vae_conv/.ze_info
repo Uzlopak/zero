@@ -5,94 +5,73 @@ kernels:
     user_attributes:
       intel_reqd_sub_group_size: 8
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
-      reqd_work_group_size: [ 8, 1, 1 ]
+      reqd_work_group_size: [ 512, 1, 1 ]
     execution_env:
-      grf_count:       128
+      barrier_count:   1
+      grf_count:       256
       has_dpas:        true
       has_no_stateless_write: true
-      require_disable_eufusion: true
       inline_data_payload_size: 32
-      required_work_group_size: [ 8, 1, 1 ]
+      required_work_group_size: [ 512, 1, 1 ]
       simd_size:       8
       subgroup_independent_forward_progress: true
-      eu_thread_count: 8
+      eu_thread_count: 4
     payload_arguments:
-      - arg_type:        arg_bypointer
-        offset:          0
-        size:            8
-        arg_index:       0
-        addrmode:        stateless
-        addrspace:       global
-        access_type:     readwrite
-      - arg_type:        arg_bypointer
-        offset:          8
-        size:            8
-        arg_index:       1
-        addrmode:        stateless
-        addrspace:       global
-        access_type:     readwrite
-      - arg_type:        arg_bypointer
-        offset:          16
-        size:            8
-        arg_index:       2
-        addrmode:        stateless
-        addrspace:       global
-        access_type:     readwrite
-      - arg_type:        arg_bypointer
-        offset:          24
-        size:            8
-        arg_index:       3
-        addrmode:        stateless
-        addrspace:       global
-        access_type:     readwrite
       - arg_type:        arg_byvalue
-        offset:          32
+        offset:          0
         size:            4
         arg_index:       4
       - arg_type:        arg_byvalue
-        offset:          36
+        offset:          4
         size:            4
         arg_index:       5
       - arg_type:        arg_byvalue
-        offset:          40
+        offset:          8
         size:            4
         arg_index:       6
       - arg_type:        arg_byvalue
-        offset:          44
+        offset:          12
         size:            4
         arg_index:       7
       - arg_type:        arg_byvalue
-        offset:          48
+        offset:          16
         size:            4
         arg_index:       8
       - arg_type:        arg_byvalue
-        offset:          52
+        offset:          20
         size:            4
         arg_index:       9
-      - arg_type:        buffer_offset
-        offset:          56
+      - arg_type:        arg_byvalue
+        offset:          24
         size:            4
-        arg_index:       0
-      - arg_type:        buffer_offset
-        offset:          60
+        arg_index:       10
+      - arg_type:        arg_byvalue
+        offset:          28
         size:            4
-        arg_index:       3
+        arg_index:       11
       - arg_type:        arg_bypointer
-        offset:          64
+        offset:          32
         size:            4
         arg_index:       0
         addrmode:        bindless
         addrspace:       global
         access_type:     readwrite
       - arg_type:        arg_bypointer
-        offset:          68
+        offset:          36
+        size:            4
+        arg_index:       1
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          40
         size:            4
         arg_index:       2
         addrmode:        bindless
         addrspace:       global
         access_type:     readwrite
       - arg_type:        arg_bypointer
-        offset:          72
+        offset:          44
         size:            4
         arg_index:       3
         addrmode:        bindless
@@ -117,13 +96,13 @@ kernels_misc_info:
         name:            bias
         address_qualifier: __global
         access_qualifier: NONE
-        type_name:       'float*;8'
+        type_name:       'uint*;8'
         type_qualifiers: restrict const
       - index:           3
         name:            y
         address_qualifier: __global
         access_qualifier: NONE
-        type_name:       'float*;8'
+        type_name:       'uint*;8'
         type_qualifiers: restrict
       - index:           4
         name:            width
@@ -132,13 +111,13 @@ kernels_misc_info:
         type_name:       'uint;4'
         type_qualifiers: NONE
       - index:           5
-        name:            stride
+        name:            height
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'
         type_qualifiers: NONE
       - index:           6
-        name:            plane
+        name:            stride
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'
@@ -150,13 +129,25 @@ kernels_misc_info:
         type_name:       'uint;4'
         type_qualifiers: NONE
       - index:           8
-        name:            size
+        name:            tiles
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'
         type_qualifiers: NONE
       - index:           9
+        name:            size
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+      - index:           10
         name:            add
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+      - index:           11
+        name:            chunk
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'

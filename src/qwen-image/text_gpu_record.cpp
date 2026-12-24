@@ -14,11 +14,11 @@ Status TextGpu::State::record() {
         {from,p,to,ZeArg::u32(t),ZeArg::u32(hidden),ZeArg::u32(mode),ZeArg::u32(0)});
   };
   auto quantize=[&](const ZeBuffer& from, uint32_t k, uint32_t stride, bool swiglu) {
-    return b.add("dit_pack",loaded[pack].kernel,{m16,k/32,1},{8,1,1},
+    return b.add("text_pack",loaded[pack].kernel,{m16,k/32,1},{8,1,1},
         {from,*words,ZeArg::u32(t),ZeArg::u32(k),ZeArg::u32(stride),ZeArg::u32(swiglu)});
   };
   auto project=[&](const ZeBuffer& w, ZeBuffer& to, uint32_t k, uint32_t n) {
-    return b.add("text_gemm",loaded[gemm].kernel,{(t+63)/64,n/16,1},{8,1,1},
+    return b.add("text_gemm",loaded[gemm].kernel,{(t+63)/64,n/32,1},{16,1,1},
         {*words,w,to,ZeArg::u32(t),ZeArg::u32(k),ZeArg::u32(n)});
   };
   constexpr uint32_t rms=9, add=10;  // dit_rows modes

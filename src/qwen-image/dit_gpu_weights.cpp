@@ -1,7 +1,6 @@
 // Weights and activation buffers on the device.
 #include "format/qwen4_decode.hpp"
 #include "qwen-image/dit_gpu_state.hpp"
-#include "qwen-image/dit_tiles.hpp"
 #include <bit>
 
 namespace zero::qwen_image {
@@ -23,10 +22,12 @@ Result<ZeBuffer*> DitGpu::State::device(size_t bytes) {
   return &buffers.back();
 }
 
-Result<DitGpu::State::Tiled> DitGpu::State::upload(const Matrix& w) {
-  ZERO_ASSIGN(tiled,tile_weight(w));
+Result<DitGpu::State::Tiled> DitGpu::State::upload(Result<TiledWeight> made) {
+  if (!made) return std::unexpected(made.error());
+  TiledWeight& tiled=*made;
   ZERO_ASSIGN(buffer,device(tiled.words.size()*4));
   ZERO_CHECK(context->copy(buffer->mapped(),tiled.words.data(),buffer->size()));
+  staging=std::move(tiled.words);
   return Tiled{buffer,tiled.rows,tiled.columns,tiled.five};
 }
 
@@ -58,34 +59,55 @@ Status DitGpu::State::upload_weights(const DitWeights& w) {
   }
   ZERO_ASSIGN(norm,upload_vector(w.text_norm));
   text_norm=norm;
-  const uint32_t key_tiles=(text+15)/16*2;
+  std::vector<float> row(size_t(config.hidden)*8,0.0f);
+  const float minus=-1.0f;
+  const auto constant=[&](ZeBuffer*& to, const void* from, size_t bytes)->Status {
+    ZERO_ASSIGN(buffer,device(bytes));
+    to=buffer;
+    return context->copy(buffer->mapped(),from,bytes);
+  };
+  for (const auto& [to,at]:{std::pair{&first_gate,5u},{&second_gate,7u}}) {
+    std::ranges::fill(row,0.0f);
+    std::fill_n(row.begin()+size_t(at)*config.hidden,config.hidden,1.0f);
+    ZERO_CHECK(constant(*to,row.data(),row.size()*4));
+  }
+  std::ranges::fill(row,1.0f);
+  ZERO_CHECK(constant(ones,row.data(),row.size()*4));
+  ZERO_CHECK(constant(minus_one,&minus,4));
   for (const DitBlock& from:w.blocks) {
     Block b;
-    const std::pair<Tiled*,const Matrix*> projections[]={{&b.q,&from.to_q},{&b.k,&from.to_k},{&b.v,&from.to_v},
-        {&b.out,&from.to_out},{&b.up,&from.gate_up},{&b.down,&from.out}};
-    for (const auto& [to,matrix]:projections) {
-      ZERO_ASSIGN(uploaded,upload(*matrix));
-      *to=uploaded;
-    }
-    ZERO_ASSIGN(nq,upload_vector(from.norm_q));
-    ZERO_ASSIGN(nk,upload_vector(from.norm_k));
-    ZERO_ASSIGN(pk,device(size_t(config.heads)*key_tiles*2048));
-    ZERO_ASSIGN(pv,device(size_t(config.heads)*(key_tiles/2)*4096));
-    b.norm_q=nq; b.norm_k=nk; b.prefix_k=pk; b.prefix_v=pv;
+    if (from.gate_up.type!=GgufType::Q4_K)
+      return failure("Qwen-Image DiT: gate and up have to be Q4_K",ErrorCode::unsupported);
+    const Matrix *const heads[]={&from.to_q,&from.to_k,&from.to_v}, *const out[]={&from.to_out}, *const down[]={&from.out};
+    ZERO_ASSIGN(qkv,upload(tile_weight(heads,std::move(staging))));
+    ZERO_ASSIGN(mixed,upload(tile_weight(out,std::move(staging))));
+    ZERO_ASSIGN(up,upload(tile_gate_up(from.gate_up,std::move(staging))));
+    ZERO_ASSIGN(narrow,upload(tile_weight(down,std::move(staging))));
+    ZERO_ASSIGN(norms,decode(from.norm_q));
+    ZERO_ASSIGN(key_norm,decode(from.norm_k));
+    norms.insert(norms.end(),key_norm.begin(),key_norm.end());
+    b.qkv=qkv; b.out=mixed; b.up=up; b.down=narrow;
+    ZERO_CHECK(constant(b.norms,norms.data(),norms.size()*4));
+    ZERO_ASSIGN(keys,device(size_t(config.heads)*((text+15)/16)*8192));
+    b.prefix=keys;
     blocks.push_back(b);
   }
+  staging={};
   return {};
 }
 
 Status DitGpu::State::allocate() {
-  const uint32_t hidden=config.hidden, most=std::max(text,image), widest=std::max(hidden,config.ffn);
+  const uint32_t hidden=config.hidden, most=std::max(text,image);
   const size_t m16=(size_t(most)+15)/16*16, row=size_t(most)*hidden*4;
-  const uint32_t key_tiles=(image+15)/16*2, query_tiles=(most+7)/8;
+  // Buffers start as zeros, which the positions of missing tokens in the last 16 rely on.
+  const size_t image_groups=(image+15)/16, text_groups=(text+15)/16, groups=std::max(image_groups,text_groups);
+  // words: 1,152 bytes per 16 tokens and 32 channels. Queries, and keys with values: 4,096 and 8,192 per head and 16 tokens.
   const std::pair<ZeBuffer**,size_t> sizes[]={
       {&x,size_t(image)*config.latent_channels*4},{&h,size_t(image)*hidden*4},{&text_hidden,size_t(text)*hidden*4},
-      {&normed,row},{&words,m16*(widest/32)*(8+64)*4},{&wide,size_t(most)*std::max({2*config.ffn,hidden,config.context})*4},{&keys,row},{&values,row},
-      {&mixed,row},{&operand_q,size_t(config.heads)*query_tiles*2048},
-      {&image_k,size_t(config.heads)*key_tiles*2048},{&image_v,size_t(config.heads)*(key_tiles/2)*4096},
+      {&normed,row},{&words,m16*(hidden/32)*72},{&mlp_words,m16*(config.ffn/32)*72},
+      {&wide,size_t(text)*config.context*4},{&queries,size_t(config.heads)*groups*4096},
+      {&image_keys,size_t(config.heads)*image_groups*8192},{&text_rope,text_groups*16384},{&image_rope,image_groups*16384},
+      {&factors,size_t(hidden)*8*4},
       {&sinusoid,size_t(time_in.columns)*4},{&time_hidden,size_t(time_in.rows)*4},{&embedded,size_t(hidden)*4},
       {&mod,size_t(hidden)*4*4},{&scale,size_t(hidden)*4},
       {&velocity,size_t(image)*config.latent_channels*4}};
