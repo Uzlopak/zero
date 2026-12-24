@@ -58,9 +58,7 @@ Result<bool> Qwen4Ze::prefill_pair(Qwen4Ze& peer,std::span<const uint32_t> left,
       s.tokens_.insert(s.tokens_.end(),ids[i].begin(),ids[i].end());
       std::vector<uint32_t> rows;
       ZERO_CHECK(qwen4_ple_rows(c_.ple,s.tokens_,starts[i],rows));
-      const size_t heads=c_.ple.heads();
-      for (uint32_t t=0;t<widths[i];++t)
-        ZERO_CHECK(s.engram_.read(std::span(rows).subspan(t*heads,heads),graph.rows(i*widths[0]+t)));
+      ZERO_CHECK(s.engram_.read(rows,graph.rows(i*widths[0],widths[i])));
     }
     ZERO_CHECK(graph.run(ids[0],starts[0],profiling_?&profile_:nullptr,{},ids[1],starts[1]));
     if (activity_) ZERO_CHECK(collect_prompt(graph));

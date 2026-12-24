@@ -140,7 +140,7 @@ class Qwen4ZePrefill {
   [[nodiscard]] static Status check(const Qwen4Config&, uint32_t layers, uint32_t positions, uint32_t width,
                                     const Qwen4ZePrefill* wider);
   // Engram rows of the chunk's token t, to be filled by the host before run().
-  std::span<uint8_t> rows(uint32_t t);
+  std::span<uint8_t> rows(uint32_t t, uint32_t count=1);
   // Any multiple of eight tokens up to the width: the host sets every dispatch's group count before a run.
   bool flexible() const { return flexible_; }
   uint32_t live() const { return live_; }  // rows of the last run

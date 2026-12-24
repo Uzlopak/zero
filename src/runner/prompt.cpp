@@ -10,13 +10,11 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph,std::span<const uint32_t> tokens,con
   ZERO_CHECK(settle());
   const uint32_t start=uint32_t(tokens_.size());
   ZERO_CHECK(follow(tokens[0],start));
+  tokens_.insert(tokens_.end(),tokens.begin(),tokens.end());
+  // One read for the whole piece: the disk then gets every row's request before the first wait.
   std::vector<uint32_t> rows;
-  for (uint32_t t=0;t<tokens.size();++t) {
-    tokens_.push_back(tokens[t]);
-    rows.clear();
-    ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,start+t,rows));
-    ZERO_CHECK(engram_.read(rows,graph.rows(t)));
-  }
+  ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,start,rows));
+  ZERO_CHECK(engram_.read(rows,graph.rows(0,uint32_t(tokens.size()))));
   ZERO_CHECK(graph.run(tokens,start,profiling_?&profile_:nullptr,yield,{},0,
                        profiling_ && prefill_observer_?&prefill_observer_:nullptr));
   if (activity_) {

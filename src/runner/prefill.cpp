@@ -241,9 +241,9 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   return p;
 }
 
-std::span<uint8_t> Qwen4ZePrefill::rows(uint32_t t) {
-  if (t>=width) return {};
-  return {rows_.data<uint8_t>()+t*row_bytes_,row_bytes_};
+std::span<uint8_t> Qwen4ZePrefill::rows(uint32_t t, uint32_t count) {
+  if (t>=width || count>width-t) return {};
+  return {rows_.data<uint8_t>()+t*row_bytes_,count*row_bytes_};
 }
 
 const void* Qwen4ZePrefill::residual(uint32_t t) const {
