@@ -15,7 +15,8 @@ class TextGpu {
       const TextWeights& weights, uint32_t tokens);
   ~TextGpu();
   // The residual stream after the last block, [tokens - drop][hidden].
-  [[nodiscard]] Result<std::vector<float>> encode(std::span<const uint32_t> tokens, uint32_t drop);
+  [[nodiscard]] Result<std::vector<float>> encode(std::span<const uint32_t> tokens, uint32_t drop,
+                                                  bool profile=false);
   size_t device_bytes() const;
  private:
   struct State;

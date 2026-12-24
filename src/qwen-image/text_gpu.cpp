@@ -92,7 +92,7 @@ Result<std::unique_ptr<TextGpu>> TextGpu::create(ZeContext& context, const std::
   return gpu;
 }
 
-Result<std::vector<float>> TextGpu::encode(std::span<const uint32_t> tokens, uint32_t drop) {
+Result<std::vector<float>> TextGpu::encode(std::span<const uint32_t> tokens, uint32_t drop, bool profile) {
   State& s=*state_;
   const TextConfig& c=s.weights->config;
   if (tokens.size()!=s.tokens || drop>=s.tokens)
@@ -100,10 +100,10 @@ Result<std::vector<float>> TextGpu::encode(std::span<const uint32_t> tokens, uin
   if (std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c.vocabulary; }))
     return failure("Qwen-Image text: token outside the vocabulary",ErrorCode::validation);
   std::memcpy(s.ids.mapped(),tokens.data(),tokens.size_bytes());
-  ZERO_CHECK(s.embed_run->run());
+  ZERO_CHECK(s.embed_run->run(profile));
   for (const TextBlock& block:s.weights->blocks) {
     ZERO_CHECK(s.load_layer(block));
-    ZERO_CHECK(s.layer_run->run());
+    ZERO_CHECK(s.layer_run->run(profile));
   }
   std::vector<float> out(size_t(s.tokens-drop)*c.hidden);
   const auto* from=s.x->data<uint8_t>()+size_t(drop)*c.hidden*4;

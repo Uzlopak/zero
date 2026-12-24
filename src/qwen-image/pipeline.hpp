@@ -15,6 +15,7 @@ struct GenerateOptions {
   uint32_t width=1024, height=1024, steps=8;
   uint64_t seed=42;
   bool flux_schedule=false;  // --sigmas flux; the default is the fixed schedule of the Turbo weights
+  std::string trace_graph{};  // --trace-graph DIR: GPU time per kernel and a Mermaid flowchart per stage
 };
 // Called before each piece of work: the stage, and the step within it (0 of 0 outside denoising).
 // A false return stops the generation with an error.

@@ -6,6 +6,7 @@
 namespace zero::qwen_image {
 Status VaeGpu::State::record(const VaeDecoder& v) {
   Planes shape{v.latent_channels,latent_height,latent_width};
+  recording->set_section("input");
   ZERO_ASSIGN(mean,upload("mean",v.mean.data(),v.mean.size()*4));
   ZERO_ASSIGN(deviation,upload("deviation",v.deviation.data(),v.deviation.size()*4));
   ZERO_ASSIGN(z,acquire(shape,2));
@@ -21,6 +22,7 @@ Status VaeGpu::State::record(const VaeDecoder& v) {
   ZERO_ASSIGN(x,acquire(shape,4));
   ZERO_CHECK(convolve("input",v.input,*entry,quantized_shape,*x,false));
   ZERO_CHECK(release(entry));
+  recording->set_section("middle");
   ZERO_ASSIGN(before,residual("middle.0",v.middle_first,*x,shape));
   ZERO_CHECK(attend(v,*before,shape));
   ZERO_ASSIGN(stream,residual("middle.2",v.middle_second,*before,shape));
@@ -28,6 +30,7 @@ Status VaeGpu::State::record(const VaeDecoder& v) {
   for (size_t i=0;i<v.up.size();++i) {
     const UpBlock& up=v.up[i];
     const std::string name="up."+std::to_string(i);
+    recording->set_section(name);
     const Planes start=shape;
     ZeBuffer* larger=nullptr;
     Planes doubled;
@@ -57,6 +60,7 @@ Status VaeGpu::State::record(const VaeDecoder& v) {
     stream=larger;
     shape=doubled;
   }
+  recording->set_section("head");
   ZERO_ASSIGN(head_in,prepare("head",Prep::norm_silu,*stream,shape,v.head_gamma));
   output={v.head.outputs,shape.height,shape.width};
   ZERO_CHECK(release(stream));

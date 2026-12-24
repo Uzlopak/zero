@@ -21,6 +21,7 @@ int main() {
   const auto given=test_value(parse({"-W","512","--height","768","-s","7","-o","x.png","--prompt","a dog"}));
   test_require(given.width==512 && given.height==768 && given.seed==7 && given.output=="x.png" &&
       given.prompt=="a dog","short and long flags");
+  test_require(test_value(parse({"--trace-graph","g"})).trace_graph=="g" && defaults.trace_graph.empty(),"graphs");
   const auto flux=test_value(parse({"--sigmas","flux","--steps","20"}));
   test_require(flux.flux_schedule && flux.steps==20,"flux schedule");
   test_require(!parse({"-W","500"}),"a width that is not a multiple of 32");

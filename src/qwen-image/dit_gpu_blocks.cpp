@@ -68,7 +68,11 @@ Status DitGpu::State::record_prefix() {
   ZERO_CHECK(row_op(Rows::gelu,*normed,*normed,*normed,text,config.hidden));
   ZERO_CHECK(small(text_out,*normed,*text_hidden,text));
   ZERO_CHECK(time_rows(2));
-  for (const Block& b:blocks) ZERO_CHECK(block(b,*text_hidden,text,true));
+  for (size_t i=0;i<blocks.size();++i) {
+    recording->set_section("block "+std::to_string(i));
+    ZERO_CHECK(block(blocks[i],*text_hidden,text,true));
+  }
+  recording->set_section({});
   return {};
 }
 
@@ -77,7 +81,11 @@ Status DitGpu::State::record_step() {
   ZERO_CHECK(small(img_in,*x,*h,image));
   ZERO_CHECK(time_rows(0));
   ZERO_CHECK(small(norm_out,*embedded,*scale,1));
-  for (const Block& b:blocks) ZERO_CHECK(block(b,*h,image,false));
+  for (size_t i=0;i<blocks.size();++i) {
+    recording->set_section("block "+std::to_string(i));
+    ZERO_CHECK(block(blocks[i],*h,image,false));
+  }
+  recording->set_section({});
   ZERO_CHECK(row_op(Rows::layer_norm,*h,*scale,*normed,image,hidden));
   ZERO_CHECK(small(proj_out,*normed,*velocity,image));
   ZERO_CHECK(row_op(Rows::to_planar,*velocity,*velocity,velocity_out,image,channels));

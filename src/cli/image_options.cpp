@@ -11,7 +11,8 @@ std::string_view image_help() {
          "  -s, --seed N            (default 42)\n"
          "  -o, --output FILE       RGBA PNG (default output.png)\n"
          "  --sigmas NAME           qwen-image-2.1-turbo (default, 8 steps) or flux\n"
-         "  --steps N               steps of the flux schedule\n";
+         "  --steps N               steps of the flux schedule\n"
+         "  --trace-graph DIR       GPU time per kernel on stderr and a Mermaid flowchart per stage in DIR\n";
 }
 
 Result<ImageOptions> parse_image(std::span<const std::string_view> args) {
@@ -25,6 +26,7 @@ Result<ImageOptions> parse_image(std::span<const std::string_view> args) {
     else if (flag=="--vae") o.vae=value;
     else if (flag=="-p" || flag=="--prompt") o.prompt=value;
     else if (flag=="-o" || flag=="--output") o.output=value;
+    else if (flag=="--trace-graph") o.trace_graph=value;
     else if (flag=="-W" || flag=="--width") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"width")); o.width=n; }
     else if (flag=="-H" || flag=="--height") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"height")); o.height=n; }
     else if (flag=="--steps") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"steps")); o.steps=n; }
