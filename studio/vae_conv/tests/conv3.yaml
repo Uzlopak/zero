@@ -1,0 +1,18 @@
+# 3x3, 32 to 32 channels, 40 x 5: two tiles of 32 columns, the second mostly past the width.
+name: vae_conv-3x3
+reference: vae_conv
+elements: 6400
+tolerance: 1e-4
+absolute: 1e-2
+loose: "matrix-engine accumulation order"
+buffers:
+  x: {bytes: 29568, fill: fp16}
+  w: {bytes: 18432, fill: fp16}
+  b: {bytes: 128, fill: noise}
+  y: {bytes: 59136}
+stages:
+  - kernel: vae_conv
+    grid: [2, 5, 2]
+    group: [8, 1, 1]
+    args: [x, w, b, y, 40, 66, 462, 2, 3, 0]
+outputs: [y]

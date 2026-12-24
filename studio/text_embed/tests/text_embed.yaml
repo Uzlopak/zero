@@ -1,0 +1,14 @@
+# Five tokens of a ten-row table of 64 values; repeats and both ends of the table.
+name: text_embed-test
+reference: text_embed
+elements: 320
+buffers:
+  ids: {bytes: 32, words: [3, 0, 9, 9, 1]}
+  table: {bytes: 680, fill: fp16}
+  y: {bytes: 1536}
+stages:
+  - kernel: text_embed
+    grid: [5, 2, 1]
+    group: [8, 1, 1]
+    args: [ids, table, y, 64]
+outputs: [y]

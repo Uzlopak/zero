@@ -1,0 +1,20 @@
+# Both key sources, two query heads a key head. 20 queries, 37 prefix keys, 24 image keys.
+name: dit_attn-image
+reference: dit_attn
+elements: 10240
+tolerance: 1e-2
+absolute: 2e-2
+loose: "approximate exp, FP16 attention weights and matrix-engine accumulation"
+buffers:
+  q: {bytes: 24576, fill: fp16}
+  pk: {bytes: 24576, fill: fp16}
+  pv: {bytes: 24576, fill: fp16}
+  ik: {bytes: 16384, fill: fp16}
+  iv: {bytes: 16384, fill: fp16}
+  out: {bytes: 40960}
+stages:
+  - kernel: dit_attn
+    grid: [3, 4, 1]
+    group: [8, 1, 1]
+    args: [q, pk, pv, ik, iv, out, 512, 20, 3, 37, 6, 24, 4, 0, 2]
+outputs: [out]

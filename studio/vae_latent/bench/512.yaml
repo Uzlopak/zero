@@ -1,0 +1,15 @@
+# The engine's shape for a 512x512 image: 64 channels of 32 x 32. The decoder runs it once per image.
+name: vae_latent-512
+reference: vae_latent
+elements: 65536
+buffers:
+  x: {bytes: 262144, fill: noise}
+  mean: {bytes: 256, fill: noise}
+  dev: {bytes: 256, fill: noise}
+  y: {bytes: 147968}
+stages:
+  - kernel: vae_latent
+    grid: [4, 32, 64]
+    group: [8, 1, 1]
+    args: [x, mean, dev, y, 32, 32, 34, 1156]
+outputs: [y]

@@ -1,0 +1,17 @@
+# Mode 4 adds in place: y is input and output.
+name: dit_rows-gated-add
+reference: dit_rows
+elements: 320
+tolerance: 1e-5
+absolute: 1e-5
+loose: "tanh is approximate and the sum may be fused"
+buffers:
+  x: {bytes: 1280, fill: noise}
+  p: {bytes: 256, fill: noise}
+  y: {bytes: 1280, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 5, 64, 4, 0]
+outputs: [y]

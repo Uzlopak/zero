@@ -1,0 +1,18 @@
+# 1x1, added to y in place.
+name: vae_conv-1x1-add
+reference: vae_conv
+elements: 6400
+tolerance: 1e-4
+absolute: 1e-2
+loose: "matrix-engine accumulation order"
+buffers:
+  x: {bytes: 29568, fill: fp16}
+  w: {bytes: 2048, fill: fp16}
+  b: {bytes: 128, fill: noise}
+  y: {bytes: 59136, fill: noise}
+stages:
+  - kernel: vae_conv
+    grid: [2, 5, 2]
+    group: [8, 1, 1]
+    args: [x, w, b, y, 40, 66, 462, 2, 1, 1]
+outputs: [y]

@@ -1,0 +1,12 @@
+# y holds random bits, so a pixel cleared wrongly or missed shows.
+name: vae_border-test
+reference: vae_border
+elements: 152
+buffers:
+  y: {bytes: 15232, fill: bits}
+stages:
+  - kernel: vae_border
+    grid: [2, 2, 1]
+    group: [8, 1, 1]
+    args: [y, 13, 5, 34, 238]
+outputs: [y]

@@ -1,0 +1,13 @@
+# 32 channels of 7 x 3 to 16 channels of 14 x 6.
+name: vae_dup-test
+reference: vae_dup
+elements: 1344
+buffers:
+  x: {bytes: 21760, fill: noise}
+  y: {bytes: 17408}
+stages:
+  - kernel: vae_dup
+    grid: [14, 6, 1]
+    group: [8, 1, 1]
+    args: [x, y, 34, 170, 34, 272, 2, 4]
+outputs: [y]

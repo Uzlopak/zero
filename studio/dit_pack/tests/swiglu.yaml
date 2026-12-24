@@ -1,0 +1,10 @@
+name: dit_pack-swiglu
+buffers:
+  x: {bytes: 10240, fill: noise}
+  words: {bytes: 4608}
+stages:
+  - kernel: dit_pack
+    grid: [32, 2, 1]
+    group: [8, 1, 1]
+    args: [x, words, 20, 64, 128, 1]
+outputs: [words]

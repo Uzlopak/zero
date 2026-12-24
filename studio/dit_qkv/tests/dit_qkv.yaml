@@ -1,0 +1,17 @@
+# Compared with the shipped bytes: FP16 results of approximate rsqrt, sin, cos and pow. An image of 3 x 7.
+name: dit_qkv-test
+buffers:
+  qi: {bytes: 21504, fill: noise}
+  ki: {bytes: 21504, fill: noise}
+  vi: {bytes: 21504, fill: noise}
+  nq: {bytes: 512, fill: noise}
+  nk: {bytes: 512, fill: noise}
+  q: {bytes: 12288}
+  k: {bytes: 16384}
+  v: {bytes: 16384}
+stages:
+  - kernel: dit_qkv
+    grid: [21, 2, 1]
+    group: [8, 1, 1]
+    args: [qi, ki, vi, nq, nk, q, k, v, 256, 3, 4, 1, 9, 3, 7]
+outputs: [q, k, v]

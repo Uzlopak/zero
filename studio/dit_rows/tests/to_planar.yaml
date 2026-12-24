@@ -1,0 +1,13 @@
+# Mode 7 only moves values: bit-exact.
+name: dit_rows-to-planar
+reference: dit_rows
+elements: 320
+buffers:
+  x: {bytes: 1280, fill: noise}
+  y: {bytes: 1312}
+stages:
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, x, y, 5, 64, 7, 0]
+outputs: [y]

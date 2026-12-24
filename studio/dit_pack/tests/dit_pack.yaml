@@ -1,0 +1,11 @@
+# Compared with the shipped bytes: the scale's division and SiLU are the GPU's own.
+name: dit_pack-test
+buffers:
+  x: {bytes: 5120, fill: noise}
+  words: {bytes: 4608}
+stages:
+  - kernel: dit_pack
+    grid: [32, 2, 1]
+    group: [8, 1, 1]
+    args: [x, words, 20, 64, 64, 0]
+outputs: [words]

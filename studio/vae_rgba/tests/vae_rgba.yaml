@@ -1,0 +1,12 @@
+name: vae_rgba-test
+reference: vae_rgba
+elements: 65
+buffers:
+  x: {bytes: 15232, fill: noise}
+  pixels: {bytes: 272}
+stages:
+  - kernel: vae_rgba
+    grid: [2, 5, 1]
+    group: [8, 1, 1]
+    args: [x, pixels, 13, 34]
+outputs: [pixels]

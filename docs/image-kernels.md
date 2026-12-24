@@ -1,0 +1,192 @@
+# Image generation kernels in call order
+
+The order for one Qwen-Image 2.1 Turbo image, as recorded by
+[text_gpu_record.cpp](../src/qwen-image/text_gpu_record.cpp),
+[dit_gpu_blocks.cpp](../src/qwen-image/dit_gpu_blocks.cpp),
+[vae_gpu.cpp](../src/qwen-image/vae_gpu.cpp) and
+[vae_gpu_blocks.cpp](../src/qwen-image/vae_gpu_blocks.cpp), and run by
+[pipeline.cpp](../src/qwen-image/pipeline.cpp) (state of 2026-12-24).
+
+- Three stages run one after another. Each loads its weights when it starts and
+  frees them when it ends.
+- `×3` means called that many times in a row.
+- Every dispatch waits for the one before it. None overlap, not even Q, K and V.
+- Kernels are in `shaders/qwen-image/{text,dit,vae}/`. `dit_pack`, `dit_rows`
+  and `dit_attn` also serve the text encoder.
+
+## Stage 1: text encoder, once per image
+
+The prompt's tokens go through Qwen3-VL-8B (36 layers, Q8_0 weights). One
+layer's dispatches are recorded once and run 36 times, with the CPU copying that
+layer's weights into the same buffers before each run.
+
+### Start
+
+| Kernel | Purpose |
+|---|---|
+| `text_embed` | Decode the tokens' rows of the Q8_0 embedding table |
+
+### Each of the 36 layers, part 1: attention
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `dit_rows` | RMS norm of the residual |
+| 2 | `dit_pack` | Pack it as INT16 |
+| 3 | `text_gemm` ×3 | Q, K and V projections |
+| 4 | `text_qkv` | Query and key norms, rotary positions, FP16 attention operands |
+| 5 | `dit_attn` | Causal attention; 32 query heads share 8 key/value heads |
+| 6 | `dit_pack` | Pack as INT16 |
+| 7 | `text_gemm` | Output projection |
+| 8 | `dit_rows` | Add to the residual |
+
+### Each layer, part 2: feed-forward
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `dit_rows` | RMS norm |
+| 2 | `dit_pack` | Pack as INT16 |
+| 3 | `text_gemm` | Gate and up projections, as one weight |
+| 4 | `dit_pack` | SiLU(gate) × up, packed as INT16 |
+| 5 | `text_gemm` | Down projection |
+| 6 | `dit_rows` | Add to the residual |
+
+After the last layer the first 14 tokens (the system prompt) are dropped and the
+rest goes to stage 2. There is no final norm.
+
+## Stage 2: diffusion transformer (DiT)
+
+32 blocks, Q4_K and Q5_K projections. The text and the image tokens are handled
+in two passes: the text once, then the image once per denoising step, attending
+to the text's saved keys and values.
+
+### Text pass, once per image
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `dit_rows` | RMS norm of the text encoder's output |
+| 2 | `dit_dense` | Text input projection |
+| 3 | `dit_rows` | GELU |
+| 4 | `dit_dense` | Second text projection |
+| 5 | time embedding | For time 0, see below |
+| 6 | 32 blocks | See below, causal; each block saves its K and V |
+
+### Then `dit_rows`, once
+
+The noise goes from planar channels to one row per image token.
+
+### Each of the 8 steps
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `dit_dense` | Image input projection |
+| 2 | time embedding | For this step's sigma |
+| 3 | `dit_dense` | Scale of the final norm |
+| 4 | 32 blocks | See below |
+| 5 | `dit_rows` | Final LayerNorm and scale |
+| 6 | `dit_dense` | Output projection: the velocity |
+| 7 | `dit_rows` | Velocity back to planar channels, for checks |
+| 8 | `dit_rows` | Euler step: add (next sigma − sigma) × velocity |
+
+After the last step `dit_rows` turns the rows back into planar channels.
+
+### Time embedding
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `dit_rows` | Sinusoidal features |
+| 2 | `dit_dense` | First time projection |
+| 3 | `dit_rows` | SiLU |
+| 4 | `dit_dense` | Second time projection |
+| 5 | `dit_rows` | SiLU |
+| 6 | `dit_dense` | Modulation: four rows shared by all blocks |
+
+### Each of the 32 blocks
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `dit_rows` | LayerNorm and scale |
+| 2 | `dit_pack` | Pack as INT16 |
+| 3 | `dit_gemm` ×3 | Q, K and V projections |
+| 4 | `dit_qkv` | Query and key norms, 3-axis rotary positions, FP16 attention operands |
+| 5 | `dit_attn` | Attention to the text's keys, then the image's |
+| 6 | `dit_pack` | Pack as INT16 |
+| 7 | `dit_gemm` | Output projection |
+| 8 | `dit_rows` | Gated add to the residual |
+| 9 | `dit_rows` | LayerNorm and scale |
+| 10 | `dit_pack` | Pack as INT16 |
+| 11 | `dit_gemm` | Gate and up projections, as one weight |
+| 12 | `dit_pack` | SiLU(gate) × up, packed as INT16 |
+| 13 | `dit_gemm` | Down projection |
+| 14 | `dit_rows` | Gated add to the residual |
+
+## Stage 3: VAE decoder, once per image
+
+One recording, from the latent to RGBA pixels. Convolution inputs are FP16 and
+outputs FP32, both blocked by 16 channels with a zero border. Every `vae_prep`
+that feeds a convolution is followed by `vae_border`, which clears that border;
+the tables leave it out.
+
+### Start
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `vae_latent` | De-normalize the latent |
+| 2 | `vae_conv` | 1×1 convolution (`post_quant`) |
+| 3 | `vae_prep` | Copy to FP16 |
+| 4 | `vae_conv` | Input convolution, to 1,152 channels |
+
+### Middle: residual block, attention, residual block
+
+The residual blocks are described below. The attention, between them:
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `vae_prep` | RMS norm |
+| 2 | `vae_conv` | Q, K and V as one 1×1 convolution |
+| 3 | `vae_attn_pack` | Matrix-engine operands |
+| 4 | `vae_attn_scores` | Scores of every position against every other |
+| 5 | `vae_softmax` | Softmax |
+| 6 | `vae_attn_values` | Weighted values |
+| 7 | `vae_conv` | 1×1 output convolution, added to the input |
+
+### Five upsampling stages
+
+| Stage | Channels | Upsamples |
+|---:|---:|---|
+| 0 | 1,152 | yes |
+| 1 | 1,152 | yes |
+| 2 | 576 | yes |
+| 3 | 288 | yes |
+| 4 | 144 | no |
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `vae_dup` | Shortcut of the whole stage at twice the size. Stages 0–3 |
+| 2 | 3 residual blocks | See below |
+| 3 | `vae_prep` | Nearest-neighbour 2× upsampling. Stages 0–3 |
+| 4 | `vae_conv` | 3×3 convolution, added to the shortcut. Stages 0–3 |
+
+### Each residual block
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `vae_prep` | RMS norm and SiLU |
+| 2 | `vae_conv` | First 3×3 convolution |
+| 3 | `vae_prep`, `vae_conv` | 1×1 shortcut, only where the channel count changes |
+| 4 | `vae_prep` | RMS norm and SiLU |
+| 5 | `vae_conv` | Second 3×3 convolution, added to the input or the shortcut |
+
+### End
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `vae_prep` | RMS norm and SiLU |
+| 2 | `vae_conv` | 3×3 convolution to 4 channels |
+| 3 | `vae_rgba` | RGBA8 pixels |
+
+## Profiling and variants
+
+- `zero image --trace-graph DIR` writes one Mermaid flowchart per stage, with
+  GPU time per dispatch.
+- Each kernel has a case in `studio/<kernel>/`
+  ([kernel-studio.md](kernel-studio.md)).

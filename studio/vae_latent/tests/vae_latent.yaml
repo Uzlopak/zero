@@ -1,0 +1,14 @@
+name: vae_latent-test
+reference: vae_latent
+elements: 2080
+buffers:
+  x: {bytes: 8320, fill: noise}
+  mean: {bytes: 128, fill: noise}
+  dev: {bytes: 128, fill: noise}
+  y: {bytes: 15232}
+stages:
+  - kernel: vae_latent
+    grid: [2, 5, 32]
+    group: [8, 1, 1]
+    args: [x, mean, dev, y, 13, 5, 34, 238]
+outputs: [y]

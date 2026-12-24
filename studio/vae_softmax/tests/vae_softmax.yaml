@@ -1,0 +1,11 @@
+# Compared with the shipped bytes: FP16 results of approximate exp. 13 of 16 columns are inside the image.
+name: vae_softmax-test
+buffers:
+  s: {bytes: 9216, fill: noise}
+  p: {bytes: 4608}
+stages:
+  - kernel: vae_softmax
+    grid: [48, 1, 1]
+    group: [8, 1, 1]
+    args: [s, p, 48, 16, 13]
+outputs: [p]

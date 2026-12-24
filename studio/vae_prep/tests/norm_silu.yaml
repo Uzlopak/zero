@@ -1,0 +1,12 @@
+# Compared with the shipped bytes.
+name: vae_prep-norm-silu
+buffers:
+  x: {bytes: 30464, fill: noise}
+  gamma: {bytes: 128, fill: noise}
+  y: {bytes: 15232}
+stages:
+  - kernel: vae_prep
+    grid: [2, 5, 1]
+    group: [8, 1, 1]
+    args: [x, gamma, y, 13, 34, 238, 34, 238, 2, 2]
+outputs: [y]

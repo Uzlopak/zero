@@ -1,0 +1,16 @@
+name: vae_attn_scores-test
+reference: vae_attn_scores
+elements: 1600
+tolerance: 1e-4
+absolute: 1e-3
+loose: "matrix-engine accumulation order"
+buffers:
+  q: {bytes: 3840, fill: fp16}
+  k: {bytes: 3840, fill: fp16}
+  s: {bytes: 6400}
+stages:
+  - kernel: vae_attn_scores
+    grid: [5, 5, 1]
+    group: [8, 1, 1]
+    args: [q, k, s, 5, 3, 0.125]
+outputs: [s]

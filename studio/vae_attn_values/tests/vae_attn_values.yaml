@@ -1,0 +1,12 @@
+# Compared with the shipped bytes: an FP16 result of the matrix engine's accumulation.
+name: vae_attn_values-test
+buffers:
+  p: {bytes: 4608, fill: fp16_low}
+  v: {bytes: 3072, fill: fp16}
+  y: {bytes: 10880}
+stages:
+  - kernel: vae_attn_values
+    grid: [6, 2, 1]
+    group: [8, 1, 1]
+    args: [p, v, y, 3, 2, 16, 13, 34, 170]
+outputs: [y]

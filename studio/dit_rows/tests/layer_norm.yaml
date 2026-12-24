@@ -1,0 +1,17 @@
+# Mode 0 with the parameter at an offset.
+name: dit_rows-layer-norm
+reference: dit_rows
+elements: 320
+tolerance: 1e-5
+absolute: 1e-5
+loose: "rsqrt and the order of the row's sums differ on the GPU"
+buffers:
+  x: {bytes: 1280, fill: noise}
+  p: {bytes: 512, fill: noise}
+  y: {bytes: 1312}
+stages:
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 5, 64, 0, 64]
+outputs: [y]

@@ -1,0 +1,15 @@
+# The engine's shape for a 1024x1024 image: 64 channels of 64 x 64. The decoder runs it once per image.
+name: vae_latent-1024
+reference: vae_latent
+elements: 262144
+buffers:
+  x: {bytes: 1048576, fill: noise}
+  mean: {bytes: 256, fill: noise}
+  dev: {bytes: 256, fill: noise}
+  y: {bytes: 557568}
+stages:
+  - kernel: vae_latent
+    grid: [8, 64, 64]
+    group: [8, 1, 1]
+    args: [x, mean, dev, y, 64, 64, 66, 4356]
+outputs: [y]

@@ -1,0 +1,14 @@
+# Ten tokens, so the last group of four repeats a token it does not store; the guard row stays zero.
+name: dit_dense-test
+reference: dit_dense
+elements: 160
+buffers:
+  x: {bytes: 960, fill: noise}
+  w: {bytes: 1536, fill: noise}
+  y: {bytes: 704}
+stages:
+  - kernel: dit_dense
+    grid: [3, 2, 1]
+    group: [8, 1, 1]
+    args: [x, w, y, 10, 24, 16]
+outputs: [y]

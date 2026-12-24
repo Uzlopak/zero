@@ -1,0 +1,22 @@
+# 77 tokens: two workgroups of tokens, the second mostly empty. The guard row stays zero.
+name: dit_gemm-q4k
+reference: dit_gemm
+elements: 3696
+tolerance: 1e-5
+absolute: 4.0
+loose: "float accumulation over blocks may be fused; the integer dots are exact"
+buffers:
+  x: {bytes: 157696, fill: noise}
+  words: {bytes: 92160}
+  w: {bytes: 13824, fill: fp16}
+  y: {bytes: 14976}
+stages:
+  - kernel: dit_pack
+    grid: [80, 16, 1]
+    group: [8, 1, 1]
+    args: [x, words, 77, 512, 512, 0]
+  - kernel: dit_gemm
+    grid: [2, 3, 1]
+    group: [8, 1, 1]
+    args: [words, w, y, 77, 512, 48, 0]
+outputs: [y]

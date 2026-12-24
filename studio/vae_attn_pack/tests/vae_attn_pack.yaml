@@ -1,0 +1,15 @@
+# 3 rows of 16 tokens (13 inside the image), two groups.
+name: vae_attn_pack-test
+reference: vae_attn_pack
+elements: 1536
+buffers:
+  x: {bytes: 65280, fill: noise}
+  q: {bytes: 3072}
+  k: {bytes: 3072}
+  v: {bytes: 3072}
+stages:
+  - kernel: vae_attn_pack
+    grid: [6, 2, 1]
+    group: [8, 1, 1]
+    args: [x, q, k, v, 16, 34, 170, 2]
+outputs: [q, k, v]
