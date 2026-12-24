@@ -746,39 +746,40 @@ Ltoken:
 (W&f0.0) jmpi Ltoken
 
 (W)     mov (1|M0) a0.0<1>:ud r3.4<0;1,0>:ud {A@1}
-        send.ugm (8|M0) null r16 r32:4 a0.0 0x22003504 {ExBSO,A@1,$0}
-        send.ugm (8|M0) null r17 r36:4 a0.0 0x22003504 {ExBSO,$1}
-        send.ugm (8|M0) null r18 r40:4 a0.0 0x22003504 {ExBSO,$2}
-        send.ugm (8|M0) null r19 r44:4 a0.0 0x22003504 {ExBSO,$3}
-        send.ugm (8|M0) null r20 r48:4 a0.0 0x22003504 {ExBSO,$4}
-        send.ugm (8|M0) null r21 r52:4 a0.0 0x22003504 {ExBSO,$5}
-        send.ugm (8|M0) null r22 r56:4 a0.0 0x22003504 {ExBSO,$6}
-        send.ugm (8|M0) null r23 r60:4 a0.0 0x22003504 {ExBSO,$7}
-        send.ugm (8|M0) null r194 r64:4 a0.0 0x22003504 {ExBSO,$8}
-        send.ugm (8|M0) null r195 r68:4 a0.0 0x22003504 {ExBSO,$9}
-        send.ugm (8|M0) null r196 r72:4 a0.0 0x22003504 {ExBSO,$10}
-        send.ugm (8|M0) null r197 r76:4 a0.0 0x22003504 {ExBSO,$11}
-        send.ugm (8|M0) null r198 r80:4 a0.0 0x22003504 {ExBSO,$12}
-        send.ugm (8|M0) null r199 r84:4 a0.0 0x22003504 {ExBSO,$13}
-        send.ugm (8|M0) null r200 r88:4 a0.0 0x22003504 {ExBSO,$14}
-        send.ugm (8|M0) null r201 r92:4 a0.0 0x22003504 {ExBSO,$15}
+// The state is next read a whole chunk or round later: write it past the caches.
+        send.ugm (8|M0) null r16 r32:4 a0.0 0x22023504 {ExBSO,A@1,$0}
+        send.ugm (8|M0) null r17 r36:4 a0.0 0x22023504 {ExBSO,$1}
+        send.ugm (8|M0) null r18 r40:4 a0.0 0x22023504 {ExBSO,$2}
+        send.ugm (8|M0) null r19 r44:4 a0.0 0x22023504 {ExBSO,$3}
+        send.ugm (8|M0) null r20 r48:4 a0.0 0x22023504 {ExBSO,$4}
+        send.ugm (8|M0) null r21 r52:4 a0.0 0x22023504 {ExBSO,$5}
+        send.ugm (8|M0) null r22 r56:4 a0.0 0x22023504 {ExBSO,$6}
+        send.ugm (8|M0) null r23 r60:4 a0.0 0x22023504 {ExBSO,$7}
+        send.ugm (8|M0) null r194 r64:4 a0.0 0x22023504 {ExBSO,$8}
+        send.ugm (8|M0) null r195 r68:4 a0.0 0x22023504 {ExBSO,$9}
+        send.ugm (8|M0) null r196 r72:4 a0.0 0x22023504 {ExBSO,$10}
+        send.ugm (8|M0) null r197 r76:4 a0.0 0x22023504 {ExBSO,$11}
+        send.ugm (8|M0) null r198 r80:4 a0.0 0x22023504 {ExBSO,$12}
+        send.ugm (8|M0) null r199 r84:4 a0.0 0x22023504 {ExBSO,$13}
+        send.ugm (8|M0) null r200 r88:4 a0.0 0x22023504 {ExBSO,$14}
+        send.ugm (8|M0) null r201 r92:4 a0.0 0x22023504 {ExBSO,$15}
         sync.allrd ($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-        send.ugm (8|M0) null r202 r96:4 a0.0 0x22003504 {ExBSO,$0}
-        send.ugm (8|M0) null r203 r100:4 a0.0 0x22003504 {ExBSO,$1}
-        send.ugm (8|M0) null r204 r104:4 a0.0 0x22003504 {ExBSO,$2}
-        send.ugm (8|M0) null r205 r108:4 a0.0 0x22003504 {ExBSO,$3}
-        send.ugm (8|M0) null r206 r112:4 a0.0 0x22003504 {ExBSO,$4}
-        send.ugm (8|M0) null r207 r116:4 a0.0 0x22003504 {ExBSO,$5}
-        send.ugm (8|M0) null r208 r120:4 a0.0 0x22003504 {ExBSO,$6}
-        send.ugm (8|M0) null r209 r124:4 a0.0 0x22003504 {ExBSO,$7}
-        send.ugm (8|M0) null r210 r128:4 a0.0 0x22003504 {ExBSO,$8}
-        send.ugm (8|M0) null r211 r132:4 a0.0 0x22003504 {ExBSO,$9}
-        send.ugm (8|M0) null r212 r136:4 a0.0 0x22003504 {ExBSO,$10}
-        send.ugm (8|M0) null r213 r140:4 a0.0 0x22003504 {ExBSO,$11}
-        send.ugm (8|M0) null r214 r144:4 a0.0 0x22003504 {ExBSO,$12}
-        send.ugm (8|M0) null r215 r148:4 a0.0 0x22003504 {ExBSO,$13}
-        send.ugm (8|M0) null r216 r152:4 a0.0 0x22003504 {ExBSO,$14}
-        send.ugm (8|M0) null r217 r156:4 a0.0 0x22003504 {ExBSO,$15}
+        send.ugm (8|M0) null r202 r96:4 a0.0 0x22023504 {ExBSO,$0}
+        send.ugm (8|M0) null r203 r100:4 a0.0 0x22023504 {ExBSO,$1}
+        send.ugm (8|M0) null r204 r104:4 a0.0 0x22023504 {ExBSO,$2}
+        send.ugm (8|M0) null r205 r108:4 a0.0 0x22023504 {ExBSO,$3}
+        send.ugm (8|M0) null r206 r112:4 a0.0 0x22023504 {ExBSO,$4}
+        send.ugm (8|M0) null r207 r116:4 a0.0 0x22023504 {ExBSO,$5}
+        send.ugm (8|M0) null r208 r120:4 a0.0 0x22023504 {ExBSO,$6}
+        send.ugm (8|M0) null r209 r124:4 a0.0 0x22023504 {ExBSO,$7}
+        send.ugm (8|M0) null r210 r128:4 a0.0 0x22023504 {ExBSO,$8}
+        send.ugm (8|M0) null r211 r132:4 a0.0 0x22023504 {ExBSO,$9}
+        send.ugm (8|M0) null r212 r136:4 a0.0 0x22023504 {ExBSO,$10}
+        send.ugm (8|M0) null r213 r140:4 a0.0 0x22023504 {ExBSO,$11}
+        send.ugm (8|M0) null r214 r144:4 a0.0 0x22023504 {ExBSO,$12}
+        send.ugm (8|M0) null r215 r148:4 a0.0 0x22023504 {ExBSO,$13}
+        send.ugm (8|M0) null r216 r152:4 a0.0 0x22023504 {ExBSO,$14}
+        send.ugm (8|M0) null r217 r156:4 a0.0 0x22023504 {ExBSO,$15}
 Ldone:
 (W)     mov (8|M0)               r240.0<1>:ud   r0.0<1;1,0>:ud
 (W)     send.gtwy (1|M0) null r240 null:0 0x0 0x02000010 {EOT,A@1}

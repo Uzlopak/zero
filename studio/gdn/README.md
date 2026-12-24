@@ -58,3 +58,7 @@ negative x. At ssm_a -237 the decay error falls from 1.3e-5 to 3.1e-6 (`tests/gd
 | stateful32 | 0.74 | the bits of `log2` |
 
 `gdn`, `gdn_replay`, `gdn_decode` and `gdn_prefill` must give the same bits, so a softplus change goes into all four.
+
+## State stores past the caches (2026-12-24)
+
+`store-uncached`: same bits, 0.999 in `bench/1g`. It ships in `gdn_prefill`, `gdn_decode` and `gdn_replay`; here it gains nothing.

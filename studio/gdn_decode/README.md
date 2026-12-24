@@ -54,4 +54,5 @@ memory, with every cache hint, and is no faster than after one that read a diffe
 cannot help. A run that follows another kernel takes 0.081 ms, not the 0.127 of `bench/1g`, whose kernel runs alone.
 
 `store-uncached` writes the state past the caches (0x04023584): 1.03-1.04, same bits, also for a second kernel that reads the
-state right after. Other hints on the loads or stores: 0.99-1.00. Not shipped: about 4 us a layer.
+state right after. Other hints on the loads or stores: 0.99-1.00. Ships since 2026-12-24
+(measured again: 1.036-1.037, an unchanged copy 0.997-1.004); `store-cached` is the version before. About 4 us a layer.

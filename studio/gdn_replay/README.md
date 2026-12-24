@@ -31,6 +31,22 @@ round on bench-code, 61.20 to 60.49 on bench-prose, 1.15 % and 1.17 % faster; th
 Same tokens as one-at-a-time decoding: greedy, sampled, NVFP4 and DFlash. Checkpoints and two sequences in one pass are
 bit-identical. Leaving `settle()` out of the checkpoint makes `qwen4_ze_check --state --draft` fail, as it should.
 
+## State stores past the caches: ships (2026-12-24)
+
+`store-uncached` stores the state with 0x04023584 instead of 0x04003584; `store-cached` is the version before. GPU time of 30 layers, median of 240
+interleaved runs, two processes; an unchanged copy gave 0.998-1.001:
+
+| new tokens | accepted | store-cached | store-uncached | speed |
+|---|---|---|---|---|
+| 0 | 2 | 1.94 ms | 1.88 ms | 1.03 |
+| 2 | 1 | 2.04 ms | 2.01 ms | 1.02 |
+| 2 | 2 | 2.08 ms | 2.04 ms | 1.02 |
+| 3 | 2 | 2.16 ms | 2.10 ms | 1.03 |
+| 4 | 2 | 2.26 ms | 2.17 ms | 1.04 |
+| 4 | 4 | 2.36 ms | 2.24 ms | 1.05-1.06 |
+| 8 | 3 | 2.67 ms | 2.47 ms | 1.08 |
+| 8 | 8 | 2.83 ms | 2.63 ms | 1.07-1.08 |
+
 ## Variants
 
 - `inputs` (not built: other arguments): reads the round before's `mixed`, `alpha` and `deltas` instead of a log. 0.85-0.96 ms

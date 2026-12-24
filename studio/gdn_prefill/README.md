@@ -1,6 +1,6 @@
 # gdn_prefill
 
-Ships `log1p-tree-a0` (2026-12-23), see "By hand". The shipped softplus is log1p(e) = log(w) * e / (w - 1) with w = 1 + e, which keeps the digits `log(1 + e^x)` loses for very
+Ships `store-uncached` (2026-12-24, see the last section): `log1p-tree-a0` from "By hand" whose final stores skip the caches. The shipped softplus is log1p(e) = log(w) * e / (w - 1) with w = 1 + e, which keeps the digits `log(1 + e^x)` loses for very
 negative x. At ssm_a -237 the decay error falls from 1.3e-5 to
 3.1e-6 (`tests/gdn_prefill_softplus.yaml`). Its bits must match `gdn`, `gdn_replay` and `gdn_decode`.
 
@@ -70,6 +70,39 @@ slower at every size. Same bits; speed against `log1p-tree-a0`, three runs:
 At 1024 tokens both are stalled 33-34% of the time against 18%, and `rows4-a64` reads 45 MB from memory instead of 36. A dispatch
 is long enough here that what surfaces cost at its start does not matter.
 
-## Uncached state stores (2026-12-23)
+## Uncached state stores: ships (2026-12-24)
 
-`store-uncached` writes the final state past the caches (0x22023504). Same bits; 1.04 at 64 tokens, 1.00-1.01 at 1024.
+`store-uncached` writes the final state past the caches (0x22023504), as nothing reads it until the next chunk or MTP round. Same bits.
+Speed against `log1p-tree-a0`, 60 rounds a run:
+
+| variant | 8 tokens | 64 | 128 | 256 | 512 | 1024 |
+|---|---|---|---|---|---|---|
+| **store-uncached (ships)** | 1.06 | 1.04-1.05 | 1.04 | 1.01 | 1.01 | 1.00-1.01 |
+| state-uncached: the state's loads skip L1 too | 1.07 | 1.04-1.05 | 1.04 | 1.01 | 1.00 | 1.00-1.01 |
+| unchanged copy | 1.02 | 1.00-1.01 | 0.99 | 1.00 | 1.00 | 1.00 |
+
+## Rows in the lanes, and the arithmetic (2026-12-24)
+
+Same bits, none ships:
+
+| variant | 64 tokens | 256 | 1024 |
+|---|---|---|---|
+| rows-in-lanes: lane = row, so the sums need no moves (40 instructions fewer), K and Q in two block reads each | 0.98 | 0.94-0.95 | 0.94-0.95 |
+| vector-gates: decay and steps copied to whole registers instead of scalar operands | 1.01 | 0.99 | 0.99 |
+| decay-second-bank: the eight `mul`s that read `r30` with a state register of its bank read a copy instead | 0.99 | 1.00 | 1.00 |
+| update-by-channel: the state update goes channel by channel, eight `mad`s in a row read the same K register | 1.02 | 1.00 | 1.00-1.01 |
+
+Why `rows-in-lanes` is slower is open. Not the reads: with K, Q and the values always from the cache both layouts were no faster at 1024 tokens (0.95-0.97).
+Not the size of the K and Q reads (128 or 256 bytes, the same). Not the scalar operands as such (`vector-gates`). Its registers already avoid shared banks;
+without that it lost 2 % more.
+
+So loads do not set the pace from 256 tokens on. The 512 `mul` and `mad` a token need about 1.43 cycles each in the loop measured for the skill, which is
+nearly all of the time at 1024 tokens. What is left to gain is fewer of them, which would change the bits.
+
+Counters of the shipped kernel (before / after `store-uncached`):
+
+| tokens | compute units active | stalled | occupied |
+|---|---|---|---|
+| 8 | 6 / 6 % | 56 / 85 % | 61 / 80 % |
+| 64 | 27 / 28 % | 38 / 55 % | 63 / 77 % |
+| 512 | 67 / 68 % | 21 / 23 % | 86 / 89 % |

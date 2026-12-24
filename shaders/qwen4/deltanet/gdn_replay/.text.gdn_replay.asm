@@ -507,22 +507,23 @@ Lowed:
         mov (8|M0) r126.0<2>:ud r17.0<1;1,0>:ud {I@3}
         mov (8|M0) r126.1<2>:ud r16.0<1;1,0>:ud {I@2}
         sync.nop null {A@1}
-        send.ugm (8|M0) null r96 r32:4 0x0 0x04003584 {$0}
-        send.ugm (8|M0) null r98 r36:4 0x0 0x04003584 {$1}
-        send.ugm (8|M0) null r100 r40:4 0x0 0x04003584 {$2}
-        send.ugm (8|M0) null r102 r44:4 0x0 0x04003584 {$3}
-        send.ugm (8|M0) null r104 r48:4 0x0 0x04003584 {$4}
-        send.ugm (8|M0) null r106 r52:4 0x0 0x04003584 {$5}
-        send.ugm (8|M0) null r108 r56:4 0x0 0x04003584 {$6}
-        send.ugm (8|M0) null r110 r60:4 0x0 0x04003584 {$7}
-        send.ugm (8|M0) null r112 r64:4 0x0 0x04003584 {$8}
-        send.ugm (8|M0) null r114 r68:4 0x0 0x04003584 {$9}
-        send.ugm (8|M0) null r116 r72:4 0x0 0x04003584 {$10}
-        send.ugm (8|M0) null r118 r76:4 0x0 0x04003584 {$11}
-        send.ugm (8|M0) null r120 r80:4 0x0 0x04003584 {$12}
-        send.ugm (8|M0) null r122 r84:4 0x0 0x04003584 {$13}
-        send.ugm (8|M0) null r124 r88:4 0x0 0x04003584 {$14}
-        send.ugm (8|M0) null r126 r92:4 0x0 0x04003584 {$15}
+// The state is next read a whole token or round later: write it past the caches.
+        send.ugm (8|M0) null r96 r32:4 0x0 0x04023584 {$0}
+        send.ugm (8|M0) null r98 r36:4 0x0 0x04023584 {$1}
+        send.ugm (8|M0) null r100 r40:4 0x0 0x04023584 {$2}
+        send.ugm (8|M0) null r102 r44:4 0x0 0x04023584 {$3}
+        send.ugm (8|M0) null r104 r48:4 0x0 0x04023584 {$4}
+        send.ugm (8|M0) null r106 r52:4 0x0 0x04023584 {$5}
+        send.ugm (8|M0) null r108 r56:4 0x0 0x04023584 {$6}
+        send.ugm (8|M0) null r110 r60:4 0x0 0x04023584 {$7}
+        send.ugm (8|M0) null r112 r64:4 0x0 0x04023584 {$8}
+        send.ugm (8|M0) null r114 r68:4 0x0 0x04023584 {$9}
+        send.ugm (8|M0) null r116 r72:4 0x0 0x04023584 {$10}
+        send.ugm (8|M0) null r118 r76:4 0x0 0x04023584 {$11}
+        send.ugm (8|M0) null r120 r80:4 0x0 0x04023584 {$12}
+        send.ugm (8|M0) null r122 r84:4 0x0 0x04023584 {$13}
+        send.ugm (8|M0) null r124 r88:4 0x0 0x04023584 {$14}
+        send.ugm (8|M0) null r126 r92:4 0x0 0x04023584 {$15}
         sync.allrd ($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 (W)     cmp (1|M0) (eq)f0.0 null<1>:ud r6.0<0;1,0>:ud 0:w
 (W&f0.0) jmpi Ldone

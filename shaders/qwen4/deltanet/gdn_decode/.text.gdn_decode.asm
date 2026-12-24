@@ -549,14 +549,15 @@ L0:
         mov (8|M0) r110.0<2>:ud r17.0<1;1,0>:ud {I@3}
         mov (8|M0) r110.1<2>:ud r16.0<1;1,0>:ud {I@2}
         sync.nop null {A@1}
-        send.ugm (8|M0) null r96 r32:4 0x0 0x04003584 {$0}
-        send.ugm (8|M0) null r98 r36:4 0x0 0x04003584 {$1}
-        send.ugm (8|M0) null r100 r40:4 0x0 0x04003584 {$2}
-        send.ugm (8|M0) null r102 r44:4 0x0 0x04003584 {$3}
-        send.ugm (8|M0) null r104 r48:4 0x0 0x04003584 {$4}
-        send.ugm (8|M0) null r106 r52:4 0x0 0x04003584 {$5}
-        send.ugm (8|M0) null r108 r56:4 0x0 0x04003584 {$6}
-        send.ugm (8|M0) null r110 r60:4 0x0 0x04003584 {$11}
+// The state is next read a whole token or round later: write it past the caches.
+        send.ugm (8|M0) null r96 r32:4 0x0 0x04023584 {$0}
+        send.ugm (8|M0) null r98 r36:4 0x0 0x04023584 {$1}
+        send.ugm (8|M0) null r100 r40:4 0x0 0x04023584 {$2}
+        send.ugm (8|M0) null r102 r44:4 0x0 0x04023584 {$3}
+        send.ugm (8|M0) null r104 r48:4 0x0 0x04023584 {$4}
+        send.ugm (8|M0) null r106 r52:4 0x0 0x04023584 {$5}
+        send.ugm (8|M0) null r108 r56:4 0x0 0x04023584 {$6}
+        send.ugm (8|M0) null r110 r60:4 0x0 0x04023584 {$11}
         sync.allrd ($0,$1,$2,$3,$4,$5,$6,$11)
         add (8|M0) r7.0<1>:ud r8.0<1;1,0>:ud 1024:w
         addc (8|M0) r17.0<1>:ud r7.0<1;1,0>:ud r6.4<0;1,0>:ud {AccWrEn,A@1}
@@ -607,14 +608,14 @@ L0:
         mov (8|M0) r110.0<2>:ud r17.0<1;1,0>:ud {I@3}
         mov (8|M0) r110.1<2>:ud r16.0<1;1,0>:ud {I@2}
         sync.nop null {A@1}
-        send.ugm (8|M0) null r96 r64:4 0x0 0x04003584 {$0}
-        send.ugm (8|M0) null r98 r68:4 0x0 0x04003584 {$1}
-        send.ugm (8|M0) null r100 r72:4 0x0 0x04003584 {$2}
-        send.ugm (8|M0) null r102 r76:4 0x0 0x04003584 {$3}
-        send.ugm (8|M0) null r104 r80:4 0x0 0x04003584 {$4}
-        send.ugm (8|M0) null r106 r84:4 0x0 0x04003584 {$5}
-        send.ugm (8|M0) null r108 r88:4 0x0 0x04003584 {$6}
-        send.ugm (8|M0) null r110 r92:4 0x0 0x04003584 {$11}
+        send.ugm (8|M0) null r96 r64:4 0x0 0x04023584 {$0}
+        send.ugm (8|M0) null r98 r68:4 0x0 0x04023584 {$1}
+        send.ugm (8|M0) null r100 r72:4 0x0 0x04023584 {$2}
+        send.ugm (8|M0) null r102 r76:4 0x0 0x04023584 {$3}
+        send.ugm (8|M0) null r104 r80:4 0x0 0x04023584 {$4}
+        send.ugm (8|M0) null r106 r84:4 0x0 0x04023584 {$5}
+        send.ugm (8|M0) null r108 r88:4 0x0 0x04023584 {$6}
+        send.ugm (8|M0) null r110 r92:4 0x0 0x04023584 {$11}
         sync.allwr ($7,$8,$9,$10)
         mul (8|M0) acc0.0<1>:f r39.0<1;1,0>:f r119.0<1;1,0>:f
         mul (8|M0) acc1.0<1>:f r55.0<1;1,0>:f r119.0<1;1,0>:f

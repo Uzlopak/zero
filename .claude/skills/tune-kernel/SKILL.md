@@ -127,6 +127,8 @@ Beyond the pitfalls in the docs:
 - Cheap to try on any kernel, same bits, one number each:
   - The cache setting of a message, bits 17-19 of its descriptor (0 = default). Writes set to 6 (stream past L1) gave `dense_q5k_prefill` 1-3 %; 4 and 2
     gave nothing, and no setting helped its reads.
+    State that is stored once and next read a round later: setting 1 on its stores gave `gdn_prefill`, `gdn_decode` and `gdn_replay` 2-8 % in short
+    dispatches (up to 128 tokens) and 0-1 % in long ones.
   - The order of the grid. Tokens first, so that neighbouring groups share weights, is right for `dense_q5k_prefill`: rows first was up to 27 % slower.
   - The group size, by changing `.ze_info` with it. 512 rows sharing one load of the activations were 5-10 % slower than 256.
 - Fewer instructions help only in the unit that is busy. Integer `mov`s run beside float work: dropping a tenth of all instructions gave 0-2 %.
