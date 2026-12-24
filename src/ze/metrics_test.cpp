@@ -5,7 +5,22 @@
 #include "core/dispatch_trace.hpp"
 #include "core/test_support.hpp"
 
+#include <charconv>
 #include <iostream>
+
+namespace {
+// The megabytes after `label` in the graph; below 0: absent.
+double megabytes(std::string_view graph, std::string_view label) {
+  const auto at=graph.find(label);
+  if (at==std::string_view::npos) return -1;
+  graph.remove_prefix(at+label.size());
+  double value=-1;
+  const auto parsed=std::from_chars(graph.data(),graph.data()+graph.size(),value);
+  return parsed.ec==std::errc{} ? value : -1;
+}
+// A query counts the whole GPU, so other traffic may add a little; less than the kernel moves is wrong.
+bool traffic_close(double measured, double expected) { return measured>=0.99*expected && measured<=1.1*expected; }
+}
 
 int main(int argc, char** argv) {
   using namespace zero;
@@ -35,7 +50,8 @@ int main(int argc, char** argv) {
   for (int round=0;round<2;++round) test_ok(batch.run(true));  // a query is reset and used again
   const auto graph=trace.mermaid("test",1,0.0);
   // a and b are read once, c written once; the two that overlap are not counted.
-  test_require(graph.find("rd=536.9MB wr=268.")!=std::string::npos,graph);
+  test_require(traffic_close(megabytes(graph," rd="),2*bytes/1e6),graph);
+  test_require(traffic_close(megabytes(graph," wr="),bytes/1e6),graph);
   test_require(graph.find("no counters: runs beside others")!=std::string::npos,graph);
   test_require(graph.find("compute=")==graph.rfind("compute="),graph);
 }

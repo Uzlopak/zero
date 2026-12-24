@@ -412,6 +412,12 @@ target_link_libraries(ze_metrics_test PRIVATE zero_ze)
 add_dependencies(ze_metrics_test ze_kernel_add)
 add_test(NAME ze_metrics COMMAND ze_metrics_test ${CMAKE_CURRENT_BINARY_DIR}/ze/add.bin)
 set_tests_properties(ze_metrics PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE ENVIRONMENT "ZET_ENABLE_METRICS=1")
+# The stock Metrics Library cannot make queries with the xe driver; use the copy scripts/trace_graph.sh does.
+set(ZERO_METRICS_LIB "$ENV{HOME}/.local/opt/unitrace-arc140t/lib/arc140t" CACHE PATH "Metrics Library directory for the ze_metrics test")
+if(IS_DIRECTORY "${ZERO_METRICS_LIB}")
+  set_property(TEST ze_metrics APPEND PROPERTY ENVIRONMENT "UNITRACE_ARL_OA_CLOCK_FIX=1")
+  set_property(TEST ze_metrics PROPERTY ENVIRONMENT_MODIFICATION "LD_LIBRARY_PATH=path_list_prepend:${ZERO_METRICS_LIB}")
+endif()
 foreach(test IN ITEMS contract read)
   # Compile here so driver and allocation wrapping also works with shared-library builds.
   add_executable(ze_metrics_${test}_test src/ze/metrics_${test}_test.cpp src/ze/metrics_test_fixture.cpp ${zero_ze_metric_sources})

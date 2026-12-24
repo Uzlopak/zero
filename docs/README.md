@@ -114,6 +114,8 @@ registers, 4 at 256), FPU, XMX and send activity, IPC, clock and memory traffic 
 Event queries and continuous sampling select the lowest matching ComputeBasic domain, including groups with
 multiple sampling capability bits. Query readout reuses scratch storage owned by each batch.
 Set `ZET_ENABLE_METRICS=1` before process startup; the metrics tests receive it from CTest.
+CTest runs `ze_metrics` with the Metrics Library in the CMake variable `ZERO_METRICS_LIB` (default: the directory
+`scripts/trace_graph.sh` uses) and skips it if there is none that works.
 The stock Metrics Library cannot make queries for this GPU with the `xe` driver (the graph then says so);
 put one that can, such as the patched copy `unitrace` uses, first in `LD_LIBRARY_PATH`. Do not combine with `unitrace`.
 Cache hit rates and stall reasons are not in the group. Tracing and counters add overhead (gaps grow), so measure
