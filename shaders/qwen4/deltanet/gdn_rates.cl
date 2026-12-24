@@ -39,19 +39,19 @@ kernel void gdn_rates(global const uint* restrict words, global const uint* rest
       sum[c]=fma(p,(float8)(scale),sum[c]);
     }
   }
-  local float partial[8][2][64];
+  local float partial[2][8][64];  // [row group][token][part * 8 + lane]
   #pragma unroll
   for (uint c=0;c<2;++c)
     #pragma unroll
-    for (uint t=0;t<8;++t) intel_sub_group_block_write((local uint*)&partial[part][c][t*8],as_uint(sum[c][t]));
+    for (uint t=0;t<8;++t) intel_sub_group_block_write((local uint*)&partial[c][t][part*8],as_uint(sum[c][t]));
   barrier(CLK_LOCAL_MEM_FENCE);
-  // Logical and native SIMD8 lane l reads word 8*part+l. Unit stride keeps
-  // lanes on consecutive banks as each subgroup reduces one token's rows.
+  // Subgroup p sums token p, whose eight parts lie side by side. Logical and native SIMD8 lane l reads word 8*i+l of
+  // part i: unit stride keeps the lanes on consecutive banks.
   #pragma unroll
   for (uint c=0;c<2;++c) {
-    float s=partial[0][c][part*8+lane];
+    float s=partial[c][part][lane];
     #pragma unroll
-    for (uint i=1;i<8;++i) s+=partial[i][c][part*8+lane];
+    for (uint i=1;i<8;++i) s+=partial[c][part][i*8+lane];
     const uint out=(token+part)*32+(first%32)+c*8+lane;
     if (first<32) beta[out]=s;
     else alpha[out]=s;

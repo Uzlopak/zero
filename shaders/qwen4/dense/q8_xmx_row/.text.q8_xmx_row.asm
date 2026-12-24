@@ -45,6 +45,8 @@ Lbase:
 (W)     add (1|M0) r8.0<1>:ud r80.3<0;1,0>:ud r80.4<0;1,0>:ud {I@3}
 (W)     add (1|M0) r9.0<1>:ud r80.6<0;1,0>:ud r80.5<0;1,0>:ud {I@2}
 (W)     shr (1|M0) r3.5<1>:ud r2.3<0;1,0>:ud 8:w
+(W)     cmp (1|M0) (eq)f0.0 null<1>:ud r3.5<0;1,0>:ud 0:ud {I@1}
+(W&f0.0) jmpi Lend
 (W)     shl (1|M0) r3.6<1>:ud r3.4<0;1,0>:ud 2:w
 // Pipeline consecutive 256-channel panels. The last iteration skips
 // the speculative read, including for a single panel.
@@ -200,36 +202,7 @@ Dstart:
 (W)     mov (1|M0) r5.0<1>:ud 0:ud
 (W)     mov (1|M0) r6.0<1>:ud r2.3<0;1,0>:ud
 (W)     add (1|M0) r7.0<1>:ud r2.3<0;1,0>:ud 256:ud
-// q16_pack writes only token zero. Zero the other DPAS rows once.
-        mov (8|M0) r17.0<1>:ud 0:ud
-        mov (8|M0) r18.0<1>:ud 0:ud
-        mov (8|M0) r19.0<1>:ud 0:ud
-        mov (8|M0) r20.0<1>:ud 0:ud
-        mov (8|M0) r21.0<1>:ud 0:ud
-        mov (8|M0) r22.0<1>:ud 0:ud
-        mov (8|M0) r23.0<1>:ud 0:ud
-        mov (8|M0) r25.0<1>:ud 0:ud
-        mov (8|M0) r26.0<1>:ud 0:ud
-        mov (8|M0) r27.0<1>:ud 0:ud
-        mov (8|M0) r28.0<1>:ud 0:ud
-        mov (8|M0) r29.0<1>:ud 0:ud
-        mov (8|M0) r30.0<1>:ud 0:ud
-        mov (8|M0) r31.0<1>:ud 0:ud
-        mov (8|M0) r57.0<1>:ud 0:ud
-        mov (8|M0) r58.0<1>:ud 0:ud
-        mov (8|M0) r59.0<1>:ud 0:ud
-        mov (8|M0) r60.0<1>:ud 0:ud
-        mov (8|M0) r61.0<1>:ud 0:ud
-        mov (8|M0) r62.0<1>:ud 0:ud
-        mov (8|M0) r63.0<1>:ud 0:ud
-        mov (8|M0) r65.0<1>:ud 0:ud
-        mov (8|M0) r66.0<1>:ud 0:ud
-        mov (8|M0) r67.0<1>:ud 0:ud
-        mov (8|M0) r68.0<1>:ud 0:ud
-        mov (8|M0) r69.0<1>:ud 0:ud
-        mov (8|M0) r70.0<1>:ud 0:ud
-        mov (8|M0) r71.0<1>:ud 0:ud
-// The first DPAS result row holds all eight outputs. Load both 32-channel
+// One activation row gives all eight outputs. Load both 32-channel
 // blocks together, then apply their scales in order from one word per lane.
 Dloop:
         sync.nop null {A@1}
@@ -258,11 +231,11 @@ Dloop:
         sync.nop null {A@1}
         mov (8|M0) r52.0<1>:f r50.0<2;1,0>:hf
         mul (8|M0) r13.0<1>:f r11.0<0;1,0>:f r12.0<1;1,0>:f
-        dpas.8x8 (8|M0) r40:d null:d r32:b r16.0:b {$5}
+        dpas.8x1 (8|M0) r40:d null:d r32:b r16.0:b {$5}
         sync.allwr ($5)
         shl (8|M0) r40.0<1>:d r40.0<1;1,0>:d 8:w
         sync.nop null {A@1}
-        dpas.8x8 (8|M0) r40:d r40:d r32:b r24.0:ub {$6}
+        dpas.8x1 (8|M0) r40:d r40:d r32:b r24.0:ub {$6}
         sync.allwr ($6)
         mov (8|M0) r40.0<1>:f r40.0<1;1,0>:d
         sync.nop null {A@1}
@@ -270,11 +243,11 @@ Dloop:
         sync.nop null {A@1}
         sync.allwr ($7,$8,$9,$10)
         mul (8|M0) r53.0<1>:f r51.0<0;1,0>:f r52.0<1;1,0>:f
-        dpas.8x8 (8|M0) r40:d null:d r72:b r56.0:b {$5}
+        dpas.8x1 (8|M0) r40:d null:d r72:b r56.0:b {$5}
         sync.allwr ($5)
         shl (8|M0) r40.0<1>:d r40.0<1;1,0>:d 8:w
         sync.nop null {A@1}
-        dpas.8x8 (8|M0) r40:d r40:d r72:b r64.0:ub {$6}
+        dpas.8x1 (8|M0) r40:d r40:d r72:b r64.0:ub {$6}
         sync.allwr ($6)
         mov (8|M0) r40.0<1>:f r40.0<1;1,0>:d
         sync.nop null {A@1}

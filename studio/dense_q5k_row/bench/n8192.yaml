@@ -1,0 +1,18 @@
+# One token, 8192 rows of 2,048 channels: Q, K and V.
+name: dense_q5k_row-n8192
+reference: dense_q5k_row
+elements: 8192
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16_low}
+  weights: {bytes: 11534336, fill: fp16}
+  y: {bytes: 32768}
+stages:
+  - kernel: dense_q5k_row
+    grid: [256, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y]
+    variants:
+      eight-row-products: {grid: [256, 1, 1], group: [32, 1, 1]}
+      group-of-eight-threads: {grid: [128, 1, 1], group: [64, 1, 1]}
+outputs: [y]

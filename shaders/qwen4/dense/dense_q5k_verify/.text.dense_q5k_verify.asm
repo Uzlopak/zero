@@ -1423,13 +1423,16 @@ LfinalGroup:
         mad (8|M0) r166.0<1>:f r166.0<1;0>:f r18.0<1;0>:f r174.0<1>:f
         mad (8|M0) r167.0<1>:f r167.0<1;0>:f r18.0<1;0>:f r175.0<1>:f
         sync.nop null {A@1}
-        sync.nop null {A@1}
 (W&f0.1)jmpi Lloop
 // Advance one full output row per live token. Never write the padding.
+(W)     cmp (1|M0) (eq)f0.0 null<1>:ud r2.5<0;1,0>:ud 0:ud
 (W)     shl (1|M0) r3.7<1>:ud r2.4<0;1,0>:ud 2:w
+(W&f0.0) jmpi Lend
 (W)     mov (1|M0) r40.0<1>:ud r3.6<0;1,0>:ud {A@1}
 (W)     send.ugm (1|M0) null r40 r160:1 a0.3 0x2200C504 {ExBSO,A@1,$0}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud {A@1}
+(W)     cmp (8|M0) (le)f0.0 null<1>:ud r2.5<0;1,0>:ud 1:ud
+(W&f0.0) jmpi Lend
 (W)     mov (1|M0) r41.0<1>:ud r3.6<0;1,0>:ud {A@1}
 (W)     send.ugm (1|M0) null r41 r161:1 a0.3 0x2200C504 {ExBSO,A@1,$1}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud {A@1}

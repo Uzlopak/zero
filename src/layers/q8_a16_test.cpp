@@ -22,7 +22,7 @@ int main(int argc,char** argv) {
     return kernel;
   };
   const auto pack=load("q16_pack",128),proj=load("q8_xmx_a16",256);
-  const auto row=load("q8_xmx_row",128),verify=load("q8_xmx_verify",128);
+  const auto row=load("q8_xmx_row",128),verify=load("q8_xmx_verify",256);
   const auto u=[](uint32_t x){return ZeArg::u32(x);};
   std::mt19937 rng(1803);
   for (auto [m,k,n,flags]:std::array<std::array<uint32_t,4>,14>{{

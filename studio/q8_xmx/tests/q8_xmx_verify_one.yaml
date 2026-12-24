@@ -1,0 +1,20 @@
+# q8_xmx_verify, small, for ctest: 5 of 8 live tokens over 40 rows (grid 2, so the last group is partial and rows
+# 40 to 63 must stay zero). y holds 200 floats written and 52 floats of guard tail; tokens 5 to 7 stay zero.
+# Scales are finite FP32 words in the pack and finite FP16 in the weights.
+name: q8_xmx_verify-one
+reference: q8_xmx
+elements: 40
+buffers:
+  words: {bytes: 8704, fill: noise}
+  weights: {bytes: 20480, fill: noise}
+  scales: {bytes: 1280, fill: fp16}
+  y: {bytes: 1408}
+  step: {bytes: 16, words: [0, 1, 0, 0]}
+stages:
+  - kernel: q8_xmx_verify
+    grid: [2, 1, 1]
+    group: [32, 1, 1]
+    args: [words, weights, scales, y, step, 1, 512, 40]
+    variants:
+      group-of-sixteen-threads: {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [y]

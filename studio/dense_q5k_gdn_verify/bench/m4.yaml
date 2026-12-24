@@ -1,0 +1,18 @@
+# The projection of a delta-net layer in an MTP check with three drafts.
+name: dense_q5k_gdn_verify-m4
+reference: dense_q5k_gdn_verify
+elements: 12288
+buffers:
+  x: {bytes: 65536, fill: noise}
+  weights: {bytes: 17301504, fill: fp16}
+  y: {bytes: 131136}
+  z: {bytes: 65600}
+stages:
+  - kernel: dense_q5k_gdn_verify
+    grid: [768, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, z, 2048, 12288, 8192, 4]
+    variants:
+      lane-branches: {grid: [768, 1, 1], group: [128, 1, 1]}
+      weights-ahead: {grid: [768, 1, 1], group: [128, 1, 1]}
+outputs: [y, z]

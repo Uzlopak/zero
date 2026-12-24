@@ -9,38 +9,26 @@ L0:
         sync.nop                             null                             {Compacted,$0.dst}
 (W)     shl (1|M0)               r2.3<1>:d     r3.1<0;1,0>:d     3:w               {A@1}
 (W)     add (1|M0)               r2.4<1>:d     r3.8<0;1,0>:ub    r2.3<0;1,0>:d    {I@1}
-(W)     and (1|M0)               r2.3<1>:d     r2.0<0;1,0>:d     31:w               {Compacted}
-(W)     cmp (16|M0)   (eq)f0.0   null<1>:d     r2.3<0;1,0>:d     0:w               {Compacted,I@1}
-(W&f0.0) cmp (16|M0)  (lt)f0.0   null<1>:d     r2.4<0;1,0>:ud    r2.1<0;1,0>:ud  
-(~f0.0) goto (16|M0)                         L11632                  L11632                
-L192:
+// Leave when k is 0 or no multiple of 256, m is 0 or the row is out of range. All lanes take the same k / 256 trips: uniform branches.
+(W)     and (1|M0) r2.3<1>:d r2.0<0;1,0>:d 255:w
+(W)     cmp (16|M0) (eq)f0.0 null<1>:d r2.3<0;1,0>:d 0:w {A@1}
+(W&f0.0) cmp (16|M0) (gt)f0.0 null<1>:ud r2.0<0;1,0>:ud 0:w {A@1}
+(W&f0.0) cmp (16|M0) (gt)f0.0 null<1>:ud r2.2<0;1,0>:ud 0:w {A@1}
+(W&f0.0) cmp (16|M0) (lt)f0.0 null<1>:ud r2.4<0;1,0>:ud r2.1<0;1,0>:ud {A@1}
+// Threads run in pairs that take the same way, so a jump on the row would follow the first of the two: goto / join here.
+(~f0.0) goto (16|M0) Lend Lend
 (W)     mov (8|M0)               r96.0<1>:w    0x76543210:v                              
 (W)     shl (1|M0)               r2.3<1>:d     r2.4<0;1,0>:d     2:w              
 (W)     add (8|M0)               r96.8<1>:w    r96.0<1;1,0>:w    8:w               {I@2}
 (W)     shr (1|M0)               r98.7<1>:ud   r2.0<0;1,0>:ud    4:w              
 (W)     addc (1|M0)              r99.0<1>:ud   r2.3<0;1,0>:ud    r1.6<0;1,0>:ud   {AccWrEn,I@3}
-        mov (16|M0)              r78.0<1>:d    r96.0<1;1,0>:uw                  {I@3}
+        mov (16|M0)              r78.0<1>:d    r96.0<1;1,0>:uw                  {A@1}
 (W)     shr (1|M0)               r2.5<1>:ud    r2.4<0;1,0>:ud    30:w              
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-        cmp (16|M0)   (gt)f0.0   null<1>:d     r98.7<0;1,0>:ud   r78.0<1;1,0>:ud  {I@3}
-(W)     add3 (1|M0)              r98.6<1>:ud   r4.0<0;0>:ud      r2.5<0;0>:ud      r1.7<0>:ud       {I@2}
-(W)     cmp (16|M0)   (eq)f1.0   null<1>:d     r2.2<0;1,0>:d     0:w              
+(W)     add3 (1|M0)              r98.6<1>:ud   r4.0<0;0>:ud      r2.5<0;0>:ud      r1.7<0>:ud       {I@1}
 (W)     mov (1|M0)               r102.0<2>:f   r99.0<0;1,0>:f                   {Compacted}
-(W)     mov (1|M0)               r102.1<2>:d   r98.6<0;1,0>:d                   {I@2}
-(f0.0)  goto (16|M0)                         L512                  L512                
-L400:
-        mov (16|M0)              r94.0<1>:ud   0x0:ud                             
-        mov (16|M0)              r92.0<1>:ud   0x0:ud                             
-        mov (16|M0)              r90.0<1>:ud   0x0:ud                             
-        mov (16|M0)              r88.0<1>:ud   0x0:ud                             
-        mov (16|M0)              r86.0<1>:f    0.0:f                               {Compacted}
-        mov (16|M0)              r84.0<1>:f    0.0:f                               {Compacted}
-        mov (16|M0)              r82.0<1>:f    0.0:f                               {Compacted}
-        mov (16|M0)              r80.0<1>:f    0.0:f                               {Compacted}
-        goto (16|M0)                         L512                  L8200                
-L512:
-        join (16|M0)                         L8200                                
-L528:
+(W)     mov (1|M0)               r102.1<2>:d   r98.6<0;1,0>:d                   {I@1}
+        sync.nop null {A@1}
 (W)     add (1|M0)               r2.3<1>:d     r2.1<0;1,0>:d     -1:w              
 (W)     shr (1|M0)               r99.4<1>:ud   r2.0<0;1,0>:ud    2:w              
 (W)     sel (1|M0)    (lt)f0.0   r2.3<1>:ud    r2.4<0;1,0>:ud    r2.3<0;1,0>:ud   {I@2}
@@ -125,8 +113,6 @@ L1328:
         add (8|M0)               r58.0<1>:ud   acc0.0<1;1,0>:ud  r98.2<0;1,0>:ud 
         addc (8|M8)              r61.0<1>:ud   r98.3<0;1,0>:ud   r7.0<1;1,0>:ud   {AccWrEn}
         add (8|M8)               r59.0<1>:ud   acc0.0<1;1,0>:ud  r98.2<0;1,0>:ud 
-(f1.0)  goto (16|M0)                         L8144                  L8144                
-L1496:
         shl (16|M0)              r8.0<1>:d     r78.0<1;1,0>:d    2:w               {Compacted}
         shl (16|M0)              r6.0<1>:d     r8.0<1;1,0>:d     4:w               {Compacted,I@1}
         shr (16|M0)              r8.0<1>:ud    r8.0<1;1,0>:ud    28:w              
@@ -232,8 +218,9 @@ L1496:
         mov (8|M0)               r4.0<1>:f     r18.0<1;1,0>:hf                 
         mov (8|M8)               r5.0<1>:f     r18.8<1;1,0>:hf                 
         mad (16|M0)              r80.0<1>:f    r80.0<1;0>:f      acc0.0<1;0>:f     r4.0<1>:f        {Compacted,F@1}
-(~f1.1) goto (16|M0)                         L8144                  L8144                
-L3000:
+        sync.nop null {A@1}
+(W&~f1.1) jmpi Lnext
+// Token 1.
         addc (8|M0)              r20.0<1>:ud   r12.0<1;1,0>:ud   r97.7<0;1,0>:ud  {AccWrEn,Compacted,F@1}
 (W)     mov (1|M0)               f1.1<1>:uw    r99.3<0;1,0>:uw                 
         add3 (8|M0)              r18.0<1>:ud   acc0.0<1;0>:ud    r10.0<1;0>:ud     r97.6<0>:ud     
@@ -289,8 +276,9 @@ L3000:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r16.0<1;0>:f      r8.0<1>:f       
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r14.0<1;0>:f      r6.0<1>:f       
         mad (16|M0)              r82.0<1>:f    r82.0<1;0>:f      acc0.0<1;0>:f     r4.0<1>:f        {Compacted}
-(~f1.1) goto (16|M0)                         L8144                  L8144                
-L3744:
+        sync.nop null {A@1}
+(W&~f1.1) jmpi Lnext
+// Token 2.
         addc (8|M0)              r20.0<1>:ud   r12.0<1;1,0>:ud   r97.5<0;1,0>:ud  {AccWrEn,Compacted,A@1}
 (W)     mov (1|M0)               f1.1<1>:uw    r99.4<0;1,0>:uw                 
         add3 (8|M0)              r18.0<1>:ud   acc0.0<1;0>:ud    r10.0<1;0>:ud     r97.4<0>:ud     
@@ -346,8 +334,9 @@ L3744:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r16.0<1;0>:f      r8.0<1>:f       
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r14.0<1;0>:f      r6.0<1>:f       
         mad (16|M0)              r84.0<1>:f    r84.0<1;0>:f      acc0.0<1;0>:f     r4.0<1>:f        {Compacted}
-(~f1.1) goto (16|M0)                         L8144                  L8144                
-L4488:
+        sync.nop null {A@1}
+(W&~f1.1) jmpi Lnext
+// Token 3.
         addc (8|M0)              r20.0<1>:ud   r12.0<1;1,0>:ud   r97.3<0;1,0>:ud  {AccWrEn,Compacted,A@1}
 (W)     mov (1|M0)               f1.1<1>:uw    r99.5<0;1,0>:uw                 
         add3 (8|M0)              r18.0<1>:ud   acc0.0<1;0>:ud    r10.0<1;0>:ud     r97.2<0>:ud     
@@ -403,8 +392,9 @@ L4488:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r16.0<1;0>:f      r8.0<1>:f       
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r14.0<1;0>:f      r6.0<1>:f       
         mad (16|M0)              r86.0<1>:f    r86.0<1;0>:f      acc0.0<1;0>:f     r4.0<1>:f        {Compacted}
-(~f1.1) goto (16|M0)                         L8144                  L8144                
-L5232:
+        sync.nop null {A@1}
+(W&~f1.1) jmpi Lnext
+// Token 4.
         addc (8|M0)              r20.0<1>:ud   r12.0<1;1,0>:ud   r97.1<0;1,0>:ud  {AccWrEn,Compacted,A@1}
 (W)     mov (1|M0)               f1.1<1>:uw    r99.6<0;1,0>:uw                 
         add3 (8|M0)              r18.0<1>:ud   acc0.0<1;0>:ud    r10.0<1;0>:ud     r97.0<0>:ud     
@@ -460,8 +450,9 @@ L5232:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r16.0<1;0>:f      r8.0<1>:f       
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r14.0<1;0>:f      r6.0<1>:f       
         mad (16|M0)              r88.0<1>:f    r88.0<1;0>:f      acc0.0<1;0>:f     r4.0<1>:f        {Compacted}
-(~f1.1) goto (16|M0)                         L8144                  L8144                
-L5976:
+        sync.nop null {A@1}
+(W&~f1.1) jmpi Lnext
+// Token 5.
         addc (8|M0)              r20.0<1>:ud   r12.0<1;1,0>:ud   r2.7<0;1,0>:ud   {AccWrEn,Compacted,A@1}
         add3 (8|M0)              r18.0<1>:ud   acc0.0<1;0>:ud    r10.0<1;0>:ud     r2.6<0>:ud      
         addc (8|M8)              r21.0<1>:ud   r13.0<1;1,0>:ud   r2.7<0;1,0>:ud   {AccWrEn}
@@ -516,8 +507,9 @@ L5976:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r16.0<1;0>:f      r8.0<1>:f       
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r14.0<1;0>:f      r6.0<1>:f       
         mad (16|M0)              r90.0<1>:f    r90.0<1;0>:f      acc0.0<1;0>:f     r4.0<1>:f        {Compacted}
-(~f0.1) goto (16|M0)                         L8144                  L8144                
-L6704:
+        sync.nop null {A@1}
+(W&~f0.1) jmpi Lnext
+// Token 6.
         addc (8|M0)              r20.0<1>:ud   r12.0<1;1,0>:ud   r2.5<0;1,0>:ud   {AccWrEn,Compacted,A@1}
         add3 (8|M0)              r18.0<1>:ud   acc0.0<1;0>:ud    r10.0<1;0>:ud     r2.4<0>:ud      
         addc (8|M8)              r21.0<1>:ud   r13.0<1;1,0>:ud   r2.5<0;1,0>:ud   {AccWrEn}
@@ -572,8 +564,9 @@ L6704:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r16.0<1;0>:f      r8.0<1>:f       
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r14.0<1;0>:f      r6.0<1>:f       
         mad (16|M0)              r92.0<1>:f    r92.0<1;0>:f      acc0.0<1;0>:f     r4.0<1>:f        {Compacted}
-(~f0.0) goto (16|M0)                         L8144                  L8144                
-L7432:
+        sync.nop null {A@1}
+(W&~f0.0) jmpi Lnext
+// Token 7.
         addc (8|M0)              r16.0<1>:ud   r12.0<1;1,0>:ud   r2.3<0;1,0>:ud   {AccWrEn,Compacted,A@1}
         add3 (8|M0)              r14.0<1>:ud   acc0.0<1;0>:ud    r10.0<1;0>:ud     r2.0<0>:ud      
         addc (8|M8)              r17.0<1>:ud   r13.0<1;1,0>:ud   r2.3<0;1,0>:ud   {AccWrEn}
@@ -628,289 +621,168 @@ L7432:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r12.0<1;0>:f      r8.0<1>:f       
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r10.0<1;0>:f      r6.0<1>:f       
         mad (16|M0)              r94.0<1>:f    r94.0<1;0>:f      acc0.0<1;0>:f     r4.0<1>:f        {Compacted}
-L8144:
-        join (16|M0)                         L8200                                
-L8160:
+Lnext:
         add (16|M0)              r78.0<1>:d    r78.0<1;1,0>:d    16:w               {Compacted}
         cmp (16|M0)   (lt)f1.1   null<1>:d     r78.0<1;1,0>:ud   r98.7<0;1,0>:ud  {I@1}
 // Sixteen panels on: two weight pieces of 64 panels, one scale piece of 128 bytes.
         add (16|M0)              r104.0<1>:d   r104.0<1;1,0>:d   128:w
         add (16|M0)              r106.0<1>:d   r106.0<1;1,0>:d   128:w
         sync.nop                             null                             {I@1}
-(f1.1)  goto.b (16|M0)                       L8200                  L1328                
-L8200:
-        join (16|M0)                         L11632                                
-L8216:
-(f1.0)  goto (16|M0)                         L11632                  L11632                
-L8232:
-        cmp (16|M0)   (eq)f1.1   null<1>:w     r96.0<1;1,0>:w    0:w              
-(W)     mov (4|M0)               r98.0<1>:f    r80.0<1;1,0>:f                  
-(W)     mov (4|M0)               r2.4<1>:ud    r80.4<1;1,0>:ud                 
-(W)     mov (4|M0)               r4.0<1>:f     r81.0<1;1,0>:f                  
-(W)     mov (4|M0)               r4.4<1>:ud    r81.4<1;1,0>:ud                  {F@3}
-(~f1.1) goto (16|M0)                         L8552                  L8552                
-L8328:
-(W)     add (1|M0)               r98.4<1>:f    r98.0<0;1,0>:f    r98.1<0;1,0>:f   {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r98.2<0;1,0>:f    r98.3<0;1,0>:f  
-(W)     add (1|M0)               r98.0<1>:f    r2.4<0;1,0>:f     r2.5<0;1,0>:f    {I@3}
-(W)     add (1|M0)               r98.1<1>:f    r98.4<0;1,0>:f    r2.0<0;1,0>:f    {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r2.6<0;1,0>:f     r2.7<0;1,0>:f   
-(W)     add (1|M0)               r2.3<1>:f     r4.0<0;1,0>:f     r4.1<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r98.0<0;1,0>:f    r2.0<0;1,0>:f    {Compacted,F@2}
-(W)     add (1|M0)               r2.5<1>:f     r98.1<0;1,0>:f    r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r4.2<0;1,0>:f     r4.3<0;1,0>:f   
-(W)     add (1|M0)               r2.4<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.3<1>:f     r4.4<0;1,0>:f     r4.5<0;1,0>:f    {I@2}
-(W)     add (1|M0)               r2.0<1>:f     r4.6<0;1,0>:f     r4.7<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     add (1|M0)               r2.0<1>:f     r2.4<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     add (1|M0)               r2.0<1>:f     r2.5<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     send.ugm (1|M0)          null     r102    r2:1    0x0            0x02008584           {A@1,$3} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L8552:
-        join (16|M0)                         L11632                                
-L8568:
-(W)     cmp (16|M0)   (eq)f1.0   null<1>:d     r2.2<0;1,0>:d     1:w              
-(f1.0)  goto (16|M0)                         L11632                  L11632                
-L8600:
-(W)     mov (4|M0)               r98.0<1>:f    r82.0<1;1,0>:f                  
-(W)     mov (4|M0)               r2.4<1>:ud    r82.4<1;1,0>:ud                  {$3.src}
-(W)     mov (4|M0)               r4.0<1>:f     r83.0<1;1,0>:f                  
-(W)     mov (4|M0)               r4.4<1>:ud    r83.4<1;1,0>:ud                 
-(~f1.1) goto (16|M0)                         L8984                  L8984                
-L8680:
-(W)     add (1|M0)               r98.4<1>:f    r98.0<0;1,0>:f    r98.1<0;1,0>:f   {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r98.2<0;1,0>:f    r98.3<0;1,0>:f  
-(W)     add (1|M0)               r98.0<1>:f    r2.4<0;1,0>:f     r2.5<0;1,0>:f    {I@3}
-(W)     add (1|M0)               r98.1<1>:f    r98.4<0;1,0>:f    r2.0<0;1,0>:f    {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r2.6<0;1,0>:f     r2.7<0;1,0>:f   
-(W)     add (1|M0)               r2.3<1>:f     r4.0<0;1,0>:f     r4.1<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r98.0<0;1,0>:f    r2.0<0;1,0>:f    {Compacted,F@2}
-(W)     add (1|M0)               r2.5<1>:f     r98.1<0;1,0>:f    r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r4.2<0;1,0>:f     r4.3<0;1,0>:f   
-(W)     add (1|M0)               r2.4<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.3<1>:f     r4.4<0;1,0>:f     r4.5<0;1,0>:f    {I@2}
-(W)     add (1|M0)               r2.0<1>:f     r4.6<0;1,0>:f     r4.7<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     shr (1|M0)               r2.3<1>:ud    r2.1<0;1,0>:ud    30:w               {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r2.4<0;1,0>:f     r2.0<0;1,0>:f    {Compacted}
-(W)     add (1|M0)               r6.0<1>:f     r2.5<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     shl (1|M0)               r2.0<1>:d     r2.1<0;1,0>:d     2:w               {Compacted,F@1}
-(W)     addc (1|M0)              r4.0<1>:ud    r99.0<0;1,0>:ud   r2.0<0;1,0>:ud   {AccWrEn,I@1}
-(W)     mov (1|M0)               r2.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     mov (1|M0)               r98.0<2>:d    r4.0<0;1,0>:d                    {I@2}
-(W)     add3 (1|M0)              r98.1<2>:ud   r2.0<0;0>:ud      r98.6<0;0>:ud     r2.3<0>:ud       {I@2}
-(W)     send.ugm (1|M0)          null     r98     r6:1    0x0            0x02008584           {A@1,$4} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L8984:
-        join (16|M0)                         L11632                                
-L9000:
-(W)     cmp (16|M0)   (gt)f0.1   null<1>:d     r2.2<0;1,0>:ud    0x2:uw             
-(~f0.1) goto (16|M0)                         L11632                  L11632                
-L9032:
-(W)     mov (4|M0)               r98.0<1>:f    r84.0<1;1,0>:f                   {$4.src}
-(W)     mov (4|M0)               r2.4<1>:ud    r84.4<1;1,0>:ud                 
-(W)     mov (4|M0)               r4.0<1>:f     r85.0<1;1,0>:f                  
-(W)     mov (4|M0)               r4.4<1>:ud    r85.4<1;1,0>:ud                 
-(~f1.1) goto (16|M0)                         L9416                  L9416                
-L9112:
-(W)     add (1|M0)               r98.4<1>:f    r98.0<0;1,0>:f    r98.1<0;1,0>:f   {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r98.2<0;1,0>:f    r98.3<0;1,0>:f  
-(W)     add (1|M0)               r98.0<1>:f    r2.4<0;1,0>:f     r2.5<0;1,0>:f    {I@3}
-(W)     add (1|M0)               r98.1<1>:f    r98.4<0;1,0>:f    r2.0<0;1,0>:f    {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r2.6<0;1,0>:f     r2.7<0;1,0>:f   
-(W)     add (1|M0)               r2.3<1>:f     r4.0<0;1,0>:f     r4.1<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r98.0<0;1,0>:f    r2.0<0;1,0>:f    {Compacted,F@2}
-(W)     add (1|M0)               r2.5<1>:f     r98.1<0;1,0>:f    r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r4.2<0;1,0>:f     r4.3<0;1,0>:f   
-(W)     add (1|M0)               r2.4<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.3<1>:f     r4.4<0;1,0>:f     r4.5<0;1,0>:f    {I@2}
-(W)     add (1|M0)               r2.0<1>:f     r4.6<0;1,0>:f     r4.7<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     shr (1|M0)               r2.3<1>:ud    r2.1<0;1,0>:ud    29:w               {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r2.4<0;1,0>:f     r2.0<0;1,0>:f    {Compacted}
-(W)     add (1|M0)               r6.0<1>:f     r2.5<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     shl (1|M0)               r2.0<1>:d     r2.1<0;1,0>:d     3:w               {Compacted,F@1}
-(W)     addc (1|M0)              r4.0<1>:ud    r99.0<0;1,0>:ud   r2.0<0;1,0>:ud   {AccWrEn,I@1}
-(W)     mov (1|M0)               r2.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     mov (1|M0)               r98.0<2>:d    r4.0<0;1,0>:d                    {I@2}
-(W)     add3 (1|M0)              r98.1<2>:ud   r2.0<0;0>:ud      r98.6<0;0>:ud     r2.3<0>:ud       {I@2}
-(W)     send.ugm (1|M0)          null     r98     r6:1    0x0            0x02008584           {A@1,$5} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L9416:
-        join (16|M0)                         L11632                                
-L9432:
-(W)     cmp (16|M0)   (eq)f0.0   null<1>:d     r2.2<0;1,0>:d     3:w               {Compacted}
-(f0.0)  goto (16|M0)                         L11632                  L11632                
-L9456:
-(W)     mov (4|M0)               r98.0<1>:f    r86.0<1;1,0>:f                   {$5.src}
-(W)     mov (4|M0)               r2.4<1>:ud    r86.4<1;1,0>:ud                 
-(W)     mov (4|M0)               r4.0<1>:f     r87.0<1;1,0>:f                  
-(W)     mov (4|M0)               r4.4<1>:ud    r87.4<1;1,0>:ud                 
-(~f1.1) goto (16|M0)                         L9856                  L9856                
-L9536:
-(W)     add (1|M0)               r98.4<1>:f    r98.0<0;1,0>:f    r98.1<0;1,0>:f   {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r98.2<0;1,0>:f    r98.3<0;1,0>:f  
-(W)     add (1|M0)               r98.0<1>:f    r2.4<0;1,0>:f     r2.5<0;1,0>:f    {I@3}
-(W)     add (1|M0)               r98.1<1>:f    r98.4<0;1,0>:f    r2.0<0;1,0>:f    {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r2.6<0;1,0>:f     r2.7<0;1,0>:f   
-(W)     add (1|M0)               r2.3<1>:f     r4.0<0;1,0>:f     r4.1<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r98.0<0;1,0>:f    r2.0<0;1,0>:f    {Compacted,F@2}
-(W)     mul (1|M0)               acc0.0<1>:ud  r2.1<0;1,0>:ud    0xC:uw             
-(W)     add (1|M0)               r2.5<1>:f     r98.1<0;1,0>:f    r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r4.2<0;1,0>:f     r4.3<0;1,0>:f   
-(W)     mach (1|M0)              r5.0<1>:ud    r2.1<0;1,0>:ud    0xC:ud              {AccWrEn}
-(W)     add (1|M0)               r2.4<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.3<1>:f     r4.4<0;1,0>:f     r4.5<0;1,0>:f    {I@4}
-(W)     add (1|M0)               r2.0<1>:f     r4.6<0;1,0>:f     r4.7<0;1,0>:f   
-(W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     add (1|M0)               r2.0<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     addc (1|M0)              r6.0<1>:ud    r99.0<0;1,0>:ud   r4.0<0;1,0>:ud   {AccWrEn,I@1}
-(W)     add (1|M0)               r2.0<1>:f     r2.4<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     mov (1|M0)               r98.0<2>:d    r6.0<0;1,0>:d                    {I@1}
-(W)     add (1|M0)               r8.0<1>:f     r2.5<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     mov (1|M0)               r2.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted,F@1}
-(W)     add3 (1|M0)              r98.1<2>:ud   r2.0<0;0>:ud      r98.6<0;0>:ud     r5.0<0>:ud       {I@1}
-(W)     send.ugm (1|M0)          null     r98     r8:1    0x0            0x02008584           {A@1,$6} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L9856:
-        join (16|M0)                         L11632                                
-L9872:
-(W)     cmp (16|M0)   (gt)f1.0   null<1>:d     r2.2<0;1,0>:ud    0x4:uw             
-(~f1.0) goto (16|M0)                         L11632                  L11632                
-L9904:
-(W)     mov (4|M0)               r98.0<1>:f    r88.0<1;1,0>:f                   {$6.src}
-(W)     mov (4|M0)               r2.4<1>:ud    r88.4<1;1,0>:ud                 
-(W)     mov (4|M0)               r4.0<1>:f     r89.0<1;1,0>:f                  
-(W)     mov (4|M0)               r4.4<1>:ud    r89.4<1;1,0>:ud                 
-(~f1.1) goto (16|M0)                         L10288                  L10288                
-L9984:
-(W)     add (1|M0)               r98.4<1>:f    r98.0<0;1,0>:f    r98.1<0;1,0>:f   {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r98.2<0;1,0>:f    r98.3<0;1,0>:f  
-(W)     add (1|M0)               r98.0<1>:f    r2.4<0;1,0>:f     r2.5<0;1,0>:f    {I@3}
-(W)     add (1|M0)               r98.1<1>:f    r98.4<0;1,0>:f    r2.0<0;1,0>:f    {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r2.6<0;1,0>:f     r2.7<0;1,0>:f   
-(W)     add (1|M0)               r2.3<1>:f     r4.0<0;1,0>:f     r4.1<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r98.0<0;1,0>:f    r2.0<0;1,0>:f    {Compacted,F@2}
-(W)     add (1|M0)               r2.5<1>:f     r98.1<0;1,0>:f    r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r4.2<0;1,0>:f     r4.3<0;1,0>:f   
-(W)     add (1|M0)               r2.4<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.3<1>:f     r4.4<0;1,0>:f     r4.5<0;1,0>:f    {I@2}
-(W)     add (1|M0)               r2.0<1>:f     r4.6<0;1,0>:f     r4.7<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     shr (1|M0)               r2.3<1>:ud    r2.1<0;1,0>:ud    28:w               {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r2.4<0;1,0>:f     r2.0<0;1,0>:f    {Compacted}
-(W)     add (1|M0)               r6.0<1>:f     r2.5<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     shl (1|M0)               r2.0<1>:d     r2.1<0;1,0>:d     4:w               {Compacted,F@1}
-(W)     addc (1|M0)              r4.0<1>:ud    r99.0<0;1,0>:ud   r2.0<0;1,0>:ud   {AccWrEn,I@1}
-(W)     mov (1|M0)               r2.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     mov (1|M0)               r98.0<2>:d    r4.0<0;1,0>:d                    {I@2}
-(W)     add3 (1|M0)              r98.1<2>:ud   r2.0<0;0>:ud      r98.6<0;0>:ud     r2.3<0>:ud       {I@2}
-(W)     send.ugm (1|M0)          null     r98     r6:1    0x0            0x02008584           {A@1,$7} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L10288:
-        join (16|M0)                         L11632                                
-L10304:
-(W)     cmp (16|M0)   (eq)f0.1   null<1>:d     r2.2<0;1,0>:d     5:w              
-(f0.1)  goto (16|M0)                         L11632                  L11632                
-L10336:
-(W)     mov (4|M0)               r98.0<1>:f    r90.0<1;1,0>:f                   {$7.src}
-(W)     mov (4|M0)               r2.4<1>:ud    r90.4<1;1,0>:ud                 
-(W)     mov (4|M0)               r4.0<1>:f     r91.0<1;1,0>:f                  
-(W)     mov (4|M0)               r4.4<1>:ud    r91.4<1;1,0>:ud                 
-(~f1.1) goto (16|M0)                         L10736                  L10736                
-L10416:
-(W)     add (1|M0)               r98.4<1>:f    r98.0<0;1,0>:f    r98.1<0;1,0>:f   {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r98.2<0;1,0>:f    r98.3<0;1,0>:f  
-(W)     add (1|M0)               r98.0<1>:f    r2.4<0;1,0>:f     r2.5<0;1,0>:f    {I@3}
-(W)     add (1|M0)               r98.1<1>:f    r98.4<0;1,0>:f    r2.0<0;1,0>:f    {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r2.6<0;1,0>:f     r2.7<0;1,0>:f   
-(W)     add (1|M0)               r2.3<1>:f     r4.0<0;1,0>:f     r4.1<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r98.0<0;1,0>:f    r2.0<0;1,0>:f    {Compacted,F@2}
-(W)     mul (1|M0)               acc0.0<1>:ud  r2.1<0;1,0>:ud    0x14:uw             
-(W)     add (1|M0)               r2.5<1>:f     r98.1<0;1,0>:f    r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r4.2<0;1,0>:f     r4.3<0;1,0>:f   
-(W)     mach (1|M0)              r5.0<1>:ud    r2.1<0;1,0>:ud    0x14:ud              {AccWrEn}
-(W)     add (1|M0)               r2.4<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.3<1>:f     r4.4<0;1,0>:f     r4.5<0;1,0>:f    {I@4}
-(W)     add (1|M0)               r2.0<1>:f     r4.6<0;1,0>:f     r4.7<0;1,0>:f   
-(W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     add (1|M0)               r2.0<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     addc (1|M0)              r6.0<1>:ud    r99.0<0;1,0>:ud   r4.0<0;1,0>:ud   {AccWrEn,I@1}
-(W)     add (1|M0)               r2.0<1>:f     r2.4<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     mov (1|M0)               r98.0<2>:d    r6.0<0;1,0>:d                    {I@1}
-(W)     add (1|M0)               r8.0<1>:f     r2.5<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     mov (1|M0)               r2.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted,F@1}
-(W)     add3 (1|M0)              r98.1<2>:ud   r2.0<0;0>:ud      r98.6<0;0>:ud     r5.0<0>:ud       {I@1}
-(W)     send.ugm (1|M0)          null     r98     r8:1    0x0            0x02008584           {A@1,$8} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L10736:
-        join (16|M0)                         L11632                                
-L10752:
-(W)     cmp (16|M0)   (gt)f0.0   null<1>:d     r2.2<0;1,0>:ud    0x6:uw             
-(~f0.0) goto (16|M0)                         L11632                  L11632                
-L10784:
-(W)     mov (4|M0)               r98.0<1>:f    r92.0<1;1,0>:f                   {$8.src}
-(W)     mov (4|M0)               r2.4<1>:ud    r92.4<1;1,0>:ud                 
-(W)     mov (4|M0)               r4.0<1>:f     r93.0<1;1,0>:f                  
-(W)     mov (4|M0)               r4.4<1>:ud    r93.4<1;1,0>:ud                 
-(~f1.1) goto (16|M0)                         L11184                  L11184                
-L10864:
-(W)     add (1|M0)               r98.4<1>:f    r98.0<0;1,0>:f    r98.1<0;1,0>:f   {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r98.2<0;1,0>:f    r98.3<0;1,0>:f  
-(W)     add (1|M0)               r98.0<1>:f    r2.4<0;1,0>:f     r2.5<0;1,0>:f    {I@3}
-(W)     add (1|M0)               r98.1<1>:f    r98.4<0;1,0>:f    r2.0<0;1,0>:f    {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r2.6<0;1,0>:f     r2.7<0;1,0>:f   
-(W)     add (1|M0)               r2.3<1>:f     r4.0<0;1,0>:f     r4.1<0;1,0>:f   
-(W)     add (1|M0)               r2.0<1>:f     r98.0<0;1,0>:f    r2.0<0;1,0>:f    {Compacted,F@2}
-(W)     mul (1|M0)               acc0.0<1>:ud  r2.1<0;1,0>:ud    0x18:uw             
-(W)     add (1|M0)               r2.5<1>:f     r98.1<0;1,0>:f    r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.0<1>:f     r4.2<0;1,0>:f     r4.3<0;1,0>:f   
-(W)     mach (1|M0)              r5.0<1>:ud    r2.1<0;1,0>:ud    0x18:ud              {AccWrEn}
-(W)     add (1|M0)               r2.4<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.3<1>:f     r4.4<0;1,0>:f     r4.5<0;1,0>:f    {I@4}
-(W)     add (1|M0)               r2.0<1>:f     r4.6<0;1,0>:f     r4.7<0;1,0>:f   
-(W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     add (1|M0)               r2.0<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     addc (1|M0)              r6.0<1>:ud    r99.0<0;1,0>:ud   r4.0<0;1,0>:ud   {AccWrEn,I@1}
-(W)     add (1|M0)               r2.0<1>:f     r2.4<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     mov (1|M0)               r98.0<2>:d    r6.0<0;1,0>:d                    {I@1}
-(W)     add (1|M0)               r8.0<1>:f     r2.5<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     mov (1|M0)               r2.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted,F@1}
-(W)     add3 (1|M0)              r98.1<2>:ud   r2.0<0;0>:ud      r98.6<0;0>:ud     r5.0<0>:ud       {I@1}
-(W)     send.ugm (1|M0)          null     r98     r8:1    0x0            0x02008584           {A@1,$9} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L11184:
-        join (16|M0)                         L11632                                
-L11200:
-(W)     cmp (16|M0)   (eq)f1.0   null<1>:d     r2.2<0;1,0>:d     7:w              
-(f1.0)  goto (16|M0)                         L11632                  L11632                
-L11232:
-(W)     mov (4|M0)               r98.0<1>:f    r94.0<1;1,0>:f                   {$9.src}
-(W)     mov (4|M0)               r2.4<1>:ud    r94.4<1;1,0>:ud                 
-(W)     mov (4|M0)               r4.0<1>:f     r95.0<1;1,0>:f                  
-(W)     mov (4|M0)               r4.4<1>:ud    r95.4<1;1,0>:ud                 
-(~f1.1) goto (16|M0)                         L11632                  L11632                
-L11312:
-(W)     add (1|M0)               r98.4<1>:f    r98.0<0;1,0>:f    r98.1<0;1,0>:f   {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r98.2<0;1,0>:f    r98.3<0;1,0>:f  
-(W)     add (1|M0)               r98.0<1>:f    r2.4<0;1,0>:f     r2.5<0;1,0>:f    {I@3}
-(W)     add (1|M0)               r98.1<1>:f    r98.4<0;1,0>:f    r2.0<0;1,0>:f    {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r2.6<0;1,0>:f     r2.7<0;1,0>:f   
-(W)     mul (1|M0)               acc0.0<1>:ud  r2.1<0;1,0>:ud    0x1C:uw             
-(W)     add (1|M0)               r2.0<1>:f     r98.0<0;1,0>:f    r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     add (1|M0)               r2.2<1>:f     r4.0<0;1,0>:f     r4.1<0;1,0>:f   
-(W)     mach (1|M0)              r5.0<1>:ud    r2.1<0;1,0>:ud    0x1C:ud              {AccWrEn}
-(W)     add (1|M0)               r2.4<1>:f     r98.1<0;1,0>:f    r2.0<0;1,0>:f    {F@2}
-(W)     add (1|M0)               r2.0<1>:f     r4.2<0;1,0>:f     r4.3<0;1,0>:f   
-(W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted,F@3}
-(W)     add (1|M0)               r2.3<1>:f     r2.2<0;1,0>:f     r2.0<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r2.2<1>:f     r4.4<0;1,0>:f     r4.5<0;1,0>:f    {I@5}
-(W)     add (1|M0)               r2.0<1>:f     r4.6<0;1,0>:f     r4.7<0;1,0>:f   
-(W)     addc (1|M0)              r6.0<1>:ud    r99.0<0;1,0>:ud   r4.0<0;1,0>:ud   {AccWrEn,I@1}
-(W)     add (1|M0)               r2.0<1>:f     r2.2<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     mov (1|M0)               r98.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
-(W)     add (1|M0)               r2.0<1>:f     r2.3<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     add3 (1|M0)              r2.1<2>:ud    r98.0<0;0>:ud     r98.6<0;0>:ud     r5.0<0>:ud       {I@1}
-(W)     add (1|M0)               r8.0<1>:f     r2.4<0;1,0>:f     r2.0<0;1,0>:f    {Compacted,F@1}
-(W)     mov (1|M0)               r2.0<2>:d     r6.0<0;1,0>:d                    {F@1}
-(W)     send.ugm (1|M0)          null     r2      r8:1    0x0            0x02008584           {A@1,$10} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L11632:
-        join (16|M0)                         L11648                                
-L11648:
+(W&f1.1) jmpi L1328
+// Each token's sum over the lanes: ((a0+a1)+(a2+a3))+((a4+a5)+(a6+a7)) plus the same of a8..a15. Integer moves put even and odd lanes apart:
+// a float add with sources of stride 2 reads wrong data on this GPU.
+(W)     shl (1|M0) r2.4<1>:ud r2.1<0;1,0>:ud 2:w
+(W)     shr (1|M0) r2.5<1>:ud r2.1<0;1,0>:ud 30:w
+        sync.nop null {A@1}
+(W)     mov (2|M0) r116.0<1>:ud r102.0<1;1,0>:ud {A@1}
+// Token 0.
+(W)     mov (8|M0) r4.0<1>:ud r80.0<2;1,0>:ud
+(W)     mov (8|M0) r5.0<1>:ud r80.1<2;1,0>:ud
+(W)     add (8|M0) r6.0<1>:f r4.0<1;1,0>:f r5.0<1;1,0>:f {I@1}
+(W)     mov (4|M0) r7.0<1>:ud r6.0<2;1,0>:ud {F@1}
+(W)     mov (4|M0) r8.0<1>:ud r6.1<2;1,0>:ud
+(W)     add (4|M0) r9.0<1>:f r7.0<1;1,0>:f r8.0<1;1,0>:f {I@1}
+(W)     mov (2|M0) r10.0<1>:ud r9.0<2;1,0>:ud {F@1}
+(W)     mov (2|M0) r11.0<1>:ud r9.1<2;1,0>:ud
+(W)     add (2|M0) r4.0<1>:f r10.0<1;1,0>:f r11.0<1;1,0>:f {I@1}
+(W)     add (1|M0) r5.0<1>:f r4.0<0;1,0>:f r4.1<0;1,0>:f {F@1}
+(W)     send.ugm (1|M0) null r116 r5:1 0x0 0x02008584 {A@1,$1}
+(W)     cmp (1|M0) (gt)f0.0 null<1>:ud r2.2<0;1,0>:ud 1:w {A@1}
+(W)     add (1|M0) r117.0<1>:ud r116.0<0;1,0>:ud r2.4<0;1,0>:ud
+(W)     add (1|M0) r117.1<1>:ud r116.1<0;1,0>:ud r2.5<0;1,0>:ud
+(W)     cmp (1|M0) (lt)f1.0 null<1>:ud r117.0<0;1,0>:ud r2.4<0;1,0>:ud {I@2}
+(W&f1.0) add (1|M0) r117.1<1>:ud r117.1<0;1,0>:ud 1:w {A@1}
+        sync.nop null {A@1}
+(W&~f0.0) jmpi Lend
+// Token 1.
+(W)     mov (8|M0) r12.0<1>:ud r82.0<2;1,0>:ud
+(W)     mov (8|M0) r13.0<1>:ud r82.1<2;1,0>:ud
+(W)     add (8|M0) r14.0<1>:f r12.0<1;1,0>:f r13.0<1;1,0>:f {I@1}
+(W)     mov (4|M0) r15.0<1>:ud r14.0<2;1,0>:ud {F@1}
+(W)     mov (4|M0) r16.0<1>:ud r14.1<2;1,0>:ud
+(W)     add (4|M0) r17.0<1>:f r15.0<1;1,0>:f r16.0<1;1,0>:f {I@1}
+(W)     mov (2|M0) r18.0<1>:ud r17.0<2;1,0>:ud {F@1}
+(W)     mov (2|M0) r19.0<1>:ud r17.1<2;1,0>:ud
+(W)     add (2|M0) r12.0<1>:f r18.0<1;1,0>:f r19.0<1;1,0>:f {I@1}
+(W)     add (1|M0) r13.0<1>:f r12.0<0;1,0>:f r12.1<0;1,0>:f {F@1}
+(W)     send.ugm (1|M0) null r117 r13:1 0x0 0x02008584 {A@1,$2}
+(W)     cmp (1|M0) (gt)f0.0 null<1>:ud r2.2<0;1,0>:ud 2:w {A@1}
+(W)     add (1|M0) r118.0<1>:ud r117.0<0;1,0>:ud r2.4<0;1,0>:ud
+(W)     add (1|M0) r118.1<1>:ud r117.1<0;1,0>:ud r2.5<0;1,0>:ud
+(W)     cmp (1|M0) (lt)f1.0 null<1>:ud r118.0<0;1,0>:ud r2.4<0;1,0>:ud {I@2}
+(W&f1.0) add (1|M0) r118.1<1>:ud r118.1<0;1,0>:ud 1:w {A@1}
+        sync.nop null {A@1}
+(W&~f0.0) jmpi Lend
+// Token 2.
+(W)     mov (8|M0) r20.0<1>:ud r84.0<2;1,0>:ud
+(W)     mov (8|M0) r21.0<1>:ud r84.1<2;1,0>:ud
+(W)     add (8|M0) r22.0<1>:f r20.0<1;1,0>:f r21.0<1;1,0>:f {I@1}
+(W)     mov (4|M0) r23.0<1>:ud r22.0<2;1,0>:ud {F@1}
+(W)     mov (4|M0) r24.0<1>:ud r22.1<2;1,0>:ud
+(W)     add (4|M0) r25.0<1>:f r23.0<1;1,0>:f r24.0<1;1,0>:f {I@1}
+(W)     mov (2|M0) r26.0<1>:ud r25.0<2;1,0>:ud {F@1}
+(W)     mov (2|M0) r27.0<1>:ud r25.1<2;1,0>:ud
+(W)     add (2|M0) r20.0<1>:f r26.0<1;1,0>:f r27.0<1;1,0>:f {I@1}
+(W)     add (1|M0) r21.0<1>:f r20.0<0;1,0>:f r20.1<0;1,0>:f {F@1}
+(W)     send.ugm (1|M0) null r118 r21:1 0x0 0x02008584 {A@1,$3}
+(W)     cmp (1|M0) (gt)f0.0 null<1>:ud r2.2<0;1,0>:ud 3:w {A@1}
+(W)     add (1|M0) r119.0<1>:ud r118.0<0;1,0>:ud r2.4<0;1,0>:ud
+(W)     add (1|M0) r119.1<1>:ud r118.1<0;1,0>:ud r2.5<0;1,0>:ud
+(W)     cmp (1|M0) (lt)f1.0 null<1>:ud r119.0<0;1,0>:ud r2.4<0;1,0>:ud {I@2}
+(W&f1.0) add (1|M0) r119.1<1>:ud r119.1<0;1,0>:ud 1:w {A@1}
+        sync.nop null {A@1}
+(W&~f0.0) jmpi Lend
+// Token 3.
+(W)     mov (8|M0) r28.0<1>:ud r86.0<2;1,0>:ud
+(W)     mov (8|M0) r29.0<1>:ud r86.1<2;1,0>:ud
+(W)     add (8|M0) r30.0<1>:f r28.0<1;1,0>:f r29.0<1;1,0>:f {I@1}
+(W)     mov (4|M0) r31.0<1>:ud r30.0<2;1,0>:ud {F@1}
+(W)     mov (4|M0) r32.0<1>:ud r30.1<2;1,0>:ud
+(W)     add (4|M0) r33.0<1>:f r31.0<1;1,0>:f r32.0<1;1,0>:f {I@1}
+(W)     mov (2|M0) r34.0<1>:ud r33.0<2;1,0>:ud {F@1}
+(W)     mov (2|M0) r35.0<1>:ud r33.1<2;1,0>:ud
+(W)     add (2|M0) r28.0<1>:f r34.0<1;1,0>:f r35.0<1;1,0>:f {I@1}
+(W)     add (1|M0) r29.0<1>:f r28.0<0;1,0>:f r28.1<0;1,0>:f {F@1}
+(W)     send.ugm (1|M0) null r119 r29:1 0x0 0x02008584 {A@1,$4}
+(W)     cmp (1|M0) (gt)f0.0 null<1>:ud r2.2<0;1,0>:ud 4:w {A@1}
+(W)     add (1|M0) r120.0<1>:ud r119.0<0;1,0>:ud r2.4<0;1,0>:ud
+(W)     add (1|M0) r120.1<1>:ud r119.1<0;1,0>:ud r2.5<0;1,0>:ud
+(W)     cmp (1|M0) (lt)f1.0 null<1>:ud r120.0<0;1,0>:ud r2.4<0;1,0>:ud {I@2}
+(W&f1.0) add (1|M0) r120.1<1>:ud r120.1<0;1,0>:ud 1:w {A@1}
+        sync.nop null {A@1}
+(W&~f0.0) jmpi Lend
+// Token 4.
+(W)     mov (8|M0) r36.0<1>:ud r88.0<2;1,0>:ud
+(W)     mov (8|M0) r37.0<1>:ud r88.1<2;1,0>:ud
+(W)     add (8|M0) r38.0<1>:f r36.0<1;1,0>:f r37.0<1;1,0>:f {I@1}
+(W)     mov (4|M0) r39.0<1>:ud r38.0<2;1,0>:ud {F@1}
+(W)     mov (4|M0) r40.0<1>:ud r38.1<2;1,0>:ud
+(W)     add (4|M0) r41.0<1>:f r39.0<1;1,0>:f r40.0<1;1,0>:f {I@1}
+(W)     mov (2|M0) r42.0<1>:ud r41.0<2;1,0>:ud {F@1}
+(W)     mov (2|M0) r43.0<1>:ud r41.1<2;1,0>:ud
+(W)     add (2|M0) r36.0<1>:f r42.0<1;1,0>:f r43.0<1;1,0>:f {I@1}
+(W)     add (1|M0) r37.0<1>:f r36.0<0;1,0>:f r36.1<0;1,0>:f {F@1}
+(W)     send.ugm (1|M0) null r120 r37:1 0x0 0x02008584 {A@1,$5}
+(W)     cmp (1|M0) (gt)f0.0 null<1>:ud r2.2<0;1,0>:ud 5:w {A@1}
+(W)     add (1|M0) r121.0<1>:ud r120.0<0;1,0>:ud r2.4<0;1,0>:ud
+(W)     add (1|M0) r121.1<1>:ud r120.1<0;1,0>:ud r2.5<0;1,0>:ud
+(W)     cmp (1|M0) (lt)f1.0 null<1>:ud r121.0<0;1,0>:ud r2.4<0;1,0>:ud {I@2}
+(W&f1.0) add (1|M0) r121.1<1>:ud r121.1<0;1,0>:ud 1:w {A@1}
+        sync.nop null {A@1}
+(W&~f0.0) jmpi Lend
+// Token 5.
+(W)     mov (8|M0) r44.0<1>:ud r90.0<2;1,0>:ud
+(W)     mov (8|M0) r45.0<1>:ud r90.1<2;1,0>:ud
+(W)     add (8|M0) r46.0<1>:f r44.0<1;1,0>:f r45.0<1;1,0>:f {I@1}
+(W)     mov (4|M0) r47.0<1>:ud r46.0<2;1,0>:ud {F@1}
+(W)     mov (4|M0) r48.0<1>:ud r46.1<2;1,0>:ud
+(W)     add (4|M0) r49.0<1>:f r47.0<1;1,0>:f r48.0<1;1,0>:f {I@1}
+(W)     mov (2|M0) r50.0<1>:ud r49.0<2;1,0>:ud {F@1}
+(W)     mov (2|M0) r51.0<1>:ud r49.1<2;1,0>:ud
+(W)     add (2|M0) r44.0<1>:f r50.0<1;1,0>:f r51.0<1;1,0>:f {I@1}
+(W)     add (1|M0) r45.0<1>:f r44.0<0;1,0>:f r44.1<0;1,0>:f {F@1}
+(W)     send.ugm (1|M0) null r121 r45:1 0x0 0x02008584 {A@1,$6}
+(W)     cmp (1|M0) (gt)f0.0 null<1>:ud r2.2<0;1,0>:ud 6:w {A@1}
+(W)     add (1|M0) r122.0<1>:ud r121.0<0;1,0>:ud r2.4<0;1,0>:ud
+(W)     add (1|M0) r122.1<1>:ud r121.1<0;1,0>:ud r2.5<0;1,0>:ud
+(W)     cmp (1|M0) (lt)f1.0 null<1>:ud r122.0<0;1,0>:ud r2.4<0;1,0>:ud {I@2}
+(W&f1.0) add (1|M0) r122.1<1>:ud r122.1<0;1,0>:ud 1:w {A@1}
+        sync.nop null {A@1}
+(W&~f0.0) jmpi Lend
+// Token 6.
+(W)     mov (8|M0) r52.0<1>:ud r92.0<2;1,0>:ud
+(W)     mov (8|M0) r53.0<1>:ud r92.1<2;1,0>:ud
+(W)     add (8|M0) r54.0<1>:f r52.0<1;1,0>:f r53.0<1;1,0>:f {I@1}
+(W)     mov (4|M0) r55.0<1>:ud r54.0<2;1,0>:ud {F@1}
+(W)     mov (4|M0) r56.0<1>:ud r54.1<2;1,0>:ud
+(W)     add (4|M0) r57.0<1>:f r55.0<1;1,0>:f r56.0<1;1,0>:f {I@1}
+(W)     mov (2|M0) r58.0<1>:ud r57.0<2;1,0>:ud {F@1}
+(W)     mov (2|M0) r59.0<1>:ud r57.1<2;1,0>:ud
+(W)     add (2|M0) r52.0<1>:f r58.0<1;1,0>:f r59.0<1;1,0>:f {I@1}
+(W)     add (1|M0) r53.0<1>:f r52.0<0;1,0>:f r52.1<0;1,0>:f {F@1}
+(W)     send.ugm (1|M0) null r122 r53:1 0x0 0x02008584 {A@1,$7}
+(W)     cmp (1|M0) (gt)f0.0 null<1>:ud r2.2<0;1,0>:ud 7:w {A@1}
+(W)     add (1|M0) r123.0<1>:ud r122.0<0;1,0>:ud r2.4<0;1,0>:ud
+(W)     add (1|M0) r123.1<1>:ud r122.1<0;1,0>:ud r2.5<0;1,0>:ud
+(W)     cmp (1|M0) (lt)f1.0 null<1>:ud r123.0<0;1,0>:ud r2.4<0;1,0>:ud {I@2}
+(W&f1.0) add (1|M0) r123.1<1>:ud r123.1<0;1,0>:ud 1:w {A@1}
+        sync.nop null {A@1}
+(W&~f0.0) jmpi Lend
+// Token 7.
+(W)     mov (8|M0) r60.0<1>:ud r94.0<2;1,0>:ud
+(W)     mov (8|M0) r61.0<1>:ud r94.1<2;1,0>:ud
+(W)     add (8|M0) r62.0<1>:f r60.0<1;1,0>:f r61.0<1;1,0>:f {I@1}
+(W)     mov (4|M0) r63.0<1>:ud r62.0<2;1,0>:ud {F@1}
+(W)     mov (4|M0) r64.0<1>:ud r62.1<2;1,0>:ud
+(W)     add (4|M0) r65.0<1>:f r63.0<1;1,0>:f r64.0<1;1,0>:f {I@1}
+(W)     mov (2|M0) r66.0<1>:ud r65.0<2;1,0>:ud {F@1}
+(W)     mov (2|M0) r67.0<1>:ud r65.1<2;1,0>:ud
+(W)     add (2|M0) r60.0<1>:f r66.0<1;1,0>:f r67.0<1;1,0>:f {I@1}
+(W)     add (1|M0) r61.0<1>:f r60.0<0;1,0>:f r60.1<0;1,0>:f {F@1}
+(W)     send.ugm (1|M0) null r123 r61:1 0x0 0x02008584 {A@1,$8}
+Lend:
+        join (16|M0) Lout
+Lout:
 (W)     mov (8|M0)               r112.0<1>:f   r3.0<1;1,0>:f                    {Compacted}
 (W)     send.gtwy (1|M0)         null     r112    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L11672:

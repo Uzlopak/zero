@@ -205,7 +205,7 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/dense | q16_pack | 8 | 128 | 125 | 0 | 9 | 0 | 3 |
 | qwen4/dense | q8_xmx_a16 | 8 | 256 | 1343 | 64 | 125 | 0 | 2 |
 | qwen4/dense | q8_xmx_row | 8 | 128 | 183 | 8 | 29 | 0 | 3 |
-| qwen4/dense | q8_xmx_verify | 8 | 128 | 106 | 4 | 18 | 0 | 2 |
+| qwen4/dense | q8_xmx_verify | 8 | 256 | 324 | 8 | 28 | 0 | 2 |
 | qwen4/dense | vision_embed | 8 | 128 | 35 | 0 | 8 | 0 | 7 |
 | qwen4/hc | hc_combine | 8 | 128 | 41 | 0 | 8 | 0 | 5 |
 | qwen4/hc | hc_down_decode | 8 | 128 | 843 | 0 | 48 | 0 | 3 |
@@ -214,9 +214,9 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/hc | hc_low | 8 | 128 | 53 | 0 | 6 | 0 | 2 |
 | qwen4/hc | hc_mix | 8 | 128 | 96 | 0 | 7 | 0 | 4 |
 | qwen4/hc | hc_pack | 8 | 128 | 10 | 0 | 18 | 0 | 2 |
-| qwen4/hc | hc_up_mix_batch16 | 8 | 256 | 2912 | 0 | 44 | 0 | 2 |
+| qwen4/hc | hc_up_mix_batch16 | 8 | 256 | 2915 | 0 | 49 | 0 | 2 |
 | qwen4/hc | hc_up_mix_batch | 8 | 128 | 772 | 0 | 75 | 0 | 2 |
-| qwen4/hc | hc_up_mix_gdn | 8 | 256 | 2917 | 0 | 45 | 0 | 2 |
+| qwen4/hc | hc_up_mix_gdn | 8 | 256 | 2920 | 0 | 50 | 0 | 2 |
 | qwen4/hc | hc_up_mix_row | 8 | 128 | 756 | 0 | 31 | 0 | 2 |
 | qwen4/hc | hc_up_q6k | 8 | 128 | 571 | 0 | 38 | 0 | 1 |
 | qwen4/hc | hc_up_q6k_m8 | 8 | 128 | 633 | 0 | 48 | 0 | 2 |

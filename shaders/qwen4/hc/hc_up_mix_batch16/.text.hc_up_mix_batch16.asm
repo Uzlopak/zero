@@ -8,6 +8,7 @@ L0:
 (W)     mul (1|M0)               r16.2<1>:d    r4.1<0;1,0>:d     32:w               {A@1}
         sync.nop                             null                             {Compacted,$2.dst}
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r16.2<0;1,0>:ud   r5.4<0;1,0>:ud   {I@1}
+(f0.0)  cmp (8|M0)    (ne)f0.0   null<1>:ud    r5.5<0;1,0>:ud    0:ud              {I@1}
 (~f0.0) goto (8|M0)                          L24048                  L24048
 L344:
 // 64 channels and 32 tokens per group. Native SIMD8 lane l in subgroup g
@@ -2929,12 +2930,13 @@ Lmix:
         sync.nop null {$11.dst}
         sync.nop null {$12.dst}
         sync.nop null {$13.dst}
-Ltoken:
+// The first token's rows and norms. Each token loads the next one's as soon as it has read its own.
 (W)     send.ugm (1|M0) r31 r36 null:0 a0.2 0x2210C500 {ExBSO,A@1,$14}
 (W)     send.ugm (1|M0) r32 r37 null:0 a0.2 0x2210C500 {ExBSO,A@1,$0}
 (W)     send.ugm (1|M0) r34 r38 null:0 a0.2 0x2210C500 {ExBSO,A@1,$3}
-(W)     send.ugm (1|M0) r33 r39 null:0 a0.2 0x2210C500 {ExBSO,A@1,$6}
+(W)     send.ugm (1|M0) r33 r39 null:0 a0.2 0x2210C500 {ExBSO,A@1,$1}
 (W)     send.ugm (1|M0) r44 r40 null:0 a0.1 0x2210B500 {ExBSO,A@1,$15}
+Ltoken:
 (W)     mov (4|M0) a0.8<1>:uw r43.0<1;1,0>:uw
         mov (8|M0) r46.0<1>:f r[a0.8]<8;8,1>:f {A@1}
         mov (8|M0) r47.0<1>:f r[a0.9]<8;8,1>:f {A@1}
@@ -2973,7 +2975,19 @@ Ltoken:
         mul (8|M0) r66.0<1>:f r31.0<1;1,0>:f r44.0<0;1,0>:f {$14.dst}
         mul (8|M0) r67.0<1>:f r32.0<1;1,0>:f r44.1<0;1,0>:f {$0.dst}
         mul (8|M0) r68.0<1>:f r34.0<1;1,0>:f r44.2<0;1,0>:f {$3.dst}
-        mul (8|M0) r69.0<1>:f r33.0<1;1,0>:f r44.3<0;1,0>:f {$6.dst}
+        mul (8|M0) r69.0<1>:f r33.0<1;1,0>:f r44.3<0;1,0>:f {$1.dst}
+(W)     add (1|M0) r42.2<1>:d r20.0<0;1,0>:d 1:w
+(W)     add (1|M0) r36.0<1>:d r36.0<0;1,0>:d r42.1<0;1,0>:d
+(W)     add (1|M0) r37.0<1>:d r37.0<0;1,0>:d r42.1<0;1,0>:d
+(W)     add (1|M0) r38.0<1>:d r38.0<0;1,0>:d r42.1<0;1,0>:d
+(W)     add (1|M0) r39.0<1>:d r39.0<0;1,0>:d r42.1<0;1,0>:d
+(W)     add (1|M0) r40.0<1>:d r40.0<0;1,0>:d 16:w
+(W)     cmp (1|M0) (lt)f0.0 null<1>:ud r42.2<0;1,0>:ud r16.7<0;1,0>:ud {I@6}
+(W&f0.0) send.ugm (1|M0) r31 r36 null:0 a0.2 0x2210C500 {ExBSO,A@1,$14}
+(W&f0.0) send.ugm (1|M0) r32 r37 null:0 a0.2 0x2210C500 {ExBSO,A@1,$0}
+(W&f0.0) send.ugm (1|M0) r34 r38 null:0 a0.2 0x2210C500 {ExBSO,A@1,$3}
+(W&f0.0) send.ugm (1|M0) r33 r39 null:0 a0.2 0x2210C500 {ExBSO,A@1,$1}
+(W&f0.0) send.ugm (1|M0) r44 r40 null:0 a0.1 0x2210B500 {ExBSO,A@1,$15}
         mul (8|M0) r66.0<1>:f r66.0<1;1,0>:f r12.0<1;1,0>:f {Compacted,F@4}
         mul (8|M0) r67.0<1>:f r67.0<1;1,0>:f r11.0<1;1,0>:f {Compacted,F@4}
         mul (8|M0) r68.0<1>:f r68.0<1;1,0>:f r3.0<1;1,0>:f {Compacted,F@4}
@@ -3059,11 +3073,6 @@ Ltoken:
         mul (8|M0) r7.0<1>:f r7.0<1;1,0>:f 0.25:f {F@1}
 (W)     send.ugm (1|M0)          null     r41      r7:1    a0.0        0x2200B704           {ExBSO,A@1,$12} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
 (W)     add (4|M0) r43.0<1>:uw r43.0<1;1,0>:uw 32:uw
-(W)     add (1|M0) r36.0<1>:d r36.0<0;1,0>:d r42.1<0;1,0>:d
-(W)     add (1|M0) r37.0<1>:d r37.0<0;1,0>:d r42.1<0;1,0>:d
-(W)     add (1|M0) r38.0<1>:d r38.0<0;1,0>:d r42.1<0;1,0>:d
-(W)     add (1|M0) r39.0<1>:d r39.0<0;1,0>:d r42.1<0;1,0>:d
-(W)     add (1|M0) r40.0<1>:d r40.0<0;1,0>:d 16:w
         sync.nop null {$12.src}
 (W)     add (1|M0) r41.0<1>:d r41.0<0;1,0>:d r42.0<0;1,0>:d
 (W&f0.1) jmpi Ltoken

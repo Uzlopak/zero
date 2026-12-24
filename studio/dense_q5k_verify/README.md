@@ -1,0 +1,26 @@
+# dense_q5k_verify
+
+Q, K, V and gate projection of a DeltaNet layer for 2 to 8 tokens in the MTP check with an `nvfp4` cache, on the matrix units: 12,288 rows of 2,048. The
+activations come as an FP16 value and its rounding error. With an `f32` cache the engine uses `dense_q5k_gdn_verify`, so neither replaces the other.
+
+## What limits it (2026-12-24)
+
+Memory, at every token count. The time hardly depends on the tokens, 25 rounds, three runs:
+
+| Tokens | 2 | 3 | 4 | 8 |
+|---|---:|---:|---:|---:|
+| ms | 0.283-0.287 | 0.284-0.287 | 0.285-0.287 | 0.289-0.291 |
+| GB/s | 61-62 | 61-62 | 61 | 61 |
+| `products-before-sums` | 0.99-1.00x | 1.00x | 1.00x | 0.99-1.00x |
+
+`dense_q5k_row` reads the same weights for one token in 0.267-0.269 ms. Why this kernel needs 6 % more is open.
+
+## Variants
+
+- `products-before-sums`: the minimum products of the next 32 channels start before the 16 sums of the current ones, so that matrix and float unit work
+  side by side. They need registers of their own (`r176`-`r191`), because the sums still read `r112`-`r119`. Same bits, no gain.
+
+## Token counts
+
+It returns without output for 0 tokens and writes one row for 1 (`tests/m1.yaml`). Until 2026-12-24 it always wrote two. The engine never asks for fewer than two.
+The number of rows must be a multiple of 32; `src/runner/prefill_record.cpp` checks that.

@@ -1588,6 +1588,5 @@ Ldrain:
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r63.1<1>:ud r113.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) null r63 r206:2 0x0 0x020CC784 {A@1,$7}
-(W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r5.1<0;1,0>:ud
 Ldone:
 (W)     send.gtwy (1|M0) null r255 null:0 0x0 0x02000010 {EOT,A@1}

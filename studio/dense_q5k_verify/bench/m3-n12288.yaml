@@ -1,0 +1,17 @@
+# 3 tokens, 12,288 rows: Q, K, V and the gate of one layer.
+name: dense_q5k_verify-m3-n12288
+reference: dense_q5k_verify
+elements: 12288
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16_low}
+  weights: {bytes: 17301504, fill: fp16}
+  y: {bytes: 147456}
+stages:
+  - kernel: dense_q5k_verify
+    grid: [384, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y, 12288, 3]
+    variants:
+      products-before-sums: {grid: [384, 1, 1], group: [32, 1, 1]}
+outputs: [y]

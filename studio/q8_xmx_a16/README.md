@@ -51,6 +51,21 @@ The text was identical in 8 modes (`nvfp4` and f32: plain, sampled, MTP, DFlash 
 Throwaway copies, 1,024 tokens, 4,096 x 2,048: weights always read from the same place 1.24x, activations 1.13x, both 1.27x, no float work 0.99x.
 So the loads cost most, and even free ones would give no more than 27 %.
 
+## Scales loaded ahead (2026-12-24): `scales-waited` replaced
+
+Once every 128 channels the kernel loaded the next weight scales and waited for them at once, only because the next loads needed the same wait ids. Now they
+arrive while the last block is computed. The two ids for that come from loading each activation tile with one message of 512 bytes instead of two of 256,
+in this block and before the loop. Same bits; three runs of 30 rounds with the order changed, an unchanged copy within 0.5 %:
+
+| Tokens | 64 | 128 | 512 | 1,024 | 1,024, `attn_q` |
+|---|---:|---:|---:|---:|---:|
+| **shipped** | 1.050-1.056x | 1.032-1.039x | 1.013-1.015x | 1.005-1.007x | 1.008-1.014x |
+| `wide-activation-loads`: 512 bytes everywhere | 1.028-1.034x | 1.011-1.025x | 1.015-1.021x | 0.992-0.998x | 1.006-1.019x |
+| 512 bytes everywhere, but still waiting (not kept) | 0.984-0.986x | 0.994-0.998x | 1.002-1.005x | 1.002-1.004x | 0.996-1.007x |
+| `waits-per-panel` (one run) | 1.00x | 0.99x | 1.00x | 0.98x | 1.00x |
+
+`waits-per-panel`: every product waits only for its own weights. The shipped kernel also returns at once for `k` = 0. Not measured in the model.
+
 ## Other things that lost
 
 - 24 tokens a thread instead of 16, to load the weights less often: 0.92x at 1,024 tokens, 1.02-1.04x at 512, 0.96x at 128. No registers are left to load

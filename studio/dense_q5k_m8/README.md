@@ -34,3 +34,9 @@ Up to 5 tokens memory sets the pace. From 6 on arithmetic does.
 | One row a thread, new weight order in 32-byte pieces, 1 to 5 tokens | 0.99-1.00x |
 
 The new weight order is described in `studio/dense_q5k_prefill/README.md`.
+
+`lane-branches` was the shipped kernel until 2026-12-24. The shipped one jumps for the whole thread and has short final sums, as in
+`studio/dense_q5k_gdn_verify/README.md`. Same bits; `eh_proj` in the draft 1.00x, in the draft cache 0.99-1.00x at 4 tokens and 1.00-1.01x at 8.
+
+The jump out for a row that does not exist stays `goto`/`join`: threads run in pairs and a `jmpi` takes one way for both. The first version had `jmpi`
+there and wrote to `z[0]` when the row count was odd; `tests/odd-rows.yaml` shows it.

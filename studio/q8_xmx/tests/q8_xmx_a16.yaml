@@ -15,4 +15,8 @@ stages:
     grid: [2, 2, 1]
     group: [128, 1, 1]
     args: [packed, weights, scales, y, step, 24, 512, 600]
+    variants:
+      wide-activation-loads: {grid: [2, 2, 1], group: [128, 1, 1]}
+      waits-per-panel: {grid: [2, 2, 1], group: [128, 1, 1]}
+      scales-waited: {grid: [2, 2, 1], group: [128, 1, 1]}
 outputs: [y]

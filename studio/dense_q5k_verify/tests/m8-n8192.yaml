@@ -13,4 +13,6 @@ stages:
     grid: [256, 1, 1]
     group: [32, 1, 1]
     args: [x16, x16lo, weights, y, 8192, 8]
+    variants:
+      products-before-sums: {grid: [256, 1, 1], group: [32, 1, 1]}
 outputs: [y]

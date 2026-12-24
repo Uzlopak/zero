@@ -281,25 +281,26 @@ L720:
         add (8|M0)               r120.0<1>:d   r120.0<1;1,0>:d   128:w
         sync.nop                             null                             {I@1}
 (W&f0.0) jmpi                                L720
-// No token shuffle: lane l writes column l of the 8-wide tile. Each GRF
-// already holds one contiguous 32-byte SLM row, with 512 bytes per part.
-(W)     shl (1|M0)               r2.0<1>:d     r78.2<0;1,0>:d    9:w               {Compacted}
-(W)     or (1|M0)                r4.0<1>:d     r2.0<0;1,0>:d     268435456:d               {I@1}
-(W)     or (1|M0)                r6.0<1>:d     r2.0<0;1,0>:d     268435488:d
-(W)     or (1|M0)                r8.0<1>:d     r2.0<0;1,0>:d     268435520:d
-(W)     or (1|M0)                r10.0<1>:d    r2.0<0;1,0>:d     268435552:d
-(W)     or (1|M0)                r12.0<1>:d    r2.0<0;1,0>:d     268435584:d
-(W)     or (1|M0)                r14.0<1>:d    r2.0<0;1,0>:d     268435616:d
-(W)     or (1|M0)                r16.0<1>:d    r2.0<0;1,0>:d     268435648:d
-(W)     or (1|M0)                r18.0<1>:d    r2.0<0;1,0>:d     268435680:d
-(W)     or (1|M0)                r20.0<1>:d    r2.0<0;1,0>:d     268435712:d
-(W)     or (1|M0)                r22.0<1>:d    r2.0<0;1,0>:d     268435744:d
-(W)     or (1|M0)                r24.0<1>:d    r2.0<0;1,0>:d     268435776:d
-(W)     or (1|M0)                r26.0<1>:d    r2.0<0;1,0>:d     268435808:d
-(W)     or (1|M0)                r28.0<1>:d    r2.0<0;1,0>:d     268435840:d
-(W)     or (1|M0)                r30.0<1>:d    r2.0<0;1,0>:d     268435872:d
-(W)     or (1|M0)                r32.0<1>:d    r2.0<0;1,0>:d     268435904:d
-(W)     or (1|M0)                r34.0<1>:d    r2.0<0;1,0>:d     268435936:d
+// Part p writes its row of token t at 2048 * c + 256 * t + 32 * p in SLM (c: rows 0..7 or 8..15), one GRF a row. The eight parts of
+// a token then lie side by side, and the thread that sums them reads them with one block message per c.
+(W)     shl (1|M0) r2.0<1>:d r78.2<0;1,0>:d 5:w
+(W)     or (1|M0) r4.0<1>:d r2.0<0;1,0>:d 0x10000000:d {I@1}
+(W)     or (1|M0) r6.0<1>:d r2.0<0;1,0>:d 0x10000100:d
+(W)     or (1|M0) r8.0<1>:d r2.0<0;1,0>:d 0x10000200:d
+(W)     or (1|M0) r10.0<1>:d r2.0<0;1,0>:d 0x10000300:d
+(W)     or (1|M0) r12.0<1>:d r2.0<0;1,0>:d 0x10000400:d
+(W)     or (1|M0) r14.0<1>:d r2.0<0;1,0>:d 0x10000500:d
+(W)     or (1|M0) r16.0<1>:d r2.0<0;1,0>:d 0x10000600:d
+(W)     or (1|M0) r18.0<1>:d r2.0<0;1,0>:d 0x10000700:d
+(W)     or (1|M0) r20.0<1>:d r2.0<0;1,0>:d 0x10000800:d
+(W)     or (1|M0) r22.0<1>:d r2.0<0;1,0>:d 0x10000900:d
+(W)     or (1|M0) r24.0<1>:d r2.0<0;1,0>:d 0x10000A00:d
+(W)     or (1|M0) r26.0<1>:d r2.0<0;1,0>:d 0x10000B00:d
+(W)     or (1|M0) r28.0<1>:d r2.0<0;1,0>:d 0x10000C00:d
+(W)     or (1|M0) r30.0<1>:d r2.0<0;1,0>:d 0x10000D00:d
+(W)     or (1|M0) r32.0<1>:d r2.0<0;1,0>:d 0x10000E00:d
+(W)     or (1|M0) r34.0<1>:d r2.0<0;1,0>:d 0x10000F00:d
+        sync.nop null {A@1}
 (W)     send.slm (1|M0)          null     r4      r106:1    0x0            0x0200B704           {$14} // wr:1+1, rd:0; store.slm.d64x4t.a32
 (W)     send.slm (1|M0)          null     r6      r107:1    0x0            0x0200B704           {$15} // wr:1+1, rd:0; store.slm.d64x4t.a32
 (W)     send.slm (1|M0)          null     r8      r108:1    0x0            0x0200B704           {$0} // wr:1+1, rd:0; store.slm.d64x4t.a32
@@ -322,129 +323,37 @@ L720:
 (W)     mov (8|M0)               null<1>:ud    r36.0<1;1,0>:ud                  {$14.dst}
 (W)     send.gtwy (1|M0)         null     r37     null:0  0x0            0x02000004           {A@2,$15} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null
-(W)     shl (1|M0)               r78.5<1>:d    r78.2<0;1,0>:d    5:w
-        shl (8|M0)               r114.0<1>:d   r79.0<1;1,0>:d    2:w               {Compacted}
-(W)     mov (1|M0)               r44.0<1>:f    2.524509e-29:f
-        add (8|M0)               acc0.0<1>:d   r78.5<0;1,0>:d    r114.0<1;1,0>:d  {I@1}
-(W)     mov (1|M0)               r47.0<1>:f    2.524663e-29:f
-        add3 (8|M0)              r45.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r44.0<0>:d       {F@2}
-        or (8|M0)                r39.0<1>:d    acc0.0<1;1,0>:d   268435456:d
-        send.slm (8|M0)          r46      r45     null:0  0x0            0x02100500           {A@2,$0} // wr:1+0, rd:1; load.slm.d32.a32
-        send.slm (8|M0)          r43      r39     null:0  0x0            0x02100500           {A@1,$1} // wr:1+0, rd:1; load.slm.d32.a32
-(W)     mov (1|M0)               r50.0<1>:f    2.524817e-29:f
-        add3 (8|M0)              r48.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r47.0<0>:d       {F@2}
-(W)     mov (1|M0)               r54.0<1>:f    0x10000800:f
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r49      r48     null:0  0x0            0x02100500           {$2} // wr:1+0, rd:1; load.slm.d32.a32
-        add3 (8|M0)              r51.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r50.0<0>:d       {F@2}
-(W)     mov (1|M0)               r57.0<1>:f    0x10000A00:f
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r52      r51     null:0  0x0            0x02100500           {$3} // wr:1+0, rd:1; load.slm.d32.a32
-        add3 (8|M0)              r55.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r54.0<0>:d       {F@2}
-(W)     mov (1|M0)               r60.0<1>:f    0x10000C00:f
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r56      r55     null:0  0x0            0x02100500           {$4} // wr:1+0, rd:1; load.slm.d32.a32
-        add3 (8|M0)              r58.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r57.0<0>:d       {F@2}
-        sync.nop                             null                             {Compacted,$1.dst}
-        add (8|M0)               acc0.0<1>:f   r43.0<1;1,0>:f    r46.0<1;1,0>:f   {Compacted,$0.dst}
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r59      r58     null:0  0x0            0x02100500           {$5} // wr:1+0, rd:1; load.slm.d32.a32
-(W)     mov (1|M0)               r63.0<1>:f    0x10000E00:f
-        add3 (8|M0)              r61.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r60.0<0>:d       {F@3}
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r49.0<1;1,0>:f   {Compacted,$2.dst}
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r62      r61     null:0  0x0            0x02100500           {$6} // wr:1+0, rd:1; load.slm.d32.a32
-        add3 (8|M0)              r64.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r63.0<0>:d       {F@2}
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r52.0<1;1,0>:f   {Compacted,$3.dst}
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r65      r64     null:0  0x0            0x02100500           {$7} // wr:1+0, rd:1; load.slm.d32.a32
-(W)     shl (1|M0)               r40.0<1>:d    r78.0<0;1,0>:d    8:w               {Compacted}
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r56.0<1;1,0>:f   {Compacted,$4.dst}
-(W)     mov (1|M0)               r41.0<1>:d    16:w
-(W)     cmp (8|M0)    (lt)f1.0   null<1>:ud    r78.1<0;1,0>:ud   0x20:uw
-(W)     add (1|M0)               r78.6<1>:d    r40.0<0;1,0>:d    r78.5<0;1,0>:d   {I@3}
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r59.0<1;1,0>:f   {Compacted,$5.dst}
-(W)     bfn.0xEA (1|M0)          r42.0<1>:ud   r78.6<0;0>:ud     r78.1<0;0>:ud     r41.0<0>:ud      {I@1} // s0|s1&s2
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r62.0<1;1,0>:f   {Compacted,$6.dst}
-(W)     and (1|M0)               r78.7<1>:d    r78.1<0;1,0>:d    16:w
-        add (8|M0)               r116.0<1>:d   r42.0<0;1,0>:d    r79.0<1;1,0>:d   {Compacted,I@2}
-        add (8|M0)               r115.0<1>:f   acc0.0<1;1,0>:f   r65.0<1;1,0>:f   {Compacted,$7.dst}
-(f1.0)  goto (8|M0)                          L5688                  L5688
-L5624:
-(W)     mov (1|M0)               a0.0<1>:ud    r3.2<0;1,0>:d                    {A@1}
-        sync.nop                             null                             {Compacted,$14.src}
-        shl (8|M0)               r4.0<1>:d     r116.0<1;1,0>:d   2:w               {Compacted,I@3}
-        send.ugm (8|M0)          null     r4      r115:1  a0.0        0x22000504           {ExBSO,A@1,$8} // wr:1+1, rd:0; store.ugm.d32.a32.bss[a0.0]
-        goto (8|M0)                          L5688                  L5752
-L5688:
-        join (8|M0)                          L5752
-L5704:
-(W)     mov (1|M0)               a0.0<1>:ud    r3.1<0;1,0>:d                    {A@1}
-        sync.nop                             null                             {Compacted,$8.src}
-        shl (8|M0)               r4.0<1>:d     r116.0<1;1,0>:d   2:w               {Compacted,$14.src}
-        send.ugm (8|M0)          null     r4      r115:1  a0.0        0x22000504           {ExBSO,A@1,$9} // wr:1+1, rd:0; store.ugm.d32.a32.bss[a0.0]
-L5752:
-        join (8|M0)                          L5768
-L5768:
-(W)     mov (1|M0)               r2.0<1>:f     2.524432e-29:f
-(W)     mov (1|M0)               r6.0<1>:f     2.524586e-29:f                               {$15.src}
-(W)     mov (1|M0)               r9.0<1>:f     2.52474e-29:f                               {$0.src}
-        sync.allrd                           ($8,$9,$14)
-        add3 (8|M0)              r4.0<1>:d     r78.5<0;0>:d      r114.0<1;0>:d     r2.0<0>:d        {F@3}
-        add3 (8|M0)              r7.0<1>:d     r78.5<0;0>:d      r114.0<1;0>:d     r6.0<0>:d        {F@2}
-        send.slm (8|M0)          r5       r4      null:0  0x0            0x02100500           {A@2,$0} // wr:1+0, rd:1; load.slm.d32.a32
-        send.slm (8|M0)          r8       r7      null:0  0x0            0x02100500           {A@1,$14} // wr:1+0, rd:1; load.slm.d32.a32
-(W)     mov (1|M0)               r12.0<1>:f    0x10000700:f                               {$2.src}
-        sync.nop                             null                             {Compacted,$1.src}
-        add3 (8|M0)              r10.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r9.0<0>:d        {F@2}
-(W)     mov (1|M0)               r16.0<1>:f    0x10000900:f                               {$4.src}
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r11      r10     null:0  0x0            0x02100500           {$2} // wr:1+0, rd:1; load.slm.d32.a32
-        add3 (8|M0)              r13.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r12.0<0>:d       {F@2}
-(W)     mov (1|M0)               r19.0<1>:f    0x10000B00:f                               {$5.src}
-        sync.nop                             null                             {Compacted,I@1}
-        sync.nop                             null                             {Compacted,$3.src}
-        send.slm (8|M0)          r14      r13     null:0  0x0            0x02100500           {$4} // wr:1+0, rd:1; load.slm.d32.a32
-        add3 (8|M0)              r17.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r16.0<0>:d       {F@2}
-(W)     mov (1|M0)               r22.0<1>:f    0x10000D00:f                               {$7.src}
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r18      r17     null:0  0x0            0x02100500           {$5} // wr:1+0, rd:1; load.slm.d32.a32
-        sync.nop                             null                             {Compacted,$6.src}
-        add3 (8|M0)              r20.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r19.0<0>:d       {F@2}
-        sync.nop                             null                             {Compacted,$14.dst}
-        add (8|M0)               acc0.0<1>:f   r5.0<1;1,0>:f     r8.0<1;1,0>:f    {Compacted,$0.dst}
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r21      r20     null:0  0x0            0x02100500           {$7} // wr:1+0, rd:1; load.slm.d32.a32
-(W)     mov (1|M0)               r25.0<1>:f    0x10000F00:f
-        add3 (8|M0)              r23.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r22.0<0>:d       {F@3}
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r11.0<1;1,0>:f   {Compacted,$2.dst}
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r24      r23     null:0  0x0            0x02100500           {$14} // wr:1+0, rd:1; load.slm.d32.a32
-        add3 (8|M0)              r26.0<1>:d    r78.5<0;0>:d      r114.0<1;0>:d     r25.0<0>:d       {F@2}
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r14.0<1;1,0>:f   {Compacted,$4.dst}
-        sync.nop                             null                             {Compacted,I@1}
-        send.slm (8|M0)          r27      r26     null:0  0x0            0x02100500           {$0} // wr:1+0, rd:1; load.slm.d32.a32
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r18.0<1;1,0>:f   {Compacted,$5.dst}
-(W)     mov (1|M0)               r28.0<1>:d    8:w                               {$10.src}
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r21.0<1;1,0>:f   {Compacted,$7.dst}
-(W)     bfn.0xFE (1|M0)          r29.0<1>:ud   r78.6<0;0>:ud     r78.7<0;0>:ud     r28.0<0>:ud      {I@1} // s0|s1|s2
-        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r24.0<1;1,0>:f   {Compacted,$14.dst}
-        add (8|M0)               r118.0<1>:d   r29.0<0;1,0>:d    r79.0<1;1,0>:d   {Compacted,I@1}
-        add (8|M0)               r117.0<1>:f   acc0.0<1;1,0>:f   r27.0<1;1,0>:f   {Compacted,$0.dst}
-(f1.0)  goto (8|M0)                          L6416                  L6416
-L6360:
-(W)     mov (1|M0)               a0.0<1>:ud    r3.2<0;1,0>:d                    {A@1}
-        shl (8|M0)               r4.0<1>:d     r118.0<1;1,0>:d   2:w               {Compacted,I@3}
-        send.ugm (8|M0)          null     r4      r117:1  a0.0        0x22000504           {ExBSO,A@1,$1} // wr:1+1, rd:0; store.ugm.d32.a32.bss[a0.0]
-        goto (8|M0)                          L6416                  L6472
-L6416:
-        join (8|M0)                          L6472
-L6432:
-(W)     mov (1|M0)               a0.0<1>:ud    r3.1<0;1,0>:d                    {A@1}
-        shl (8|M0)               r4.0<1>:d     r118.0<1;1,0>:d   2:w               {Compacted,$1.src}
-        send.ugm (8|M0)          null     r4      r117:1  a0.0        0x22000504           {ExBSO,A@1,$3} // wr:1+1, rd:0; store.ugm.d32.a32.bss[a0.0]
-L6472:
-        join (8|M0)                          L6488
+// This thread sums the parts of token p in the order 0..7, both groups of eight rows side by side.
+(W)     shl (1|M0) r40.0<1>:d r78.2<0;1,0>:d 8:w
+(W)     or (1|M0) r41.0<1>:d r40.0<0;1,0>:d 0x10000000:d {I@1}
+(W)     or (1|M0) r42.0<1>:d r40.0<0;1,0>:d 0x10000800:d {I@2}
+(W)     send.slm (1|M0) r48 r41 null:0 0x0 0x0280F500 {A@1,$0}
+(W)     send.slm (1|M0) r56 r42 null:0 0x0 0x0280F500 {A@1,$1}
+// Output float 256 * tile + 32 * p + (first row & 16), in bytes, of beta (rows 0..31) or alpha.
+(W)     shl (1|M0) r43.0<1>:d r78.0<0;1,0>:d 10:w
+(W)     shl (1|M0) r43.1<1>:d r78.2<0;1,0>:d 7:w
+(W)     and (1|M0) r43.2<1>:d r78.1<0;1,0>:d 16:w
+(W)     cmp (1|M0) (lt)f1.0 null<1>:ud r78.1<0;1,0>:ud 0x20:uw
+(W)     shl (1|M0) r43.2<1>:d r43.2<0;1,0>:d 2:w {I@2}
+(W)     add3 (1|M0) r44.0<1>:d r43.0<0;0>:d r43.1<0;0>:d r43.2<0>:d {I@1}
+(W&f1.0) sel (1|M0) r43.3<1>:ud r3.1<0;1,0>:ud r3.2<0;1,0>:ud {A@1}
+(W)     mov (1|M0) a0.0<1>:ud r43.3<0;1,0>:ud {A@1}
+        sync.allwr ($0,$1)
+(W)     add (8|M0) acc0.0<1>:f r48.0<1;1,0>:f r49.0<1;1,0>:f
+(W)     add (8|M0) acc1.0<1>:f r56.0<1;1,0>:f r57.0<1;1,0>:f
+(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f r50.0<1;1,0>:f
+(W)     add (8|M0) acc1.0<1>:f acc1.0<1;1,0>:f r58.0<1;1,0>:f
+(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f r51.0<1;1,0>:f
+(W)     add (8|M0) acc1.0<1>:f acc1.0<1;1,0>:f r59.0<1;1,0>:f
+(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f r52.0<1;1,0>:f
+(W)     add (8|M0) acc1.0<1>:f acc1.0<1;1,0>:f r60.0<1;1,0>:f
+(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f r53.0<1;1,0>:f
+(W)     add (8|M0) acc1.0<1>:f acc1.0<1;1,0>:f r61.0<1;1,0>:f
+(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f r54.0<1;1,0>:f
+(W)     add (8|M0) acc1.0<1>:f acc1.0<1;1,0>:f r62.0<1;1,0>:f
+(W)     add (8|M0) r64.0<1>:f acc0.0<1;1,0>:f r55.0<1;1,0>:f
+(W)     add (8|M0) r65.0<1>:f acc1.0<1;1,0>:f r63.0<1;1,0>:f
+(W)     send.ugm (1|M0) null r44 r64:2 a0.0 0x2200D504 {ExBSO,A@1,$2}
 L6488:
 (W)     mov (8|M0)               r127.0<1>:f   r77.0<1;1,0>:f                   {Compacted}
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread

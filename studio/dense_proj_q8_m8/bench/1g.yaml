@@ -13,5 +13,8 @@ stages:
     group: [128, 1, 1]
     args: [x, words, scales, y, 4096, 245760, 8]
     variants:
+      short-addresses: {grid: [30720, 1, 1], group: [128, 1, 1]}
+      lane-branches: {grid: [30720, 1, 1], group: [128, 1, 1]}
       simd8-two-rows-ahead: {grid: [15360, 1, 1], group: [64, 1, 1]}
+      simd8-four-rows: {grid: [7680, 1, 1], group: [64, 1, 1]}
 outputs: [y]

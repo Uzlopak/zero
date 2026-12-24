@@ -13,4 +13,6 @@ stages:
     grid: [2, 1, 1]
     group: [32, 1, 1]
     args: [words, weights, scales, y, step, 8, 256, 64]
+    variants:
+      group-of-sixteen-threads: {grid: [1, 1, 1], group: [128, 1, 1]}
 outputs: [y]

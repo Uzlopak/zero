@@ -96,8 +96,8 @@ Ltable:
 (W)     send.ugm (1|M0) r32 r5 null:0 a0.1 0x2280F500 {ExBSO,$10}
         sync.allrd ($10)
 Lblock:
-// Two block loads cover all 256 FP16 inputs. Only the first
-// DPAS output row is consumed, so successive inputs are one GRF apart.
+// Two block loads cover all 256 FP16 inputs. Each DPAS
+// takes one activation row, so successive inputs are one GRF apart.
 (W)     add (1|M0) r1.0<1>:ud r0.0<0;1,0>:ud 256:w {A@1}
 (W)     send.ugm (1|M0) r80 r0 null:0 a0.0 0x2280F500 {ExBSO,A@1,$14}
 (W)     send.ugm (1|M0) r88 r1 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
@@ -170,8 +170,8 @@ Lblock:
         sync.nop null {$7.dst}
         send.slm (8|M0) r79 r127 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7,$14,$15)
-        dpas.8x8 (8|M0) r104:f null:f r64:hf r80.0:hf {$0}
-        dpas.8x8 (8|M0) r104:f r104:f r72:hf r81.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f null:f r64:hf r80.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f r104:f r72:hf r81.0:hf {$0}
         sync.allwr ($0)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r14.0<1;0>:f r104.0<1>:f
         sync.nop null {A@1}
@@ -228,8 +228,8 @@ Lblock:
         sync.nop null {$7.dst}
         send.slm (8|M0) r79 r127 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
-        dpas.8x8 (8|M0) r104:f null:f r64:hf r82.0:hf {$0}
-        dpas.8x8 (8|M0) r104:f r104:f r72:hf r83.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f null:f r64:hf r82.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f r104:f r72:hf r83.0:hf {$0}
         sync.allwr ($0)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r14.0<1;0>:f r104.0<1>:f
         sync.nop null {A@1}
@@ -291,8 +291,8 @@ Lblock:
         sync.nop null {$7.dst}
         send.slm (8|M0) r79 r127 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
-        dpas.8x8 (8|M0) r104:f null:f r64:hf r84.0:hf {$0}
-        dpas.8x8 (8|M0) r104:f r104:f r72:hf r85.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f null:f r64:hf r84.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f r104:f r72:hf r85.0:hf {$0}
         sync.allwr ($0)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r14.0<1;0>:f r104.0<1>:f
         sync.nop null {A@1}
@@ -349,8 +349,8 @@ Lblock:
         sync.nop null {$7.dst}
         send.slm (8|M0) r79 r127 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
-        dpas.8x8 (8|M0) r104:f null:f r64:hf r86.0:hf {$0}
-        dpas.8x8 (8|M0) r104:f r104:f r72:hf r87.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f null:f r64:hf r86.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f r104:f r72:hf r87.0:hf {$0}
         sync.allwr ($0)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r14.0<1;0>:f r104.0<1>:f
         sync.nop null {A@1}
@@ -412,8 +412,8 @@ Lblock:
         sync.nop null {$7.dst}
         send.slm (8|M0) r79 r127 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
-        dpas.8x8 (8|M0) r104:f null:f r64:hf r88.0:hf {$0}
-        dpas.8x8 (8|M0) r104:f r104:f r72:hf r89.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f null:f r64:hf r88.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f r104:f r72:hf r89.0:hf {$0}
         sync.allwr ($0)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r14.0<1;0>:f r104.0<1>:f
         sync.nop null {A@1}
@@ -470,8 +470,8 @@ Lblock:
         sync.nop null {$7.dst}
         send.slm (8|M0) r79 r127 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
-        dpas.8x8 (8|M0) r104:f null:f r64:hf r90.0:hf {$0}
-        dpas.8x8 (8|M0) r104:f r104:f r72:hf r91.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f null:f r64:hf r90.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f r104:f r72:hf r91.0:hf {$0}
         sync.allwr ($0)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r14.0<1;0>:f r104.0<1>:f
         sync.nop null {A@1}
@@ -542,8 +542,8 @@ Ltail:
         sync.nop null {$7.dst}
         send.slm (8|M0) r79 r127 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
-        dpas.8x8 (8|M0) r104:f null:f r64:hf r92.0:hf {$0}
-        dpas.8x8 (8|M0) r104:f r104:f r72:hf r93.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f null:f r64:hf r92.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f r104:f r72:hf r93.0:hf {$0}
         sync.allwr ($0)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r14.0<1;0>:f r104.0<1>:f
         sync.nop null {A@1}
@@ -600,8 +600,8 @@ Ltail:
         sync.nop null {$7.dst}
         send.slm (8|M0) r79 r127 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
-        dpas.8x8 (8|M0) r104:f null:f r64:hf r94.0:hf {$0}
-        dpas.8x8 (8|M0) r104:f r104:f r72:hf r95.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f null:f r64:hf r94.0:hf {$0}
+        dpas.8x1 (8|M0) r104:f r104:f r72:hf r95.0:hf {$0}
         sync.allwr ($0)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r14.0<1;0>:f r104.0<1>:f
         sync.nop null {A@1}

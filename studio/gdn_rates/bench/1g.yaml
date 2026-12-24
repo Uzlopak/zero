@@ -14,4 +14,6 @@ stages:
     grid: [4, 15000, 1]
     group: [64, 1, 1]
     args: [words, low, weights, scales, beta, alpha]
+    variants:
+      scattered-sums: {grid: [4, 15000, 1], group: [64, 1, 1]}
 outputs: [beta, alpha]

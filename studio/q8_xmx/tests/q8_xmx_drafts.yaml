@@ -15,4 +15,6 @@ stages:
     siblings:
       q8_xmx_a16: {grid: [1, 2, 1], group: [128, 1, 1], args: [words, weights, scales, y, step, 8, 512, 600]}
     args: [words, weights, scales, y, step, 5, 512, 600]
+    variants:
+      group-of-sixteen-threads: {grid: [5, 1, 1], group: [128, 1, 1]}
 outputs: [y]

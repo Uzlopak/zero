@@ -1,0 +1,18 @@
+# Eight tokens at the width of the model.
+name: dense_q5k_gdn_verify-m8
+reference: dense_q5k_gdn_verify
+elements: 192
+buffers:
+  x: {bytes: 65536, fill: noise}
+  weights: {bytes: 270336, fill: fp16}
+  y: {bytes: 4160}
+  z: {bytes: 2112}
+stages:
+  - kernel: dense_q5k_gdn_verify
+    grid: [12, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, z, 2048, 192, 128, 8]
+    variants:
+      lane-branches: {grid: [12, 1, 1], group: [128, 1, 1]}
+      weights-ahead: {grid: [12, 1, 1], group: [128, 1, 1]}
+outputs: [y, z]

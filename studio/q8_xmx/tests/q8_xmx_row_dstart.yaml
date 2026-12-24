@@ -11,7 +11,9 @@ buffers:
   step: {bytes: 16, words: [0, 1, 0, 0]}
 stages:
   - kernel: q8_xmx_row
-    grid: [512, 1, 1]
+    grid: [64, 1, 1]
     group: [32, 1, 1]
     args: [words, weights, scales, y, step, 8, 512, 2048]
+    variants:
+      group-of-sixteen-threads: {grid: [16, 1, 1], group: [128, 1, 1]}
 outputs: [y]

@@ -1,0 +1,17 @@
+# One token: the rows of a second one must stay zero.
+name: dense_q5k_verify-m1
+reference: dense_q5k_verify
+elements: 96
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16_low}
+  weights: {bytes: 135168, fill: fp16}
+  y: {bytes: 2048}
+stages:
+  - kernel: dense_q5k_verify
+    grid: [3, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y, 96, 1]
+    variants:
+      products-before-sums: {grid: [3, 1, 1], group: [32, 1, 1]}
+outputs: [y]

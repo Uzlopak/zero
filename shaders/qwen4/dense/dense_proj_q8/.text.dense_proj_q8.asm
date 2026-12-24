@@ -19,29 +19,22 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
-// Leave when k % 32 != 0 or first = group x * 16 + subgroup * 2 >= n (uniform per subgroup).
-(W)     and (1|M0)               r4.0<1>:d     r2.0<0;1,0>:d     31:w               {Compacted,A@1}
+// Leave when k is 0 or no multiple of 256 (a whole scale piece), or when first = group x * 16 + subgroup * 2 >= n. Every lane then
+// takes the same k / 256 trips, so all branches are uniform.
+(W)     and (1|M0)               r4.0<1>:d     r2.0<0;1,0>:d     255:w               {A@1}
 (W)     shl (1|M0)               r2.2<1>:d     r100.1<0;1,0>:d   4:w               {I@3}
 (W)     shl (1|M0)               r3.0<1>:d     r100.8<0;1,0>:ub  1:w              
 (W)     cmp (16|M0)   (eq)f1.0   null<1>:d     r4.0<0;1,0>:d     0:w               {I@3}
 (W)     add (1|M0)               r101.0<1>:d   r2.2<0;1,0>:d     r3.0<0;1,0>:d    {Compacted,I@2}
-(W&f1.0) cmp (16|M0)  (lt)f1.0   null<1>:d     r101.0<0;1,0>:ud  r2.1<0;1,0>:ud   {I@1}
-(~f1.0) goto (16|M0)                         L3816                  L3816                
-L208:
-// Lane id (r102 = 0..15, vector of 16) and panels = k / 16 (r101.1); lanes with lane >= panels skip the loop (sums stay zero).
+(W&f1.0) cmp (16|M0)  (gt)f1.0   null<1>:ud    r2.0<0;1,0>:ud    0:w               {A@1}
+(W&f1.0) cmp (16|M0)  (lt)f1.0   null<1>:ud    r101.0<0;1,0>:ud  r2.1<0;1,0>:ud   {A@1}
+// Threads run in pairs that take the same way, so a jump on the row would follow the first of the two: goto / join here.
+(~f1.0) goto (16|M0) Lend Lend
+// Lane ids (r102, r103 = 0..15) and panels = k / 16 (r101.1).
 (W)     mov (8|M0)               r102.0<1>:w   0x76543210:v                              
 (W)     shr (1|M0)               r101.1<1>:ud  r2.0<0;1,0>:ud    4:w              
 (W)     add (8|M0)               r102.8<1>:w   r102.0<1;1,0>:w   8:w               {I@2}
         mov (16|M0)              r103.0<1>:d   r102.0<1;1,0>:uw                 {I@1}
-        cmp (16|M0)   (gt)f0.1   null<1>:d     r101.1<0;1,0>:ud  r103.0<1;1,0>:ud {I@1}
-(f0.1)  goto (16|M0)                         L344                  L344                
-L304:
-        mov (16|M0)              r105.0<1>:ud  0x0:ud                             
-        mov (16|M0)              r112.0<1>:f   0.0:f                               {Compacted}
-        goto (16|M0)                         L344                  L3016                
-L344:
-        join (16|M0)                         L3016                                
-L360:
 // Row panel bases: min(first, n - 1) * panels (r107) and min(first + 1, n - 1) * panels (r108) as 32-bit mul/mach products (the odd last row repeats row n - 1); sums = 0; copy the argument pointers.
 (W)     add (1|M0)               r2.2<1>:d     r2.1<0;1,0>:d     -1:w              
 (W)     or (1|M0)                r4.0<1>:d     r101.0<0;1,0>:d   1:w               {Compacted}
@@ -305,26 +298,17 @@ L552:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r6.0<1;0>:f       r84.0<1>:f       {F@4}
         mad (16|M0)              r105.0<1>:f   r105.0<1;0>:f     acc0.0<1;0>:f     r94.0<1>:f       {Compacted,F@2}
 // Next trip while q < panels.
-(f1.0)  goto.b (16|M0)                       L3016                  L552                
+(W&f1.0) jmpi                                L552
 // After the loop: reduce each row's sum over the 16 lanes in Vulkan's subgroupAdd order ((a0+a1)+(a2+a3))+((a4+a5)+(a6+a7)) plus the same for lanes 8..15; lane 0 stores.
-L3016:
-        join (16|M0)                         L3816                                
-L3032:
-        cmp (16|M0)   (eq)f0.0   null<1>:w     r102.0<1;1,0>:w   0:w              
-(W)     mov (4|M0)               r109.0<1>:f   r112.0<1;1,0>:f                 
-(W)     mov (4|M0)               r107.4<1>:ud  r112.4<1;1,0>:ud                
-(W)     mov (4|M0)               r110.0<1>:f   r113.0<1;1,0>:f                 
-(W)     mov (4|M0)               r108.4<1>:ud  r113.4<1;1,0>:ud                
-(~f0.0) goto (16|M0)                         L3400                  L3400                
-L3128:
-(W)     add (1|M0)               r2.2<1>:f     r109.0<0;1,0>:f   r109.1<0;1,0>:f  {F@2}
-(W)     add (1|M0)               r3.0<1>:f     r109.2<0;1,0>:f   r109.3<0;1,0>:f 
-(W)     add (1|M0)               r5.0<1>:f     r107.4<0;1,0>:f   r107.5<0;1,0>:f  {I@3}
-(W)     add (1|M0)               r6.0<1>:f     r107.6<0;1,0>:f   r107.7<0;1,0>:f 
-(W)     add (1|M0)               r9.0<1>:f     r110.0<0;1,0>:f   r110.1<0;1,0>:f  {Compacted,F@5}
-(W)     add (1|M0)               r10.0<1>:f    r110.2<0;1,0>:f   r110.3<0;1,0>:f 
-(W)     add (1|M0)               r12.0<1>:f    r108.4<0;1,0>:f   r108.5<0;1,0>:f  {I@2}
-(W)     add (1|M0)               r13.0<1>:f    r108.6<0;1,0>:f   r108.7<0;1,0>:f 
+        sync.nop                             null                             {A@1}
+(W)     add (1|M0)               r2.2<1>:f     r112.0<0;1,0>:f   r112.1<0;1,0>:f
+(W)     add (1|M0)               r3.0<1>:f     r112.2<0;1,0>:f   r112.3<0;1,0>:f 
+(W)     add (1|M0)               r5.0<1>:f     r112.4<0;1,0>:f   r112.5<0;1,0>:f
+(W)     add (1|M0)               r6.0<1>:f     r112.6<0;1,0>:f   r112.7<0;1,0>:f 
+(W)     add (1|M0)               r9.0<1>:f     r113.0<0;1,0>:f   r113.1<0;1,0>:f   {Compacted}
+(W)     add (1|M0)               r10.0<1>:f    r113.2<0;1,0>:f   r113.3<0;1,0>:f 
+(W)     add (1|M0)               r12.0<1>:f    r113.4<0;1,0>:f   r113.5<0;1,0>:f
+(W)     add (1|M0)               r13.0<1>:f    r113.6<0;1,0>:f   r113.7<0;1,0>:f 
 (W)     shl (1|M0)               r17.0<1>:d    r101.0<0;1,0>:d   2:w               {Compacted}
 (W)     add (1|M0)               r4.0<1>:f     r2.2<0;1,0>:f     r3.0<0;1,0>:f    {Compacted,F@7}
 (W)     add (1|M0)               r7.0<1>:f     r5.0<0;1,0>:f     r6.0<0;1,0>:f    {Compacted,F@6}
@@ -338,28 +322,18 @@ L3128:
 (W)     mov (1|M0)               r24.0<2>:d    r21.0<0;1,0>:d                   {I@3}
 (W)     add (1|M0)               r16.0<1>:f    r8.0<0;1,0>:f     r15.0<0;1,0>:f   {Compacted,F@1}
 (W)     add3 (1|M0)              r24.1<2>:ud   r22.0<0;0>:ud     r20.0<0;0>:ud     r1.7<0>:ud       {I@2}
-// Store y[first] (float, lane 0 only).
+// Store y[first].
 (W)     send.ugm (1|M0)          null     r24     r16:1   0x0            0x02008584           {A@1,$9} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L3400:
-        join (16|M0)                         L3816                                
-L3416:
 (W)     or (1|M0)                r101.7<1>:d   r101.0<0;1,0>:d   1:w               {Compacted}
-(W)     mov (4|M0)               r111.0<1>:f   r105.0<1;1,0>:f                 
-(W)     cmp (16|M0)   (lt)f0.1   null<1>:d     r101.7<0;1,0>:ud  r2.1<0;1,0>:ud   {I@1}
-(W)     mov (4|M0)               r109.4<1>:f   r105.4<1;1,0>:f                 
-(W)     mov (4|M0)               r114.0<1>:f   r106.0<1;1,0>:f                 
-(f0.1)  cmp (16|M0)   (eq)f0.1   null<1>:w     r102.0<1;1,0>:w   0:w              
-(W)     mov (4|M0)               r110.4<1>:ud  r106.4<1;1,0>:ud                
-(~f0.1) goto (16|M0)                         L3816                  L3816                
-L3536:
-(W)     add (1|M0)               r2.2<1>:f     r111.0<0;1,0>:f   r111.1<0;1,0>:f  {F@3}
-(W)     add (1|M0)               r3.0<1>:f     r111.2<0;1,0>:f   r111.3<0;1,0>:f 
-(W)     add (1|M0)               r5.0<1>:f     r109.4<0;1,0>:f   r109.5<0;1,0>:f  {F@4}
-(W)     add (1|M0)               r6.0<1>:f     r109.6<0;1,0>:f   r109.7<0;1,0>:f 
-(W)     add (1|M0)               r9.0<1>:f     r114.0<0;1,0>:f   r114.1<0;1,0>:f  {Compacted,F@5}
-(W)     add (1|M0)               r10.0<1>:f    r114.2<0;1,0>:f   r114.3<0;1,0>:f 
-(W)     add (1|M0)               r12.0<1>:f    r110.4<0;1,0>:f   r110.5<0;1,0>:f  {I@2}
-(W)     add (1|M0)               r13.0<1>:f    r110.6<0;1,0>:f   r110.7<0;1,0>:f 
+(W)     cmp (1|M0)    (lt)f0.1   null<1>:ud    r101.7<0;1,0>:ud  r2.1<0;1,0>:ud   {I@1}
+(W)     add (1|M0)               r2.2<1>:f     r105.0<0;1,0>:f   r105.1<0;1,0>:f
+(W)     add (1|M0)               r3.0<1>:f     r105.2<0;1,0>:f   r105.3<0;1,0>:f 
+(W)     add (1|M0)               r5.0<1>:f     r105.4<0;1,0>:f   r105.5<0;1,0>:f
+(W)     add (1|M0)               r6.0<1>:f     r105.6<0;1,0>:f   r105.7<0;1,0>:f 
+(W)     add (1|M0)               r9.0<1>:f     r106.0<0;1,0>:f   r106.1<0;1,0>:f   {Compacted}
+(W)     add (1|M0)               r10.0<1>:f    r106.2<0;1,0>:f   r106.3<0;1,0>:f 
+(W)     add (1|M0)               r12.0<1>:f    r106.4<0;1,0>:f   r106.5<0;1,0>:f
+(W)     add (1|M0)               r13.0<1>:f    r106.6<0;1,0>:f   r106.7<0;1,0>:f 
 (W)     shl (1|M0)               r17.0<1>:d    r101.7<0;1,0>:d   2:w               {Compacted}
 (W)     add (1|M0)               r4.0<1>:f     r2.2<0;1,0>:f     r3.0<0;1,0>:f    {Compacted,F@7}
 (W)     add (1|M0)               r7.0<1>:f     r5.0<0;1,0>:f     r6.0<0;1,0>:f    {Compacted,F@6}
@@ -374,11 +348,11 @@ L3536:
 (W)     mov (1|M0)               r24.0<2>:d    r21.0<0;1,0>:d                   {I@3}
 (W)     add (1|M0)               r16.0<1>:f    r8.0<0;1,0>:f     r15.0<0;1,0>:f   {Compacted,F@1}
 (W)     add3 (1|M0)              r24.1<2>:ud   r22.0<0;0>:ud     r20.0<0;0>:ud     r1.7<0>:ud       {I@2}
-// Store y[first + 1] if first + 1 < n (lane 0 only).
-(W)     send.ugm (1|M0)          null     r24     r16:1   0x0            0x02008584           {A@1,$10} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-L3816:
-        join (16|M0)                         L3832                                
-L3832:
+// Store y[first + 1] if first + 1 < n.
+(W&f0.1) send.ugm (1|M0)          null     r24     r16:1   0x0            0x02008584           {A@1,$10} // wr:1+1, rd:0; store.ugm.d32x1t.a64
+Lend:
+        join (16|M0) Lout
+Lout:
 (W)     mov (8|M0)               r127.0<1>:f   r100.0<1;1,0>:f                  {Compacted}
 // End of thread.
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread

@@ -1,0 +1,18 @@
+# Three tokens over three blocks.
+name: dense_q5k_gdn_verify-m3
+reference: dense_q5k_gdn_verify
+elements: 40
+buffers:
+  x: {bytes: 24576, fill: noise}
+  weights: {bytes: 21120, fill: fp16}
+  y: {bytes: 352}
+  z: {bytes: 256}
+stages:
+  - kernel: dense_q5k_gdn_verify
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, z, 768, 40, 24, 3]
+    variants:
+      lane-branches: {grid: [3, 1, 1], group: [128, 1, 1]}
+      weights-ahead: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y, z]

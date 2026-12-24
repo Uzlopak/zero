@@ -14,4 +14,6 @@ stages:
     grid: [2, 2, 1]
     group: [128, 1, 1]
     args: [x16, x16lo, weights, y, 70, 512, 384]
+    variants:
+      early-activation-loads: {grid: [2, 2, 1], group: [128, 1, 1]}
 outputs: [y]

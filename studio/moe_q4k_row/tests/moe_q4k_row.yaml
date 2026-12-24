@@ -14,4 +14,7 @@ stages:
     grid: [64, 1, 4]
     group: [32, 1, 1]
     args: [tiles, weights, routes, y]
+    variants:
+      eight-row-products: {grid: [64, 1, 4], group: [32, 1, 1]}
+      group-of-eight-threads: {grid: [32, 1, 4], group: [64, 1, 1]}
 outputs: [y]

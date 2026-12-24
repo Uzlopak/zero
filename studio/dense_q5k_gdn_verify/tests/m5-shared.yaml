@@ -1,0 +1,18 @@
+# Bit 31 of m: the first two of four blocks take token 0's activations for all five tokens.
+name: dense_q5k_gdn_verify-m5-shared
+reference: dense_q5k_gdn_verify
+elements: 40
+buffers:
+  x: {bytes: 32768, fill: noise}
+  weights: {bytes: 28160, fill: fp16}
+  y: {bytes: 544}
+  z: {bytes: 384}
+stages:
+  - kernel: dense_q5k_gdn_verify
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, z, 1024, 40, 24, 2147483653]
+    variants:
+      lane-branches: {grid: [3, 1, 1], group: [128, 1, 1]}
+      weights-ahead: {grid: [3, 1, 1], group: [128, 1, 1]}
+outputs: [y, z]

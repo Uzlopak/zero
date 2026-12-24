@@ -36,6 +36,8 @@ L0:
 (W)      mov (1|M0) a0.3<1>:ud r3.0<0;1,0>:d
 // r3.5 counts 32-channel blocks. Their scales precede the activation tiles.
 (W)      shr (1|M0) r3.5<1>:ud r2.3<0;1,0>:ud 5:w
+(W)      cmp (1|M0) (eq)f0.0 null<1>:ud r3.5<0;1,0>:ud 0:ud {I@1}
+(W&f0.0) jmpi Lend
 (W)      shl (1|M0) r2.0<1>:d r2.2<0;1,0>:d 2:w
 (W)      mul (8|M0) acc0.0<1>:d r2.2<0;1,0>:d r3.10<0;1,0>:uw {I@2}
         mach (8|M0) r68.0<1>:d r2.2<0;1,0>:d r3.5<0;1,0>:d
@@ -64,7 +66,6 @@ L0:
 (W)      shl (1|M0) r128.0<1>:d r74.0<0;1,0>:d 1:w {I@1}
 (W)      add (1|M0) r128.0<1>:d r128.0<0;1,0>:d r68.0<0;1,0>:d {I@1}
 (W)      shl (1|M0) r136.0<1>:d r3.6<0;1,0>:d 2:w {I@1}
-(W)      add (1|M0) r132.0<1>:d r128.0<0;1,0>:d 256:w {I@1}
 (W)      add (1|M0) r149.0<1>:d r3.6<0;1,0>:d 8:w {I@1}
 (W)      cmp (1|M0) (lt)f1.0 null<1>:ud r149.0<0;1,0>:ud r2.2<0;1,0>:ud {I@1}
 (W)      mul (1|M0) r148.0<1>:d r2.3<0;1,0>:d 16:uw {I@1}
@@ -72,7 +73,6 @@ L0:
 (W)      add (1|M0) r137.0<1>:d r136.0<0;1,0>:d 32:w {I@1}
 (W&~f1.0)mov (1|M0) r129.0<1>:ud r128.0<0;1,0>:ud {I@1}
 (W&~f1.0)mov (1|M0) r137.0<1>:ud r136.0<0;1,0>:ud {I@1}
-(W)      add (1|M0) r133.0<1>:d r129.0<0;1,0>:d 256:w {I@1}
 (W)      mov (1|M0) r2.1<1>:d 0:w
         mov (8|M0) r4.0<1>:f 0.0:f {Compacted}
         mov (8|M0) r5.0<1>:f 0.0:f {Compacted}
@@ -142,13 +142,10 @@ L0:
         send.ugm (8|M0) r114 r145 null:0 a0.2 0x22201500 {ExBSO,A@1,$9}
         send.ugm (8|M0) r116 r146 null:0 a0.2 0x22201500 {ExBSO,A@1,$10}
         send.ugm (8|M0) r118 r147 null:0 a0.2 0x22201500 {ExBSO,A@1,$11}
-        sync.allwr ($8,$9,$10,$11)
-(W)      send.ugm (1|M0) r152 r128 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
-(W)      send.ugm (1|M0) r160 r132 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1}
-(W)      send.ugm (1|M0) r120 r136 null:0 a0.0 0x2210C500 {ExBSO,A@1,$8}
-(W)      send.ugm (1|M0) r168 r129 null:0 a0.0 0x2280F500 {ExBSO,A@1,$2}
-(W)      send.ugm (1|M0) r176 r133 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3}
-(W)      send.ugm (1|M0) r121 r137 null:0 a0.0 0x2210C500 {ExBSO,A@1,$9}
+(W)      send.ugm (1|M0) r152 r128 null:0 a0.0 0x2300F700 {ExBSO,A@1,$0}
+(W)      send.ugm (1|M0) r120 r136 null:0 a0.0 0x2210C500 {ExBSO,A@1,$1}
+(W)      send.ugm (1|M0) r168 r129 null:0 a0.0 0x2300F700 {ExBSO,A@1,$2}
+(W)      send.ugm (1|M0) r121 r137 null:0 a0.0 0x2210C500 {ExBSO,A@1,$3}
         send.ugm (8|M0) r184 r140 null:0 a0.1 0x22804500 {ExBSO,A@1,$4}
         send.ugm (8|M0) r192 r141 null:0 a0.1 0x22804500 {ExBSO,A@1,$5}
         send.ugm (8|M0) r200 r142 null:0 a0.1 0x22804500 {ExBSO,A@1,$6}
@@ -162,6 +159,7 @@ Lloop:
 (W)      add (1|M0) r2.1<1>:d r2.1<0;1,0>:d 4:w
 (W)      cmp (8|M0) (lt)f0.1 null<1>:ud r2.1<0;1,0>:ud r3.5<0;1,0>:ud {I@1}
 // Block 0
+        sync.allwr ($1,$3,$8,$9,$10,$11)
         mov (8|M0) r148.0<1>:uw r112.0<2;1,0>:uw {A@1}
         mov (8|M0) r100.0<1>:f r148.0<1;1,0>:hf {I@1}
         mov (8|M0) r148.0<1>:uw r114.0<2;1,0>:uw {A@1}
@@ -170,7 +168,7 @@ Lloop:
         mov (8|M0) r110.0<1>:f r148.0<1;1,0>:hf {I@1}
         mov (8|M0) r148.0<1>:uw r118.0<2;1,0>:uw {A@1}
         mov (8|M0) r111.0<1>:f r148.0<1;1,0>:hf {I@1}
-        sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7,$8,$9)
+        sync.allwr ($0,$2,$4,$5,$6,$7,$8,$9)
 (W)      add (1|M0) r136.0<1>:d r136.0<0;1,0>:d r2.0<0;1,0>:d
 (W)      send.ugm (1|M0) r124 r136 null:0 a0.0 0x2210C500 {ExBSO,A@1,$8}
 (W)      add (1|M0) r137.0<1>:d r137.0<0;1,0>:d r2.0<0;1,0>:d
@@ -181,12 +179,12 @@ Lloop:
         dpas.8x8 (8|M0) r84:d null:d r200:b r152.0:b {$14}
         dpas.8x8 (8|M0) r92:d null:d r208:b r152.0:b {$15}
 (W)      add (1|M0) r128.0<1>:d r128.0<0;1,0>:d 512:w
+(W)      add (1|M0) r132.0<1>:d r128.0<0;1,0>:d 256:w {I@1}
 (W)      send.ugm (1|M0) r216 r128 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
-(W)      add (1|M0) r132.0<1>:d r132.0<0;1,0>:d 512:w
 (W)      send.ugm (1|M0) r224 r132 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1}
 (W)      add (1|M0) r129.0<1>:d r129.0<0;1,0>:d 512:w
+(W)      add (1|M0) r133.0<1>:d r129.0<0;1,0>:d 256:w {I@1}
 (W)      send.ugm (1|M0) r232 r129 null:0 a0.0 0x2280F500 {ExBSO,A@1,$2}
-(W)      add (1|M0) r133.0<1>:d r133.0<0;1,0>:d 512:w
 (W)      send.ugm (1|M0) r240 r133 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3}
         shl (8|M0) r68.0<1>:d r68.0<1;1,0>:d 8:w {Compacted,$12.dst}
         shl (8|M0) r69.0<1>:d r69.0<1;1,0>:d 8:w {Compacted}
@@ -505,12 +503,12 @@ Lloop:
         dpas.8x8 (8|M0) r84:d null:d r200:b r216.0:b {$14}
         dpas.8x8 (8|M0) r92:d null:d r208:b r216.0:b {$15}
 (W)      add (1|M0) r128.0<1>:d r128.0<0;1,0>:d 512:w
+(W)      add (1|M0) r132.0<1>:d r128.0<0;1,0>:d 256:w {I@1}
 (W)      send.ugm (1|M0) r152 r128 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
-(W)      add (1|M0) r132.0<1>:d r132.0<0;1,0>:d 512:w
 (W)      send.ugm (1|M0) r160 r132 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1}
 (W)      add (1|M0) r129.0<1>:d r129.0<0;1,0>:d 512:w
+(W)      add (1|M0) r133.0<1>:d r129.0<0;1,0>:d 256:w {I@1}
 (W)      send.ugm (1|M0) r168 r129 null:0 a0.0 0x2280F500 {ExBSO,A@1,$2}
-(W)      add (1|M0) r133.0<1>:d r133.0<0;1,0>:d 512:w
 (W)      send.ugm (1|M0) r176 r133 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3}
         shl (8|M0) r68.0<1>:d r68.0<1;1,0>:d 8:w {Compacted,$12.dst}
         shl (8|M0) r69.0<1>:d r69.0<1;1,0>:d 8:w {Compacted}
@@ -829,12 +827,12 @@ Lloop:
         dpas.8x8 (8|M0) r84:d null:d r200:b r152.0:b {$14}
         dpas.8x8 (8|M0) r92:d null:d r208:b r152.0:b {$15}
 (W)      add (1|M0) r128.0<1>:d r128.0<0;1,0>:d 512:w
+(W)      add (1|M0) r132.0<1>:d r128.0<0;1,0>:d 256:w {I@1}
 (W)      send.ugm (1|M0) r216 r128 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
-(W)      add (1|M0) r132.0<1>:d r132.0<0;1,0>:d 512:w
 (W)      send.ugm (1|M0) r224 r132 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1}
 (W)      add (1|M0) r129.0<1>:d r129.0<0;1,0>:d 512:w
+(W)      add (1|M0) r133.0<1>:d r129.0<0;1,0>:d 256:w {I@1}
 (W)      send.ugm (1|M0) r232 r129 null:0 a0.0 0x2280F500 {ExBSO,A@1,$2}
-(W)      add (1|M0) r133.0<1>:d r133.0<0;1,0>:d 512:w
 (W)      send.ugm (1|M0) r240 r133 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3}
         shl (8|M0) r68.0<1>:d r68.0<1;1,0>:d 8:w {Compacted,$12.dst}
         shl (8|M0) r69.0<1>:d r69.0<1;1,0>:d 8:w {Compacted}
@@ -1144,6 +1142,7 @@ Lloop:
         mov (8|M0) r111.0<1>:f r148.0<1;1,0>:hf {I@1}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7,$8,$9)
 // The next four scales: 8 bytes on within the row's 16-byte piece, else 120 bytes to its next piece.
+// They keep $8..$11 until block 0 reads them. The token scales take $1 and $3, so the activations come in one load of 512 bytes a tile.
 (W)     and (1|M0) r149.0<1>:d r2.1<0;1,0>:d 4:w
 (W)     mul (1|M0) r149.0<1>:d r149.0<0;1,0>:d 28:w {I@1}
 (W)     add (1|M0) r149.1<1>:d -r149.0<0;1,0>:d 120:w {I@1}
@@ -1156,24 +1155,19 @@ Lloop:
         send.ugm (8|M0) r116 r146 null:0 a0.2 0x22201500 {ExBSO,A@1,$10}
 (f0.1)  add (8|M0) r147.0<1>:d r147.0<1;1,0>:d r149.1<0;1,0>:d
         send.ugm (8|M0) r118 r147 null:0 a0.2 0x22201500 {ExBSO,A@1,$11}
-        sync.allwr ($8,$9,$10,$11)
 (W&f0.1)add (1|M0) r136.0<1>:d r136.0<0;1,0>:d r2.0<0;1,0>:d
-(W)      send.ugm (1|M0) r120 r136 null:0 a0.0 0x2210C500 {ExBSO,A@1,$8}
+(W)      send.ugm (1|M0) r120 r136 null:0 a0.0 0x2210C500 {ExBSO,A@1,$1}
 (W&f0.1)add (1|M0) r137.0<1>:d r137.0<0;1,0>:d r2.0<0;1,0>:d
-(W)      send.ugm (1|M0) r121 r137 null:0 a0.0 0x2210C500 {ExBSO,A@1,$9}
+(W)      send.ugm (1|M0) r121 r137 null:0 a0.0 0x2210C500 {ExBSO,A@1,$3}
         sync.nop null {Compacted,A@1}
         dpas.8x8 (8|M0) r68:d null:d r184:b r216.0:b {$12}
         dpas.8x8 (8|M0) r76:d null:d r192:b r216.0:b {$13}
         dpas.8x8 (8|M0) r84:d null:d r200:b r216.0:b {$14}
         dpas.8x8 (8|M0) r92:d null:d r208:b r216.0:b {$15}
 (W&f0.1)add (1|M0) r128.0<1>:d r128.0<0;1,0>:d 512:w
-(W)      send.ugm (1|M0) r152 r128 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
-(W&f0.1)add (1|M0) r132.0<1>:d r132.0<0;1,0>:d 512:w
-(W)      send.ugm (1|M0) r160 r132 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1}
+(W)      send.ugm (1|M0) r152 r128 null:0 a0.0 0x2300F700 {ExBSO,A@1,$0}
 (W&f0.1)add (1|M0) r129.0<1>:d r129.0<0;1,0>:d 512:w
-(W)      send.ugm (1|M0) r168 r129 null:0 a0.0 0x2280F500 {ExBSO,A@1,$2}
-(W&f0.1)add (1|M0) r133.0<1>:d r133.0<0;1,0>:d 512:w
-(W)      send.ugm (1|M0) r176 r133 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3}
+(W)      send.ugm (1|M0) r168 r129 null:0 a0.0 0x2300F700 {ExBSO,A@1,$2}
         shl (8|M0) r68.0<1>:d r68.0<1;1,0>:d 8:w {Compacted,$12.dst}
         shl (8|M0) r69.0<1>:d r69.0<1;1,0>:d 8:w {Compacted}
         shl (8|M0) r70.0<1>:d r70.0<1;1,0>:d 8:w {Compacted}

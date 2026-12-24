@@ -4,6 +4,26 @@ Both kernels share the same loop: 32 tokens x 64 channels a group, 288 `mad`s pe
 `sums-in-acc` went to `shaders/` on 2026-12-23. The kernels it replaced are the variants `shipped-sums-in-registers`;
 "shipped" in the numbers below means those old kernels.
 
+## Next token loaded ahead (2026-12-24, both): `loads-in-step` replaced
+
+After the products a thread mixes its 32 tokens one by one. Each token loaded its four residual rows and norms and waited for them in the same step. Now a token loads
+the next one's as soon as it has read its own, into the same registers. The last token loads nothing. Same bits. Speed over five runs (batch16) and
+two (gdn) of 20-40 rounds, 16 weight matrices, order swapped every round; an unchanged copy varies 0.990-1.004x (gdn 0.984-1.002x):
+
+| Tokens | batch16 | gdn |
+|---:|---:|---:|
+| 1,024 | 1.006-1.014x | 1.006-1.015x |
+| 512 | 1.015-1.025x | 1.032-1.043x |
+| 256 | 1.019-1.032x | 1.027-1.032x |
+| 64 and fewer | 1.001-1.006x | 1.001-1.003x |
+
+Both also return at once for width 0 (not run). Not measured in the model. What else was tried on batch16:
+
+- `wide-moves`: the 64 sums are cleared and copied two registers at a time. 0.999-1.002x, single outliers of 1.008x and 1.032x.
+- Without the copy of `r128`-`r191` to `r192`-`r255` (wrong results): 0.996-1.003x. Avoiding it cannot gain anything.
+- Without the weight unpack, 240 instructions (wrong results): 1.01-1.07x. That is the most any faster unpack could give.
+- A throwaway copy without the token loads hung the GPU, cause not found.
+
 ## Activations in tiles (2026-12-24, batch16)
 
 `hc_up_mix_batch16` read the 256 activations of a token as rows, eight tokens per message from eight separate places. It now reads

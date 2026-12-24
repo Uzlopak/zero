@@ -61,6 +61,9 @@ This predicts about 0.2 % for prompts. Not measured in the model.
 - `swapped-store-order`: every other pair of threads writes tokens 32-63 first. 0.99-1.00x.
 - `exact-sum-waits-wide-adds`: the sums wait only for what they read, and the decoder subtracts 1,024 from 16 values at once instead of 8. 0.96-1.01x together,
   no difference alone.
+- `early-activation-loads` (2026-12-24): the second pair of activation loads of a tile starts as soon as the products have read the old values, 16 sums
+  earlier. 0.99-1.01x at 512 tokens, 8,192 rows, 0.98-1.01x at 4,096 rows, 0.98-1.00x at 64 tokens; three runs each.
+  Separate wait ids for the value and the error products cannot help: all of them read the same `r92`-`r107`, which the wait protects.
 
 So the time of the writes does not depend on when they happen. Nor on where: a contiguous 4 KB block a thread or 64 KB a group instead of lines 32 KB apart gave
 1-2 %, with 1 % for an unchanged copy, and would need another reader. Decoding is not the brake either: a copy without it was no faster.

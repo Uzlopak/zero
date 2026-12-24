@@ -1,0 +1,19 @@
+# An odd row count: the last two threads of the group run as a pair, one with a row and one without. A `jmpi` on the row takes one way for
+# both, and the thread without a row then writes to z[0]. Bytes behind each output must stay zero.
+name: dense_q5k_gdn_verify-odd-rows
+reference: dense_q5k_gdn_verify
+elements: 19
+buffers:
+  x: {bytes: 8192, fill: noise}
+  weights: {bytes: 4224, fill: fp16}
+  y: {bytes: 140}
+  z: {bytes: 128}
+stages:
+  - kernel: dense_q5k_gdn_verify
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, z, 256, 19, 19, 1]
+    variants:
+      lane-branches: {grid: [2, 1, 1], group: [128, 1, 1]}
+      weights-ahead: {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [y, z]

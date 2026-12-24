@@ -62,6 +62,9 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   hung the GPU three times. Run a copy once on a small case before looping it, and stop the loop at the first failure.
 - A copy without a part shows what that part costs, not why. Do not promise a gain from it: "memory plus arithmetic equals the total" suggested
   27 % from overlapping the two, and four ways to overlap them gave nothing.
+- Sweep the number of rows, from one thread to far more than the GPU holds. If the time stays the same while the rows grow, each thread waits for its own
+  loads, and loading ahead helps. Once GB/s is flat near the limit, other threads already fill the wait, and it cannot. `q8_xmx_verify` took 20 us for 8 rows and
+  for 512: loading ahead gave 1.7x and 1.1x there, and nothing from 1,024 rows on (4,096 x 2,048 excepted, cause unknown).
 
 ## 2. Check every claim of a review
 
@@ -133,6 +136,8 @@ Beyond the pitfalls in the docs:
   one row a thread lost 6 %, two or four rows with early loads up to 5 %.
 - Count groups against the threads the GPU holds (512 with 256 registers, 1,024 with 128). One group too many runs alone: 33 groups of 16 threads
   were 10 % slower than 66 of half the length. Time every width the engine uses, not only the largest.
+- Compare the engine's grid with what a thread really computes in each path. `q8_xmx_row` does eight rows a thread for one shape, and the engine started
+  eight times too many groups for it.
 - After a winning change, time the earlier losers and winners again with it: with shifted weights the 64-token groups were no longer worth it.
 - `A@n` counts back in each unit separately: `A@4` waits for the fourth-last integer *and* the fourth-last float instruction, not for the last four.
   Name the unit instead (`I@3`). `{A@1}` on every conversion of a weight unpack costs 0.7 % of `hc_down_prefill`.
@@ -153,11 +158,31 @@ Beyond the pitfalls in the docs:
   - Time an unchanged copy beside the new version when the gain is this small.
 - A `dpas` that adds to the result of the one before waits for it, and the whole thread waits with it. Alternate independent chains (`$8, $9, $8, $9`, not
   `$8, $8, $9, $9`) and put other work between the two. It gave `dense_q5k_prefill` about 1 %.
+- A kernel for one token needs `dpas.8x1`, not `dpas.8x8` with seven unused rows. Same bits, 0-1 % faster in four kernels (2026-12-24); a scan of all
+  other shipped kernels found no further unused rows. First check that the kernel is built (`build/ze/<kernel>.bin`): `shaders/` also holds unused ones.
 - Write whole 64-byte lines where the results are contiguous: one store instead of two halves gave the same kernel another 1 %.
 - A `(16|M0)` instruction in a SIMD8 kernel needs `(W)`: without it lanes 8-15 stay off and half of the register keeps its old value.
 - `F@n` counts back from the reader. In an unrolled loop the distance can shrink from one copy to the next: use the smallest.
 - Wait for a store's source registers (`sync.allrd`) before a jump to code that loads into them.
+- Look for loads that are waited for in the same step (`sync.allwr`, or `$n.dst` a few lines below the `send`). Ways to load the next step ahead:
+  - Reuse the same registers: issue the next load right after the last instruction that reads the current values. No second set is needed. In the token loop of
+    `hc_up_mix_batch16` and `hc_up_mix_gdn` this gave 2-4 % at 256 and 512 tokens.
+  - A second set of registers, the loop unrolled twice. With 256 registers only half the threads fit: time the old code with 256 registers too, to see that
+    cost alone. It was 0-2 % at the engine's shapes and up to 12 % elsewhere.
+  - Wait ids run out before registers do. One message of 512 bytes instead of two of 256 frees one. An id also used by `math` inside the loop cannot
+    stay open across it.
+  - The last step must load nothing, or it reads past the buffer.
+  - Longer code can cost more than the wait: the short path of `q8_xmx_row` lost 1 %.
 - Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.
+- The end message overwrites a register (`r112` or `r127`). Keep addresses and data of the last stores out of it: a store that had not read its address yet
+  wrote elsewhere, at one token count only, and the small cases stayed exact. Count the wrong values per token to find such a thing.
+- After a loop with sums in `acc0`, a scalar `addc (1|M0)` left the old float in `acc0.0` in one kernel (cause open), so the high address half was garbage.
+  Compute a scalar carry with a compare (`new low < step`), and print an address before a store uses it.
+- A float `add` with sources of stride 2 (`<2;1,0>:f`) reads wrong data. Separate even and odd lanes with integer `mov`s first.
+- `goto`/`join` on a condition that is the same in all lanes becomes `(W&f) jmpi`, but only if it is also the same in both threads of a pair (EU fusion,
+  see the docs): the pair takes one way. k, m and loop counts qualify. "Row below n" does not: with an odd row count the thread without a row ran on
+  and wrote to `z[0]` of `dense_q5k_m8`. Test an odd count of whatever the threads divide. Taking instructions out also changes what a later `I@n`
+  counts back to.
 - `sync.allwr` waits for registers, not for stores. The barrier between kernels makes stores visible, so none is needed before the thread ends.
 - 64-bit pointers save 4-5 us a dispatch, which helps short dispatches; surfaces were faster for long ones. Measure both.
 
@@ -189,6 +214,9 @@ Beyond the pitfalls in the docs:
 - Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.
 - Cover edge values, 0 tokens, width 0, other head counts, and guards behind each output. An output that is also an input must be listed in
   `outputs:`, or it is not reset between variants.
+- A throwaway copy with parts cut out can hang the GPU, which resets it for everyone. A copy of `hc_up_mix_batch16` without its token loads did, cause not
+  found. Run each such copy first alone, in its own process with few rounds, and stop at the first failure. Never jump to the end of a kernel while loads
+  are still open.
 - Never run a kernel with arguments that would send it out of its buffers, also not the shipped one to show its bug: that can reset the GPU. Test the
   fixed kernel alone.
 - A block message writes whole blocks, so it breaks counts that are no multiple of its size. If the shipped kernel takes such counts, test them with

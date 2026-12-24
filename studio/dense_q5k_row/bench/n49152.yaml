@@ -1,0 +1,18 @@
+# One token, 49152 rows of 2,048 channels: four layers in a row, more than the cache holds.
+name: dense_q5k_row-n49152
+reference: dense_q5k_row
+elements: 49152
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16_low}
+  weights: {bytes: 69206016, fill: fp16}
+  y: {bytes: 196608}
+stages:
+  - kernel: dense_q5k_row
+    grid: [1536, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y]
+    variants:
+      eight-row-products: {grid: [1536, 1, 1], group: [32, 1, 1]}
+      group-of-eight-threads: {grid: [768, 1, 1], group: [64, 1, 1]}
+outputs: [y]

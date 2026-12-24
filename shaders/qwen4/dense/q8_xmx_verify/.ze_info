@@ -7,7 +7,7 @@ kernels:
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
       reqd_work_group_size: [ 32, 1, 1 ]
     execution_env:
-      grf_count:       128
+      grf_count:       256
       has_dpas:        true
       has_no_stateless_write: true
       require_disable_eufusion: true
