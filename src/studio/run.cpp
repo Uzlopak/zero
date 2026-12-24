@@ -4,6 +4,7 @@
 #include "core/file_read.hpp"
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
+#include "ze/boundary.hpp"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -125,6 +126,47 @@ Result<std::vector<char>> read_back(ZeContext& ze, const ZeBuffer& buffer) {
   return out;
 }
 
+// The case's buffers, those in `crossing` in memory across a 4 GiB boundary. The rest are views of the usual ones.
+struct Moved { std::vector<std::unique_ptr<ZeBoundaryMemory>> memory; Buffers buffers; };
+Result<Moved> move(ZeContext& ze, const Buffers& buffers, const StudioBytes& inputs, const std::set<std::string>& crossing) {
+  Moved out;
+  for (const auto& [name,buffer]:buffers) {
+    const size_t below=ZeBoundaryMemory::middle(buffer.size());
+    if (crossing.contains(name) && below) {
+      ZERO_ASSIGN(memory,ZeBoundaryMemory::create(ze,buffer.size(),below));
+      if (const auto it=inputs.find(name);it!=inputs.end())
+        ZERO_CHECK(ze.copy(memory->buffer().mapped(),it->second.data(),it->second.size()));
+      out.memory.push_back(std::move(memory));
+    }
+    const ZeBuffer& from=crossing.contains(name) && below?out.memory.back()->buffer():buffer;
+    ZERO_ASSIGN(view,ZeBuffer::view(from,0,buffer.size()));
+    out.buffers.emplace(name,std::move(view));
+  }
+  return out;
+}
+
+// The names of the buffers that change a chain's output `got` when they cross the boundary, one at a time.
+Result<std::string> boundary(ZeContext& ze, const StudioCase& spec, const Buffers& buffers, const StudioBytes& inputs,
+                             const std::vector<const Choice*>& chain, const std::vector<char>& got) {
+  const auto same=[&](const std::set<std::string>& crossing)->Result<bool> {
+    ZERO_ASSIGN(moved,move(ze,buffers,inputs,crossing));
+    ZERO_ASSIGN(batch,record(ze,spec,moved.buffers,chain));
+    ZERO_CHECK(restore(ze,spec,moved.buffers,inputs));
+    ZERO_ASSIGN(output,outputs(ze,spec,moved.buffers,batch));
+    return output==got;
+  };
+  std::set<std::string> all;
+  for (const auto& [name,buffer]:buffers) all.insert(name);
+  ZERO_ASSIGN(together,same(all));
+  if (together) return std::string{};
+  std::string wrong;
+  for (const auto& name:all) {
+    ZERO_ASSIGN(alone,same({name}));
+    if (!alone) wrong+=(wrong.empty()?"":", ")+name;
+  }
+  return wrong.empty()?std::string("only together"):wrong;
+}
+
 // The .asm the binary was assembled from, where the build leaves it.
 Result<std::optional<StudioCode>> count(const std::filesystem::path& path) {
   std::ifstream file(path);
@@ -142,6 +184,7 @@ Result<std::vector<Choice>> load(ZeContext& ze, const StudioCase& spec, const St
     ZERO_ASSIGN(code,count(fs::path(options.kernels)/stage.kernel/(".text."+stage.kernel+".asm")));
     choices.push_back({s,"shipped",stage.launch,std::move(shipped),code});
   }
+  if (options.boundary) return choices;
   for (size_t s=0;s<spec.stages.size();++s) {
     const auto& stage=spec.stages[s];
     for (const auto& [name,sibling]:stage.siblings) {
@@ -222,6 +265,11 @@ Result<std::vector<StudioResult>> run_studio_case(const StudioCase& spec, const 
       // A variant keeps the shipped bits or hits the reference exactly, unless the case says its numbers are its own.
       mark.passed=i==0?close:mark.exact || (mark.same_as_shipped && shipped_ok) ||
                   (spec.stages[c.stage].own.contains(c.variant) && close);
+      if (options.boundary) {
+        ZERO_ASSIGN(wrong,boundary(*ze,spec,buffers,inputs,chain,got));
+        mark.boundary=std::move(wrong);
+        mark.passed=mark.passed && mark.boundary.empty();
+      }
       if (i==0) { shipped_ok=mark.passed; shipped_mark=mark; }
       batches.push_back(std::move(batch));
     } else {  // the later shipped stages ran in the first one's chain

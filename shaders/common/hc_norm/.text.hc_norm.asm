@@ -33,10 +33,12 @@ L0:
 (W)     addc (1|M0) r4.0<1>:ud r3.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r5.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r4.1<1>:ud r5.0<0;0>:ud r3.4<0;0>:ud r1.1<0>:ud {I@1}
-(W)     addc (1|M0) r4.2<1>:ud r3.1<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r5.0<1>:ud r3.1<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r4.2<1>:ud r5.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r5.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r4.3<1>:ud r5.0<0;0>:ud r3.5<0;0>:ud r1.3<0>:ud {I@1}
-(W)     addc (1|M0) r4.4<1>:ud r3.0<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r5.0<1>:ud r3.0<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r4.4<1>:ud r5.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r5.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r4.5<1>:ud r5.0<0;0>:ud r3.4<0;0>:ud r1.5<0>:ud {I@1}
 (W)     cmp (1|M0) (ne)f1.0 null<1>:ud r1.6<0;1,0>:ud 0x800:ud
@@ -591,10 +593,12 @@ LScale:
 (W)     addc (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud 0x200:ud {AccWrEn}
 (W)     mov (1|M0) r3.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r4.1<1>:ud r4.1<0;1,0>:ud r3.0<0;1,0>:ud {I@1}
-(W)     addc (1|M0) r4.2<1>:ud r4.2<0;1,0>:ud 0x200:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r3.0<1>:ud r4.2<0;1,0>:ud 0x200:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r4.2<1>:ud r3.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r3.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r4.3<1>:ud r4.3<0;1,0>:ud r3.0<0;1,0>:ud {I@1}
-(W)     addc (1|M0) r4.4<1>:ud r4.4<0;1,0>:ud 0x200:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r3.0<1>:ud r4.4<0;1,0>:ud 0x200:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r4.4<1>:ud r3.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r3.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r4.5<1>:ud r4.5<0;1,0>:ud r3.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r3.5<1>:d r3.5<0;1,0>:d -1:w {I@2}

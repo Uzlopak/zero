@@ -113,7 +113,8 @@ L1376:
 // The same byte offset p*256 addresses 64 contiguous FP32 inputs.
 // Keep both halves in r110..117 across the two dot products.
 (W)     addc (1|M0) r118.0<1>:ud r94.0<0;1,0>:ud r2.3<0;1,0>:ud {AccWrEn,A@1}
-(W)     add (1|M0) r118.1<1>:ud acc0.0<0;1,0>:ud r81.7<0;1,0>:ud
+(W)     mov (1|M0) r4.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r118.1<1>:ud r4.0<0;1,0>:ud r81.7<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r110 r118 null:0 0x0 0x0280F580 {A@1,$5} // load.ugm.d32x64t.a64
 (f1.1)  goto (8|M0)                          L1776                  L1776                
 L1600:

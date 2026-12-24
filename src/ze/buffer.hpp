@@ -46,6 +46,7 @@ class ZeBuffer {
 
  private:
   friend class ZePagedMemory;
+  friend class ZeBoundaryMemory;
   void swap(ZeBuffer& other) noexcept {
     std::swap(context_,other.context_);
     std::swap(pointer_,other.pointer_);

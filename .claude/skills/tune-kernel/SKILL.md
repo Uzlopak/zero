@@ -92,7 +92,9 @@ Beyond the pitfalls in the docs:
 - A register written by an in-order instruction needs its wait (`I@n`, `F@n`, `A@1`) even 3 or 4 instructions later.
 - A transposed load writes the whole register: wait for its `$n.dst` before writing another part of it.
 - Check that setup code has not overwritten a payload register before reading it.
-- Carry from `acc0.0` arrives only in the same lane (`.0`). A wrong lane fails only now and then, often after the GPU was idle.
+- Carry from `acc0.0` arrives only in the same lane (`.0`), and only if the `addc` wrote its sum to `.0` too: `addc (1|M0) r4.2` loses it. The address is
+  then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `scripts/check_ze_carry.sh` on every variant and
+  `build/ze_studio CASE --kernels DIR --boundary 1` on the winner.
 - Every variant folder runs in every case, listed or not, so all test shapes must fit all variants.
 - Degenerate arguments (0 tokens, 0 taps, width 0) must return at once: `count - 1` of 0 is a loop of 4 billion rounds.
 - A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a

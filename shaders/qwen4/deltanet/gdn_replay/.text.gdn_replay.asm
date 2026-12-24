@@ -137,8 +137,9 @@ L0:
 (W)     add (1|M0) r17.1<1>:ud r31.0<0;1,0>:ud r1.5<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r4 r16 null:0 0x0 0x02108580 {A@1,$0}
 // state + row * 512.
-(W)     addc (1|M0) r6.4<1>:ud r2.0<0;1,0>:ud r6.6<0;1,0>:ud {AccWrEn}
-(W)     mov (1|M0) r31.0<1>:ud acc0.0<0;1,0>:ud
+(W)     addc (1|M0) r31.0<1>:ud r2.0<0;1,0>:ud r6.6<0;1,0>:ud {AccWrEn}
+(W)     mov (1|M0) r6.4<1>:ud r31.0<0;1,0>:ud {I@1}
+(W)     mov (1|M0) r31.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r6.5<1>:ud r31.0<0;1,0>:ud r2.1<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r5 r17 null:0 0x0 0x02108580 {A@1,$1}
         sync.allwr ($0,$1)

@@ -47,6 +47,12 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
 - A carry leaves `acc0` through a `mov`. As the source of an `add` it gives wrong address bits, and not on every run.
 - Read `acc0.0` into the same position of a register: `mov r9.0 acc0.0`, not `mov r7.1 acc0.0`. Both operands of `addc` are
   `:ud`, constants too. Either mistake gives wrong addresses now and then, and resets the GPU.
+- The sum of a scalar `addc` must go to element 0 of a register: `addc (1|M0) r5.0 ...`, `mov r4.2 r5.0`, `mov r5.0 acc0.0`. With `addc (1|M0) r4.2`
+  the carry reaches neither `acc0.0` nor `acc0.2`. The address is then right until its buffer crosses a 4 GiB boundary, which depends on where the
+  driver places it. `ple_gate`, `hc_norm`, `gdn`, `gdn_decode` and `gdn_replay` had this until 2026-12-24.
+  `scripts/check_ze_carry.sh FILE.asm` finds both mistakes, and the `ze_asm_carry` test runs it on every shipped kernel.
+- `build/ze_studio CASE.yaml --boundary 1` runs the shipped kernels again with every buffer across a 4 GiB boundary and names the buffers that
+  change the output. A lost carry lands in memory the test owns.
 - The thread-end message must not sit in a register a store is still reading: with 256 registers use `r240`, not `r127`.
 - `ocloc asm` exits 0 on a parse error; the module then fails to load.
 - EU fusion, on by default, runs threads in pairs (0 and 1, 2 and 3, and so on; one-thread groups pair up with their neighbour), and the even
