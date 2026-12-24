@@ -85,6 +85,21 @@ void saved_settings() {
   test_require(again.value(LaunchKey::cache)=="none","an old size of 0");
 }
 
+void qwen_image() {
+  auto s=settings();
+  test_require(!s.image() && shows(s,LaunchKey::model),"Qwen4 is the default");
+  s.step(LaunchKey::model,1);
+  test_require(s.image() && s.shown()==std::vector<LaunchKey>{LaunchKey::model,LaunchKey::port},"only a model and a port");
+  const auto args=s.arguments({"/models","/drafter","/store","/image"});
+  test_require(has(args,{"--diffusion-model","/image/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf"}) && has(args,{"--port","8080"}) &&
+               has(args,{"--vae","/image/qwen_image_2.1_vae_bf16.safetensors"}) && !has(args,{"--model"}),"image command");
+  auto again=settings();
+  again.load(s.save());
+  test_require(again.image(),"saved");
+  const auto frame=launch_frame({s},{},"",0);
+  test_require(frame.contains("< qwen-image >") && !frame.contains("KV cache"),"frame");
+}
+
 void keys_and_movement() {
   using enum LaunchInput;
   test_require(launch_inputs("\x1b[A\x1b[Bk j l h\n")==std::vector<LaunchInput>{up,down,up,next,down,next,next,next,previous,enter},"keys");
@@ -142,6 +157,7 @@ int main() {
   saved_settings();
   drafted_tokens();
   keys_and_movement();
+  qwen_image();
   estimate_and_frame();
   return 0;
 }

@@ -27,7 +27,10 @@ too, with INT16 activations in the large GEMMs and FP16 attention.
 conditioning 1.6e-3, first DiT step 1.4e-4; the 8-step latent is within 7e-3 of
 sd.cpp's. 512x512 and 1024x1024 produce images but have no oracle. Device
 buffers for the DiT are 4.6 GB at 256x256 and 5.8 GB at 1024x1024, the text
-encoder's 0.9 GB. Not done: `zero image` (step 5), any timing or tuning (step
+encoder's 0.9 GB. `zero image` (step 5) runs, and `zero serve --diffusion-model` (or `qwen-image` in the
+`zero` menu) serves a page and `POST /v1/images/generations` on 127.0.0.1, one image at a
+time, loading each stage per request. Not done: chat and images in one server, image
+editing, any timing or tuning (step
 6), read-ahead for the text layers, and buffer reuse inside the DiT.
 
 D1 is decided: INT16 (A16) for the large weight GEMMs, FP16/BF16 for attention

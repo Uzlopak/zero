@@ -113,7 +113,8 @@ LaunchAction show(LaunchMenu& menu,Estimate& estimate) {
   auto action=LaunchAction::stay;
   while (action==LaunchAction::stay && !interrupted) {
     const auto available=available_memory().value_or(0);
-    const auto memory=estimate(menu.settings,available);
+    // The image server checks memory itself, stage by stage.
+    const auto memory=menu.settings.image()?Result<LaunchMemory>(LaunchMemory{}):estimate(menu.settings,available);
     // Written over the last frame, clearing only what is left of each line, so that it does not flicker.
     std::string frame="\x1b[H";
     for (const char c:launch_frame(menu,memory?*memory:LaunchMemory{},memory?"":memory.error().message,available))
@@ -134,7 +135,8 @@ Result<int> run_launch(std::span<const char* const> args,const char* executable)
   const auto home=env("HOME");
   if (home.empty()) return failure("HOME is not set");
   LaunchPaths paths{home+"/models/Qwen4-35B-A3B-GGUF",home+"/models/Qwen4-35B-A3B-DFlash2",
-                    env("XDG_CACHE_HOME",home+"/.cache")+"/zero"};
+                    env("XDG_CACHE_HOME",home+"/.cache")+"/zero",
+                    home+"/models/Qwen-Image-2.1"};
   for (size_t i=0;i<args.size();++i) {
     const std::string_view flag=args[i];
     if (flag!="--model-dir" && flag!="--dflash2-dir") return failure("unknown option of the menu: "+std::string(flag));
@@ -157,7 +159,7 @@ Result<int> run_launch(std::span<const char* const> args,const char* executable)
   std::vector<std::string> command{executable,"serve"};
   const auto chosen=menu.settings.arguments(paths);
   command.insert(command.end(),chosen.begin(),chosen.end());
-  if (menu.settings.value(LaunchKey::cache)=="disk") {
+  if (!menu.settings.image() && menu.settings.value(LaunchKey::cache)=="disk") {
     std::error_code error;
     fs::create_directories(paths.store,error);
     if (error) return failure("cannot create "+paths.store+": "+error.message(),ErrorCode::io);

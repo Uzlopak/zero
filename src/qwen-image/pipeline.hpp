@@ -1,0 +1,25 @@
+#pragma once
+// Prompt to pixels: the three stages one after another, each loading its weights when it starts and freeing them
+// when it ends. Shared by `zero image` and the image server.
+#include "core/status.hpp"
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace zero { class ZeContext; }
+
+namespace zero::qwen_image {
+struct GenerateOptions {
+  std::string diffusion_model, llm, vae, prompt, output="output.png";
+  uint32_t width=1024, height=1024, steps=8;
+  uint64_t seed=42;
+  bool flux_schedule=false;  // --sigmas flux; the default is the fixed schedule of the Turbo weights
+};
+// Called before each piece of work: the stage, and the step within it (0 of 0 outside denoising).
+// A false return stops the generation with an error.
+using Progress=std::function<bool(std::string_view stage, uint32_t step, uint32_t steps)>;
+// RGBA8, options.width*options.height*4 bytes. Fails instead of starting a stage that does not fit in memory.
+[[nodiscard]] Result<std::vector<uint8_t>> generate(ZeContext&, const std::string& kernels, const GenerateOptions&,
+                                                    const Progress&);
+}

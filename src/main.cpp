@@ -5,6 +5,7 @@
 #include "cli/launch.hpp"
 #include "core/terminal.hpp"
 #include "cli/download.hpp"
+#include "cli/image.hpp"
 #include "cli/preset.hpp"
 #include "cli/split_experts.hpp"
 #include "format/gguf.hpp"
@@ -42,6 +43,13 @@ static int dispatch(int argc, char** argv) {
     auto result = zero::cli::run_asr(args);
     if (result) return *result;
     std::cerr << "zero asr: " << result.error().message << '\n';
+    return 1;
+  }
+  if (command == "image") {
+    const std::vector<std::string_view> args(argv + 2, argv + argc);
+    auto result = zero::cli::run_image(args);
+    if (result) return *result;
+    std::cerr << "zero image: " << result.error().message << '\n';
     return 1;
   }
   if (command == "bench") return zero::run_inference_bench_cli(argc - 1, argv + 1);

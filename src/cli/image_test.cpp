@@ -1,0 +1,35 @@
+#include "cli/image.hpp"
+#include "core/test_support.hpp"
+#include <vector>
+
+using namespace zero;
+using namespace zero::cli;
+
+namespace {
+Result<ImageOptions> parse(std::vector<std::string_view> extra) {
+  std::vector<std::string_view> args{"--diffusion-model","d.gguf","--llm","t.gguf","--vae","v.safetensors","-p","a cat"};
+  args.insert(args.end(),extra.begin(),extra.end());
+  return parse_image(args);
+}
+}
+
+int main() {
+  const auto defaults=test_value(parse({}));
+  test_require(defaults.diffusion_model=="d.gguf" && defaults.llm=="t.gguf" && defaults.vae=="v.safetensors" &&
+      defaults.prompt=="a cat" && defaults.output=="output.png" && defaults.width==1024 && defaults.height==1024 &&
+      defaults.steps==8 && defaults.seed==42 && !defaults.flux_schedule,"defaults");
+  const auto given=test_value(parse({"-W","512","--height","768","-s","7","-o","x.png","--prompt","a dog"}));
+  test_require(given.width==512 && given.height==768 && given.seed==7 && given.output=="x.png" &&
+      given.prompt=="a dog","short and long flags");
+  const auto flux=test_value(parse({"--sigmas","flux","--steps","20"}));
+  test_require(flux.flux_schedule && flux.steps==20,"flux schedule");
+  test_require(!parse({"-W","500"}),"a width that is not a multiple of 32");
+  test_require(!parse({"-H","0"}),"a zero height");
+  test_require(!parse({"-W","4096"}),"too large");
+  test_require(!parse({"--steps","4"}),"the Turbo schedule has 8 steps");
+  test_require(!parse({"--sigmas","linear"}),"an unknown schedule");
+  test_require(!parse({"--seed","-1"}),"a negative seed");
+  test_require(!parse({"--seed"}),"a missing value");
+  test_require(!parse({"--cfg-scale","4"}),"an unsupported flag");
+  test_require(!parse_image(std::vector<std::string_view>{"-p","x"}),"missing model files");
+}

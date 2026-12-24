@@ -36,6 +36,7 @@ std::string_view cli_help() {
          "       zero -m FILE [-p TEXT | -cnv] [options]   answer one prompt, or chat (the default without -p)\n"
          "       zero asr --model DIR --audio FILE       transcribe 16 kHz PCM16 WAV audio\n"
          "       zero serve -m FILE [options]              OpenAI-compatible server\n"
+         "       zero image --diffusion-model FILE ...     text to image with Qwen-Image 2.1 (zero image --help)\n"
          "       zero bench -m FILE [options]              prompt and generation speed, as llama-bench\n"
          "       zero bench --generate --help              compare speculative generation modes\n"
          "       zero --inspect-model -m FILE             inspect a GGUF without loading weights\n"

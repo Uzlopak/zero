@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zero · Qwen-Image</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+  textarea, select, input, button { font: inherit; padding: .4rem .6rem; }
+  textarea { width: 100%; box-sizing: border-box; }
+  .row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; margin: .75rem 0; }
+  label { display: flex; flex-direction: column; font-size: .85rem; }
+  #error { color: #d33; }
+  img { max-width: 100%; height: auto; display: block; margin: 1rem 0 .5rem; border-radius: .4rem; }
+</style>
+<h1>Qwen-Image</h1>
+<form>
+  <label>Prompt<textarea id="prompt" rows="3" required></textarea></label>
+  <div class="row">
+    <label>Size<select id="size">
+      <option>512x512</option><option>768x512</option><option>512x768</option><option>768x768</option>
+      <option selected>1024x1024</option><option>1280x768</option><option>768x1280</option>
+    </select></label>
+    <label>Seed (empty: random)<input id="seed" inputmode="numeric" pattern="[0-9]{0,15}"></label>
+    <button id="go">Generate</button>
+    <button id="stop" type="button" hidden>Stop</button>
+  </div>
+</form>
+<p id="status" role="status"></p>
+<p id="error" role="alert"></p>
+<figure id="result" hidden>
+  <img id="image" alt="">
+  <figcaption id="caption"></figcaption>
+  <a id="save" download>Save PNG</a>
+</figure>
+<script>
+const $ = id => document.getElementById(id);
+let controller;
+$('stop').onclick = () => controller.abort();
+$('prompt').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('go').click(); };
+document.querySelector('form').onsubmit = async event => {
+  event.preventDefault();
+  const prompt = $('prompt').value, size = $('size').value;
+  const seed = $('seed').value ? Number($('seed').value) : Math.floor(Math.random() * 1e9);
+  controller = new AbortController();
+  $('go').disabled = true; $('stop').hidden = false; $('error').textContent = '';
+  const started = Date.now();
+  let stage = 'waiting';
+  const tick = () => $('status').textContent = `${stage} · ${Math.round((Date.now() - started) / 1000)} s`;
+  const timer = setInterval(tick, 1000);
+  tick();
+  try {
+    const response = await fetch('/v1/images/generations', { method: 'POST', signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, size, seed, stream: true }) });
+    if (!response.ok) throw new Error((await response.json()).error.message);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = '', done = false;
+    while (!done) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('the server closed the connection');
+      pending += chunk.value;
+      let end;
+      while ((end = pending.indexOf('\n\n')) >= 0) {
+        const data = JSON.parse(pending.slice(pending.indexOf('{'), end));
+        pending = pending.slice(end + 2);
+        if (data.type === 'error') throw new Error(data.message);
+        if (data.type === 'progress') { stage = data.steps ? `${data.stage} ${data.step}/${data.steps}` : data.stage; tick(); }
+        if (data.type === 'image') {
+          const url = 'data:image/png;base64,' + data.b64_json;
+          $('image').src = url; $('image').alt = prompt; $('save').href = url; $('save').download = `qwen-image-${seed}.png`;
+          $('caption').textContent = `${prompt} · ${size} · seed ${seed} · ${Math.round((Date.now() - started) / 1000)} s`;
+          $('result').hidden = false;
+          done = true;
+        }
+      }
+    }
+    $('status').textContent = '';
+  } catch (error) {
+    $('status').textContent = '';
+    $('error').textContent = error.name === 'AbortError' ? 'Stopped.' : error.message;
+  } finally {
+    clearInterval(timer);
+    $('go').disabled = false; $('stop').hidden = true;
+  }
+};
+</script>
+</html>

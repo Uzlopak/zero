@@ -9,11 +9,12 @@
 
 namespace zero {
 // In the order of the menu rows.
-enum class LaunchKey { mmproj, think, draft, drafts, engram, context, parallel, kv, experts, cache, ramsize, disksize, port };
+enum class LaunchKey { model, mmproj, think, draft, drafts, engram, context, parallel, kv, experts, cache, ramsize, disksize, port };
 inline constexpr size_t launch_keys=size_t(LaunchKey::port)+1;
 
 struct LaunchPaths {
   std::string model_dir, dflash2_dir, store;  // store: holds the prompt cache on disk
+  std::string image_dir{};                  // the Qwen-Image files
 };
 
 class LaunchSettings {
@@ -23,7 +24,8 @@ class LaunchSettings {
   [[nodiscard]] std::string_view value(LaunchKey key) const { return choices_[size_t(key)][chosen_[size_t(key)]]; }
   // The next or previous choice, around the ends.
   void step(LaunchKey,int direction);
-  // Only the size of the chosen prompt cache has a row; without a cache it stays, disabled.
+  [[nodiscard]] bool image() const { return value(LaunchKey::model)=="qwen-image"; }
+  // Qwen-Image takes only a port. Only the size of the chosen prompt cache has a row; without a cache it stays, disabled.
   [[nodiscard]] std::vector<LaunchKey> shown() const;
   [[nodiscard]] bool disabled(LaunchKey key) const {
     if (key==LaunchKey::drafts) return value(LaunchKey::draft)=="off" || value(LaunchKey::draft)=="ngram";

@@ -1,0 +1,93 @@
+#include "serve/image_api.hpp"
+#include "serve/json.hpp"
+#include <simdjson.h>
+
+namespace zero::serve {
+namespace {
+std::string base64(std::span<const uint8_t> bytes) {
+  constexpr std::string_view digits="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((bytes.size()+2)/3*4);
+  for (size_t i=0;i<bytes.size();i+=3) {
+    const size_t left=bytes.size()-i;
+    const uint32_t group=uint32_t(bytes[i])<<16|(left>1?uint32_t(bytes[i+1])<<8:0)|(left>2?bytes[i+2]:0);
+    out+=digits[group>>18];
+    out+=digits[group>>12&63];
+    out+=left>1?digits[group>>6&63]:'=';
+    out+=left>2?digits[group&63]:'=';
+  }
+  return out;
+}
+
+std::string error_body(std::string_view message) { return R"({"error":{"message":)"+json_quote(message)+"}}"; }
+
+struct Parsed { ImageRequest request; bool stream=false; };
+
+[[nodiscard]] Result<Parsed> parse(std::string_view body) {
+  simdjson::dom::parser parser;
+  simdjson::dom::object object;
+  if (parser.parse(body.data(),body.size()).get_object().get(object)) return failure("the body is not a JSON object");
+  Parsed parsed;
+  std::string_view text;
+  if (object["prompt"].get_string().get(text) || text.empty()) return failure("prompt is required");
+  parsed.request.prompt=text;
+  uint64_t n=0;
+  if (auto field=object["n"];!field.error() && (field.get_uint64().get(n) || n!=1)) return failure("only n=1 is supported");
+  if (auto field=object["seed"];!field.error() && field.get_uint64().get(parsed.request.seed))
+    return failure("seed is a non-negative integer");
+  if (auto field=object["stream"];!field.error() && field.get_bool().get(parsed.stream)) return failure("stream is a boolean");
+  if (auto field=object["size"];!field.error()) {
+    if (field.get_string().get(text)) return failure("size is a string such as 1024x1024");
+    const size_t x=text.find('x');
+    if (x==text.npos) return failure("size is WIDTHxHEIGHT");
+    ZERO_ASSIGN(width,parse_number<uint32_t>(text.substr(0,x),"width"));
+    ZERO_ASSIGN(height,parse_number<uint32_t>(text.substr(x+1),"height"));
+    parsed.request.width=width;
+    parsed.request.height=height;
+  }
+  for (const uint32_t side:{parsed.request.width,parsed.request.height})
+    if (!side || side%32 || side>2048) return failure("width and height are multiples of 32 up to 2048");
+  return parsed;
+}
+
+// The server listens on the loopback only; another name in Host means a page reached it through DNS.
+bool local_host(std::string_view host) {
+  const size_t port=host.starts_with('[')?host.find(']')+1:host.find(':');
+  const auto name=host.substr(0,port);
+  return name=="127.0.0.1" || name=="localhost" || name=="[::1]";
+}
+}
+
+void ImageApi::handle(const HttpCall& call, Responder& out) {
+  constexpr std::string_view json="application/json";
+  if (!local_host(call.host)) { out.send(403,json,error_body("only local requests are served")); return; }
+  if (call.method=="GET" && (call.path=="/" || call.path=="/index.html"))
+    out.send(200,"text/html; charset=utf-8",page_);
+  else if (call.method=="GET" && call.path=="/health") out.send(200,json,R"({"status":"ok"})");
+  else if (call.method=="POST" && call.path=="/v1/images/generations") generations(call,out);
+  else out.send(404,json,error_body("not found"));
+}
+
+void ImageApi::generations(const HttpCall& call, Responder& out) {
+  constexpr std::string_view json="application/json";
+  const auto parsed=parse(call.body);
+  if (!parsed) { out.send(400,json,error_body(parsed.error().message)); return; }
+  const bool stream=parsed->stream;
+  if (stream && !out.begin_stream()) return;
+  const std::lock_guard lock(gpu_);
+  if (!out.alive()) return;  // left while waiting its turn
+  const auto png=generate_(parsed->request,[&](std::string_view stage,uint32_t step,uint32_t steps) {
+    if (!stream) return out.alive();
+    return out.event(R"({"type":"progress","stage":)"+json_quote(stage)+",\"step\":"+std::to_string(step)+
+                     ",\"steps\":"+std::to_string(steps)+"}");
+  });
+  if (!stream) {
+    if (png) out.send(200,json,R"({"created":0,"data":[{"b64_json":")"+base64(*png)+"\"}]}");
+    else out.send(500,json,error_body(png.error().message));
+    return;
+  }
+  if (png) out.event(R"({"type":"image","b64_json":")"+base64(*png)+"\"}");
+  else out.event(R"({"type":"error","message":)"+json_quote(png.error().message)+"}");
+  out.end_stream();
+}
+}

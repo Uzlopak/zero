@@ -5,7 +5,7 @@
 namespace zero {
 namespace {
 constexpr std::array<std::string_view,launch_keys> labels{
-    "Image input (mmproj)","Thinking","Drafting","Drafted tokens, at most","Engram table","Context size","Parallel slots","KV cache type",
+    "Model","Image input (mmproj)","Thinking","Drafting","Drafted tokens, at most","Engram table","Context size","Parallel slots","KV cache type",
     "Experts in RAM per layer","Prompt cache","  size in RAM (MiB)","  size on disk (MiB)","Port"};
 
 std::string_view hint(std::string_view cache) {
@@ -109,6 +109,12 @@ std::string launch_frame(const LaunchMenu& menu,const LaunchMemory& memory,std::
   else if (selected==LaunchKey::drafts) out+="\n  More drafts help only while they are accepted, and take more memory.\n";
   else out+="\n\n";
   out+='\n';
+  if (s.image()) {
+    out+="  Qwen-Image 2.1: a page at http://127.0.0.1:PORT that makes pictures. No chat.\n"
+         "  Each picture loads the model stage by stage: about 8 GiB free is enough for 1024x1024.\n"
+         "\n  up/down: move   space, left/right: change   enter: start   q: quit\n";
+    return out;
+  }
   const auto row=[&](std::string_view name,uint64_t bytes){out+=std::format("    {:<28} {:6.1f} GiB\n",name,gib(bytes));};
   if (!error.empty()) out+=std::format("  no estimate: {}\n",error);
   else {

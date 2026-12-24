@@ -16,6 +16,7 @@
 #include "serve/fake.hpp"
 #include "serve/http.hpp"
 #include "serve/idle.hpp"
+#include "serve/image_server.hpp"
 #include "serve/api_keys.hpp"
 #include "source_identity.hpp"
 #include "ze/context.hpp"
@@ -52,6 +53,7 @@ constexpr std::string_view usage =
     "       [--cache-disk DIR [--cache-disk-max-size MIB] [--cache-disk-max-age DAYS] [--cache-disk-min-tokens N]]  private cache, 8192 MiB, 30 days, 1000 tokens\n"
     "       [--start-prompt-cache [--start-cache-dir DIR [--start-cache-max-size MIB] [--start-cache-max-age DAYS]]]  keep conversation starts, 2048 MiB, 30 days\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
+    "  --diffusion-model FILE --llm FILE --vae FILE [--port N]  serve Qwen-Image instead: a page and /v1/images/generations\n"
     "  --no-stats                      keep plain log lines instead of the full-screen statistics view\n"
     "  --ple FILE                      Qwen4 engram table in Q8_0 or BF16 format\n"
     "  --asr-model DIR                 enable Qwen3-ASR WAV transcription and chat input_audio\n"
@@ -381,6 +383,14 @@ int zero::run_serve_cli(int argc, char** argv, const char* executable) {
     std::cout << usage << penalty_help;
     return 0;
   }
+  // Qwen-Image has no chat: it gets its own server.
+  for (int i = 1; i < argc; ++i)
+    if (std::string_view(argv[i]) == "--diffusion-model") {
+      const auto result = run_image_server(argc, argv);
+      if (result) return *result;
+      std::cerr << "zero serve: " << result.error().message << '\n';
+      return 1;
+    }
   zero::CliArguments arguments(argc, argv);
   auto options = parse(argc, arguments.argv());
   if (!options) {
