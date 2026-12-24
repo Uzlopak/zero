@@ -1,0 +1,16 @@
+# 16 tokens whose visible keys end inside, at and just past a chunk of 64, in runs that cover other chunks or none.
+name: attn_g8_nvfp4-uneven
+buffers:
+  q: {bytes: 262144, fill: noise}
+  keys: {bytes: 92160, fill: nvfp4}
+  values: {bytes: 92160, fill: nvfp4}
+  step: {bytes: 256, words: [0, 0, 0, 0, 1, 0, 0, 0, 62, 0, 0, 0, 63, 0, 0, 0, 64, 0, 0, 0, 65, 0, 0, 0, 127, 0, 0, 0, 128, 0, 0, 0, 130, 0, 0, 0, 191, 0, 0, 0, 192, 0, 0, 0, 200, 0, 0, 0, 255, 0, 0, 0, 256, 0, 0, 0, 300, 0, 0, 0, 319, 0, 0, 0]}
+  partials: {bytes: 792576}
+stages:
+  - kernel: attn_g8_nvfp4
+    grid: [2, 16, 3]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+    variants:
+      tokens8-slm: {grid: [2, 2, 3], group: [128, 1, 1]}
+outputs: [partials]

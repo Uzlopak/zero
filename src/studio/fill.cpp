@@ -23,6 +23,12 @@ void studio_fill(const StudioBuffer& b, uint32_t* out, size_t words, std::mt1993
       const uint32_t random=uint32_t(rng());
       out[i]=at<64 && at%16<4 ? 0x1c001c00u : random;
     }
+    else if (b.nvfp4) {
+      // A row is 32 words of codes and four of scales, whose bytes are 0-126 (127 is NaN, 128 up do not occur).
+      const uint32_t random=uint32_t(rng());
+      out[i]=(first+i)%36<32 ? random
+                             : (random&255)%127|(random>>8&255)%127<<8|(random>>16&255)%127<<16|(random>>24)%127<<24;
+    }
     else if (b.bits) out[i]=uint32_t(rng());
     else if (b.bf16 || b.fp16) { const uint32_t low=half(); out[i]=low|half()<<16; }
     else out[i]=std::bit_cast<uint32_t>(b.edges && rng()%7==0 ? kEdges[rng()%std::size(kEdges)] : value(rng)*(b.small?0x1p-16f:1.f));

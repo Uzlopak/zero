@@ -32,6 +32,14 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 - Look at the kernels right before and after. Fusing `ple_gate` with its three norms gave far more than tuning it alone.
   Work moved into a kernel that reads its input many times is repeated as often: `hc_down_prefill` reads each token 33 times, so taking over the
   packing of `hc_pack` gained nothing.
+- Look at what two kernels in a row pass each other through memory. `attn_g8` and `attn_qsa` wrote 1,032 bytes of partial sums a token, head and
+  64 keys, and the merge read them back; tuning either alone gave at most 1.3x. One kernel for both, with the same order of additions and the same bits,
+  gave 2.4x (`attn_full_prefill_nvfp4`) and 1.8x (`attn_qsa_prefill_nvfp4`).
+  - What made it possible was a second pass. The sums had to wait in memory only because the highest score was not known yet. Score everything first and
+    keep the small weights, then add the values once, in registers.
+  - To see whether such traffic is the brake, time a copy without the stores of the partial results.
+  - Where threads need nothing from each other, give each one whole chunks. That saves a barrier a chunk.
+  - Measure small slices too: the full kernel loses below 32 tokens and the sparse one at a single token, so the engine keeps the old pair there.
 - Below the memory limit, find what sets the pace: time throwaway copies in `build/`, one without the arithmetic and one without the loads (keep
   every address valid). Read `fpu%` and `stall%` in the counters. A full-looking instruction count proves nothing: `hc_down_prefill` seemed
   saturated and was stalled 22 % of the time.
@@ -154,8 +162,16 @@ Beyond the pitfalls in the docs:
   - An instruction that needs two results waits for the later one. Taking the older one broke half of the kernels.
   - Do it with `tighten_waits.py IN.asm OUT.asm` in this folder, not by hand. It first checks the untouched kernel, where it should flag no
     missing wait; the few flags left there involved `acc0` or flags.
-  - Run the bits many times. A missing wait can fail only now and then.
+  - A pointer counts as a register too. `add (1|M0) r[a0.4]:f ...` followed by `add a0.4 ...:uw` needs a wait: float and integer instructions run in
+    different units, and the pointer can move before the write has used it. The script once dropped that wait in `attn_full_prefill_nvfp4`; one score
+    landed in the wrong slot. It knows the case now, and `scripts/check_ze_pointer.sh` (ctest `ze_asm_pointer`) finds it. Run that on every variant.
+  - `find_missing_waits.py` in this folder lists register uses that no wait covers, in all kernels or the files given. It must report 0. Add the wait even
+    where many instructions lie in between: with the exact distance (`I@6`, `F@3`) it is practically free. Distances over 7 cannot be written;
+    `@7` then waits for more than needed. The scan stops at labels and jumps. An integer result of a float runs in the integer unit.
+  - Many correct runs of the kernel alone prove nothing about a wait. That kernel was right in 13,600 rounds alone and wrong in 12 of 80 in the model.
+    Before shipping any change of waits or load order, soak it in the model (section 4).
   - It pays where unpacking weights is a real part of the work: `hc_up_mix_batch16` and `hc_up_mix_gdn` 2-3.5 %, `hc_down_prefill` 0.7 %.
+    `attn_qsa_prefill_nvfp4` 3 %, `attn_full_prefill_nvfp4` 0.5-1 %.
     No difference beyond noise in `dense_bf16_prefill`, `dense_q5k_gdn`, `dense_q6k_head`, `gdn`, `gdn_decode`, `gdn_proj`, `hc_down_verify`,
     `hc_up_mix_row`, `moe_hc_pack`, `moe_iq4xs`, `moe_iq4xs_m8`, `moe_q4k_decode`, `moe_q4k_m8`, `moe_tile_a16` and `ple_gate`. `moe_iq4xs_a16`
     showed 1.7 % but jumped between two speeds; it runs only in the first layer and was left alone.
@@ -177,12 +193,22 @@ Beyond the pitfalls in the docs:
     stay open across it.
   - The last step must load nothing, or it reads past the buffer.
   - Longer code can cost more than the wait: the short path of `q8_xmx_row` lost 1 %.
+  - Ask for the next row as soon as the current one has been read, before unpacking it, not after: 2-4 % in `attn_full_prefill_nvfp4`, where the
+    load used to be waited for at once, and 0.1-0.6 % in `attn_qsa_prefill_nvfp4`, which already loaded one row ahead. Two rows ahead gave nothing there.
+  - A copy without the loads also saves sending them, so it shows more than any earlier load can gain. A small ceiling (2-3 %) is no reason to skip
+    the variant: moving the message is free.
 - Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.
 - The end message overwrites a register (`r112` or `r127`). Keep addresses and data of the last stores out of it: a store that had not read its address yet
   wrote elsewhere, at one token count only, and the small cases stayed exact. Count the wrong values per token to find such a thing.
 - After a loop with sums in `acc0`, a scalar `addc (1|M0)` left the old float in `acc0.0` in one kernel (cause open), so the high address half was garbage.
   Compute a scalar carry with a compare (`new low < step`), and print an address before a store uses it.
 - A float `add` with sources of stride 2 (`<2;1,0>:f`) reads wrong data. Separate even and odd lanes with integer `mov`s first.
+- A float instruction that writes to `.0` reads a source at `.4` or `.2` from `.0`. Bring the upper half down with an integer `mov (4|M0)` first.
+  Scalars (`<0;1,0>`) are fine at any position.
+- A `d8u32` load leaves only the low byte of a lane defined. Read it with `<4;1,0>:ub`; the low 16 bits gave some rows a negative scale.
+- Results that are exactly negated point to a stray sign bit, not to wrong data. A case with one key is right whatever the scores are, as its weight
+  is 1: test two or three keys next.
+- Offsets in an indirect operand (`r[a0.4,off]`) go from -512 to 511 bytes.
 - `goto`/`join` on a condition that is the same in all lanes becomes `(W&f) jmpi`, but only if it is also the same in both threads of a pair (EU fusion,
   see the docs): the pair takes one way. k, m and loop counts qualify. "Row below n" does not: with an odd row count the thread without a row ran on
   and wrote to `z[0]` of `dense_q5k_m8`. Test an odd count of whatever the threads divide. Taking instructions out also changes what a later `I@n`
@@ -237,6 +263,13 @@ Beyond the pitfalls in the docs:
   To measure one step alone, feed the kernel inputs that make everything before it exact (`studio/hc_down_prefill/compare/silu.cpp`: one live
   channel), and keep one case exact for the part that is.
 - A shortcut in the arithmetic (a dropped scaling, a clamp) needs the old kernel's bits for every float, not only for the test noise.
+- Soak in the model: `repeat.cpp` in this folder keeps the model loaded, repeats one prompt and compares the logits' bits.
+  - At least 80 rounds a length, and the old build's hash as the reference. Choose lengths that reach every path of the kernel. It needs the GPU: ask first.
+  - One run a prompt, as text and `--prompt-cache` comparisons do, misses an error that comes in 1 of 30 runs. Text can stay the same while the
+    state is wrong, so one differing state is a bug until explained. Never put it down to chance.
+  - Take the saved states of a wrong round apart: the first layer and the first token that differ name the kernel.
+  - Then swap single `.bin` files in a copy of `build/ze` to find the variant. Prove a suspected line from both sides: restore it in the wrong version, and
+    remove it alone from the right one. Without its wait, the right version was wrong in 41 of 80 rounds.
 - Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.
 - Cover edge values, 0 tokens, width 0, other head counts, and guards behind each output. An output that is also an input must be listed in
   `outputs:`, or it is not reset between variants.
@@ -251,6 +284,9 @@ Beyond the pitfalls in the docs:
   a separate `--variants` folder that holds only the variants that should.
 - New arguments: a case passes the same arguments to every variant, so compare old and new in a small C++ check
   (`studio/gdn_replay/check.cpp` is an example).
+  The same goes for one kernel that replaces two: run the old pair and the new one there, compare only the final output
+  (`studio/attn_qsa_prefill_nvfp4/check.cpp`).
+- Fill NVFP4 keys and values with `fill: nvfp4`. Random bytes hold scales above 126, which the encoder never writes, and give `inf`.
 
 ## 5. Time it
 
@@ -266,6 +302,8 @@ Beyond the pitfalls in the docs:
 - Repeat, interleave old and new, and give the range. Within the range of repeated runs is "no difference", not a gain.
   Interleaving can also mislead: a version that ran after a much slower one looked 1 ms slower than alone. Confirm a surprise with each version in
   its own process.
+- For differences below 1 %, three runs say nothing. Take twelve processes each in alternating order and compare the means: that showed 0.1-0.6 % for a
+  change first written off as noise.
 - Take test buffers from `ZeArena`, as the engine does. Separate buffers under 2 MB get small pages and read at 20-38 GB/s instead of 61-71. That
   gave two false results: a SIMD8 `dense_proj_q8` 1.06x faster (0.945-1.02x in truth) and a loss of 25 % for a small matrix.
 - In a program with several versions, compare only the same position in the run. With small shapes the version after one with other buffers looked up
@@ -281,7 +319,7 @@ Beyond the pitfalls in the docs:
 1. Keep the old `zero` with its `ze` folder for step 3. Copy the variant over `shaders/<group>/<kernel>/`, update the `.cl`, and update grid
    and arguments in every caller and test. Compile the `.cl` and check that it gives the assembly's bits.
 2. Build with `--parallel 4`, then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
-3. If the engine changed, compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--draft`,
+3. Soak the kernel in the model (section 4). If the engine changed, also compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--draft`,
    `-md <DFlash 2 folder>` with `-ctk nvfp4 -ctv nvfp4`, f32 greedy, checkpoints. First check that the old and new kernel files differ. Say
    which paths were not run.
 4. For a new "must call X first" rule, take the call out once and see a test fail, then restore it.

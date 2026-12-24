@@ -26,6 +26,8 @@ def parse(l,k):
     if fm: x.wr.add('f'+fm[2]); rest=rest[fm.end():]
     x.odd=x.odd or x.op.startswith(('send','dpas')); rest=re.sub(r'\((?:sat|eq|ne|lt|gt|le|ge|abs)\)','',rest)
     if x.op.startswith('send') or x.op.startswith('dpas'): x.pipe=None; x.odd=True; return x
+    # An indirect operand r[a0.n] reads the pointer, also as a destination: whoever moves the pointer in the other unit must wait for it.
+    if 'r[a0' in rest: x.rd.add('a0')
     parts=rest.split(); first=True
     for p in parts:
         t=re.search(r':([a-z]+)$',p); 
@@ -71,6 +73,7 @@ def run(L,change):
                             if b[q].pipe!=x.pipe or x.pipe=='?': needs.add(q)
                 def ok(p,S): 
                     pp=b[p].pipe
+                    if pp is None: return True  # math: waited for by its $ token, which stays
                     return p<=S['?'] or (S[pp]>=p if pp in 'IF' else (S['I']>=p and S['F']>=p))
                 def cnt(P,p): return sum(1 for q in range(p,i) if b[q].pipe==P)
                 def app(S,tag):
@@ -83,7 +86,7 @@ def run(L,change):
                                 qs=[q for q in range(lo,i) if b[q].pipe==P]
                                 if len(qs)>=n: S[P]=max(S[P],qs[-n])
                     return S
-                gr={p for p in needs if any(not isinstance(r,str) for r in (b[p].wr|b[p].rd)&(x.rd|x.wr))}
+                gr={p for p in needs if any(not isinstance(r,str) or r=='a0' for r in (b[p].wr|b[p].rd)&(x.rd|x.wr))}
                 if x.pipe and own==('A',1) and change and not tok and i not in(lo,hi) and i not in pinned and not x.odd:
                     un=[p for p in needs if not ok(p,sync)]
                     if not un: new=None

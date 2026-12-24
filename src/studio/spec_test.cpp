@@ -75,6 +75,19 @@ outputs: [c]
       for (size_t h=0;h<4;++h)
         for (size_t i=0;i<4;++i) test_require(whole[unit*1088+h*16+i]==0x1c001c00u,"iq4xs block scale");
     test_require(whole[4]!=whole[1092] && whole[64]!=whole[65],"iq4xs data"); }
+  // NVFP4 rows of 144 bytes: 128 bytes of codes, then sixteen scales as the encoder writes them (never NaN), in any chunking.
+  { std::string quantized=good; quantized.replace(quantized.find("fill: noise"),11,"fill: nvfp4");
+    const auto buffer=test_value(parse_studio_case(quantized)).buffers[0];
+    std::vector<uint32_t> whole(360), parts(360);
+    std::mt19937 rng(7), again(7);
+    studio_fill(buffer,whole.data(),whole.size(),rng);
+    studio_fill(buffer,parts.data(),50,again);
+    studio_fill(buffer,parts.data()+50,parts.size()-50,again,50);
+    test_require(buffer.input() && whole==parts,"nvfp4 fill depends on chunking");
+    for (size_t row=0;row<10;++row)
+      for (size_t i=0;i<4;++i)
+        for (uint32_t w=whole[row*36+32+i], b=0;b<4;++b,w>>=8) test_require((w&255)<127,"nvfp4 scale");
+    test_require(whole[0]!=whole[36] && whole[32]!=whole[33],"nvfp4 data"); }
   // Other shipped kernels with the same arguments, each with its own launch.
   { const auto family=test_value(parse_studio_case([&] { std::string text=good;
       text.replace(text.find("    args:"),0,"    siblings:\n      other: {grid: [3, 1, 1], group: [8, 1, 1], args: [a, c]}\n");

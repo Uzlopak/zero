@@ -53,7 +53,7 @@ Result<StudioCase> parse_studio_case(std::string_view yaml) {
     buffer.bytes=bytes;
     if (const Node fill=child(node,"fill");fill.readable()) {
       ZERO_ASSIGN(kind,scalar(fill,buffer.name+" fill"));
-      if (kind!="noise" && kind!="edges" && kind!="bits" && kind!="bf16" && kind!="fp16" && kind!="fp16_low" && kind!="small" && kind!="iq4xs" && kind!="zero") return failure("case: unknown fill "+kind);
+      if (kind!="noise" && kind!="edges" && kind!="bits" && kind!="bf16" && kind!="fp16" && kind!="fp16_low" && kind!="small" && kind!="iq4xs" && kind!="nvfp4" && kind!="zero") return failure("case: unknown fill "+kind);
       buffer.edges=kind=="edges";
       buffer.bits=kind=="bits";
       buffer.bf16=kind=="bf16";
@@ -61,7 +61,8 @@ Result<StudioCase> parse_studio_case(std::string_view yaml) {
       buffer.fp16=kind=="fp16" || buffer.low;
       buffer.small=kind=="small";
       buffer.iq4xs=kind=="iq4xs";
-      buffer.noise=kind=="noise" || buffer.edges || buffer.bits || buffer.bf16 || buffer.fp16 || buffer.small || buffer.iq4xs;
+      buffer.nvfp4=kind=="nvfp4";
+      buffer.noise=kind=="noise" || buffer.edges || buffer.bits || buffer.bf16 || buffer.fp16 || buffer.small || buffer.iq4xs || buffer.nvfp4;
     }
     if (const Node as=child(node,"as");as.readable()) {
       ZERO_ASSIGN(type,scalar(as,buffer.name+" as"));
