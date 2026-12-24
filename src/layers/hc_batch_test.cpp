@@ -21,12 +21,17 @@ int main(int argc, char** argv) {
   std::mt19937 rng(5);
   const auto residual=qwen4_test_noise(rng,size_t(m)*wide,2.f), weight=qwen4_test_noise(rng,wide,1.5f);
   const auto low=qwen4_test_noise(rng,size_t(m)*lows,1.f);
+  // hc_up_mix_batch16 reads the rank rows in tiles: value r of eight tokens side by side.
+  std::vector<float> tiles(size_t((m+7)/8)*8*rank);
+  for (size_t t=0;t<m;++t)
+    for (size_t r=0;r<rank;++r) tiles[t/8*8*rank+r*8+t%8]=low[t*lows+r];
   // Q6_K blocks are 210 bytes; the GPU pads them to 212.
   const auto padded=qwen4_test_blocks(rng,wide,212,{208},0.001f);
   std::vector<uint8_t> blocks(size_t(wide)*210);
   for (uint32_t r=0;r<wide;++r) std::memcpy(blocks.data()+size_t(r)*210,padded.data()+size_t(r)*212,210);
   const auto residual_b=qwen4_test_upload(*context,residual), weight_b=qwen4_test_upload(*context,weight);
   const auto low_b=qwen4_test_upload(*context,low), up_b=qwen4_test_upload(*context,padded);
+  const auto tiles_b=qwen4_test_upload(*context,tiles);
   const auto zeros=[&](size_t bytes) {
     auto buffer=test_value(ZeBuffer::create(*context,bytes));
     std::memset(buffer.mapped(),0,bytes);
@@ -42,7 +47,7 @@ int main(int argc, char** argv) {
   test_ok(batch.add("hc_up_mix_batch",up_mix.kernel,{(m+7)/8,width/32,1},{128,1,1},
       {low_b,up_b,residual_b,weight_b,norms,mixed,u(m),u(width),u(lows)}));
   test_ok(batch.add("hc_up_mix_batch16",fast.kernel,{1,width/64,1},{64,1,1},
-      {low_b,up_b,residual_b,weight_b,norms,prefill,u(m),u(width),u(lows)}));
+      {tiles_b,up_b,residual_b,weight_b,norms,prefill,u(m),u(width),u(rank)}));
   test_ok(batch.add("hc_up_mix_row",single.kernel,{1,width/16,1},{64,1,1},
       {low_b,up_b,residual_b,weight_b,norms,one,u(1),u(width),u(lows)}));
   test_ok(batch.prepare());

@@ -1,0 +1,2 @@
+Reads the weights row by row. Since 2026-12-24 dense_q5k_prefill takes them with eight rows interleaved (qwen4_ze_interleave_q5k).
+Last ran against the shipped kernel of 408ffe78; the timings are in studio/dense_q5k_prefill/README.md.

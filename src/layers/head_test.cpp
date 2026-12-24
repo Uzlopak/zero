@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
   std::vector<uint8_t> table_packed(table.size()), out_packed(size_t(vocab)*(s.width/256)*212);
   test_ok(qwen4_ze_pack(GgufType::Q5_K,table,table_packed));
   test_ok(qwen4_ze_pack(GgufType::Q6_K,out,out_packed));
-  const auto pd=test_value(pack_q8_rows(down)), pu=test_value(pack_q8_rows(up));
+  const auto pd=test_value(pack_q8_rows(down)), pu=test_value(pack_q8_tiles(up,s.rank));
   const auto table_b=upload(table_packed), out_b=upload(out_packed), norm_b=upload(norm), dw=upload(pd.payload),
       ds=upload(pd.scales), uw=upload(pu.payload), us=upload(pu.scales), ids=upload(std::vector<uint32_t>{0});
   const auto residual=zeros(wide), normed=zeros(wide), low=zeros(s.rank+16), gate=zeros(wide), mixed=zeros(s.width),

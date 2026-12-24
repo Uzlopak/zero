@@ -15,8 +15,4 @@ stages:
     grid: [13, 1, 1]
     group: [64, 1, 1]
     args: [x, weights, y, words, scales, rates]
-    variants:
-      weights-default: {grid: [13, 1, 1], group: [64, 1, 1]}
-      weights-l1-cached: {grid: [13, 1, 1], group: [64, 1, 1]}
-      weights-l3-uncached: {grid: [13, 1, 1], group: [64, 1, 1]}
 outputs: [y, rates]

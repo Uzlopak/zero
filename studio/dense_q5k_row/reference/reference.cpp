@@ -7,6 +7,7 @@
 // matrix products: S = sum q * hi, then the residual terms; Sx = sum hi + sum lo. Then, in block
 // order and sub-block order, y = fma(d * sc_j, S, y) and y = fma(-dmin * m_j, Sx, y).
 #include "studio/dpas.hpp"
+#include "studio/q5k_rows.hpp"
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstring>
@@ -59,7 +60,8 @@ Result<std::vector<char>> studio_reference_dense_q5k_row(const StudioCase& spec,
     return failure("studio: dense_q5k_row needs weights for every row and the 32 KB tiles of x16 and x16lo");
 
   std::vector<char> out(size,0);
-  const char* w=weights->second.data();
+  const auto packed=studio_q5k_rows(weights->second,rows,kBlocks);
+  const char* w=packed.data();
   for (size_t row=0;row<rows;++row) {
     float y=0;
     for (size_t b=0;b<kBlocks;++b) {

@@ -88,6 +88,21 @@ Status qwen4_ze_interleave_q4k(std::span<const uint8_t> raw, size_t rows, size_t
   return {};
 }
 
+Status qwen4_ze_interleave_q5k(std::span<const uint8_t> raw, size_t rows, size_t width, std::span<uint8_t> out) {
+  const size_t blocks=width/256;
+  if (!interleave_shape(raw,rows,width,176,out)) return failure("Qwen4: unsupported Q5_K interleave shape");
+  for (size_t row=0;row<rows;++row)
+    for (size_t b=0;b<blocks;++b) {
+      const size_t lane=row%8;
+      const uint8_t* from=raw.data()+(row*blocks+b)*176;
+      uint8_t* to=out.data()+(row/8*blocks+b)*1408;
+      std::memcpy(to+16*lane,from,16);
+      std::memcpy(to+128+32*lane,from+16,32);
+      for (size_t piece=0;piece<4;++piece) std::memcpy(to+384+256*piece+32*lane,from+48+32*piece,32);
+    }
+  return {};
+}
+
 Status qwen4_ze_interleave_iq4xs(std::span<const uint8_t> raw, size_t rows, size_t width, std::span<uint8_t> out) {
   if (out.size()!=raw.size()) return failure("Qwen4: IQ4_XS size mismatch");
   return qwen4_ze_iq4xs_slice(raw,rows,width,0,out);

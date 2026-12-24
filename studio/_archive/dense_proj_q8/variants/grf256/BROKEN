@@ -1,0 +1,2 @@
+Reads the Q8_0 weights row by row. Since 2026-12-24 every Q8_0 matrix but the ones hc_down_* reads is stored in tiles of eight rows (pack_q8_tiles).
+Last ran against the shipped kernel of 408ffe78; the timings are in studio/dense_proj_q8/README.md.

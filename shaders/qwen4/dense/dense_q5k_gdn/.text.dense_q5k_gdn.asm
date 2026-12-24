@@ -15,7 +15,16 @@ L0:
 (W)     cmp (1|M0) (lt)f0.0 null<1>:ud r3.0<0;1,0>:ud 64:uw {A@1}
 (W&f0.0) jmpi Lrates
 (W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud -64:w {A@1}
-(W)     mul (1|M0) r12.0<1>:ud r3.0<0;1,0>:ud 1408:uw {A@1}
+(W)     shr (1|M0) r12.0<1>:ud r3.0<0;1,0>:ud 3:w {A@1}
+(W)     and (1|M0) r180.0<1>:ud r3.0<0;1,0>:ud 7:ud
+        sync.nop null {A@1}
+(W)     mul (1|M0) r181.0<1>:ud r12.0<0;1,0>:ud 11264:uw
+(W)     shl (1|M0) r182.0<1>:ud r180.0<0;1,0>:ud 4:w
+(W)     shl (1|M0) r183.0<1>:ud r180.0<0;1,0>:ud 5:w
+(W)     mul (1|M0) r184.0<1>:ud r180.0<0;1,0>:ud 32:uw
+        sync.nop null {A@1}
+(W)     add (1|M0) r12.0<1>:ud r181.0<0;1,0>:ud r182.0<0;1,0>:ud
+        sync.nop null {A@1}
 (W)     shl (1|M0) r3.1<1>:ud r3.0<0;1,0>:ud 2:w {A@1}
 (W)     mov (8|M0) r24.0<1>:uw 0x76543210:v
         shl (8|M0) r4.0<1>:ud r24.0<1;1,0>:uw 4:w {A@1}
@@ -29,34 +38,47 @@ L0:
         add (8|M0) r10.0<1>:ud r4.0<1;1,0>:ud 768:uw
         add (8|M0) r11.0<1>:ud r4.0<1;1,0>:ud 896:uw
         mov (8|M0) r20.0<1>:f 0.0:f
-(W)     add (1|M0) r13.0<1>:ud r12.0<0;1,0>:ud 16:ud
-(W)     add (1|M0) r14.0<1>:ud r12.0<0;1,0>:ud 48:ud
-(W)     add (1|M0) r15.0<1>:ud r12.0<0;1,0>:ud 176:ud
-(W)     add (1|M0) r16.0<1>:ud r12.0<0;1,0>:ud 192:ud
-(W)     add (1|M0) r17.0<1>:ud r12.0<0;1,0>:ud 224:ud
+(W)     add (1|M0) r13.0<1>:ud r181.0<0;1,0>:ud r183.0<0;1,0>:ud
+(W)     add (1|M0) r14.0<1>:ud r181.0<0;1,0>:ud r184.0<0;1,0>:ud
+        sync.nop null {A@1}
+(W)     add (1|M0) r15.0<1>:ud r12.0<0;1,0>:ud 1408:ud
+(W)     add (1|M0) r16.0<1>:ud r13.0<0;1,0>:ud 1536:ud
+(W)     add (1|M0) r17.0<1>:ud r14.0<0;1,0>:ud 1792:ud
+        sync.nop null {A@1}
+(W)     add (1|M0) r13.0<1>:ud r13.0<0;1,0>:ud 128:ud
+(W)     add (1|M0) r14.0<1>:ud r14.0<0;1,0>:ud 384:ud
+        sync.nop null {A@1}
+(W)     add (1|M0) r185.0<1>:ud r14.0<0;1,0>:ud 256:ud
+(W)     add (1|M0) r186.0<1>:ud r14.0<0;1,0>:ud 512:ud
+(W)     add (1|M0) r187.0<1>:ud r14.0<0;1,0>:ud 768:ud
+(W)     add (1|M0) r188.0<1>:ud r17.0<0;1,0>:ud 256:ud
+(W)     add (1|M0) r189.0<1>:ud r17.0<0;1,0>:ud 512:ud
+(W)     add (1|M0) r190.0<1>:ud r17.0<0;1,0>:ud 768:ud
         sync.nop null {A@1}
 // Each 1408-byte row has eight 176-byte blocks. Load the first block and its activations.
 (W)     send.ugm (1|M0) r64 r12 null:0 a0.1 0x2214B500 {ExBSO,$8}
 (W)     send.ugm (1|M0) r65 r13 null:0 a0.1 0x2214C500 {ExBSO,$9}
-(W)     send.ugm (1|M0) r66 r14 null:0 a0.1 0x2244E500 {ExBSO,$10}
-        send.ugm (8|M0) r32 r4 null:0 a0.0 0x22403500 {ExBSO,$0}
-        send.ugm (8|M0) r36 r5 null:0 a0.0 0x22403500 {ExBSO,$1}
-        send.ugm (8|M0) r40 r6 null:0 a0.0 0x22403500 {ExBSO,$2}
-        send.ugm (8|M0) r44 r7 null:0 a0.0 0x22403500 {ExBSO,$3}
-        send.ugm (8|M0) r48 r8 null:0 a0.0 0x22403500 {ExBSO,$4}
-        send.ugm (8|M0) r52 r9 null:0 a0.0 0x22403500 {ExBSO,$5}
-        send.ugm (8|M0) r56 r10 null:0 a0.0 0x22403500 {ExBSO,$6}
-        send.ugm (8|M0) r60 r11 null:0 a0.0 0x22403500 {ExBSO,$7}
+(W)     send.ugm (1|M0) r66 r14 null:0 a0.1 0x2214C500 {ExBSO,$10}
+(W)     send.ugm (1|M0) r67 r185 null:0 a0.1 0x2214C500 {ExBSO,$14}
+(W)     send.ugm (1|M0) r68 r186 null:0 a0.1 0x2214C500 {ExBSO,$4}
+(W)     send.ugm (1|M0) r69 r187 null:0 a0.1 0x2214C500 {ExBSO,$5}
+(W)     send.ugm (16|M0) r32 r4 null:0 a0.0 0x24803500 {ExBSO,$0}
+(W)     send.ugm (16|M0) r40 r6 null:0 a0.0 0x24803500 {ExBSO,$1}
+(W)     send.ugm (16|M0) r48 r8 null:0 a0.0 0x24803500 {ExBSO,$2}
+(W)     send.ugm (16|M0) r56 r10 null:0 a0.0 0x24803500 {ExBSO,$3}
 // Pipeline four pairs. Keep the odd weights in flight on $11..13 while consuming the even block.
 // Alternate x between r32..63 and r128..159. Both blocks feed r20 in the original order.
 Lblock:
 (W)     send.ugm (1|M0) r72 r15 null:0 a0.1 0x2214B500 {ExBSO,$11}
 (W)     send.ugm (1|M0) r73 r16 null:0 a0.1 0x2214C500 {ExBSO,$12}
-(W)     send.ugm (1|M0) r74 r17 null:0 a0.1 0x2244E500 {ExBSO,$13}
+(W)     send.ugm (1|M0) r74 r17 null:0 a0.1 0x2214C500 {ExBSO,$13}
+(W)     send.ugm (1|M0) r75 r188 null:0 a0.1 0x2214C500 {ExBSO,$15}
+(W)     send.ugm (1|M0) r76 r189 null:0 a0.1 0x2214C500 {ExBSO,$6}
+(W)     send.ugm (1|M0) r77 r190 null:0 a0.1 0x2214C500 {ExBSO,$7}
 (W)     add (1|M0) r3.2<1>:d r3.2<0;1,0>:d -1:w
 (W)     cmp (1|M0) (gt)f0.0 null<1>:d r3.2<0;1,0>:d 0:w {A@1}
 // Reuse $0..7 for the next x loads as soon as the current x arrives. Wait on $8..10 only at unpack.
-        sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
+        sync.allwr ($0,$1,$2,$3)
         add (8|M0) r4.0<1>:ud r4.0<1;1,0>:ud 1024:uw
         add (8|M0) r5.0<1>:ud r5.0<1;1,0>:ud 1024:uw
         add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 1024:uw
@@ -66,15 +88,11 @@ Lblock:
         add (8|M0) r10.0<1>:ud r10.0<1;1,0>:ud 1024:uw
         add (8|M0) r11.0<1>:ud r11.0<1;1,0>:ud 1024:uw
         sync.nop null {A@1}
-        send.ugm (8|M0) r128 r4 null:0 a0.0 0x22403500 {ExBSO,$0}
-        send.ugm (8|M0) r132 r5 null:0 a0.0 0x22403500 {ExBSO,$1}
-        send.ugm (8|M0) r136 r6 null:0 a0.0 0x22403500 {ExBSO,$2}
-        send.ugm (8|M0) r140 r7 null:0 a0.0 0x22403500 {ExBSO,$3}
-        send.ugm (8|M0) r144 r8 null:0 a0.0 0x22403500 {ExBSO,$4}
-        send.ugm (8|M0) r148 r9 null:0 a0.0 0x22403500 {ExBSO,$5}
-        send.ugm (8|M0) r152 r10 null:0 a0.0 0x22403500 {ExBSO,$6}
-        send.ugm (8|M0) r156 r11 null:0 a0.0 0x22403500 {ExBSO,$7}
-        sync.allwr ($8,$9,$10)
+(W)     send.ugm (16|M0) r128 r4 null:0 a0.0 0x24803500 {ExBSO,$0}
+(W)     send.ugm (16|M0) r136 r6 null:0 a0.0 0x24803500 {ExBSO,$1}
+(W)     send.ugm (16|M0) r144 r8 null:0 a0.0 0x24803500 {ExBSO,$2}
+(W)     send.ugm (16|M0) r152 r10 null:0 a0.0 0x24803500 {ExBSO,$3}
+        sync.allwr ($8,$9,$10,$14,$4,$5)
 // Bytes 0..3 hold d and dmin. Decode eight 6-bit scales and minima from the next three words.
 // The last four use a nibble from word 3 and two high bits from the corresponding earlier byte.
 (W)     mov (2|M0) r23.0<1>:f r64.0<1;1,0>:hf
@@ -184,22 +202,22 @@ Lblock:
         mad (8|M0) r90.0<1>:f r25.2<0;0>:f r90.0<1;0>:f r24.2<0>:f {F@4}
         mad (8|M0) r91.0<1>:f r25.3<0;0>:f r91.0<1;0>:f r24.3<0>:f {F@4}
         sync.nop null {A@1}
-        mul (8|M0) acc0.0<1>:f r100.0<1;1,0>:f r35.0<1;1,0>:f
+        mul (8|M0) acc0.0<1>:f r100.0<1;1,0>:f r38.0<1;1,0>:f
         mul (8|M0) acc1.0<1>:f r101.0<1;1,0>:f r39.0<1;1,0>:f
-        mul (8|M0) acc2.0<1>:f r102.0<1;1,0>:f r43.0<1;1,0>:f
+        mul (8|M0) acc2.0<1>:f r102.0<1;1,0>:f r46.0<1;1,0>:f
         mul (8|M0) acc3.0<1>:f r103.0<1;1,0>:f r47.0<1;1,0>:f
-        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r96.0<1;0>:f r34.0<1>:f
-        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r97.0<1;0>:f r38.0<1>:f
-        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r98.0<1;0>:f r42.0<1>:f
-        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r99.0<1;0>:f r46.0<1>:f
-        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r92.0<1;0>:f r33.0<1>:f
-        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r93.0<1;0>:f r37.0<1>:f
-        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r94.0<1;0>:f r41.0<1>:f
-        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r95.0<1;0>:f r45.0<1>:f
+        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r96.0<1;0>:f r36.0<1>:f
+        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r97.0<1;0>:f r37.0<1>:f
+        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r98.0<1;0>:f r44.0<1>:f
+        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r99.0<1;0>:f r45.0<1>:f
+        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r92.0<1;0>:f r34.0<1>:f
+        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r93.0<1;0>:f r35.0<1>:f
+        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r94.0<1;0>:f r42.0<1>:f
+        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r95.0<1;0>:f r43.0<1>:f
         mad (8|M0) r108.0<1>:f acc0.0<1;0>:f r88.0<1;0>:f r32.0<1>:f
-        mad (8|M0) r109.0<1>:f acc1.0<1;0>:f r89.0<1;0>:f r36.0<1>:f
+        mad (8|M0) r109.0<1>:f acc1.0<1;0>:f r89.0<1;0>:f r33.0<1>:f
         mad (8|M0) r110.0<1>:f acc2.0<1;0>:f r90.0<1;0>:f r40.0<1>:f
-        mad (8|M0) r111.0<1>:f acc3.0<1;0>:f r91.0<1;0>:f r44.0<1>:f
+        mad (8|M0) r111.0<1>:f acc3.0<1;0>:f r91.0<1;0>:f r41.0<1>:f
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r108.0<1;1,0>:f {A@1}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r109.0<1;1,0>:f {A@1}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r110.0<1;1,0>:f {A@1}
@@ -229,47 +247,56 @@ Lblock:
         mad (8|M0) r170.0<1>:f r25.6<0;0>:f r170.0<1;0>:f r24.6<0>:f {F@4}
         mad (8|M0) r171.0<1>:f r25.7<0;0>:f r171.0<1;0>:f r24.7<0>:f {F@4}
 // Start the dot products with bytes 3 and 2 as bytes 1 and 0 finish dequantization.
-        mul (8|M0) acc0.0<1>:f r172.0<1;1,0>:f r51.0<1;1,0>:f {F@4}
+        mul (8|M0) acc0.0<1>:f r172.0<1;1,0>:f r54.0<1;1,0>:f {F@4}
         mad (8|M0) r164.0<1>:f r25.4<0;0>:f r164.0<1;0>:f r24.4<0>:f {F@4}
         mul (8|M0) acc1.0<1>:f r173.0<1;1,0>:f r55.0<1;1,0>:f {F@4}
         mad (8|M0) r165.0<1>:f r25.5<0;0>:f r165.0<1;0>:f r24.5<0>:f {F@4}
-        mul (8|M0) acc2.0<1>:f r174.0<1;1,0>:f r59.0<1;1,0>:f {F@4}
+        mul (8|M0) acc2.0<1>:f r174.0<1;1,0>:f r62.0<1;1,0>:f {F@4}
         mad (8|M0) r166.0<1>:f r25.6<0;0>:f r166.0<1;0>:f r24.6<0>:f {F@4}
         mul (8|M0) acc3.0<1>:f r175.0<1;1,0>:f r63.0<1;1,0>:f {F@4}
         mad (8|M0) r167.0<1>:f r25.7<0;0>:f r167.0<1;0>:f r24.7<0>:f {F@4}
-        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r168.0<1;0>:f r50.0<1>:f {F@4}
+        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r168.0<1;0>:f r52.0<1>:f {F@4}
         mad (8|M0) r160.0<1>:f r25.4<0;0>:f r160.0<1;0>:f r24.4<0>:f {F@4}
-        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r169.0<1;0>:f r54.0<1>:f {F@4}
+        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r169.0<1;0>:f r53.0<1>:f {F@4}
         mad (8|M0) r161.0<1>:f r25.5<0;0>:f r161.0<1;0>:f r24.5<0>:f {F@4}
-        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r170.0<1;0>:f r58.0<1>:f {F@4}
+        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r170.0<1;0>:f r60.0<1>:f {F@4}
         mad (8|M0) r162.0<1>:f r25.6<0;0>:f r162.0<1;0>:f r24.6<0>:f {F@4}
-        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r171.0<1;0>:f r62.0<1>:f {F@4}
+        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r171.0<1;0>:f r61.0<1>:f {F@4}
         mad (8|M0) r163.0<1>:f r25.7<0;0>:f r163.0<1;0>:f r24.7<0>:f {F@4}
-        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r164.0<1;0>:f r49.0<1>:f {F@4}
-        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r165.0<1;0>:f r53.0<1>:f {F@4}
-        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r166.0<1;0>:f r57.0<1>:f {F@4}
-        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r167.0<1;0>:f r61.0<1>:f {F@4}
+        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r164.0<1;0>:f r50.0<1>:f {F@4}
+        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r165.0<1;0>:f r51.0<1>:f {F@4}
+        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r166.0<1;0>:f r58.0<1>:f {F@4}
+        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r167.0<1;0>:f r59.0<1>:f {F@4}
         mad (8|M0) r108.0<1>:f acc0.0<1;0>:f r160.0<1;0>:f r48.0<1>:f {F@4}
-        mad (8|M0) r109.0<1>:f acc1.0<1;0>:f r161.0<1;0>:f r52.0<1>:f {F@4}
+        mad (8|M0) r109.0<1>:f acc1.0<1;0>:f r161.0<1;0>:f r49.0<1>:f {F@4}
         mad (8|M0) r110.0<1>:f acc2.0<1;0>:f r162.0<1;0>:f r56.0<1>:f {F@4}
-        mad (8|M0) r111.0<1>:f acc3.0<1;0>:f r163.0<1;0>:f r60.0<1>:f {F@4}
+        mad (8|M0) r111.0<1>:f acc3.0<1;0>:f r163.0<1;0>:f r57.0<1>:f {F@4}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r108.0<1;1,0>:f {A@1}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r109.0<1;1,0>:f {A@1}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r110.0<1;1,0>:f {A@1}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r111.0<1;1,0>:f {A@1}
-        sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7,$11,$12,$13)
+        sync.allwr ($0,$1,$2,$3,$11,$12,$13,$15,$6,$7)
 // Avoid reading beyond the row on the last pair. Otherwise start the next even block now.
 (W&~f0.0) jmpi Llast
-(W)     add (1|M0) r12.0<1>:ud r12.0<0;1,0>:ud 352:uw
-(W)     add (1|M0) r13.0<1>:ud r13.0<0;1,0>:ud 352:uw
-(W)     add (1|M0) r14.0<1>:ud r14.0<0;1,0>:ud 352:uw
-(W)     add (1|M0) r15.0<1>:ud r15.0<0;1,0>:ud 352:uw
-(W)     add (1|M0) r16.0<1>:ud r16.0<0;1,0>:ud 352:uw
-(W)     add (1|M0) r17.0<1>:ud r17.0<0;1,0>:ud 352:uw
+(W)     add (1|M0) r12.0<1>:ud r12.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r185.0<1>:ud r185.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r189.0<1>:ud r189.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r190.0<1>:ud r190.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r13.0<1>:ud r13.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r14.0<1>:ud r14.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r15.0<1>:ud r15.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r16.0<1>:ud r16.0<0;1,0>:ud 2816:uw
+(W)     add (1|M0) r17.0<1>:ud r17.0<0;1,0>:ud 2816:uw
         sync.nop null {A@1}
 (W)     send.ugm (1|M0) r64 r12 null:0 a0.1 0x2214B500 {ExBSO,$8}
 (W)     send.ugm (1|M0) r65 r13 null:0 a0.1 0x2214C500 {ExBSO,$9}
-(W)     send.ugm (1|M0) r66 r14 null:0 a0.1 0x2244E500 {ExBSO,$10}
+(W)     send.ugm (1|M0) r66 r14 null:0 a0.1 0x2214C500 {ExBSO,$10}
+(W)     send.ugm (1|M0) r67 r185 null:0 a0.1 0x2214C500 {ExBSO,$14}
+(W)     send.ugm (1|M0) r68 r186 null:0 a0.1 0x2214C500 {ExBSO,$4}
+(W)     send.ugm (1|M0) r69 r187 null:0 a0.1 0x2214C500 {ExBSO,$5}
         add (8|M0) r4.0<1>:ud r4.0<1;1,0>:ud 1024:uw
         add (8|M0) r5.0<1>:ud r5.0<1;1,0>:ud 1024:uw
         add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 1024:uw
@@ -279,14 +306,10 @@ Lblock:
         add (8|M0) r10.0<1>:ud r10.0<1;1,0>:ud 1024:uw
         add (8|M0) r11.0<1>:ud r11.0<1;1,0>:ud 1024:uw
         sync.nop null {A@1}
-        send.ugm (8|M0) r32 r4 null:0 a0.0 0x22403500 {ExBSO,$0}
-        send.ugm (8|M0) r36 r5 null:0 a0.0 0x22403500 {ExBSO,$1}
-        send.ugm (8|M0) r40 r6 null:0 a0.0 0x22403500 {ExBSO,$2}
-        send.ugm (8|M0) r44 r7 null:0 a0.0 0x22403500 {ExBSO,$3}
-        send.ugm (8|M0) r48 r8 null:0 a0.0 0x22403500 {ExBSO,$4}
-        send.ugm (8|M0) r52 r9 null:0 a0.0 0x22403500 {ExBSO,$5}
-        send.ugm (8|M0) r56 r10 null:0 a0.0 0x22403500 {ExBSO,$6}
-        send.ugm (8|M0) r60 r11 null:0 a0.0 0x22403500 {ExBSO,$7}
+(W)     send.ugm (16|M0) r32 r4 null:0 a0.0 0x24803500 {ExBSO,$0}
+(W)     send.ugm (16|M0) r40 r6 null:0 a0.0 0x24803500 {ExBSO,$1}
+(W)     send.ugm (16|M0) r48 r8 null:0 a0.0 0x24803500 {ExBSO,$2}
+(W)     send.ugm (16|M0) r56 r10 null:0 a0.0 0x24803500 {ExBSO,$3}
 Llast:
 (W)     mov (2|M0) r23.0<1>:f r72.0<1;1,0>:hf
 (W)     and (1|M0) r22.0<1>:ud r72.1<0;1,0>:ud 0x3F3F3F3F:ud
@@ -392,22 +415,22 @@ Llast:
         mad (8|M0) r90.0<1>:f r25.2<0;0>:f r90.0<1;0>:f r24.2<0>:f {F@4}
         mad (8|M0) r91.0<1>:f r25.3<0;0>:f r91.0<1;0>:f r24.3<0>:f {F@4}
         sync.nop null {A@1}
-        mul (8|M0) acc0.0<1>:f r100.0<1;1,0>:f r131.0<1;1,0>:f
+        mul (8|M0) acc0.0<1>:f r100.0<1;1,0>:f r134.0<1;1,0>:f
         mul (8|M0) acc1.0<1>:f r101.0<1;1,0>:f r135.0<1;1,0>:f
-        mul (8|M0) acc2.0<1>:f r102.0<1;1,0>:f r139.0<1;1,0>:f
+        mul (8|M0) acc2.0<1>:f r102.0<1;1,0>:f r142.0<1;1,0>:f
         mul (8|M0) acc3.0<1>:f r103.0<1;1,0>:f r143.0<1;1,0>:f
-        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r96.0<1;0>:f r130.0<1>:f
-        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r97.0<1;0>:f r134.0<1>:f
-        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r98.0<1;0>:f r138.0<1>:f
-        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r99.0<1;0>:f r142.0<1>:f
-        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r92.0<1;0>:f r129.0<1>:f
-        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r93.0<1;0>:f r133.0<1>:f
-        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r94.0<1;0>:f r137.0<1>:f
-        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r95.0<1;0>:f r141.0<1>:f
+        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r96.0<1;0>:f r132.0<1>:f
+        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r97.0<1;0>:f r133.0<1>:f
+        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r98.0<1;0>:f r140.0<1>:f
+        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r99.0<1;0>:f r141.0<1>:f
+        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r92.0<1;0>:f r130.0<1>:f
+        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r93.0<1;0>:f r131.0<1>:f
+        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r94.0<1;0>:f r138.0<1>:f
+        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r95.0<1;0>:f r139.0<1>:f
         mad (8|M0) r108.0<1>:f acc0.0<1;0>:f r88.0<1;0>:f r128.0<1>:f
-        mad (8|M0) r109.0<1>:f acc1.0<1;0>:f r89.0<1;0>:f r132.0<1>:f
+        mad (8|M0) r109.0<1>:f acc1.0<1;0>:f r89.0<1;0>:f r129.0<1>:f
         mad (8|M0) r110.0<1>:f acc2.0<1;0>:f r90.0<1;0>:f r136.0<1>:f
-        mad (8|M0) r111.0<1>:f acc3.0<1;0>:f r91.0<1;0>:f r140.0<1>:f
+        mad (8|M0) r111.0<1>:f acc3.0<1;0>:f r91.0<1;0>:f r137.0<1>:f
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r108.0<1;1,0>:f {A@1}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r109.0<1;1,0>:f {A@1}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r110.0<1;1,0>:f {A@1}
@@ -436,30 +459,30 @@ Llast:
         mad (8|M0) r169.0<1>:f r25.5<0;0>:f r169.0<1;0>:f r24.5<0>:f {F@4}
         mad (8|M0) r170.0<1>:f r25.6<0;0>:f r170.0<1;0>:f r24.6<0>:f {F@4}
         mad (8|M0) r171.0<1>:f r25.7<0;0>:f r171.0<1;0>:f r24.7<0>:f {F@4}
-        mul (8|M0) acc0.0<1>:f r172.0<1;1,0>:f r147.0<1;1,0>:f {F@4}
+        mul (8|M0) acc0.0<1>:f r172.0<1;1,0>:f r150.0<1;1,0>:f {F@4}
         mad (8|M0) r164.0<1>:f r25.4<0;0>:f r164.0<1;0>:f r24.4<0>:f {F@4}
         mul (8|M0) acc1.0<1>:f r173.0<1;1,0>:f r151.0<1;1,0>:f {F@4}
         mad (8|M0) r165.0<1>:f r25.5<0;0>:f r165.0<1;0>:f r24.5<0>:f {F@4}
-        mul (8|M0) acc2.0<1>:f r174.0<1;1,0>:f r155.0<1;1,0>:f {F@4}
+        mul (8|M0) acc2.0<1>:f r174.0<1;1,0>:f r158.0<1;1,0>:f {F@4}
         mad (8|M0) r166.0<1>:f r25.6<0;0>:f r166.0<1;0>:f r24.6<0>:f {F@4}
         mul (8|M0) acc3.0<1>:f r175.0<1;1,0>:f r159.0<1;1,0>:f {F@4}
         mad (8|M0) r167.0<1>:f r25.7<0;0>:f r167.0<1;0>:f r24.7<0>:f {F@4}
-        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r168.0<1;0>:f r146.0<1>:f {F@4}
+        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r168.0<1;0>:f r148.0<1>:f {F@4}
         mad (8|M0) r160.0<1>:f r25.4<0;0>:f r160.0<1;0>:f r24.4<0>:f {F@4}
-        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r169.0<1;0>:f r150.0<1>:f {F@4}
+        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r169.0<1;0>:f r149.0<1>:f {F@4}
         mad (8|M0) r161.0<1>:f r25.5<0;0>:f r161.0<1;0>:f r24.5<0>:f {F@4}
-        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r170.0<1;0>:f r154.0<1>:f {F@4}
+        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r170.0<1;0>:f r156.0<1>:f {F@4}
         mad (8|M0) r162.0<1>:f r25.6<0;0>:f r162.0<1;0>:f r24.6<0>:f {F@4}
-        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r171.0<1;0>:f r158.0<1>:f {F@4}
+        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r171.0<1;0>:f r157.0<1>:f {F@4}
         mad (8|M0) r163.0<1>:f r25.7<0;0>:f r163.0<1;0>:f r24.7<0>:f {F@4}
-        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r164.0<1;0>:f r145.0<1>:f {F@4}
-        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r165.0<1;0>:f r149.0<1>:f {F@4}
-        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r166.0<1;0>:f r153.0<1>:f {F@4}
-        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r167.0<1;0>:f r157.0<1>:f {F@4}
+        mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r164.0<1;0>:f r146.0<1>:f {F@4}
+        mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r165.0<1;0>:f r147.0<1>:f {F@4}
+        mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r166.0<1;0>:f r154.0<1>:f {F@4}
+        mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r167.0<1;0>:f r155.0<1>:f {F@4}
         mad (8|M0) r108.0<1>:f acc0.0<1;0>:f r160.0<1;0>:f r144.0<1>:f {F@4}
-        mad (8|M0) r109.0<1>:f acc1.0<1;0>:f r161.0<1;0>:f r148.0<1>:f {F@4}
+        mad (8|M0) r109.0<1>:f acc1.0<1;0>:f r161.0<1;0>:f r145.0<1>:f {F@4}
         mad (8|M0) r110.0<1>:f acc2.0<1;0>:f r162.0<1;0>:f r152.0<1>:f {F@4}
-        mad (8|M0) r111.0<1>:f acc3.0<1;0>:f r163.0<1;0>:f r156.0<1>:f {F@4}
+        mad (8|M0) r111.0<1>:f acc3.0<1;0>:f r163.0<1;0>:f r153.0<1>:f {F@4}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r108.0<1;1,0>:f {A@1}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r109.0<1;1,0>:f {A@1}
         add (8|M0) r20.0<1>:f r20.0<1;1,0>:f r110.0<1;1,0>:f {A@1}
@@ -478,14 +501,21 @@ Llast:
 // The two accumulators preserve the logical SIMD16 order of dense_proj_q8.
 Lrates:
 (W)     mov (8|M0) r16.0<1>:uw 0x76543210:v
-(W)     shl (1|M0) r17.0<1>:ud r3.0<0;1,0>:ud 11:w
-(W)     shl (1|M0) r14.0<1>:ud r3.0<0;1,0>:ud 7:w
+// Eight rows share a tile: 128-byte weight pieces and 16-byte scale pieces take turns by row.
+(W)     and (1|M0) r17.1<1>:ud r3.0<0;1,0>:ud 7:w
+(W)     and (1|M0) r17.2<1>:ud r3.0<0;1,0>:ud -8:w
+(W)     shl (1|M0) r17.3<1>:ud r17.1<0;1,0>:ud 7:w {I@2}
+(W)     shl (1|M0) r17.4<1>:ud r17.1<0;1,0>:ud 4:w
+(W)     shl (1|M0) r17.5<1>:ud r17.2<0;1,0>:ud 11:w {I@3}
+(W)     shl (1|M0) r17.6<1>:ud r17.2<0;1,0>:ud 7:w
+(W)     add (1|M0) r17.0<1>:ud r17.5<0;1,0>:ud r17.3<0;1,0>:ud {I@2}
+(W)     add (1|M0) r14.0<1>:ud r17.6<0;1,0>:ud r17.4<0;1,0>:ud {I@2}
 (W)     shl (1|M0) r15.0<1>:ud r3.0<0;1,0>:ud 2:w
 (W)     mov (1|M0) r3.2<1>:d 8:w
         shl (8|M0) r4.0<1>:ud r16.0<1;1,0>:uw 6:w {A@1}
         shl (8|M0) r12.0<1>:ud r16.0<1;1,0>:uw 4:w
         add (8|M0) r12.0<1>:ud r12.0<1;1,0>:ud r17.0<0;1,0>:ud {A@1}
-        add (8|M0) r13.0<1>:ud r12.0<1;1,0>:ud 128:uw {A@1}
+        add (8|M0) r13.0<1>:ud r12.0<1;1,0>:ud 1024:uw {A@1}
         add (8|M0) r5.0<1>:ud r4.0<1;1,0>:ud 16:uw
         add (8|M0) r6.0<1>:ud r4.0<1;1,0>:ud 32:uw
         add (8|M0) r7.0<1>:ud r4.0<1;1,0>:ud 48:uw
@@ -510,7 +540,7 @@ Lpanels:
 (W)     send.ugm (1|M0) r72 r14 null:0 a0.4 0x2210B500 {ExBSO,$10}
 (W)     add (1|M0) r3.2<1>:d r3.2<0;1,0>:d -1:w
 (W)     cmp (1|M0) (gt)f0.0 null<1>:d r3.2<0;1,0>:d 0:w {A@1}
-        sync.allwr ($8,$9,$10)
+        sync.allwr ($8,$9,$10,$14,$4,$5)
 (W)     mov (1|M0) r74.0<1>:f r72.0<0;1,0>:hf
 (W)     mov (1|M0) r74.1<1>:f r72.0<0;1,0>:hf
 (W)     mov (1|M0) r74.2<1>:f r72.1<0;1,0>:hf
@@ -629,9 +659,9 @@ Lpanels:
         add (8|M0) r9.0<1>:ud r9.0<1;1,0>:ud 1024:uw
         add (8|M0) r10.0<1>:ud r10.0<1;1,0>:ud 1024:uw
         add (8|M0) r11.0<1>:ud r11.0<1;1,0>:ud 1024:uw
-        add (8|M0) r12.0<1>:ud r12.0<1;1,0>:ud 256:uw
-        add (8|M0) r13.0<1>:ud r13.0<1;1,0>:ud 256:uw
-(W)     add (1|M0) r14.0<1>:ud r14.0<0;1,0>:ud 16:uw
+        add (8|M0) r12.0<1>:ud r12.0<1;1,0>:ud 2048:uw
+        add (8|M0) r13.0<1>:ud r13.0<1;1,0>:ud 2048:uw
+(W)     add (1|M0) r14.0<1>:ud r14.0<0;1,0>:ud 128:uw
         sync.nop null {A@1}
 (W&f0.0) jmpi Lpanels
 // Reduce adjacent pairs within each group of eight and combine the two halves last.

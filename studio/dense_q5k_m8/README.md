@@ -1,0 +1,36 @@
+# dense_q5k_m8
+
+Multiplies Q5_K weights with 1 to 8 tokens of FP32 activations.
+
+## Where it runs
+
+- Until 2026-12-24 also the MTP check with `f32` key/value cache: the GDN projection, 12,288 rows of 2,048, 2 to 8 tokens. That is now
+  `dense_q5k_gdn_verify`, the same kernel for weights with eight rows interleaved.
+- MTP draft and its cache: `eh_proj`, 2,048 rows of 4,096. Those weights are the draft's own.
+
+MTP drafts at most 4 tokens, so its check has at most 5. Longer drafts (DFlash 2, n-gram) reach 8.
+
+## Baseline (2026-12-24)
+
+The memory limit is about 71 GB/s here.
+
+| Shape | GB/s |
+|---|---:|
+| GDN projection, 1 to 8 tokens | 71.1, 70.7, 69.2, 68.4, 66.8, 64.3, 58.2, 52.1 |
+| `eh_proj` in the draft, 4 tokens | 62.8 |
+| `eh_proj` in the draft cache, 4 and 8 tokens | 60.3, 42.9 |
+
+Up to 5 tokens memory sets the pace. From 6 on arithmetic does.
+
+## Tried
+
+| Change | Speed |
+|---|---:|
+| `grf256` | 0.70-1.01x |
+| `unroll2` | 0.96-1.00x |
+| Activations loaded 16 lanes wide, old weight order | 1.00x |
+| Eight rows a thread, new weight order, 1 to 5 tokens | 0.97-1.00x |
+| Eight rows a thread, new weight order, 6, 7, 8 tokens | 1.03-1.06x, 1.12-1.16x, 1.25-1.30x |
+| One row a thread, new weight order in 32-byte pieces, 1 to 5 tokens | 0.99-1.00x |
+
+The new weight order is described in `studio/dense_q5k_prefill/README.md`.

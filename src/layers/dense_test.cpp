@@ -17,6 +17,21 @@ using namespace zero;
 void refuses_bad_buffers() {
   // Row counts whose byte size wraps to zero: 2^60 * 144 and 2^61 * 136 are multiples of 2^64.
   test_require(!qwen4_ze_interleave_q4k({},size_t(1)<<60,256,{}),"Q4_K interleave took a wrapping row count");
+  test_require(!qwen4_ze_interleave_q5k({},size_t(1)<<60,256,{}),"Q5_K interleave took a wrapping row count");
+  {
+    constexpr size_t rows=16,blocks=3;
+    std::vector<uint8_t> raw(rows*blocks*176),mixed(raw.size());
+    for (size_t i=0;i<raw.size();++i) raw[i]=uint8_t(i*37+i/251);
+    test_ok(qwen4_ze_interleave_q5k(raw,rows,blocks*256,mixed));
+    for (size_t r=0;r<rows;++r) for (size_t b=0;b<blocks;++b) for (size_t i=0;i<176;++i) {
+      const size_t lane=r%8, at=(r/8*blocks+b)*1408+
+          (i<16?16*lane+i:i<48?128+32*lane+i-16:384+(i-48)/32*256+32*lane+(i-48)%32);
+      test_require(mixed[at]==raw[(r*blocks+b)*176+i],"Q5_K interleave put a byte in the wrong place");
+    }
+    test_require(!qwen4_ze_interleave_q5k(raw,rows-4,blocks*256,mixed) &&
+                 !qwen4_ze_interleave_q5k(raw,rows,blocks*256+32,mixed) &&
+                 !qwen4_ze_interleave_q5k(raw,rows,blocks*256,raw),"Q5_K interleave took an unusable shape");
+  }
   test_require(!qwen4_ze_interleave_iq4xs({},size_t(1)<<61,256,{}),"IQ4_XS interleave took a wrapping row count");
   std::vector<uint8_t> q4(8*144+1), iq(8*136+1), q6(210+212);
   const std::span<uint8_t> a(q4), b(iq), c(q6);

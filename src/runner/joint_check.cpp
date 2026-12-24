@@ -110,7 +110,7 @@ Status check(int argc,char** argv) {
     }
     if (profile_joint && options.draft && !a->profile().contains("draft screen pair"))
       return failure("missing paired MTP screening in joint profile",ErrorCode::validation);
-    if (profile_joint && !a->profile().contains(packed?"joint q8_xmx_verify":"joint dense_q5k_m8"))
+    if (profile_joint && !a->profile().contains(packed?"joint q8_xmx_verify":"joint dense_q5k_gdn_verify"))
       return failure("missing shared target projection in joint profile",ErrorCode::validation);
     if(got_a!=want_a.tokens||got_b!=want_b.tokens)return failure("joint token sequence differs",ErrorCode::validation);
     for(auto pair:{std::pair{a.get(),&want_a},std::pair{b.get(),&want_b}}) {

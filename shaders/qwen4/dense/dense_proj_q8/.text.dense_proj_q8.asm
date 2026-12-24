@@ -47,6 +47,11 @@ L360:
 (W)     or (1|M0)                r4.0<1>:d     r101.0<0;1,0>:d   1:w               {Compacted}
 (W)     sel (1|M0)    (lt)f0.0   r3.0<1>:ud    r101.0<0;1,0>:ud  r2.2<0;1,0>:ud   {I@2}
 (W)     sel (1|M0)    (lt)f0.0   r5.0<1>:ud    r4.0<0;1,0>:ud    r2.2<0;1,0>:ud   {I@2}
+// Eight rows share a tile: 128-byte weight pieces (8 panels) and 16-byte scale pieces take turns by row.
+(W)     and (1|M0)               r120.0<1>:ud  r3.0<0;1,0>:ud    7:w               {I@2}
+(W)     and (1|M0)               r120.1<1>:ud  r5.0<0;1,0>:ud    7:w               {I@2}
+(W)     and (1|M0)               r3.0<1>:ud    r3.0<0;1,0>:ud    -8:w
+(W)     and (1|M0)               r5.0<1>:ud    r5.0<0;1,0>:ud    -8:w
 (W)     mul (1|M0)               acc0.0<1>:d   r3.0<0;1,0>:d     r101.2<0;1,0>:uw {Compacted,I@2}
         mov (16|M0)              r105.0<1>:f   0.0:f                               {Compacted}
         mov (16|M0)              r112.0<1>:f   0.0:f                               {Compacted}
@@ -59,6 +64,21 @@ L360:
 (W)     mov (1|M0)               r101.5<1>:d   r1.4<0;1,0>:d                   
 (W)     mov (1|M0)               r101.6<1>:d   r1.5<0;1,0>:d                   
 (W)     mach (1|M0)              r108.0<1>:d   r5.0<0;1,0>:d     r101.1<0;1,0>:d  {Compacted}
+(W)     shl (1|M0)               r120.4<1>:ud  r120.0<0;1,0>:ud  4:w
+(W)     shl (1|M0)               r120.5<1>:ud  r120.1<0;1,0>:ud  4:w
+(W)     shl (1|M0)               r120.6<1>:ud  r120.0<0;1,0>:ud  3:w
+(W)     shl (1|M0)               r120.7<1>:ud  r120.1<0;1,0>:ud  3:w
+// Scale bases in r120.2 and r120.3, then the panel bases.
+(W)     add (1|M0)               r120.2<1>:d   r107.0<0;1,0>:d   r120.4<0;1,0>:d  {I@4}
+(W)     add (1|M0)               r120.3<1>:d   r108.0<0;1,0>:d   r120.5<0;1,0>:d  {I@4}
+(W)     add (1|M0)               r107.0<1>:d   r107.0<0;1,0>:d   r120.6<0;1,0>:d  {I@4}
+(W)     add (1|M0)               r108.0<1>:d   r108.0<0;1,0>:d   r120.7<0;1,0>:d  {I@4}
+// r116 = panel offset of lane q: q % 8 + q / 8 * 64. r118 = byte offset of its scale dword: q & 12.
+        shr (16|M0)              r116.0<1>:ud  r103.0<1;1,0>:ud  3:w
+        and (16|M0)              r118.0<1>:d   r103.0<1;1,0>:d   12:w
+        mul (16|M0)              r116.0<1>:d   r116.0<1;1,0>:d   56:w               {I@2}
+        add (16|M0)              r116.0<1>:d   r116.0<1;1,0>:d   r103.0<1;1,0>:d  {I@1}
+        sync.nop                             null                             {I@1}
 // Loop over q = lane, lane + 16, ... < panels: one 16-byte panel of each row per lane per trip.
 // Byte offsets and 64-bit addresses of this trip's eight loads (x4[q * 4 + 0..3], weight row 0 and row 1 panel q, the two scale dwords).
 L552:
@@ -66,7 +86,7 @@ L552:
         shl (16|M0)              r6.0<1>:d     r4.0<1;1,0>:d     4:w               {Compacted,I@1}
         shr (16|M0)              r4.0<1>:ud    r4.0<1;1,0>:ud    28:w              
         addc (8|M0)              r8.0<1>:ud    r6.0<1;1,0>:ud    r101.2<0;1,0>:ud {AccWrEn,Compacted,I@2}
-        add (16|M0)              r19.0<1>:d    r107.0<0;1,0>:d   r103.0<1;1,0>:d  {Compacted}
+        add (16|M0)              r19.0<1>:d    r107.0<0;1,0>:d   r116.0<1;1,0>:d
         add3 (8|M0)              r10.0<1>:ud   acc0.0<1;0>:ud    r4.0<1;0>:ud      r107.1<0>:ud     {A@1}
         addc (8|M8)              r9.0<1>:ud    r7.0<1;1,0>:ud    r101.2<0;1,0>:ud {AccWrEn}
         shl (16|M0)              r24.0<1>:d    r19.0<1;1,0>:d    4:w               {Compacted,I@3}
@@ -75,10 +95,10 @@ L552:
         shr (16|M0)              r48.0<1>:ud   r19.0<1;1,0>:ud   28:w              
         mov (8|M0)               r14.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
         addc (8|M8)              r13.0<1>:ud   r9.0<1;1,0>:ud    0x10:ud              {AccWrEn,I@6}
-        and (16|M0)              r31.0<1>:d    r19.0<1;1,0>:d    -4:w               {Compacted}
+        add (16|M0)              r31.0<1>:d    r120.2<0;1,0>:d   r118.0<1;1,0>:d
         mov (8|M8)               r15.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
         addc (8|M0)              r16.0<1>:ud   r8.0<1;1,0>:ud    0x20:ud              {AccWrEn,Compacted}
-        add (16|M0)              r33.0<1>:d    r108.0<0;1,0>:d   r103.0<1;1,0>:d  {Compacted}
+        add (16|M0)              r33.0<1>:d    r108.0<0;1,0>:d   r116.0<1;1,0>:d
         mov (8|M0)               r18.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
         addc (8|M8)              r17.0<1>:ud   r9.0<1;1,0>:ud    0x20:ud              {AccWrEn}
         add (8|M0)               r83.1<2>:ud   r14.0<1;1,0>:ud   r10.0<1;1,0>:ud  {Compacted,I@7}
@@ -131,7 +151,7 @@ L552:
 // x4[q * 4 + 2]
         send.ugm (16|M0)         r54      r50     null:0  0x0            0x08803580           {A@1,$5} // wr:4+0, rd:8; load.ugm.d32x4.a64
         sync.nop                             null                             {Compacted,$4.src}
-        and (16|M0)              r62.0<1>:d    r33.0<1;1,0>:d    -4:w               {Compacted,$1.src}
+        add (16|M0)              r62.0<1>:d    r120.3<0;1,0>:d   r118.0<1;1,0>:d  {$1.src}
         add (8|M0)               r83.1<2>:ud   r26.0<1;1,0>:ud   r10.0<1;1,0>:ud  {Compacted,$2.src}
         add (8|M8)               r85.1<2>:ud   r27.0<1;1,0>:ud   r11.0<1;1,0>:ud  {Compacted}
         addc (8|M0)              r64.0<1>:ud   r101.5<0;1,0>:ud  r62.0<1;1,0>:ud  {AccWrEn,Compacted,I@3}
@@ -275,6 +295,10 @@ L552:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r10.0<1;0>:f      r60.0<1>:f       {F@3}
         mov (16|M0)              r84.0<1>:f    r81.0<4;1,0>:b                  
         cmp (16|M0)   (lt)f1.0   null<1>:d     r103.0<1;1,0>:ud  r101.1<0;1,0>:ud {I@1}
+// Sixteen panels on: two weight pieces of 64 panels, one scale piece of 128 bytes.
+        add (16|M0)              r116.0<1>:d   r116.0<1;1,0>:d   128:w
+        add (16|M0)              r118.0<1>:d   r118.0<1;1,0>:d   128:w
+        sync.nop                             null                             {I@1}
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r8.0<1;0>:f       r66.0<1>:f       {F@3}
         mov (8|M0)               r94.0<1>:f    r65.0<1;1,0>:hf                 
         mov (8|M8)               r95.0<1>:f    r65.8<1;1,0>:hf                 

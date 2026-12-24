@@ -3,7 +3,8 @@
 // bit-identical to dense_proj_q8 run on it alone; that fixes the lane split and the subgroup of 16 too.
 // x: m rows of k; y: m rows of n. Each logical subgroup of 16 handles one output row.
 // Eight rows per group of 128. y[row] = sum over 16-byte int8 panels of dot(panel, x) * scale, one half scale per
-// two consecutive panels. Weights: n rows of k int8 as words (panel * 4 + word); scales: one dword per two blocks.
+// two consecutive panels.
+// Weights and scales as pack_q8_tiles gives them: rows in tiles of eight, 128-byte weight pieces and 16-byte scale pieces by turns.
 // Sum of a value over the 16 lanes in the fixed sum16 order (an inclusive scan,
 // read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
 float sum16(float v) {
@@ -18,7 +19,7 @@ __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
 kernel void dense_proj_q8_m8(global const float4* x4, global const uint* q8_words, global const uint* q8_scales,
                             global float* y, uint k, uint n, uint m) {
   const uint first = (get_group_id(0) * 8 + get_sub_group_id()) * R, lane = get_sub_group_local_id();
-  if (first >= n || k % 32 != 0) return;
+  if (first >= n || k % 256 != 0) return;
   const uint panels = k / 16;
   // One row at a time over the whole k loop: eight tokens' sums for two rows would not fit the registers of a subgroup of 16
   // (they spilled); each row's chain is independent, so its results are the same. The activations of the second row come
@@ -31,9 +32,9 @@ kernel void dense_proj_q8_m8(global const float4* x4, global const uint* q8_word
   #pragma nounroll
   for (uint q = lane; q < panels; q += 16) {
     // The last row of an odd n repeats the final row; only the stores are guarded.
-    const uint panel = min(first + r, n - 1) * panels + q, block = panel / 2;
-    const uint4 bits = vload4(panel, q8_words);
-    const float scale = vload_half2(0, (global const half*)(q8_scales + block / 2))[block & 1];
+    const uint row = min(first + r, n - 1), tile = row / 8 * 8 * panels;
+    const uint4 bits = vload4(tile + q / 8 * 64 + row % 8 * 8 + q % 8, q8_words);
+    const float scale = vload_half(tile / 2 + q / 16 * 64 + row % 8 * 8 + q % 16 / 2, (global const half*)q8_scales);
     {
       #pragma unroll
       for (uint t = 0; t < TOKENS; ++t) {

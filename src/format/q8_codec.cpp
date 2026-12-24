@@ -80,6 +80,48 @@ Result<Q8PackedRows> pack_q8_rows(std::span<const uint8_t> raw) {
   return packed;
 }
 
+namespace {
+// Blocks a row of whole eight-row tiles, checked against the output size at `block_bytes` each.
+Result<std::size_t> tiled_row_blocks(std::size_t raw_size, std::size_t width, std::size_t out_size, std::size_t block_bytes) {
+  ZERO_ASSIGN(blocks, block_count(raw_size));
+  const std::size_t row = width / kBlockValues;
+  if (!width || width % 256 != 0 || blocks % row != 0 || blocks / row % 8 != 0)
+    return failure("Q8_0 tiles need a width of whole 256 values and a multiple of eight rows");
+  if (out_size != blocks * block_bytes) return failure("Q8_0 tiles do not fit their blocks");
+  return row;
+}
+} // namespace
+
+Status pack_q8_tiled_payload(std::span<const uint8_t> raw, std::size_t width, std::span<uint8_t> out) {
+  ZERO_ASSIGN(row, tiled_row_blocks(raw.size(), width, out.size(), kBlockValues));
+  for (std::size_t i = 0; i < raw.size() / kBlockBytes; ++i) {
+    const std::size_t r = i / row, b = i % row;
+    std::memcpy(out.data() + r / 8 * 8 * width + b / 4 * 1024 + r % 8 * 128 + b % 4 * kBlockValues,
+                raw.data() + i * kBlockBytes + kScaleBytes, kBlockValues);
+  }
+  return {};
+}
+
+Status pack_q8_tiled_scales(std::span<const uint8_t> raw, std::size_t width, std::span<uint8_t> out) {
+  ZERO_ASSIGN(row, tiled_row_blocks(raw.size(), width, out.size(), kScaleBytes));
+  for (std::size_t i = 0; i < raw.size() / kBlockBytes; ++i) {
+    const std::size_t r = i / row, b = i % row;
+    std::memcpy(out.data() + r / 8 * 8 * row * kScaleBytes + b / 8 * 128 + r % 8 * 16 + b % 8 * kScaleBytes,
+                raw.data() + i * kBlockBytes, kScaleBytes);
+  }
+  return {};
+}
+
+Result<Q8PackedRows> pack_q8_tiles(std::span<const uint8_t> raw, std::size_t width) {
+  ZERO_ASSIGN(blocks, block_count(raw.size()));
+  Q8PackedRows packed;
+  packed.payload.resize(blocks * kBlockWords);
+  packed.scales.resize((blocks + 1) / 2);
+  ZERO_CHECK(pack_q8_tiled_payload(raw, width, {reinterpret_cast<uint8_t*>(packed.payload.data()), packed.payload.size() * 4}));
+  ZERO_CHECK(pack_q8_tiled_scales(raw, width, {reinterpret_cast<uint8_t*>(packed.scales.data()), packed.scales.size() * 4}));
+  return packed;
+}
+
 Result<std::size_t> q8_row_bytes(uint32_t k) {
   if (k == 0 || k % kBlockValues != 0)
     return failure("Q8_0 row width must be a positive multiple of 32");

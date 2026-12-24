@@ -44,9 +44,12 @@ L528:
 (W)     add (1|M0)               r2.3<1>:d     r2.1<0;1,0>:d     -1:w              
 (W)     shr (1|M0)               r99.4<1>:ud   r2.0<0;1,0>:ud    2:w              
 (W)     sel (1|M0)    (lt)f0.0   r2.3<1>:ud    r2.4<0;1,0>:ud    r2.3<0;1,0>:ud   {I@2}
+// Eight rows share a tile: 128-byte weight pieces (8 panels) and 16-byte scale pieces take turns by row.
+(W)     and (1|M0)               r101.0<1>:ud  r2.3<0;1,0>:ud    7:w               {I@1}
+(W)     and (1|M0)               r101.1<1>:ud  r2.3<0;1,0>:ud    -8:w
 (W)     cmp (16|M0)   (gt)f0.1   null<1>:d     r2.2<0;1,0>:ud    0x1:uw             
-(W)     mul (1|M0)               acc0.0<1>:d   r2.3<0;1,0>:d     r98.14<0;1,0>:uw {I@2}
-(W)     mach (1|M0)              r100.0<1>:d   r2.3<0;1,0>:d     r98.7<0;1,0>:d  
+(W)     mul (1|M0)               acc0.0<1>:d   r101.1<0;1,0>:d   r98.14<0;1,0>:uw {I@2}
+(W)     mach (1|M0)              r100.0<1>:d   r101.1<0;1,0>:d   r98.7<0;1,0>:d
 (W)     mul (1|M0)               acc0.0<1>:ud  r99.4<0;1,0>:ud   0x30:uw             
 (W)     mach (1|M0)              r5.0<1>:ud    r99.4<0;1,0>:ud   0x30:ud              {AccWrEn}
 (W)     cmp (16|M0)   (gt)f0.0   null<1>:d     r2.2<0;1,0>:ud    0x2:uw             
@@ -98,15 +101,26 @@ L528:
 (W)     mov (1|M0)               r99.4<1>:uw   f1.1<0;1,0>:uw                  
 (W)     mov (1|M0)               r2.0<1>:f     r5.0<0;1,0>:f                    {Compacted}
 (W)     mov (1|M0)               r2.3<1>:ud    r4.0<0;1,0>:ud                  
+// r104 = panel offset of lane q: q % 8 + q / 8 * 64. r106 = byte offset of its scale dword: q & 12.
+        sync.nop                             null                             {A@1}
+(W)     shl (1|M0)               r101.3<1>:ud  r101.0<0;1,0>:ud  4:w
+(W)     shl (1|M0)               r101.4<1>:ud  r101.0<0;1,0>:ud  3:w
+(W)     add (1|M0)               r101.2<1>:d   r100.0<0;1,0>:d   r101.3<0;1,0>:d  {I@2}
+(W)     add (1|M0)               r100.0<1>:d   r100.0<0;1,0>:d   r101.4<0;1,0>:d  {I@2}
+        shr (16|M0)              r104.0<1>:ud  r78.0<1;1,0>:ud   3:w
+        and (16|M0)              r106.0<1>:d   r78.0<1;1,0>:d    12:w
+        mul (16|M0)              r104.0<1>:d   r104.0<1;1,0>:d   56:w               {I@2}
+        add (16|M0)              r104.0<1>:d   r104.0<1;1,0>:d   r78.0<1;1,0>:d   {I@1}
+        sync.nop                             null                             {I@1}
 L1328:
-        add (16|M0)              r4.0<1>:d     r100.0<0;1,0>:d   r78.0<1;1,0>:d   {Compacted,F@1}
+        add (16|M0)              r4.0<1>:d     r100.0<0;1,0>:d   r104.0<1;1,0>:d  {F@1}
         shl (16|M0)              r8.0<1>:d     r4.0<1;1,0>:d     4:w               {Compacted,I@1}
         shr (16|M0)              r6.0<1>:ud    r4.0<1;1,0>:ud    28:w              
         addc (8|M0)              r18.0<1>:ud   r8.0<1;1,0>:ud    r98.5<0;1,0>:ud  {AccWrEn,Compacted,I@2}
         add3 (8|M0)              r16.0<1>:ud   acc0.0<1;0>:ud    r6.0<1;0>:ud      r98.4<0>:ud      {I@2}
         addc (8|M8)              r19.0<1>:ud   r9.0<1;1,0>:ud    r98.5<0;1,0>:ud  {AccWrEn}
         add3 (8|M8)              r17.0<1>:ud   acc0.0<1;0>:ud    r7.0<1;0>:ud      r98.4<0>:ud     
-        and (16|M0)              r6.0<1>:d     r4.0<1;1,0>:d     -4:w               {Compacted}
+        add (16|M0)              r6.0<1>:d     r101.2<0;1,0>:d   r106.0<1;1,0>:d
         addc (8|M0)              r60.0<1>:ud   r98.3<0;1,0>:ud   r6.0<1;1,0>:ud   {AccWrEn,Compacted,I@1}
         add (8|M0)               r58.0<1>:ud   acc0.0<1;1,0>:ud  r98.2<0;1,0>:ud 
         addc (8|M8)              r61.0<1>:ud   r98.3<0;1,0>:ud   r7.0<1;1,0>:ud   {AccWrEn}
@@ -619,6 +633,10 @@ L8144:
 L8160:
         add (16|M0)              r78.0<1>:d    r78.0<1;1,0>:d    16:w               {Compacted}
         cmp (16|M0)   (lt)f1.1   null<1>:d     r78.0<1;1,0>:ud   r98.7<0;1,0>:ud  {I@1}
+// Sixteen panels on: two weight pieces of 64 panels, one scale piece of 128 bytes.
+        add (16|M0)              r104.0<1>:d   r104.0<1;1,0>:d   128:w
+        add (16|M0)              r106.0<1>:d   r106.0<1;1,0>:d   128:w
+        sync.nop                             null                             {I@1}
 (f1.1)  goto.b (16|M0)                       L8200                  L1328                
 L8200:
         join (16|M0)                         L11632                                

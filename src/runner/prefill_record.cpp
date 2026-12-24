@@ -39,10 +39,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
   };
   const auto xmx=[&](const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,
                      uint32_t n, bool wait=true)->Status {
-    if (k%256 || n%8) return failure("Qwen4: unsupported Q8_0 projection shape");
-    if (live==1 && k<65536)
+    if (k%256 || n%8 || k>=65536) return failure("Qwen4: unsupported Q8_0 projection shape");
+    if (live==1)
       return add("q8_xmx_row",{(n+3)/4,1,1},32,{tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
-    if (pending && k<65536)
+    if (pending)
       return add("q8_xmx_verify",{(n+31)/32,1,1},32,{tiles,words,scales,y,chunk,u(live),u(k),u(n)},wait);
     return add("q8_xmx_a16",{(m+15)/16,(n+511)/512,1},128,{tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
   };
@@ -118,28 +118,27 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     const bool attention_block=prefix.ends_with("hc_attn");
+    // The up projections read the rank rows in tiles of eight tokens, from a buffer that is idle until the block
+    // runs: `mixed` for the fused kernel, whose output is elsewhere, else `block`. Eight tokens alone take the
+    // SLM kernel, which is twice as fast there and reads `low`.
+    const bool fused=attention_block && fuse_pack;
+    const ZeBuffer* ranks=fused?&buffer("mixed"):m>8?&buffer("block"):nullptr;
     // Both single-row kernels preserve the prefill reduction order going into the router.
     if (live==1) {
       ZERO_CHECK(add("hc_down_decode",{(lows+1)/2,1,1},128,{buffer("residual"),*norm,*down.words,*down.scales,
           buffer("low"),buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon)}));
       ZERO_CHECK(add("hc_up_mix_row",{1,hidden/16,1},64,
           {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(live),u(hidden),u(lows)}));
-    } else ZERO_CHECK(hc.down(*norm,down,prepared,attention_block && fuse_pack));
+    } else ZERO_CHECK(hc.down(*norm,down,prepared,ranks));
     // Each SIMD8 lane mixes one channel for up to 32 tokens, two streams at a time.
-    // Keep an eight-token remainder on the SLM kernel. A partial tile already
-    // covering 16 tokens can take another eight without an extra dispatch.
-    const uint32_t full=m%32==8?m-8:m;
-    if (attention_block && fuse_pack)
-      ZERO_CHECK(add("hc_up_mix_gdn",{full/32,hidden/64,1},64,
+    if (fused)
+      ZERO_CHECK(add("hc_up_mix_gdn",{m/32,hidden/64,1},64,
           {buffer("mixed"),*up,buffer("residual"),*norm,buffer("norms"),buffer("x16"),buffer("x16lo"),
-           u(full),u(hidden),u(rank)}));
-    else if (full) ZERO_CHECK(add("hc_up_mix_batch16",{(full+31)/32,hidden/64,1},64,
-        {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(full),u(hidden),u(lows)},full==m));
-    if (live>1 && full<m) {
-      const auto tail=[&](const char* name,uint32_t stride) { return ZeArg(buffer(name),size_t(full)*stride*4); };
-      ZERO_CHECK(add("hc_up_mix_batch",{1,hidden/32,1},128,{tail("low",lows),*up,tail("residual",wide),
-          *norm,tail("norms",streams),tail("mixed",hidden),u(8),u(hidden),u(lows)}));
-    }
+           u(m),u(hidden),u(rank)}));
+    else if (ranks) ZERO_CHECK(add("hc_up_mix_batch16",{(m+31)/32,hidden/64,1},64,
+        {*ranks,*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(rank)}));
+    else if (live>1) ZERO_CHECK(add("hc_up_mix_batch",{1,hidden/32,1},128,
+        {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(lows)}));
     if (attention_block) {
       if (joint) ZERO_CHECK(pending->joint_taps(batch,i));
       else if (taps_) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step,live));
@@ -155,9 +154,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
   const auto delta_net=[&]()->Status {
     const uint32_t state=c_.state_size, vh=c_.value_heads, heads=2*c_.key_heads+vh;
     const uint32_t channels=heads*state, inner=c_.inner;
-    ZERO_ASSIGN(qkv,w_.packed(p+"attn_qkv_gate.weight",GgufType::Q5_K,channels+inner,hidden));
-    ZERO_ASSIGN(rates,w_.q8(p+"ssm_beta_alpha.weight",2*vh,hidden));
-    ZERO_ASSIGN(out,w_.q8(p+"ssm_out.weight",hidden,inner));
+    ZERO_ASSIGN(qkv,w_.interleaved(p+"attn_qkv_gate.weight",channels+inner,hidden));
+    ZERO_ASSIGN(rates,w_.q8_tiled(p+"ssm_beta_alpha.weight",2*vh,hidden));
+    ZERO_ASSIGN(out,w_.q8_tiled(p+"ssm_out.weight",hidden,inner));
     ZERO_ASSIGN(conv,w_.plain(p+"ssm_conv1d.weight",GgufType::F32,channels,c_.conv_taps));
     ZERO_ASSIGN(dt,w_.plain(p+"ssm_dt.bias",GgufType::F32,1,vh));
     ZERO_ASSIGN(a,w_.plain(p+"ssm_a",GgufType::F32,1,vh));
@@ -245,10 +244,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
 
   const auto attention=[&]()->Status {
     const uint32_t d=c_.head_dim, heads=c_.heads, kv=c_.kv_heads, segments=qwen4_attn_segments;
-    ZERO_ASSIGN(wq,w_.q8(p+"attn_q.weight",2*d*heads,hidden));
-    ZERO_ASSIGN(wk,w_.q8(p+"attn_k.weight",d*kv,hidden));
-    ZERO_ASSIGN(wv,w_.q8(p+"attn_v.weight",d*kv,hidden));
-    ZERO_ASSIGN(wo,w_.q8(p+"attn_output.weight",hidden,d*heads));
+    ZERO_ASSIGN(wq,w_.q8_tiled(p+"attn_q.weight",2*d*heads,hidden));
+    ZERO_ASSIGN(wk,w_.q8_tiled(p+"attn_k.weight",d*kv,hidden));
+    ZERO_ASSIGN(wv,w_.q8_tiled(p+"attn_v.weight",d*kv,hidden));
+    ZERO_ASSIGN(wo,w_.q8_tiled(p+"attn_output.weight",hidden,d*heads));
     ZERO_ASSIGN(qn,w_.plain(p+"attn_q_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(kn,w_.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(keys,w_.cache(p+"keys"));
@@ -356,9 +355,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     // Both joint gate/up variants and the down kernel use 32-bit surface offsets.
     if (std::max({gate->size(),up->size(),down->size()})>UINT32_MAX)
       return failure("Qwen4: a layer's expert weights must stay under 4 GB for the stateful expert kernels");
-    ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
-    ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
-    ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
+    ZERO_ASSIGN(sg,w_.q8_tiled(p+"ffn_gate_shexp.weight",shared,hidden));
+    ZERO_ASSIGN(su,w_.q8_tiled(p+"ffn_up_shexp.weight",shared,hidden));
+    ZERO_ASSIGN(sd,w_.q8_tiled(p+"ffn_down_shexp.weight",hidden,shared));
     if (live==1 && hidden==2048 && router_rows==(high_words|256u) && shared_rows==(high_words|1u)) {
       // The seventeenth group computes the shared gate with the same reduction as prefill.
       ZERO_CHECK(add("moe_router_decode",{17,1,1},128,

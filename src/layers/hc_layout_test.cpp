@@ -58,6 +58,13 @@ int main(int argc, char** argv) {
       inputs[32*stride+j]*=1000.f;
     }
     auto x=upload(inputs);
+    // The 32-token kernel reads value j of eight tokens side by side.
+    auto rows=inputs;
+    if (paired)
+      for (uint32_t t=0;t<capacity;++t)
+        for (uint32_t j=0;j<stride;++j)
+          rows[size_t(t/8)*8*stride+j*8+t%8]=inputs[size_t(t)*stride+j];
+    auto tiles=upload(rows);
     for(const uint32_t m:{1u,3u,4u,7u,8u,9u,15u,16u,17u,23u,24u,25u,31u,32u,33u,
                           47u,48u,49u,63u,64u,65u,129u,200u,512u,1024u,1u}) {
       test_ok(context->copy(want.mapped(),sentinel.data(),want.size()));
@@ -67,7 +74,7 @@ int main(int argc, char** argv) {
           {x,up,residual,weight,norms,want,u(m),u(width),u(stride)}));
       const uint32_t threads=registers?channels:4*channels;
       test_ok(batch.add("candidate mix",candidate.kernel,{(m+tokens-1)/tokens,width/channels,1},{threads,1,1},
-          {x,up,residual,weight,norms,got,u(m),u(width),u(stride)}));
+          {tiles,up,residual,weight,norms,got,u(m),u(width),u(stride)}));
       test_ok(batch.prepare());test_ok(batch.run());
       test_ok(context->copy(expected.mapped(),want.mapped(),want.size()));
       test_ok(context->copy(observed.mapped(),got.mapped(),got.size()));

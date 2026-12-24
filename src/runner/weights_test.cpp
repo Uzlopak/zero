@@ -103,9 +103,9 @@ void chunked(ZeContext& context) {
   constexpr size_t rows=40, width=512;
   const auto type=[](GgufType t) { return uint32_t(t); };
   const std::string q4=noise(rows*2*144), iq=noise(rows*2*136), q6=noise(rows*210), eight=noise(131*3*34),
-      big=noise(9u<<20), halves=noise(6000*2);
-  const auto path=write({{"q4",width,rows,type(GgufType::Q4_K),q4},{"iq",width,rows,type(GgufType::IQ4_XS),iq},
-      {"q6",256,rows,type(GgufType::Q6_K),q6},{"eight",96,131,8,eight},{"big",big.size()/4,1,0,big},
+      q5=noise(rows*2*176), tiled=noise(rows*(width/32)*34), big=noise(9u<<20), halves=noise(6000*2);
+  const auto path=write({{"q4",width,rows,type(GgufType::Q4_K),q4},{"q5",width,rows,type(GgufType::Q5_K),q5},{"iq",width,rows,type(GgufType::IQ4_XS),iq},
+      {"q6",256,rows,type(GgufType::Q6_K),q6},{"eight",96,131,8,eight},{"tiled",width,rows,8,tiled},{"big",big.size()/4,1,0,big},
       {"half",halves.size()/2,1,1,halves}});
   auto file=test_value(GgufFile::open(path));
   std::filesystem::remove(path);
@@ -116,6 +116,10 @@ void chunked(ZeContext& context) {
     test_ok(qwen4_ze_interleave_q4k(span_of(q4),rows,width,want));
     test_require(holds(context,*done(weights,weights.grouped("q4",GgufType::Q4_K,rows,width)),want.data(),want.size()),
                  "chunked Q4_K interleave differs");
+    want.assign(q5.size(),0);
+    test_ok(qwen4_ze_interleave_q5k(span_of(q5),rows,width,want));
+    test_require(holds(context,*done(weights,weights.interleaved("q5",rows,width)),want.data(),want.size()),
+                 "chunked Q5_K interleave differs");
     want.assign(iq.size(),0);
     test_ok(qwen4_ze_interleave_iq4xs(span_of(iq),rows,width,want));
     test_require(holds(context,*done(weights,weights.grouped("iq",GgufType::IQ4_XS,rows,width)),want.data(),want.size()),
@@ -128,6 +132,12 @@ void chunked(ZeContext& context) {
     const Qwen4ZeQ8 q8=done(weights,weights.q8("eight",131,96));
     test_require(holds(context,*q8.words,split.payload.data(),split.payload.size()*4) &&
                  holds(context,*q8.scales,split.scales.data(),split.scales.size()*4),"chunked Q8_0 split differs");
+    const auto tiles=test_value(pack_q8_tiles(span_of(tiled),width));
+    const Qwen4ZeQ8 q8_tiled=done(weights,weights.q8_tiled("tiled",rows,width));
+    test_require(holds(context,*q8_tiled.words,tiles.payload.data(),tiles.payload.size()*4) &&
+                 holds(context,*q8_tiled.scales,tiles.scales.data(),tiles.scales.size()*4),"chunked Q8_0 tiles differ");
+    test_require(test_value(weights.q8_tiled("tiled",rows,width)).scales==q8_tiled.scales,"Q8_0 tiles were uploaded twice");
+    test_require(!weights.q8("tiled",rows,width) && !weights.q8_tiled("eight",131,96),"a Q8_0 matrix changed its order");
     test_require(holds(context,*done(weights,weights.plain("big",GgufType::F32,1,big.size()/4)),big.data(),big.size()),
                  "a chunked plain tensor differs");
     std::vector<float> values(halves.size()/2);

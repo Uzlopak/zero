@@ -1,0 +1,2 @@
+Reads the activations a token a row. Since 2026-12-24 hc_up_mix_batch16 takes them in tiles of eight tokens (hc_down_prefill with tiled = 1).
+Last ran against the shipped kernel of 408ffe78; the timings are in studio/hc_up_mix_batch16/README.md.

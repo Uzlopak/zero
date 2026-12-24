@@ -16,7 +16,7 @@ void check(ZeContext& ctx,const ZeKernel& norm,const ZeKernel& mix,const ZeKerne
   auto weight=qwen4_test_upload(ctx,qwen4_test_noise(rng,wide,1.5f));
   const auto rows=qwen4_test_noise(rng,size_t(m)*lows,1.f);
   auto low=qwen4_test_upload(ctx,rows);
-  // The fused kernel reads tiles: value r of eight tokens side by side.
+  // Both up projections read tiles: value r of eight tokens side by side.
   std::vector<float> tiled(size_t(m)*rank);
   for (size_t t=0;t<m;++t)
     for (size_t r=0;r<rank;++r) tiled[t/8*8*rank+r*8+t%8]=rows[t*lows+r];
@@ -33,7 +33,7 @@ void check(ZeContext& ctx,const ZeKernel& norm,const ZeKernel& mix,const ZeKerne
   test_ok(baseline.add("norm",norm,{streams*m,1,1},{128,1,1},
       {residual,weight,products,norms,mixed,low,ZeArg::f32(1e-6f),u(0)}));
   test_ok(baseline.add("mix",mix,{m/32,width/64,1},{64,1,1},
-      {low,up,residual,weight,norms,mixed,u(m),u(width),u(lows)}));
+      {tiles,up,residual,weight,norms,mixed,u(m),u(width),u(rank)}));
   test_ok(baseline.add("pack",pack,{qwen4_pack_groups(m,width),1,1},{128,1,1},{mixed,a,b,u(m),u(width)}));
   test_ok(baseline.prepare());
   test_ok(baseline.run());

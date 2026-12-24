@@ -44,9 +44,9 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
   };
   const auto delta_net=[&]()->Status {
     const uint32_t channels=2*c_.key_heads*c_.state_size+c_.inner;
-    ZERO_ASSIGN(qkv,w.packed(p+"attn_qkv_gate.weight",GgufType::Q5_K,channels+c_.inner,c_.hidden));
-    ZERO_ASSIGN(rates,w.q8(p+"ssm_beta_alpha.weight",2*c_.value_heads,c_.hidden));
-    ZERO_ASSIGN(out,w.q8(p+"ssm_out.weight",c_.hidden,c_.inner));
+    ZERO_ASSIGN(qkv,w.interleaved(p+"attn_qkv_gate.weight",channels+c_.inner,c_.hidden));
+    ZERO_ASSIGN(rates,w.q8_tiled(p+"ssm_beta_alpha.weight",2*c_.value_heads,c_.hidden));
+    ZERO_ASSIGN(out,w.q8_tiled(p+"ssm_out.weight",c_.hidden,c_.inner));
     ZERO_ASSIGN(conv,w.plain(p+"ssm_conv1d.weight",GgufType::F32,channels,c_.conv_taps));
     ZERO_ASSIGN(dt,w.plain(p+"ssm_dt.bias",GgufType::F32,1,c_.value_heads));
     ZERO_ASSIGN(a,w.plain(p+"ssm_a",GgufType::F32,1,c_.value_heads));
@@ -59,10 +59,10 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
   };
   const auto attention=[&]()->Status {
     const uint32_t d=c_.head_dim;
-    ZERO_ASSIGN(q,w.q8(p+"attn_q.weight",2*d*c_.heads,c_.hidden));
-    ZERO_ASSIGN(k,w.q8(p+"attn_k.weight",d*c_.kv_heads,c_.hidden));
-    ZERO_ASSIGN(v,w.q8(p+"attn_v.weight",d*c_.kv_heads,c_.hidden));
-    ZERO_ASSIGN(out,w.q8(p+"attn_output.weight",c_.hidden,d*c_.heads));
+    ZERO_ASSIGN(q,w.q8_tiled(p+"attn_q.weight",2*d*c_.heads,c_.hidden));
+    ZERO_ASSIGN(k,w.q8_tiled(p+"attn_k.weight",d*c_.kv_heads,c_.hidden));
+    ZERO_ASSIGN(v,w.q8_tiled(p+"attn_v.weight",d*c_.kv_heads,c_.hidden));
+    ZERO_ASSIGN(out,w.q8_tiled(p+"attn_output.weight",c_.hidden,d*c_.heads));
     ZERO_ASSIGN(qn,w.plain(p+"attn_q_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(kn,w.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
     // The attention kernels address the cache with 32-bit offsets (stateful addressing).
@@ -82,9 +82,9 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(planes,w.expert_planes(c_,i,true));
     auto* cache=w.experts();
     const auto& routes=w.expert_buffer(i,*s.routes);
-    ZERO_ASSIGN(sg,w.q8(p+"ffn_gate_shexp.weight",c_.shared_width,c_.hidden));
-    ZERO_ASSIGN(su,w.q8(p+"ffn_up_shexp.weight",c_.shared_width,c_.hidden));
-    ZERO_ASSIGN(sd,w.q8(p+"ffn_down_shexp.weight",c_.hidden,c_.shared_width));
+    ZERO_ASSIGN(sg,w.q8_tiled(p+"ffn_gate_shexp.weight",c_.shared_width,c_.hidden));
+    ZERO_ASSIGN(su,w.q8_tiled(p+"ffn_up_shexp.weight",c_.shared_width,c_.hidden));
+    ZERO_ASSIGN(sd,w.q8_tiled(p+"ffn_down_shexp.weight",c_.hidden,c_.shared_width));
     return moe_->record(batch,{c_.hidden,c_.experts,c_.experts_used,c_.expert_width,c_.shared_width},*s.mixed,*s.block,
         {*router,*shared_row,*planes.gate,*planes.up,*planes.down,
          {*sg.words,*sg.scales},{*su.words,*su.scales},{*sd.words,*sd.scales},false,
@@ -119,7 +119,7 @@ Status Qwen4Ze::record_logits(ZeBatch& batch) {
   const uint32_t wide=c_.hidden*c_.hc_count;
   ZERO_ASSIGN(norm,w.plain("output_hc_norm.weight",GgufType::F32,1,wide));
   ZERO_ASSIGN(down,w.q8("output_hc_down.weight",c_.hc_rank,wide));
-  ZERO_ASSIGN(up,w.q8("output_hc_up.weight",wide,c_.hc_rank));
+  ZERO_ASSIGN(up,w.q8_tiled("output_hc_up.weight",wide,c_.hc_rank));
   ZERO_CHECK(head_->record(batch,*hc_,{c_.hidden,c_.hc_count,c_.hc_rank,c_.epsilon},*s.residual,
       {*norm,*down.words,*down.scales,*up.words,up.scales},{*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},
       {*s.output,*s.vocab_logits,*s.vocab_partials,state_},c_.vocab));

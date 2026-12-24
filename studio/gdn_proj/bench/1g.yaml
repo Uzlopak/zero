@@ -14,6 +14,4 @@ stages:
     grid: [64, 1, 1]
     group: [128, 1, 1]
     args: [x, words, scales, residual, inject]
-    variants:
-      compiled: {grid: [64, 1, 1], group: [128, 1, 1]}
 outputs: [residual]

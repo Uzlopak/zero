@@ -73,9 +73,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
   const auto delta_net=[&]()->Status {
     const uint32_t state=c_.state_size, vh=c_.value_heads, kh=c_.key_heads, heads=2*kh+vh;
     const uint32_t channels=heads*state, inner=c_.inner;
-    ZERO_ASSIGN(qkv,w_.packed(p+"attn_qkv_gate.weight",GgufType::Q5_K,channels+inner,hidden));
-    ZERO_ASSIGN(rates,w_.q8(p+"ssm_beta_alpha.weight",2*vh,hidden));
-    ZERO_ASSIGN(out,w_.q8(p+"ssm_out.weight",hidden,inner));
+    ZERO_ASSIGN(qkv,w_.interleaved(p+"attn_qkv_gate.weight",channels+inner,hidden));
+    ZERO_ASSIGN(rates,w_.q8_tiled(p+"ssm_beta_alpha.weight",2*vh,hidden));
+    ZERO_ASSIGN(out,w_.q8_tiled(p+"ssm_out.weight",hidden,inner));
     ZERO_ASSIGN(conv,w_.plain(p+"ssm_conv1d.weight",GgufType::F32,channels,c_.conv_taps));
     ZERO_ASSIGN(dt,w_.plain(p+"ssm_dt.bias",GgufType::F32,1,vh));
     ZERO_ASSIGN(a,w_.plain(p+"ssm_a",GgufType::F32,1,vh));
@@ -90,7 +90,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(q8("gdn_beta",buffer("mixed"),*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
     ZERO_CHECK(q8("gdn_alpha",buffer("mixed"),ZeArg(*rates.words,size_t(vh)*hidden),
         ZeArg(*rates.scales,size_t(vh)*hidden/16),*alpha,hidden,vh,false));
-    ZERO_CHECK(add("dense_q5k_m8",{(channels+inner+15)/16,1,1},{buffer("mixed"),*qkv,*input,buffer("z"),u(hidden),
+    ZERO_CHECK(add("dense_q5k_gdn_verify",{(channels+inner+15)/16,1,1},{buffer("mixed"),*qkv,*input,buffer("z"),u(hidden),
         u(channels+inner),u(channels),u(m)}));
     if (!segments_.empty()) {
       ZERO_CHECK(joint_gdn(batch,p,*input,*mixed,*alpha,*conv,*dt,*a));
@@ -109,10 +109,10 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
 
   const auto attention=[&]()->Status {
     const uint32_t d=c_.head_dim, heads=c_.heads, kv=c_.kv_heads, segments=qwen4_attn_segments;
-    ZERO_ASSIGN(wq,w_.q8(p+"attn_q.weight",2*d*heads,hidden));
-    ZERO_ASSIGN(wk,w_.q8(p+"attn_k.weight",d*kv,hidden));
-    ZERO_ASSIGN(wv,w_.q8(p+"attn_v.weight",d*kv,hidden));
-    ZERO_ASSIGN(wo,w_.q8(p+"attn_output.weight",hidden,d*heads));
+    ZERO_ASSIGN(wq,w_.q8_tiled(p+"attn_q.weight",2*d*heads,hidden));
+    ZERO_ASSIGN(wk,w_.q8_tiled(p+"attn_k.weight",d*kv,hidden));
+    ZERO_ASSIGN(wv,w_.q8_tiled(p+"attn_v.weight",d*kv,hidden));
+    ZERO_ASSIGN(wo,w_.q8_tiled(p+"attn_output.weight",hidden,d*heads));
     ZERO_ASSIGN(qn,w_.plain(p+"attn_q_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(kn,w_.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(keys,w_.cache(p+"keys"));
@@ -167,9 +167,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(shared_rows,qwen4_router_rows(*shared_row,1,hidden));
     ZERO_ASSIGN(planes,w_.expert_planes(c_,i,false));
     const auto [gate,up,down]=planes;
-    ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
-    ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
-    ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
+    ZERO_ASSIGN(sg,w_.q8_tiled(p+"ffn_gate_shexp.weight",shared,hidden));
+    ZERO_ASSIGN(su,w_.q8_tiled(p+"ffn_up_shexp.weight",shared,hidden));
+    ZERO_ASSIGN(sd,w_.q8_tiled(p+"ffn_down_shexp.weight",hidden,shared));
     if (used>16 || n>256 || width_%128 || hidden%128) return failure("Qwen4: unsupported mixture-of-experts shape");
     constexpr uint32_t high=0x80000000u;
     if (kernels_.contains("moe_router_decode") && hidden==2048 && router_rows==(high|256u) && shared_rows==(high|1u)) {
@@ -228,7 +228,7 @@ Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
   };
   ZERO_ASSIGN(norm,w_.plain("output_hc_norm.weight",GgufType::F32,1,wide));
   ZERO_ASSIGN(down,w_.q8("output_hc_down.weight",rank,wide));
-  ZERO_ASSIGN(up,w_.q8("output_hc_up.weight",wide,rank));
+  ZERO_ASSIGN(up,w_.q8_tiled("output_hc_up.weight",wide,rank));
   ZERO_ASSIGN(output,w_.packed("output.weight",GgufType::Q6_K,c_.vocab,hidden));
   // The head mixer as one-token decoding runs it (no inject rows, a Q8_0 up matrix and a separate mix).
   ZERO_CHECK(batch.add("hc_norm",kernels_.at("hc_norm").kernel,{streams*m,1,1},{32,1,1},

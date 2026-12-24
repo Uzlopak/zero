@@ -8,6 +8,7 @@
 // on the matrix engine, then acc = fma(d*scale_j, P, acc) and acc = fma(-dmin*min_j, M, acc). P takes the two
 // 16-channel hi chunks before the two lo chunks, and the hi and lo sums of M stay apart. Inside a dpas: studio/dpas.hpp.
 #include "studio/dpas.hpp"
+#include "studio/q5k_rows.hpp"
 #include "studio/reference.hpp"
 #include <bit>
 #include <cmath>
@@ -75,7 +76,8 @@ Result<std::vector<char>> studio_reference_dense_q5k_verify(const StudioCase& sp
       lv[size_t(t)*kChannels+c]=half_index(lo->second.data(),tile_index(t,c));
     }
   std::vector<char> out(size,0);
-  const auto* weights=reinterpret_cast<const unsigned char*>(w->second.data());
+  const auto packed=studio_q5k_rows(w->second,n,kBlocks);
+  const auto* weights=reinterpret_cast<const unsigned char*>(packed.data());
   for (uint32_t r=0;r<n;++r) {
     float acc[kTokens]={};
     for (uint32_t b=0;b<kBlocks;++b) {

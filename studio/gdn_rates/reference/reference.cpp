@@ -1,5 +1,5 @@
 // What gdn_rates computes: the DeltaNet beta and alpha gates, one Q8_0 dot product per (token, gate head).
-// The 64 weight rows are beta rows 0..31 then alpha rows 32..63, each a row of 64 Q8_0 blocks (int8 quants q and
+// The 64 weight rows, in tiles of eight (studio/q8_rows.hpp), are beta rows 0..31 then alpha rows 32..63, each a row of 64 Q8_0 blocks (int8 quants q and
 // an FP16 scale s). Each block's dot product is taken with x = hi + lo, where hi and lo are the FP16 activation and
 // its FP16 rounding error, as f16_pack_tiled stores them: channel c is half c&1 of word c/2, and words of an
 // eight-token tile are laid out in 128-word blocks of 32 channels. The output for token t is beta[t*32+h] and
@@ -7,6 +7,7 @@
 // in order 0..7. Within a block, the hi activations then the lo activations accumulate as in studio/dpas.hpp, and
 // the block sum is fused with its scale. A precise case (truth: double) adds the channels in order in double.
 #include "studio/dpas.hpp"
+#include "studio/q8_rows.hpp"
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstring>
@@ -98,7 +99,9 @@ Result<std::vector<char>> studio_reference_gdn_rates(const StudioCase& spec, con
   if (live>beta_size || live>alpha_size || packed>words->second.size() || packed>low->second.size() ||
       size_t(kRows)*kBlocks*32>weights->second.size() || size_t(kRows)*kBlocks*2>scales->second.size())
     return failure("studio: gdn_rates needs elements (a multiple of 8) within its buffers");
-  const Inputs in{words->second,low->second,weights->second,scales->second};
+  const auto rows=studio_q8_rows(weights->second,kRows,kBlocks*32);
+  const auto halves=studio_q8_row_scales(scales->second,kRows,kBlocks*32);
+  const Inputs in{words->second,low->second,rows,halves};
   std::vector<char> beta(beta_size,0), alpha(alpha_size,0);
   for (uint32_t t=0;t<tokens;++t) {
     for (uint32_t row=0;row<kRows;++row) {

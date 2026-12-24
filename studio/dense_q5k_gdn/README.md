@@ -25,6 +25,10 @@ thread in turn, a contiguous run of three rows a thread, and 256 bytes in turn w
 
 All variants give the bits of the CPU reference (`exact`).
 
+On 2026-12-24 the weights got a new order, eight rows interleaved in 32-byte pieces (`studio/dense_q5k_prefill/README.md`). The kernel is as fast as
+before (1.00x). The Q8_0 rates came in tiles of eight rows the same day (`studio/q8_xmx_a16/README.md`): 1.003x, same bits. The three variants above read the old order and are in
+`studio/_archive/dense_q5k_gdn/`.
+
 ## Power (2026-12-23)
 
 Each looped for 5 s, six runs in alternating order, `perf stat -a -e power/energy-pkg/,power/energy-gpu/`, clock 2300 MHz in all:
@@ -43,5 +47,5 @@ STUDIO_KERNEL=dense_q5k_gdn scripts/studio_build.sh
 cd build && g++ -O2 -std=gnu++23 -fno-exceptions -march=native -ffp-contract=off -I../src ../studio/dense_q5k_gdn/check.cpp \
   -o studio/q5_check libqwen4_reference.a libzero_ze.a libreference_ops.a libzero_core.a libzero_jinja.a \
   libjinja_template_json_writer.a libsimdjson.a librapidyaml.a -ldl -lze_loader
-./studio/q5_check ze ze studio/dense_q5k_gdn/weights-default studio/dense_q5k_gdn/weights-l1-cached studio/dense_q5k_gdn/weights-l3-uncached
+./studio/q5_check ze ze [VARIANT_DIR ...]
 ```

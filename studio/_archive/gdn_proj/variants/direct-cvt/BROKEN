@@ -1,0 +1,7 @@
+Wrong output on the small case: the projection part differs (error 3.2e+01), the zero-gate case as well.
+Hand edit: each byte of the words was converted to float straight from its strided byte position
+(mov rT.0<1>:f rR.k<4;1,0>:b, k = 1..3) in place of a byte gather plus a second conversion. For k = 0 the byte
+offset is 0. The likely cause, not verified: a byte-to-float conversion is only correct from an offset aligned
+to the float size, so k = 1..3 reads the wrong bytes.
+Reads the Q8_0 weights row by row. Since 2026-12-24 every Q8_0 matrix but the ones hc_down_* reads is stored in tiles of eight rows (pack_q8_tiles).
+Last ran against the shipped kernel of 408ffe78; the timings are in studio/gdn_proj/README.md.

@@ -35,35 +35,46 @@ Lbase:
         shl (8|M0) r5.0<1>:ud r5.0<1;1,0>:ud 5:w {A@1}
         add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud r2.3<0;1,0>:ud {A@1}
         add (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 256:w {A@1}
-(W)     mul (1|M0) r8.0<1>:ud r3.4<0;1,0>:ud r2.6<0;1,0>:uw {A@1}
-(W)     shr (1|M0) r9.0<1>:ud r8.0<0;1,0>:ud 4:w {A@1}
+// Eight rows share a tile: 128-byte weight pieces and 16-byte scale pieces take turns by row.
+(W)     and (1|M0) r80.1<1>:ud r3.4<0;1,0>:ud 7:w
+(W)     and (1|M0) r80.2<1>:ud r3.4<0;1,0>:ud -8:w
+(W)     mul (1|M0) r80.3<1>:ud r80.2<0;1,0>:ud r2.6<0;1,0>:uw {I@1}
+(W)     shl (1|M0) r80.4<1>:ud r80.1<0;1,0>:ud 7:w
+(W)     shl (1|M0) r80.5<1>:ud r80.1<0;1,0>:ud 4:w
+(W)     shr (1|M0) r80.6<1>:ud r80.3<0;1,0>:ud 4:w {I@3}
+(W)     add (1|M0) r8.0<1>:ud r80.3<0;1,0>:ud r80.4<0;1,0>:ud {I@3}
+(W)     add (1|M0) r9.0<1>:ud r80.6<0;1,0>:ud r80.5<0;1,0>:ud {I@2}
 (W)     shr (1|M0) r3.5<1>:ud r2.3<0;1,0>:ud 8:w
 (W)     shl (1|M0) r3.6<1>:ud r3.4<0;1,0>:ud 2:w
 // Pipeline consecutive 256-channel panels. The last iteration skips
 // the speculative read, including for a single panel.
-(W)     send.ugm (1|M0) r32 r8 null:0 a0.1 0x2284F500 {ExBSO,A@1,$0}
+(W)     add (1|M0) r81.0<1>:ud r8.0<0;1,0>:ud 1024:w {I@4}
+(W)     send.ugm (1|M0) r32 r8 null:0 a0.1 0x2240E500 {ExBSO,A@1,$0}
+(W)     send.ugm (1|M0) r36 r81 null:0 a0.1 0x2240E500 {ExBSO,A@1,$7}
 (W)     send.ugm (1|M0) r10 r9 null:0 a0.2 0x2214B500 {ExBSO,A@1,$1}
         send.ugm (8|M0) r16 r6 null:0 a0.0 0x22884500 {ExBSO,A@1,$2}
         send.ugm (8|M0) r24 r7 null:0 a0.0 0x22884500 {ExBSO,A@1,$3}
         send.ugm (8|M0) r11 r5 null:0 a0.0 0x22180500 {ExBSO,A@1,$4}
-        sync.allrd ($0,$1,$2,$3,$4)
+        sync.allrd ($0,$1,$2,$3,$4,$7)
 Lloop:
         add (1|M0) r3.5<1>:d r3.5<0;1,0>:d -1:w
         cmp (8|M0) (gt)f0.1 null<1>:d r3.5<0;1,0>:d 0:w {A@1}
-(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 256:w
-(W)     add (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 16:w
+(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 2048:w
+(W)     add (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 128:w
         add (8|M0) r5.0<1>:ud r5.0<1;1,0>:ud 256:w
         add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 4096:w
         add (8|M0) r7.0<1>:ud r7.0<1;1,0>:ud 4096:w
 (W&~f0.1) jmpi Llast0
-(W)     send.ugm (1|M0) r72 r8 null:0 a0.1 0x2284F500 {ExBSO,A@1,$8}
+(W)     add (1|M0) r81.0<1>:ud r8.0<0;1,0>:ud 1024:w {I@5}
+(W)     send.ugm (1|M0) r72 r8 null:0 a0.1 0x2240E500 {ExBSO,A@1,$8}
+(W)     send.ugm (1|M0) r76 r81 null:0 a0.1 0x2240E500 {ExBSO,A@1,$13}
 (W)     send.ugm (1|M0) r50 r9 null:0 a0.2 0x2214B500 {ExBSO,A@1,$9}
         send.ugm (8|M0) r56 r6 null:0 a0.0 0x22884500 {ExBSO,A@1,$10}
         send.ugm (8|M0) r64 r7 null:0 a0.0 0x22884500 {ExBSO,A@1,$11}
         send.ugm (8|M0) r51 r5 null:0 a0.0 0x22180500 {ExBSO,A@1,$12}
-        sync.allrd ($8,$9,$10,$11,$12)
+        sync.allrd ($8,$9,$10,$11,$12,$13)
 Llast0:
-        sync.allwr ($0,$2)
+        sync.allwr ($0,$2,$7)
         dpas.8x8 (8|M0) r40:d null:d r16:b r32.0:b {$5}
         mov (8|M0) r12.0<1>:f r10.0<1;1,0>:hf {$1.dst}
         sync.allwr ($4,$5)
@@ -101,20 +112,22 @@ Llast0:
 (W&~f0.1) jmpi Lstore
         add (1|M0) r3.5<1>:d r3.5<0;1,0>:d -1:w
         cmp (8|M0) (gt)f0.1 null<1>:d r3.5<0;1,0>:d 0:w {A@1}
-(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 256:w
-(W)     add (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 16:w
+(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 2048:w
+(W)     add (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 128:w
         add (8|M0) r5.0<1>:ud r5.0<1;1,0>:ud 256:w
         add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 4096:w
         add (8|M0) r7.0<1>:ud r7.0<1;1,0>:ud 4096:w
 (W&~f0.1) jmpi Llast1
-(W)     send.ugm (1|M0) r32 r8 null:0 a0.1 0x2284F500 {ExBSO,A@1,$0}
+(W)     add (1|M0) r81.0<1>:ud r8.0<0;1,0>:ud 1024:w {I@5}
+(W)     send.ugm (1|M0) r32 r8 null:0 a0.1 0x2240E500 {ExBSO,A@1,$0}
+(W)     send.ugm (1|M0) r36 r81 null:0 a0.1 0x2240E500 {ExBSO,A@1,$7}
 (W)     send.ugm (1|M0) r10 r9 null:0 a0.2 0x2214B500 {ExBSO,A@1,$1}
         send.ugm (8|M0) r16 r6 null:0 a0.0 0x22884500 {ExBSO,A@1,$2}
         send.ugm (8|M0) r24 r7 null:0 a0.0 0x22884500 {ExBSO,A@1,$3}
         send.ugm (8|M0) r11 r5 null:0 a0.0 0x22180500 {ExBSO,A@1,$4}
-        sync.allrd ($0,$1,$2,$3,$4)
+        sync.allrd ($0,$1,$2,$3,$4,$7)
 Llast1:
-        sync.allwr ($8,$10)
+        sync.allwr ($8,$10,$13)
         dpas.8x8 (8|M0) r40:d null:d r56:b r72.0:b {$5}
         mov (8|M0) r12.0<1>:f r50.0<1;1,0>:hf {$9.dst}
         sync.allwr ($12,$5)
@@ -171,10 +184,17 @@ Dstart:
         mov (8|M0) r4.0<1>:f 0.0:f
         mov (8|M0) r14.0<1>:ud r7.0<1;1,0>:uw {A@1}
         add (8|M0) r14.0<1>:ud r14.0<1;1,0>:ud r3.4<0;1,0>:ud {A@1}
-        mul (8|M0) r8.0<1>:ud r14.0<1;1,0>:ud r2.6<0;1,0>:uw {A@1}
+// Tile base plus 128 bytes of weights and 16 bytes of scales a lane.
+(W)     mul (1|M0) r86.0<1>:ud r3.4<0;1,0>:ud r2.6<0;1,0>:uw {A@1}
+        shl (8|M0) r84.0<1>:ud r7.0<1;1,0>:uw 7:w
+        shl (8|M0) r85.0<1>:ud r7.0<1;1,0>:uw 4:w
+(W)     shr (1|M0) r86.1<1>:ud r86.0<0;1,0>:ud 4:w {I@3}
+        add (8|M0) r84.0<1>:ud r84.0<1;1,0>:ud r86.0<0;1,0>:ud {I@3}
+        add (8|M0) r85.0<1>:ud r85.0<1;1,0>:ud r86.1<0;1,0>:ud {I@2}
+        mov (8|M0) r8.0<1>:ud r84.0<1;1,0>:ud {I@2}
+        mov (8|M0) r9.0<1>:ud r85.0<1;1,0>:ud {I@2}
         sync.nop null {A@1}
         shl (8|M0) r15.0<1>:ud r14.0<1;1,0>:ud 2:w
-        shr (8|M0) r9.0<1>:ud r8.0<1;1,0>:ud 4:w {A@1}
 (W)     shr (1|M0) r3.5<1>:ud r2.3<0;1,0>:ud 6:w
 (W)     mov (1|M0) r3.6<1>:ud 0:ud
 (W)     mov (1|M0) r5.0<1>:ud 0:ud
@@ -260,9 +280,17 @@ Dloop:
         sync.nop null {A@1}
         mad (8|M0) r4.0<1>:f r4.0<1;0>:f r53.0<1;0>:f r40.0<1>:f {A@1}
         sync.nop null {A@1}
-        add (8|M0) r8.0<1>:ud r8.0<1;1,0>:ud 64:ud
-        add (8|M0) r9.0<1>:ud r9.0<1;1,0>:ud 4:ud
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud 64:ud
+// r5 counts 64 a step: two steps to a weight piece, four to a scale piece.
+(W)     and (1|M0) r87.0<1>:ud r5.0<0;1,0>:ud 64:w {I@1}
+(W)     and (1|M0) r87.1<1>:ud r5.0<0;1,0>:ud -128:w
+(W)     and (1|M0) r87.2<1>:ud r5.0<0;1,0>:ud 192:w
+(W)     and (1|M0) r87.3<1>:ud r5.0<0;1,0>:ud -256:w
+(W)     shl (1|M0) r87.1<1>:ud r87.1<0;1,0>:ud 3:w {I@3}
+(W)     shr (1|M0) r87.2<1>:ud r87.2<0;1,0>:ud 4:w {I@3}
+(W)     shr (1|M0) r87.3<1>:ud r87.3<0;1,0>:ud 1:w {I@3}
+        add3 (8|M0) r8.0<1>:d r84.0<1;0>:d r87.0<0;0>:d r87.1<0>:d {I@3}
+        add3 (8|M0) r9.0<1>:d r85.0<1;0>:d r87.2<0;0>:d r87.3<0>:d {I@2}
 (W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 1024:ud
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 1024:ud
 (W)     add (1|M0) r3.5<1>:d r3.5<0;1,0>:d -1:w

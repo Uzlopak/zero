@@ -36,6 +36,33 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   every address valid). Read `fpu%` and `stall%` in the counters. A full-looking instruction count proves nothing: `hc_down_prefill` seemed
   saturated and was stalled 22 % of the time.
 
+- Below the limit, test the *shape* of the reads too, not only where the data lies. `dense_q5k_prefill` seemed not to be held back by memory: with its
+  weights in the cache it was hardly faster. The brake was the scattered read (eight rows, 1,408 bytes apart). One contiguous read of the same 256 bytes
+  made it 9-15 % faster.
+  - Try it before building the repacking: change only the messages and addresses. The results are wrong, the time counts.
+  - Then list every kernel that reads the same weights. They all need the new order, or the weights are stored twice.
+  - If the new order slows another reader, vary the size of the interleaved piece before giving up. Word by word cost `dense_q5k_gdn` 4 %; 32 bytes a row
+    cost nothing, and `dense_q5k_prefill` kept its gain.
+  - Many small loads instead of a few cost about 1 %. A 16-lane load with one word a lane fetches two separate 32-byte pieces in one message.
+  - The readers include fallbacks for other head counts, small test shapes, tensors of other layers that use the same kernel, and the studio's
+    references and old variants. Search for the tensor's name and for every kernel that gets it, not only for the hot kernels.
+  - Take the lane's offset from the lane number. Masking it out of a finished address breaks as soon as that address also holds a block offset.
+  - Results that are wrong in every row usually mean a wrong test, not a wrong kernel: a check program that chose the order from the variant's name
+    gave a correct kernel the old order. Rule that out before changing the kernel.
+  - Copy a winner's sources from `build/` to `studio/` at once, and assemble the copy to confirm it gives the measured binary. `build/` is not in Git.
+  - Time cache setting 5 again after the order changes: it turned `dense_q5k_verify` from 0.98x to 1.01x and made `dense_q5k_gdn` 1 % slower.
+  - Expect a smaller gain where each row already reads long pieces. Eight rows of 32 bytes: 11-22 % for `dense_q5k_prefill`, 3-9 % for `q8_xmx_a16`,
+    1-5 % for `hc_up_mix_batch16` from 64 tokens on, and up to 5 % slower with fewer.
+  - Time every token count for each piece size. For `q8_xmx_a16` 32 bytes won at 1,024 tokens (1.12x) and lost at 128 (0.86x); 128 bytes lost nowhere.
+  - Regroup the scales too, and vary their piece on its own: 16 bytes a row beat 8.
+  - Do not drop a gain because another reader might get slower. Convert that reader and time it: `gdn_proj` stayed level with 128-byte pieces, as its
+    messages already read 128 bytes of a row. Choose the piece by the longest message the other readers send.
+  - Say what the gain is worth in the model before converting many kernels: 8 % of `q8_xmx_a16` is about 0.4 % of a prompt.
+- Cut such copies by hand and keep every wait. A script that dropped `mad`s also dropped their `$n.dst` waits, and the timing run with those copies
+  hung the GPU three times. Run a copy once on a small case before looping it, and stop the loop at the first failure.
+- A copy without a part shows what that part costs, not why. Do not promise a gain from it: "memory plus arithmetic equals the total" suggested
+  27 % from overlapping the two, and four ways to overlap them gave nothing.
+
 ## 2. Check every claim of a review
 
 Look each claim up in the `.asm`. Fix the true ones without asking, build what is untested, and say which claims were wrong and why.
@@ -57,6 +84,8 @@ the gain of a rewrite. With equal times prefer the smallest change.
 
 Beyond the pitfalls in the docs:
 
+- Write the assembly by hand, in a variant folder under `studio/`. No scripts that generate kernels: they left a `sync.nop {A@1}` after every address
+  line of `q8_xmx_a16`. Small programs in `build/` are only for checking bits and timing.
 - A register written by an in-order instruction needs its wait (`I@n`, `F@n`, `A@1`) even 3 or 4 instructions later.
 - A transposed load writes the whole register: wait for its `$n.dst` before writing another part of it.
 - Check that setup code has not overwritten a payload register before reading it.
@@ -92,8 +121,16 @@ Beyond the pitfalls in the docs:
   - `ocloc asm` stops with "unable to compact instruction" and gives no line. `libiga64` can choose for you: assemble with
     `IGA_ENCODER_OPT_AUTO_COMPACT` for `XE_VER(1,2)`; bit 29 of an instruction's first word says whether it was compacted.
   - A test loop of a few hundred instructions does not show this. Check a result from such a loop in the real kernel.
+- Cheap to try on any kernel, same bits, one number each:
+  - The cache setting of a message, bits 17-19 of its descriptor (0 = default). Writes set to 6 (stream past L1) gave `dense_q5k_prefill` 1-3 %; 4 and 2
+    gave nothing, and no setting helped its reads.
+  - The order of the grid. Tokens first, so that neighbouring groups share weights, is right for `dense_q5k_prefill`: rows first was up to 27 % slower.
+  - The group size, by changing `.ze_info` with it. 512 rows sharing one load of the activations were 5-10 % slower than 256.
 - Fewer instructions help only in the unit that is busy. Integer `mov`s run beside float work: dropping a tenth of all instructions gave 0-2 %.
 - Put in the lanes what is summed separately (output rows), not what is summed together (channels). Then the sum needs no moves between lanes.
+- Write SIMD8 first: it is the native width. Keep 16 lanes only when timed faster, and say so. A `(16|M0)` instruction runs as two halves, so eight
+  lanes save no arithmetic. For `dense_proj_q8` the rows that share one load of the activations and the early loads mattered more than the width:
+  one row a thread lost 6 %, two or four rows with early loads up to 5 %.
 - Count groups against the threads the GPU holds (512 with 256 registers, 1,024 with 128). One group too many runs alone: 33 groups of 16 threads
   were 10 % slower than 66 of half the length. Time every width the engine uses, not only the largest.
 - After a winning change, time the earlier losers and winners again with it: with shifted weights the 64-token groups were no longer worth it.
@@ -117,6 +154,7 @@ Beyond the pitfalls in the docs:
 - A `dpas` that adds to the result of the one before waits for it, and the whole thread waits with it. Alternate independent chains (`$8, $9, $8, $9`, not
   `$8, $8, $9, $9`) and put other work between the two. It gave `dense_q5k_prefill` about 1 %.
 - Write whole 64-byte lines where the results are contiguous: one store instead of two halves gave the same kernel another 1 %.
+- A `(16|M0)` instruction in a SIMD8 kernel needs `(W)`: without it lanes 8-15 stay off and half of the register keeps its old value.
 - `F@n` counts back from the reader. In an unrolled loop the distance can shrink from one copy to the next: use the smallest.
 - Wait for a store's source registers (`sync.allrd`) before a jump to code that loads into them.
 - Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.
@@ -128,6 +166,9 @@ Beyond the pitfalls in the docs:
     build/ze_studio studio/<kernel>/tests/<case>.yaml --kernels build/ze --variants build/studio
 
 - The `shipped` column must say `same`. Run it several times: a missing wait can fail only now and then.
+- A check that prints nothing has not passed. A case that names a variant which is not built stops before the first line; let scripts report "nothing ran".
+- A variant that needs its input in another order shows `WRONG`, because all variants get the same input. Prove it in a small program: old kernel on the
+  old order, new kernel on the repacked input, compare the bits.
 - `WRONG` compares with the CPU reference. With `same` beside it, the shipped kernel differs equally, so it is not the variant's fault. Find the
   source: compare the GPU and the FP32 reference with the exact result in double. A function of one float can be tested for all 4.3 billion
   inputs in about 30 s.
@@ -169,6 +210,12 @@ Beyond the pitfalls in the docs:
 - Repeat, interleave old and new, and give the range. Within the range of repeated runs is "no difference", not a gain.
   Interleaving can also mislead: a version that ran after a much slower one looked 1 ms slower than alone. Confirm a surprise with each version in
   its own process.
+- Take test buffers from `ZeArena`, as the engine does. Separate buffers under 2 MB get small pages and read at 20-38 GB/s instead of 61-71. That
+  gave two false results: a SIMD8 `dense_proj_q8` 1.06x faster (0.945-1.02x in truth) and a loss of 25 % for a small matrix.
+- In a program with several versions, compare only the same position in the run. With small shapes the version after one with other buffers looked up
+  to 1.6x slower, even with the cache cleared in between.
+- Use fresh weights for each dispatch, as the engine does (`gdn_proj`: 30 layers of them). Repeating one matrix reads it from the cache and hides the
+  cost of the reads.
 - Two dispatches without a wait between them still ran one after the other here. Do not count on overlap.
 - A studio gain may not show in the model. Claim a speedup for the engine only from `zero bench`, for pp and tg, and MTP if touched.
 - The model runs with all experts resident. Free memory is `MemAvailable` + `GPUReclaim`.

@@ -86,6 +86,9 @@ void check_adjacent_scratch(const Qwen4Config& model) {
   // its expert inputs and everything the up projection reads must survive that.
   separate({base_range("mixed"),normalized,base_range("residual"),base_range("norms"),base_range("low"),
             base_range("x16"),base_range("x16lo")});
+  // Before every other block the rank rows wait in `block`.
+  separate({base_range("block"),normalized,base_range("residual"),base_range("norms"),base_range("low"),
+            base_range("mixed"),both("mixed"),l("shared"),r("low"),r("norms"),l("gate_sum"),l("routes"),r("key_normed")});
   separate({l("mixed"),r("mixed"),l("residual"),r("residual"),l("key_normed"),r("key_normed"),l("norms"),r("norms"),
             l("low"),r("low"),l("shared"),r("shared"),l("gate_sum"),l("routes"),l("x16"),l("x16lo")});
   separate({both("mixed"),both("x16_tiles"),both("order"),both("counts"),both("routes")});

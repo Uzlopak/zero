@@ -1,8 +1,35 @@
 # hc_up_mix_batch16 and hc_up_mix_gdn
 
 Both kernels share the same loop: 32 tokens x 64 channels a group, 288 `mad`s per eight activations and stream. All findings hold for both.
-The winner is in `shaders/` since 2026-12-23, so it runs as `shipped`. The kernels it replaced are the variants `shipped-sums-in-registers`;
+`sums-in-acc` went to `shaders/` on 2026-12-23. The kernels it replaced are the variants `shipped-sums-in-registers`;
 "shipped" in the numbers below means those old kernels.
+
+## Activations in tiles (2026-12-24, batch16)
+
+`hc_up_mix_batch16` read the 256 activations of a token as rows, eight tokens per message from eight separate places. It now reads
+tiles of eight tokens, value `i` of token `t` at float `(t / 8) * 8 * xstride + i * 8 + t % 8`, with one 256-byte block message. `hc_up_mix_gdn` has
+done so since 2026-12-23. `hc_down_prefill` writes the tiles (`tiled = 1`) into `block`, which is idle at that point, so no memory is added.
+
+A copy without any activation loads was only 6 % faster at 1,024 tokens, so that was the most this could give; the block message gets about 5 %.
+Same bits as the old kernel on the old order: 8 to 1,024 tokens, 20 runs each. Loop of dispatches, ms, two runs:
+
+| Tokens | old | tiles |
+|---:|---:|---:|
+| 1,024 | 1.362 / 1.331 | 1.292 / 1.275 (1.05x / 1.04x) |
+| 512 | 0.718 / 0.716 | 0.689 / 0.687 (1.04x) |
+| 256 | 0.386 / 0.386 | 0.369 / 0.368 (1.05x) |
+| 64 | 0.100 / 0.104 | 0.098 / 0.101 (1.02x / 1.03x) |
+| 8 to 24 | 0.052-0.060 | 0.053-0.060 (0.95-1.00x) |
+
+Timed again with memory as in the engine (one large allocation, 16 different weight matrices), three runs: 1.04x at 1,024 tokens, 1.02-1.04x at 512,
+1.04-1.05x at 256, 1.03x at 64.
+
+- A piece of exactly 8 tokens still goes to `hc_up_mix_batch` (0.026 ms against 0.052).
+- Pieces that end in 8 extra tokens (40, 72, ...) no longer take a second dispatch for them. That costs 6 % at 40 tokens, 4 % at 72 and nothing at 136.
+- The compiled `.cl` (16 tokens x 32 channels a group, 128 threads) is up to 1.8x faster at 8 and 16 tokens and 1.2-1.4x at 24 and 40, but slower at 1,024. Not followed up.
+- It runs 50 times per 1,024 tokens. In the model it was measured only together with the Q8_0 tiles: `studio/q8_xmx_a16/README.md`.
+
+The variants below read rows and are in `studio/_archive/hc_up_mix_batch16/variants/`; the kernel replaced here is `scattered-activations`.
 
 ## Winner: `sums-in-acc`
 

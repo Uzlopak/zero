@@ -1,7 +1,12 @@
 # Archived kernel versions
 
 `gdn_accept`, `ple_bf16_batch` and `ple_gate_old` are whole studio kernels, tested and measured, that stopped shipping on 2026-12-23; see their READMEs.
-`hc_up_mix_pack16/variants/` holds seven tested variants of today's `hc_up_mix_gdn` that read the activations a token a row, the order used until 2026-12-23. The rest:
+`hc_up_mix_pack16/variants/` holds seven tested variants of today's `hc_up_mix_gdn` that read the activations a token a row, the order used until 2026-12-23.
+`dense_q5k_gdn/variants/` (three) and `dense_q5k_prefill/variants/` (nine) hold measured variants that read the weights row by row, the order used
+until 2026-12-24. `hc_up_mix_batch16/variants/` holds seven that read the activations a token a row. Their results are in `studio/dense_q5k_gdn/README.md` and `studio/dense_q5k_prefill/README.md` and
+`studio/hc_up_mix_batch16/README.md`.
+`variants/` of `dense_proj_q8`, `dense_proj_q8_m8`, `gdn_proj` (three), `gdn_rates` and `q8_xmx_a16` read Q8_0 weights row by row, also the order until
+2026-12-24. The rest:
 
 Assembler versions recovered on 2026-12-22 from `~/.codex/worktrees` that differed (comments and spacing ignored) from
 everything then in `shaders/` and `studio/`. Layout: `<kernel>/<first 8 hex of the code hash>/`, holding the `ocloc

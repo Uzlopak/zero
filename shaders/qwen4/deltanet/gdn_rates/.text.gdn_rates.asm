@@ -33,15 +33,32 @@ L488:
         mov (8|M0)               r112.0<1>:f   0.0:f                               {Compacted}
         mov (8|M0)               r113.0<1>:f   0.0:f                               {Compacted}
 (W)     mov (1|M0)               r78.4<1>:d    r78.2<0;1,0>:d
-        add (8|M0)               r97.0<1>:d    r96.0<1;1,0>:d    512:w               {Compacted,I@7}
+// Eight rows share a tile: 128-byte weight pieces (4 blocks) and 16-byte scale pieces (8 blocks) take turns by row.
+// r96, r97: weight bytes of rows 0..7 and 8..15. r119, r120: their scale bytes. A step is 8 blocks.
+(W)     and (1|M0)               r121.0<1>:d   r78.2<0;1,0>:d    4:w
+(W)     and (1|M0)               r121.1<1>:d   r78.2<0;1,0>:d    3:w
+(W)     shl (1|M0)               r121.2<1>:d   r78.2<0;1,0>:d    1:w
+(W)     shl (1|M0)               r121.0<1>:d   r121.0<0;1,0>:d   8:w               {I@3}
+(W)     shl (1|M0)               r121.1<1>:d   r121.1<0;1,0>:d   5:w               {I@3}
+(W)     shl (1|M0)               r121.3<1>:d   r78.1<0;1,0>:d    11:w
+(W)     shl (1|M0)               r121.4<1>:d   r78.1<0;1,0>:d    7:w
+(W)     add3 (1|M0)              r121.0<1>:d   r121.0<0;0>:d     r121.1<0;0>:d     r121.3<0>:d      {I@2}
+(W)     add (1|M0)               r121.2<1>:d   r121.2<0;1,0>:d   r121.4<0;1,0>:d  {I@2}
+        shl (8|M0)               r96.0<1>:d    r79.0<1;1,0>:d    7:w
+        shl (8|M0)               r119.0<1>:d   r79.0<1;1,0>:d    4:w
+        add (8|M0)               r96.0<1>:d    r96.0<1;1,0>:d    r121.0<0;1,0>:d  {I@2}
+        add (8|M0)               r119.0<1>:d   r119.0<1;1,0>:d   r121.2<0;1,0>:d  {I@2}
+        add (8|M0)               r97.0<1>:d    r96.0<1;1,0>:d    16384:w           {I@2}
+        add (8|M0)               r120.0<1>:d   r119.0<1;1,0>:d   1024:w            {I@2}
+        sync.nop                             null                             {I@1}
 // Each block accumulates both eight-row tiles. r106..113 and r98..105
 // stay in token order through the final stores, including the low products.
 L720:
 (W)     shl (1|M0)               r2.0<1>:d     r78.4<0;1,0>:d    7:w               {Compacted,I@1}
-        or (8|M0)                acc0.0<1>:d   r96.0<1;1,0>:d    r78.4<0;1,0>:d
+        mov (8|M0)               r45.0<1>:d    r96.0<1;1,0>:d
 (W)     mov (1|M0)               a0.2<1>:ud    r2.7<0;1,0>:d                    {A@1}
 (W)     or (1|M0)                r3.3<1>:d     r78.3<0;1,0>:d    r2.0<0;1,0>:d    {Compacted,I@3}
-        shl (8|M0)               r45.0<1>:d    acc0.0<1;1,0>:d   5:w
+        add (8|M0)               r96.0<1>:d    r96.0<1;1,0>:d    2048:w
 (W)     shl (1|M0)               r4.0<1>:d     r3.3<0;1,0>:d     2:w               {Compacted,I@2}
         send.ugm (8|M0)          r46      r45     null:0  a0.2        0x22804500           {ExBSO,A@2,$1} // wr:1+0, rd:8; load.ugm.d32x8.a32.bss[a0.2]
 (W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                    {A@1}
@@ -57,7 +74,7 @@ L720:
 (W)     send.ugm (1|M0)          r21      r25     null:0  a0.0        0x2240E500           {ExBSO,A@1,$5} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
 (W)     mov (1|M0)               a0.0<1>:ud    r2.6<0;1,0>:d                    {A@1}
 (W)     add (1|M0)               r43.0<1>:ud   r16.0<0;1,0>:ud   0x80:uw
-        shl (8|M0)               r44.0<1>:d    acc0.0<1;1,0>:d   1:w
+        mov (8|M0)               r44.0<1>:d    r119.0<1;1,0>:d
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r78.4<0;1,0>:ud   0x38:uw
 (W)     send.ugm (1|M0)          r26      r5      null:0  a0.0        0x2240E500           {ExBSO,$6} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
 (W)     send.ugm (1|M0)          r30      r34     null:0  a0.0        0x2240E500           {ExBSO,$7} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
@@ -146,13 +163,13 @@ L720:
         mov (8|M0)               r67.1<2>:uw   r25.0<2;1,0>:uw                  {F@3}
         mov (8|M0)               r66.1<2>:uw   r15.0<2;1,0>:uw                  {F@2}
         mov (8|M0)               r70.1<2>:uw   r74.0<2;1,0>:uw                  {F@1}
-        or (8|M0)                acc0.0<1>:d   r97.0<1;1,0>:d    r78.4<0;1,0>:d
+        add (8|M0)               r119.0<1>:d   r119.0<1;1,0>:d   128:w
         sync.nop                             null                             {Compacted,A@2}
         sync.allwr                           ($2,$5)
         dpas.8x8 (8|M0)          r43:f         r43:f             r63:hf            r17.0:hf         {$4}
         mov (8|M0)               r51.0<1>:uw   r54.0<2;1,0>:uw                  {$10.dst}
-        shl (8|M0)               r54.0<1>:d    acc0.0<1;1,0>:d   5:w
-        shl (8|M0)               r53.0<1>:d    acc0.0<1;1,0>:d   1:w
+        mov (8|M0)               r54.0<1>:d    r97.0<1;1,0>:d
+        mov (8|M0)               r53.0<1>:d    r120.0<1;1,0>:d
         mov (8|M0)               acc0.0<1>:f   r51.0<1;1,0>:hf                  {A@1}
         add (8|M0)               r53.0<1>:d    r2.4<0;1,0>:d     r53.0<1;1,0>:d   {Compacted}
         sync.allwr                           ($4,$7)
@@ -260,6 +277,9 @@ L720:
         mad (8|M0)               r104.0<1>:f   r104.0<1;0>:f     acc0.0<1;0>:f     r61.0<1>:f       {Compacted}
         mad (8|M0)               r105.0<1>:f   r105.0<1;0>:f     acc0.0<1;0>:f     r62.0<1>:f       {Compacted}
 (W)     add (1|M0)               r78.4<1>:d    r78.4<0;1,0>:d    8:w
+        add (8|M0)               r97.0<1>:d    r97.0<1;1,0>:d    2048:w
+        add (8|M0)               r120.0<1>:d   r120.0<1;1,0>:d   128:w
+        sync.nop                             null                             {I@1}
 (W&f0.0) jmpi                                L720
 // No token shuffle: lane l writes column l of the 8-wide tile. Each GRF
 // already holds one contiguous 32-byte SLM row, with 512 bytes per part.

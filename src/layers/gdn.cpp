@@ -3,7 +3,7 @@
 
 namespace zero {
 Result<Qwen4ZeGdn> Qwen4ZeGdn::create(ZeContext& context, const std::string& directory) {
-  ZERO_ASSIGN(q5,Qwen4ZeKernel::load(context,directory,"dense_q5k"));
+  ZERO_ASSIGN(q5,Qwen4ZeKernel::load(context,directory,"dense_q5k_gdn_verify"));
   ZERO_ASSIGN(q8,Qwen4ZeKernel::load(context,directory,"dense_proj_q8"));
   ZERO_ASSIGN(inputs,Qwen4ZeKernel::load(context,directory,"dense_q5k_gdn"));
   ZERO_ASSIGN(conv,Qwen4ZeKernel::load(context,directory,"conv"));
@@ -44,7 +44,9 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
   } else {
     ZERO_CHECK(batch.add("gdn_beta_alpha",q8_.kernel,{(2*s.value_heads+15)/16,1,1},{128,1,1},
         {x,w.beta_alpha_words,w.beta_alpha_scales,t.beta_alpha,ZeArg::u32(s.hidden),ZeArg::u32(2*s.value_heads)},false));
-    ZERO_CHECK(qwen4_ze_dense(batch,q5_.kernel,x,w.qkv_gate,t.projected,s.hidden,channels+inner));
+    const uint32_t rows=channels+inner;
+    ZERO_CHECK(batch.add("dense_q5k_gdn_verify",q5_.kernel,{rows/16,1,1},{width,1,1},
+        {x,w.qkv_gate,t.projected,t.projected,ZeArg::u32(s.hidden),ZeArg::u32(rows),ZeArg::u32(rows),ZeArg::u32(1)}));
   }
   ZERO_CHECK(batch.add("gdn_conv",conv_.kernel,{heads,1,1},{128,1,1},
       {t.projected,w.conv,t.mixed,state.history,step,ZeArg::u32(heads),ZeArg::u32(2*s.key_heads),ZeArg::u32(0)}));

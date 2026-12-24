@@ -82,11 +82,13 @@ int main(int argc, char** argv) {
   const auto out=random_blocks(size_t(s.hidden)*(inner/32),34,0,2e-4f);
   std::vector<uint8_t> qkv_packed(qkv.size());
   test_ok(qwen4_ze_pack(GgufType::Q5_K,qkv,qkv_packed));
-  const auto ba=test_value(pack_q8_rows(beta_alpha)), o=test_value(pack_q8_rows(out));
+  std::vector<uint8_t> qkv_mixed(qkv.size());
+  test_ok(qwen4_ze_interleave_q5k(qkv,channels+inner,s.hidden,qkv_mixed));
+  const auto ba=test_value(pack_q8_tiles(beta_alpha,s.hidden)), o=test_value(pack_q8_tiles(out,inner));
   const auto conv=noise(size_t(channels)*4,0.6f), norm=noise(width,1.5f), dt=noise(s.value_heads,1.f);
   std::vector<float> a=noise(s.value_heads,0.5f);
   for (float& v:a) v=-std::abs(v)-0.05f;
-  const auto qkv_b=upload(*context,qkv_packed);
+  const auto qkv_b=upload(*context,qkv_mixed), qkv_rows=upload(*context,qkv_packed);
   const auto ba_w=upload(*context,ba.payload), ba_s=upload(*context,ba.scales);
   const auto out_w=upload(*context,o.payload), out_s=upload(*context,o.scales);
   const auto conv_b=upload(*context,conv), dt_b=upload(*context,dt), a_b=upload(*context,a), norm_b=upload(*context,norm);
@@ -123,14 +125,14 @@ int main(int argc, char** argv) {
   test_ok(gdn.record(batch,s,x_b,full?combined:y_b,{qkv_b,ba_w,ba_s,out_w,out_s,conv_b,dt_b,a_b,norm_b},{history,memory},
       {projected,small,mixed,attended,gated},step,full?&low:nullptr));
   test_require(batch.size()>1 && batch.name(0)==(full?"dense_q5k_gdn":"gdn_beta_alpha") &&
-               batch.name(1)==(full?"gdn_conv":"dense_q5k"),"unexpected GDN input projections");
+               batch.name(1)==(full?"gdn_conv":"dense_q5k_gdn_verify"),"unexpected GDN input projections");
   // The CPU reference tolerates rounding differences. Compare every bit before the convolution, too.
   const auto original=upload(*context,std::vector<float>(channels+inner));
   const auto original_rates=upload(*context,std::vector<float>(2*s.value_heads));
   auto projection=test_value(ZeBatch::create(*context,4));
   test_ok(projection.add("rates",q8_kernel.kernel,{(2*s.value_heads+15)/16,1,1},{128,1,1},
       {x_b,ba_w,ba_s,original_rates,ZeArg::u32(s.hidden),ZeArg::u32(2*s.value_heads)}));
-  test_ok(qwen4_ze_dense(projection,generic.kernel,x_b,qkv_b,original,s.hidden,channels+inner));
+  test_ok(qwen4_ze_dense(projection,generic.kernel,x_b,qkv_rows,original,s.hidden,channels+inner));
   if (full) {
     // Reconstruct the two original dispatches, including their intermediate FP32 rounding.
     test_ok(projection.add("dense_proj_q8",q8_kernel.kernel,{128,1,1},{128,1,1},

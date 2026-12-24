@@ -118,6 +118,19 @@ Result<const ZeBuffer*> Qwen4ZeWeights::grouped(const std::string& name, GgufTyp
   return buffer;
 }
 
+Result<const ZeBuffer*> Qwen4ZeWeights::interleaved(const std::string& name, size_t rows, size_t width) {
+  if (const auto it=named_.find(name);it!=named_.end()) return it->second;
+  ZERO_ASSIGN(raw,source(name,GgufType::Q5_K,rows,width));
+  const size_t row_bytes=width/256*176;
+  if (!row_bytes || width%256 || rows%8) return failure("Qwen4: unsupported interleave shape of "+name);
+  ZERO_ASSIGN(buffer,upload(raw.size(),row_bytes*8,[&](size_t at,std::span<uint8_t> out) {
+    return qwen4_ze_interleave_q5k(raw.subspan(at,out.size()),out.size()/row_bytes,width,out);
+  }));
+  LoadingProgress::advance(raw.size());
+  named_[name]=buffer;
+  return buffer;
+}
+
 Result<const ZeBuffer*> Qwen4ZeWeights::packed(const std::string& name, GgufType type, size_t rows, size_t width) {
   if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   ZERO_ASSIGN(raw,source(name,type,rows,width));
@@ -158,6 +171,28 @@ Result<Qwen4ZeQ8> Qwen4ZeWeights::q8(const std::string& name, size_t rows, size_
   LoadingProgress::advance(raw.size());
   named_[name]=words;
   named_[name+"#scales"]=scales;
+  return Qwen4ZeQ8{words,scales};
+}
+
+Result<Qwen4ZeQ8> Qwen4ZeWeights::q8_tiled(const std::string& name, size_t rows, size_t width) {
+  if (const auto it=named_.find(name);it!=named_.end()) {
+    const auto scales=named_.find(name+"#tiled-scales");
+    if (scales==named_.end()) return failure("Qwen4: "+name+" was loaded in another format");
+    return Qwen4ZeQ8{it->second,scales->second};
+  }
+  if (!rows || rows%8 || !width || width%256) return failure("Qwen4: unsupported Q8_0 tile shape of "+name);
+  ZERO_ASSIGN(raw,source(name,GgufType::Q8_0,rows,width));
+  // Upload whole tiles of eight rows: 8*width payload bytes, width/2 scale bytes, 8*width/32*34 bytes in the file.
+  const size_t tile=8*width, tile_scales=width/2, from=width/4*34;
+  ZERO_ASSIGN(words,upload(rows*width,tile,[&](size_t at,std::span<uint8_t> out) {
+    return pack_q8_tiled_payload(raw.subspan(at/tile*from,out.size()/tile*from),width,out);
+  }));
+  ZERO_ASSIGN(scales,upload(rows*width/16,tile_scales,[&](size_t at,std::span<uint8_t> out) {
+    return pack_q8_tiled_scales(raw.subspan(at/tile_scales*from,out.size()/tile_scales*from),width,out);
+  }));
+  LoadingProgress::advance(raw.size());
+  named_[name]=words;
+  named_[name+"#tiled-scales"]=scales;
   return Qwen4ZeQ8{words,scales};
 }
 

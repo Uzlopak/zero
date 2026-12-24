@@ -25,12 +25,13 @@ struct HcPrefill {
     return prepared(layer+1)?"blk."+std::to_string(layer+1)+".hc_attn":"";
   }
 
-  // hc_up_mix_gdn reads the rank rows from `mixed`, idle until then, in tiles of eight tokens. Others read `low`.
-  [[nodiscard]] Status down(const ZeBuffer& weight,const Qwen4ZeQ8& q8,bool packed,bool tiled) const {
+  // With `tiles`, the rank rows go to that buffer in tiles of eight tokens, for hc_up_mix_batch16 and hc_up_mix_gdn.
+  // `low` always gets the gates, and without `tiles` the rank rows too.
+  [[nodiscard]] Status down(const ZeBuffer& weight,const Qwen4ZeQ8& q8,bool packed,const ZeBuffer* tiles) const {
     if (!packed) ZERO_CHECK(pack(weight,false));
     return batch.add("hc_down_prefill",kernels.at("hc_down_prefill").kernel,{(rows+7)/8,(tokens+31)/32,1},{128,1,1},
         {buffer("key_normed"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),ZeArg::u32(tokens),
-         buffer(tiled?"mixed":"low"),ZeArg::u32(tiled)});
+         tiles?*tiles:buffer("low"),ZeArg::u32(tiles!=nullptr)});
   }
 
   [[nodiscard]] Status combine(Qwen4ZeWeights& weights,const std::string& next) const {

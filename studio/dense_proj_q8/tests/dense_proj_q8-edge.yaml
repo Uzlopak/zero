@@ -1,18 +1,19 @@
-# dense_proj_q8, edges, for ctest: one row of one block (k 32, two panels: lanes 2 to 15 sum nothing), and the
-# odd-n repeat of row 0 for the second row of the subgroup. Scales are the two halves of one dword.
+# dense_proj_q8, edges, for ctest: the smallest matrix the engine can load, one tile of eight rows and one 256-channel piece.
 name: dense_proj_q8-edge
 reference: dense_proj_q8
-elements: 1
+elements: 8
 buffers:
-  x: {bytes: 128, fill: noise}
-  words: {bytes: 32, fill: bits}
-  scales: {bytes: 4, fill: fp16}
+  x: {bytes: 1024, fill: noise}
+  words: {bytes: 2048, fill: bits}
+  scales: {bytes: 128, fill: fp16}
   y: {bytes: 64}
 stages:
   - kernel: dense_proj_q8
     grid: [1, 1, 1]
     group: [128, 1, 1]
-    args: [x, words, scales, y, 32, 1]
+    args: [x, words, scales, y, 256, 8]
     variants:
-      grf256: {grid: [1, 1, 1], group: [128, 1, 1]}
+      simd8-one-row: {grid: [1, 1, 1], group: [128, 1, 1]}
+      simd8-two-rows-ahead: {grid: [1, 1, 1], group: [64, 1, 1]}
+      simd8-four-rows-ahead: {grid: [1, 1, 1], group: [64, 1, 1]}
 outputs: [y]

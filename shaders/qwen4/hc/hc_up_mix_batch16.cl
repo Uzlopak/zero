@@ -3,13 +3,14 @@
 // SIMD8 assembly keeps gates in registers for 32 tokens and 64 channels per group.
 // Stateful addressing: x, weights, residual, w, norms and mixed are each under 4 GB.
 // hc_up_q6k_batch with hc_mix folded in, as hc_up_q6k does for one token: the gates never leave SLM.
-// gate[t][s][c] = dot(Q6_K row s * width + c, x + t * xstride), k = 256, in FP32 and in hc_up_q6k_batch's
+// x holds the rank rows in tiles of eight tokens: value i of token t is float (t / 8) * 8 * xstride + i * 8 + t % 8.
+// gate[t][s][c] = dot(Q6_K row s * width + c, token t), k = 256, in FP32 and in hc_up_q6k_batch's
 // order; then mixed[t][c] = mean over s of normed[t][s][c] * sigmoid(gate[t][s][c]) in hc_mix's order,
 // with normed = (residual * r) * w rebuilt from the norms hc_pack stores (r per token and stream).
 // A work-group of 16 subgroups of 8 takes channels c0 .. c0 + 31 of all four streams for 16 tokens:
 // subgroup g takes stream g / 4, channels c0 + 8 (g % 4) + lane (lane = row). Each lane decodes its row
-// once and multiplies it with the sixteen tokens; a token's activations are block-read eight at a time and
-// value j is broadcast from lane j. Grid (ceil(m / 16), width / 32): the token tiles of one channel group run back to back, so its weight rows stay cached.
+// once and multiplies it with the sixteen tokens; eight values of eight tokens are block-read together and
+// value j of token t is broadcast from lane t % 8. Grid (ceil(m / 16), width / 32): the token tiles of one channel group run back to back, so its weight rows stay cached.
 // Q6_K block (212 bytes): ql[128] low nibbles, qh[64] high bit pairs, int8 scales[16], f16 d. Value
 // 128h + 32q + l (h < 2, q < 4, l < 32) is the nibble of ql[64h + 32(q & 1) + l] (low for q < 2), or'd
 // with bits 2q..2q+1 of qh[32h + l] shifted to bits 4..5, minus 32, times d * scales[8h + 2q + l / 16].
@@ -30,10 +31,10 @@ kernel void hc_up_mix_batch16(global const float* restrict x, global const uchar
   if (token >= m) return;
   global const uchar* block = weights + (size_t)row * 212;
   const float d = vload_half(0, (global const half*)(block + 208));
-  // Token t's row in x (the rows past the last live one repeat it), computed once for the loops below.
-  global const float* xt[T];
+  // The tiles of tokens 0..7 and 8..15; past the last live tile it is repeated.
+  global const uint* xt[T/8];
   #pragma unroll
-  for (uint t = 0; t < T; ++t) xt[t] = x + (size_t)(token + min(t, live - 1)) * xstride;
+  for (uint i = 0; i < T/8; ++i) xt[i] = (global const uint*)x + (size_t)(token + min(i * 8, (live - 1) & ~7u)) * xstride;
   float acc[T];
   #pragma unroll
   for (uint t = 0; t < T; ++t) acc[t] = 0.0f;
@@ -55,12 +56,14 @@ kernel void hc_up_mix_batch16(global const float* restrict x, global const uchar
         // Scale 8h + 2q + o / 2: byte 2(q & 1) + o / 2 of word q / 2.
         const float scale = d * (float)as_char((uchar)((q < 2 ? scales.x : scales.y) >> (16 * (q & 1) + 8 * (o / 2))));
         const uint at = 128 * h + 32 * q + 8 * o;
+        float8 a[T/8];
+        #pragma unroll
+        for (uint i = 0; i < T/8; ++i) a[i] = as_float8(intel_sub_group_block_read8(xt[i] + at * 8));
         #pragma unroll
         for (uint t = 0; t < T; ++t) {
-          const float a = as_float(intel_sub_group_block_read((global const uint*)(xt[t] + at)));
           float part = 0.0f;
           #pragma unroll
-          for (uint j = 0; j < 8; ++j) part = fma(wq[j], sub_group_broadcast(a, j), part);
+          for (uint j = 0; j < 8; ++j) part = fma(wq[j], sub_group_broadcast(a[t/8][j], t%8), part);
           acc[t] = fma(part, scale, acc[t]);
         }
       }

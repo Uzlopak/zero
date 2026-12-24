@@ -3,6 +3,7 @@
 // 16 tokens onto 32 rows per subgroup. The OpenCL baseline projects
 // 16 tokens onto 16 rows. The high byte is signed and the low byte unsigned.
 // Q8_0 scales are applied once per block after the exact integer dot.
+// Weights and scales as pack_q8_tiles gives them: rows in tiles of eight, 128-byte weight pieces and 16-byte scale pieces by turns.
 // q16_pack lays out scales [block][token] then 128 words per tile and block,
 // with each plane in [token][channel group of four] order.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
@@ -23,13 +24,13 @@ kernel void q8_xmx_a16(global const uint* words, global const uint* weights, glo
     float2 pair[CT];
     #pragma unroll
     for (uint c = 0; c < CT; ++c)
-      if (first + c * 8 < n) pair[c] = vload_half2(((first + c * 8 + lane) * blocks + g) / 2, (global const half*)scales);
+      if (first + c * 8 < n) pair[c] = vload_half2(((first + c * 8) * blocks + g / 8 * 64 + lane * 8 + g % 8) / 2, (global const half*)scales);
     #pragma unroll
     for (uint u = 0; u < 2; ++u) {
       int8 b[CT];
       #pragma unroll
       for (uint c = 0; c < CT; ++c)
-        if (first + c * 8 < n) b[c] = as_int8(vload8(0, weights + ((first + c * 8 + lane) * k + (g + u) * 32) / 4));
+        if (first + c * 8 < n) b[c] = as_int8(vload8(0, weights + ((first + c * 8) * k + (g + u) / 4 * 1024 + lane * 128 + (g + u) % 4 * 32) / 4));
       #pragma unroll
       for (uint t = 0; t < TT; ++t) {
         const uint base = token + t * 8;

@@ -1,4 +1,4 @@
-# hc_up_mix_batch16 at the engine's shape: 64 tokens, hidden 2048, 260-float rows.
+# hc_up_mix_batch16 at the engine's shape: 64 tokens, hidden 2048, the rank rows in tiles of eight tokens.
 name: hc_up_mix_batch16-m64
 reference: hc_up_mix_batch16
 elements: 131072
@@ -13,12 +13,5 @@ stages:
   - kernel: hc_up_mix_batch16
     grid: [2, 32, 1]
     group: [64, 1, 1]
-    args: [x, weights, residual, w, norms, mixed, 64, 2048, 260]
-    variants:
-      cl16: {grid: [4, 64, 1], group: [128, 1, 1]}
-      shipped-sums-in-registers: {grid: [2, 32, 1], group: [64, 1, 1]}
-      full-waits: {grid: [2, 32, 1], group: [64, 1, 1]}
-      sums-in-acc-uncompacted: {grid: [2, 32, 1], group: [64, 1, 1]}
-      weights-xor5: {grid: [2, 32, 1], group: [64, 1, 1]}
-      uncompacted: {grid: [2, 32, 1], group: [64, 1, 1]}
+    args: [x, weights, residual, w, norms, mixed, 64, 2048, 256]
 outputs: [mixed]

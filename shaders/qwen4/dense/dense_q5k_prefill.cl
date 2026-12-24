@@ -16,6 +16,8 @@
 // A block of 256 values is 176 bytes: f16 d and dmin, 12 bytes of 6-bit scales and mins, 32 bytes
 // of fifth bits (bit s of byte i is value i of sub-block s), then 32 words of nibbles; sub-blocks
 // 2p and 2p+1 are the low and high nibbles of words 8p..8p+7.
+// Eight rows share each 256-value block of 1408 bytes (qwen4_ze_interleave_q5k): row l of the group has its 16-byte header
+// at 16 l, its fifth bits at 128 + 32 l and piece p of its nibbles at 384 + 256 p + 32 l.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
@@ -47,7 +49,7 @@ kernel void dense_q5k_prefill(global const uint* restrict words, global const ui
   // Extra copy roles in a short workgroup reuse the last valid tile; their outputs are masked below.
   global const uint* src = (ca ? low : words) + (size_t)min(token0 / 8 + ct, (m - 1) / 8) * (k * 4);
   // Decode role: row tile sg, lane = row.
-  global const uchar* wrow = weights + (size_t)(row0 + sg * 8 + lane) * blocks * 176;
+  global const uchar* wrow = weights + (size_t)(row0 / 8 + sg) * blocks * 1408;
   // Compute role: token tiles tb .. tb + 3, row tiles rb, rb + 1.
   const uint tb = (sg % 2) * TS, rb = (sg / 2) * RS;
   float8 acc[TS][RS];
@@ -61,8 +63,8 @@ kernel void dense_q5k_prefill(global const uint* restrict words, global const ui
     // Step s is sub-block j of its block.
     const uint j = s % 8;
     local Step* to = &slm;
-    global const uchar* block = wrow + (size_t)(s / 8) * 176;
-    const uint4 header = vload4(0, (global const uint*)block);
+    global const uchar* block = wrow + (size_t)(s / 8) * 1408;
+    const uint4 header = vload4(0, (global const uint*)(block + 16 * lane));
     const float d = convert_float(as_half2(header.x).x), dmin = convert_float(as_half2(header.x).y);
     // Scale and minimum of sub-block j: 6 bits of byte j of the first two words (j < 4), or a nibble of
     // byte j - 4 of the third word and the top two bits of the first two words' byte j - 4.
@@ -78,8 +80,8 @@ kernel void dense_q5k_prefill(global const uint* restrict words, global const ui
     to->coef[0][sg * 8 + lane] = d * (float)step;
     to->coef[1][sg * 8 + lane] = -dmin * (float)minimum;
     // The 5-bit values as FP16 pairs: the low or high nibble of the word plus the fifth bit.
-    const uint8 nibbles = vload8(0, (global const uint*)(block + 48 + (j / 2) * 32));
-    const uint8 fifth_bits = vload8(0, (global const uint*)(block + 16));
+    const uint8 nibbles = vload8(0, (global const uint*)(block + 384 + 256 * (j / 2) + 32 * lane));
+    const uint8 fifth_bits = vload8(0, (global const uint*)(block + 128 + 32 * lane));
     const uint8 q = ((nibbles >> (4 * (j & 1))) & 0x0F0F0F0Fu) | (((fifth_bits >> j) & 0x01010101u) << 4);
     uint right[16];
     #pragma unroll

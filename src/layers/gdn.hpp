@@ -12,7 +12,7 @@ class Qwen4ZeGdn {
  public:
   [[nodiscard]] static Result<Qwen4ZeGdn> create(ZeContext&, const std::string& kernel_directory);
   struct Weights {
-    const ZeBuffer &qkv_gate;                      // Q5_K as qwen4_ze_pack gives it
+    const ZeBuffer &qkv_gate;                      // Q5_K as qwen4_ze_interleave_q5k gives it
     const ZeBuffer &beta_alpha_words, &beta_alpha_scales;  // Q8_0, beta rows first
     const ZeBuffer &out_words, &out_scales;        // Q8_0
     const ZeBuffer &conv, &dt, &a, &norm;          // F32

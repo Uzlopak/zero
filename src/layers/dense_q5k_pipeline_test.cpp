@@ -42,7 +42,14 @@ int main(int argc,char** argv) {
     const auto raw=qwen4_test_blocks(rng,size_t(n)*k/256,176,{0,2},0.002f);
     std::vector<uint8_t> padded(offset+raw.size()+128,0);
     std::copy(raw.begin(),raw.end(),padded.begin()+offset);
-    const auto weights=upload(padded),x=upload(qwen4_test_noise(rng,size_t(capacity)*k,3.f));
+    const auto weights=upload(padded);
+    auto mixed=padded;
+    const auto interleave=[&] {
+      const std::span<uint8_t> to(mixed.data()+offset,raw.size());
+      test_ok(qwen4_ze_interleave_q5k({padded.data()+offset,raw.size()},n,k,to));
+    };
+    interleave();
+    const auto interleaved=upload(mixed),x=upload(qwen4_test_noise(rng,size_t(capacity)*k,3.f));
     auto high=filled(size_t(capacity)*k/2),low=filled(size_t(capacity)*k/2);
     auto linear_high=filled(size_t(capacity)*k/2),linear_low=filled(size_t(capacity)*k/2);
     auto want=filled(size_t(capacity)*n),got=filled(size_t(capacity)*n);
@@ -56,7 +63,7 @@ int main(int argc,char** argv) {
     auto batch=test_value(ZeBatch::create(*context,2));
     const auto record=[&](const ZeKernel& kernel,const ZeBuffer& out,bool tiled) {
       test_ok(batch.add("Q5_K",kernel,{std::max(1u,(m+63)/64),tiled?(n+255)/256:n/128,1},{128,1,1},
-          {ZeArg(tiled?high:linear_high,offset),ZeArg(tiled?low:linear_low,offset),ZeArg(weights,offset),
+          {ZeArg(tiled?high:linear_high,offset),ZeArg(tiled?low:linear_low,offset),ZeArg(tiled?interleaved:weights,offset),
            ZeArg(out,offset),u(m),u(k),u(n)}));
     };
     record(original.kernel,want,false);record(candidate.kernel,got,true);
@@ -74,6 +81,8 @@ int main(int argc,char** argv) {
           for (size_t j=0;j<128;++j) p[48+j]=uint8_t(((j+j/32)%16)*17u ^ (block%2?0xf0u:0x0fu));
         }
         test_ok(context->copy(weights.mapped(),padded.data(),padded.size()));
+        interleave();
+        test_ok(context->copy(interleaved.mapped(),mixed.data(),mixed.size()));
       } else if (reuse>=2 && alternate_tiles) {
         // Swap active and zero eight-token tiles on replay. A product reused
         // too soon can leak into either row group, including the short tail.

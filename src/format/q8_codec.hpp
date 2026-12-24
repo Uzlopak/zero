@@ -22,6 +22,13 @@ struct Q8PackedRows {
 [[nodiscard]] Status pack_q8_scales(std::span<const uint8_t> raw, std::span<uint8_t> out);
 
 // Row widths are multiples of 32. Decode and dot spans describe one exact row.
+// The trunk's projections and the head's up matrix (dense_proj_q8, _m8, gdn_proj, gdn_rates, dense_q5k_gdn and
+// q8_xmx_*): eight rows form a tile, so a thread that needs them reads contiguous bytes. Piece j of row l, 128 values,
+// is at 1024*j + 128*l of the tile's 8*width bytes. Its scales come in pieces of eight (256 values): piece s of row l at
+// 128*s + 16*l of the tile's width/2 bytes. Sizes are unchanged; width is a multiple of 256, the rows a multiple of 8.
+[[nodiscard]] Result<Q8PackedRows> pack_q8_tiles(std::span<const uint8_t> raw, std::size_t width);
+[[nodiscard]] Status pack_q8_tiled_payload(std::span<const uint8_t> raw, std::size_t width, std::span<uint8_t> out);
+[[nodiscard]] Status pack_q8_tiled_scales(std::span<const uint8_t> raw, std::size_t width, std::span<uint8_t> out);
 [[nodiscard]] Result<std::size_t> q8_row_bytes(uint32_t k);
 [[nodiscard]] Status q8_decode_row(std::span<const uint8_t> raw, std::span<float> output);
 [[nodiscard]] Result<float> q8_dot_row(std::span<const uint8_t> raw, std::span<const float> input);

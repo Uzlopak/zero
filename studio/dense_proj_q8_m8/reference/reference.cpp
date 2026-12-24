@@ -1,7 +1,8 @@
 // What `dense_proj_q8_m8` computes: y[t * n + r] = sum over the k/32 blocks of row r of scale * dot(int8 weights of
 // row r, x[t]), for every token t < m and row r < n. Each row's k/16 sixteen-byte panels are split over 16 lanes
 // (lane = panel index mod 16), each lane accumulates its panels in order, and the 16 lane sums are added in the
-// kernel's tree (sum16). Rows past n and the rest of y stay zero.
+// kernel's tree (sum16). The rows come in tiles of eight (studio/q8_rows.hpp). Rows past n and the rest of y stay zero.
+#include "studio/q8_rows.hpp"
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstring>
@@ -40,13 +41,14 @@ Result<std::vector<char>> studio_reference_dense_proj_q8_m8(const StudioCase& sp
   ZERO_ASSIGN(k,parse_number<uint32_t>(args[4],"k"));
   ZERO_ASSIGN(n,parse_number<uint32_t>(args[5],"n"));
   ZERO_ASSIGN(m,parse_number<uint32_t>(args[6],"m"));
-  if (k==0 || k%32!=0 || m==0 || m>8) return failure("studio: dense_proj_q8_m8 needs k a multiple of 32 and m in 1..8");
+  if (k==0 || k%256!=0 || m==0 || m>8) return failure("studio: dense_proj_q8_m8 needs k a multiple of 256 and m in 1..8");
   size_t size=0;
   for (const auto& buffer:spec.buffers) if (buffer.name==spec.outputs[0]) size=buffer.bytes;
   const size_t live=size_t(m)*n;
   if (spec.elements!=live || live*4>size || size_t(m)*k*4>x->second.size() ||
-      size_t(n)*k>words->second.size() || size_t(n)*k/16>scales->second.size())
+      studio_q8_stored(n)*k>words->second.size() || studio_q8_stored(n)*k/16>scales->second.size())
     return failure("studio: dense_proj_q8_m8 needs elements = m * n, and x, words, scales and y large enough for k, n and m");
+  const auto weights=studio_q8_rows(words->second,n,k), halves=studio_q8_row_scales(scales->second,n,k);
   std::vector<char> out(size,0);
   const uint32_t panels=k/16;
   for (uint32_t t=0;t<m;++t) {
@@ -58,12 +60,12 @@ Result<std::vector<char>> studio_reference_dense_proj_q8_m8(const StudioCase& sp
           const size_t panel=size_t(r)*panels+q;
           // Panel p holds 16 signed bytes at p * 16; its scale is fp16 number p / 2 (two panels per block of 32).
           const size_t bytes=panel*16;
-          const float scale=half_at(scales->second,(panel/2)*2);
+          const float scale=half_at(halves,(panel/2)*2);
           const size_t xat=(size_t(t)*k+size_t(q)*16)*4;
           float product=0.f;
           for (int i=0;i<16;++i) {
             const int e=kPanelOrder[i];
-            const float w=float(int8_t(words->second[bytes+e]));
+            const float w=float(int8_t(weights[bytes+e]));
             const float v=float_at(x->second,xat+size_t(e)*4);
             product = i==0 ? w*v : std::fma(w,v,product);
           }

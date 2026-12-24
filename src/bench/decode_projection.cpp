@@ -51,7 +51,7 @@ struct Fixture {
   ZeBuffer words, scales;
   size_t word_stride, scale_stride = 0;
   if (q8) {
-    ZERO_ASSIGN(packed, pack_q8_rows(raw));
+    ZERO_ASSIGN(packed, pack_q8_tiles(raw, k));
     ZERO_ASSIGN(w, upload(ctx, packed.payload));
     ZERO_ASSIGN(s, upload(ctx, packed.scales));
     words = std::move(w); scales = std::move(s);

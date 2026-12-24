@@ -12,10 +12,4 @@ stages:
     grid: [8, 16, 1]
     group: [128, 1, 1]
     args: [x16, x16lo, weights, y, 512, 2048, 4096]
-    variants:
-      half-line-stores: {grid: [8, 16, 1], group: [128, 1, 1]}
-      products-chained: {grid: [8, 16, 1], group: [128, 1, 1]}
-      half-line-stores-products-chained: {grid: [8, 16, 1], group: [128, 1, 1]}
-      prefetch-next-block: {grid: [8, 16, 1], group: [128, 1, 1]}
-      sums-in-acc: {grid: [8, 16, 1], group: [128, 1, 1]}
 outputs: [y]

@@ -26,7 +26,7 @@ int main(int argc,char** argv) {
   const auto u=[](uint32_t x){return ZeArg::u32(x);};
   std::mt19937 rng(1803);
   for (auto [m,k,n,flags]:std::array<std::array<uint32_t,4>,14>{{
-      {8,64,40,5},{8,256,8,5},{16,256,40,5},{16,4096,2048,5},{24,512,136,7},{24,256,520,5},{24,256,528,7},{24,768,536,5},
+      {8,512,40,5},{8,256,8,5},{16,256,40,5},{16,4096,2048,5},{24,512,136,7},{24,256,520,5},{24,256,528,7},{24,768,536,5},
       {40,256,1032,5},
       {480,2048,512,5},{512,4096,128,5},{1024,512,128,7},
       // Exercise shared-expert down with the independent 24-token arithmetic check.
@@ -37,7 +37,7 @@ int main(int argc,char** argv) {
     const size_t tile=size_t(distinct)*k/32*34;
     for (size_t offset=tile;offset<raw.size();offset+=tile)
       std::copy_n(raw.data(),tile,raw.data()+offset);
-    const auto p=test_value(pack_q8_rows(raw));
+    const auto p=test_value(pack_q8_tiles(raw,k));
     const auto words=qwen4_test_upload(*context,p.payload),scales=qwen4_test_upload(*context,p.scales);
     auto x=qwen4_test_noise(rng,m*k,1.3f);
     const auto up=qwen4_test_noise(rng,m*k,1.3f);

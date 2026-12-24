@@ -30,6 +30,12 @@ constexpr uint32_t qwen4_q4k_f16_groups(uint32_t live) {
 // The size is unchanged; rows is a multiple of 8.
 [[nodiscard]] Status qwen4_ze_interleave_q4k(std::span<const uint8_t> raw, size_t rows, size_t width,
                                              std::span<uint8_t> out);
+// Q5_K rows of the delta net's projection (dense_q5k_gdn, _gdn_verify, _row, _verify and _prefill): eight rows share
+// each 256-value block of 1408 bytes, so a thread reads one row in whole 32-byte pieces and dense_q5k_prefill eight rows
+// in one contiguous read. Row l of the group has its 16-byte header at 16*l, its fifth bits at 128 + 32*l and piece p
+// of its nibbles at 384 + 256*p + 32*l. The size is unchanged; rows is a multiple of 8.
+[[nodiscard]] Status qwen4_ze_interleave_q5k(std::span<const uint8_t> raw, size_t rows, size_t width,
+                                             std::span<uint8_t> out);
 // Expert IQ4_XS uses 32-row strips. Each 256-channel block stores four SIMD8 headers
 // (u16 d[8], u16 high scales[8], u32 low scales[8] each), then [4 panels][4 groups]
 // [8 words][8 lanes]. Each GGUF byte pair becomes a byte of adjacent low nibbles and

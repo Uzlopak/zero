@@ -1,10 +1,12 @@
 // What `dense_q5k_gdn` computes for one token x of 2048 floats: 64 rates from Q8_0 rows (beta, then alpha), and y[r] from
 // Q5_K rows of eight 176-byte blocks. The case's elements is the number of Q5_K rows; its grid is (64 + elements) / 8.
-// Q8_0: as dense_proj_q8. Panel p of 16 weights belongs to lane p % 16; its products run over elements 7..0, 11..8,
+// Q8_0: as dense_proj_q8, the rows in tiles of eight (studio/q8_rows.hpp). Panel p of 16 weights belongs to lane p % 16; its products run over elements 7..0, 11..8,
 // 15..12, the first plain and the rest fused; then sum = fma(product, scale, sum), one half scale per 32 weights. Lanes
 // add up in pairs, each eight first.
 // Q5_K: as dense_q5k. value = q * (d * scale_j) - dmin * min_j, q = nibble + 16 * fifth bit. Lane l takes values
 // 4l+3 .. 4l of each of the block's eight sub-blocks and adds the four's dot to its sum. The lanes add up at distance 4, 2, 1.
+#include "studio/q5k_rows.hpp"
+#include "studio/q8_rows.hpp"
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstring>
@@ -74,6 +76,9 @@ Result<std::vector<char>> studio_reference_dense_q5k_gdn(const StudioCase& spec,
     return failure("studio: dense_q5k_gdn inputs are too small");
   std::vector<float> xs(kWidth);
   std::memcpy(xs.data(),x->second.data(),kWidth*4);
+  if (rows%8) return failure("studio: dense_q5k_gdn rows come in groups of eight");
+  const auto q5=studio_q5k_rows(weights->second,rows,kBlocks);
+  const auto q8=studio_q8_rows(words->second,kRates,kWidth), halves=studio_q8_row_scales(scales->second,kRates,kWidth);
   std::vector<char> out;
   for (const auto& name:spec.outputs) {
     const bool first=name==args[2];
@@ -85,8 +90,8 @@ Result<std::vector<char>> studio_reference_dense_q5k_gdn(const StudioCase& spec,
     const size_t at=out.size();
     out.resize(at+size,0);
     for (size_t r=0;r<count;++r) {
-      const float v=first?row(xs.data(),weights->second.data()+r*kBlocks*kBlock)
-                         :rate(xs.data(),words->second.data(),scales->second.data(),r);
+      const float v=first?row(xs.data(),q5.data()+r*kBlocks*kBlock)
+                         :rate(xs.data(),q8.data(),halves.data(),r);
       std::memcpy(out.data()+at+r*4,&v,4);
     }
   }

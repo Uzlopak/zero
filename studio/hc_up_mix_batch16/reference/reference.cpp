@@ -1,6 +1,6 @@
 // What `hc_up_mix_batch16` computes, for tokens t < m and channels c < width, with four streams s:
-// gate[t][s][c] is the dot product of the Q6_K row s * width + c (one 212-byte block, k = 256) with
-// x[t * xstride .. + 256]; normed = (residual[(4t + s) * width + c] * norms[4t + s]) * w[s * width + c];
+// gate[t][s][c] is the dot product of the Q6_K row s * width + c (one 212-byte block, k = 256) with the 256
+// values of token t in x, stored in tiles of eight tokens: value i is float (t / 8) * 8 * xstride + i * 8 + t % 8; normed = (residual[(4t + s) * width + c] * norms[4t + s]) * w[s * width + c];
 // mixed[t][c] = (sum over s of normed / (1 + exp(-gate))) / 4. The dot product is summed in the order of
 // the kernel's 8-value groups (h, o, q) with fma; exp is the plain library function.
 #include "studio/reference.hpp"
@@ -50,7 +50,7 @@ Result<std::vector<char>> studio_reference_hc_up_mix_batch16(const StudioCase& s
   for (const auto& buffer:spec.buffers) if (buffer.name==spec.outputs[0]) out_size=buffer.bytes;
   if (!m || !width || xstride<kValues || spec.elements!=size_t(m)*width)
     return failure("studio: hc_up_mix_batch16 needs m, width > 0, xstride >= 256 and elements = m * width");
-  if (x->size()<size_t(m)*xstride*4 || weights->size()<kStreams*width*kBlock ||
+  if (x->size()<size_t(m+7)/8*8*xstride*4 || weights->size()<kStreams*width*kBlock ||
       residual->size()<kStreams*size_t(m)*width*4 || w->size()<kStreams*size_t(width)*4 ||
       norms->size()<kStreams*size_t(m)*4 || out_size<size_t(m)*width*4)
     return failure("studio: hc_up_mix_batch16 buffers are smaller than m, width and xstride imply");
@@ -71,7 +71,7 @@ Result<std::vector<char>> studio_reference_hc_up_mix_batch16(const StudioCase& s
               const size_t base=128*h+32*q+8*o;
               const float scale=d*float(static_cast<signed char>(block[192+8*h+2*q+o/2]));
               float part=0.f;
-              for (size_t j=0;j<8;++j) part=std::fma(wq[base+j],float_at(*x,t*xstride+base+j),part);
+              for (size_t j=0;j<8;++j) part=std::fma(wq[base+j],float_at(*x,t/8*8*xstride+(base+j)*8+t%8),part);
               acc=std::fma(part,scale,acc);
             }
         gate[t*kStreams+s]=acc;

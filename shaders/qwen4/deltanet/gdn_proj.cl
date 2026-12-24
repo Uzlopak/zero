@@ -1,6 +1,7 @@
 // ze-options:
 // Single-token GDN projection plus HC combine. A SIMD8 subgroup computes two
 // rows and keeps the lower and upper halves of each sum16 in separate vectors.
+// Weights and scales as pack_q8_tiles gives them: rows in tiles of eight, 128-byte weight pieces and 16-byte scale pieces by turns.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 float sum8(float x) {
   float v[8];
@@ -19,9 +20,9 @@ kernel void gdn_proj(global const float* restrict x, global const uint* restrict
       const uint panel = tile * 16 + h * 8 + lane;
       const float16 a = vload16(panel, x);
       for (uint r = 0; r < 2; ++r) {
-        const uint p = (first + r) * 256 + panel;
-        const char16 b = as_char16(vload4(p, words));
-        const float scale = vload_half(p / 2, (global const half*)scales);
+        const uint row = first + r, rows = row / 8 * 8 * 256;
+        const char16 b = as_char16(vload4(rows + panel / 8 * 64 + row % 8 * 8 + lane, words));
+        const float scale = vload_half(rows / 2 + tile * 64 + row % 8 * 8 + h * 4 + lane / 2, (global const half*)scales);
         float dot = (float)b[7] * a[7];
         for (uint j = 1; j < 16; ++j) dot = fma((float)b[order[j]], a[order[j]], dot);
         sums[r][h] = fma(dot, scale, sums[r][h]);

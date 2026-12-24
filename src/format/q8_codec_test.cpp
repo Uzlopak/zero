@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <iostream>
+#include <vector>
 
 namespace zero {
 namespace {
@@ -38,6 +39,27 @@ template<class F>
 void expect_invalid(F operation, const char* message) {
   const auto result = operation();
   test_require(!result && result.error().code == ErrorCode::invalid_argument, message);
+}
+
+// Sixteen rows of 512 values: every byte and scale against the documented position.
+void check_tiles() {
+  constexpr std::size_t rows = 16, width = 512, blocks = width / 32;
+  std::vector<uint8_t> raw(rows * blocks * 34);
+  uint32_t state = 1;
+  for (auto& b : raw) b = uint8_t((state = state * 1664525u + 1013904223u) >> 24);
+  const auto tiles = test_value(pack_q8_tiles(raw, width));
+  const auto* words = reinterpret_cast<const uint8_t*>(tiles.payload.data());
+  const auto* scales = reinterpret_cast<const uint8_t*>(tiles.scales.data());
+  check(tiles.payload.size() * 4 == rows * width && tiles.scales.size() * 4 == rows * width / 16, "tiled sizes changed");
+  for (std::size_t r = 0; r < rows; ++r)
+    for (std::size_t c = 0; c < width; ++c) {
+      const auto* block = raw.data() + (r * blocks + c / 32) * 34;
+      check(words[r / 8 * 4096 + c / 128 * 1024 + r % 8 * 128 + c % 128] == block[2 + c % 32], "a tiled value moved");
+      check(!std::memcmp(scales + r / 8 * 256 + c / 256 * 128 + r % 8 * 16 + c % 256 / 32 * 2, block, 2), "a tiled scale moved");
+    }
+  expect_invalid([&] { return pack_q8_tiles(std::span{raw}.first(8 * 4 * 34), 128); }, "a width below 256 was tiled");
+  expect_invalid([&] { return pack_q8_tiles(std::span{raw}.first(12 * blocks * 34), width); }, "a partial tile was accepted");
+  expect_invalid([&] { return pack_q8_tiles(raw, 0); }, "an empty width was tiled");
 }
 
 void check_decode_and_dot() {
@@ -117,6 +139,7 @@ void check_bad_shapes() {
 } // namespace
 
 bool run_q8_codec_tests() {
+  check_tiles();
   check_decode_and_dot();
   check_packing();
   check_bad_shapes();

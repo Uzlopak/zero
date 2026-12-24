@@ -29,7 +29,7 @@ int main(int argc,char** argv) {
     w[2]=1;
     w[3]=0xff;
   }
-  const auto packed=test_value(pack_q8_rows(raw));
+  const auto packed=test_value(pack_q8_tiles(raw,k));
   const auto weights=qwen4_test_upload(*context,packed.payload),scales=qwen4_test_upload(*context,packed.scales);
   for (const uint32_t m:{8u,24u,480u,1024u}) {
     auto x=qwen4_test_noise(rng,size_t(m)*k,1.3f);

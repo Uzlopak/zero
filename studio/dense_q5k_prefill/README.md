@@ -22,9 +22,11 @@ One thread computes 64 tokens for 16 rows, 16 threads share the activations thro
 | also without barriers | 1.12 ms |
 | products and decoding only | 1.01 ms |
 
-- About 0.5 ms is memory. A call moves 38 MB (22 read, 17 written), which takes 0.55 ms at 69.5 GB/s. The results alone are 17 MB.
-  The kernel moves about 24 GB/s, a third of the limit. Arithmetic alone takes 1.12 ms, so it cannot reach the limit; but 1.12 and 0.55 ms add up to
-  the time measured, so the two hardly overlap. With full overlap it would take about 1.15 ms. Not solved.
+- It does not reach the memory limit: a call moves 38 MB (22 read, 17 written) at about 24 GB/s, a third of 69.5 GB/s.
+- Main memory costs about 0.17 ms: with the same messages, but all weights and results in the cache, it takes 1.42 ms. The other 0.25 ms of memory time is
+  traffic between threads and cache.
+- Counters (`unitrace -q`), million clocks: shipped 4.1, without writes 3.5, weights and results cached 3.3, no memory access 2.8. The products alone
+  keep the matrix units busy for 1.1 (0.48 ms). Even without memory access they work only 40 % of the time.
 - Shared local memory and barriers cost almost nothing.
 - Even alone, the matrix units are only 43 % busy, 26 % in the real kernel: a product that adds to the one before it waits for its result.
 
@@ -52,6 +54,17 @@ This predicts about 0.2 % for prompts. Not measured in the model.
 - `prefetch-next-block`: requests the next 176-byte weight block of every row while the current one is used. No gain at 512 tokens, 1-2 % slower at 64.
 - `sums-in-acc`: the scale product goes to `acc0`-`acc7`, two register reads fewer. 1 % slower than what ships; the float unit is only 17 % busy.
 
+- `staggered-start`: groups of the first round start up to three steps apart, so that they do not write together. 1.00-1.02x at 512 tokens, 8,192 rows, 0.97-0.99x
+  at 64. Shorter delays change nothing, longer ones cost 2-17 %.
+- `two-row-sets-per-thread`: a thread goes on with the next rows while its writes drain. 0.99-1.00x at 512 tokens, 0.80x at 64, where half of the threads are
+  missing. Four sets are slower still.
+- `swapped-store-order`: every other pair of threads writes tokens 32-63 first. 0.99-1.00x.
+- `exact-sum-waits-wide-adds`: the sums wait only for what they read, and the decoder subtracts 1,024 from 16 values at once instead of 8. 0.96-1.01x together,
+  no difference alone.
+
+So the time of the writes does not depend on when they happen. Nor on where: a contiguous 4 KB block a thread or 64 KB a group instead of lines 32 KB apart gave
+1-2 %, with 1 % for an unchanged copy, and would need another reader. Decoding is not the brake either: a copy without it was no faster.
+
 Built and dropped: scale and minimum in swapped odd and even registers (no difference). `tighten_waits.py` finds no wait to shorten.
 
 Tried before 2026-12-23 (`docs/simd8-performance.md`, `docs/prefill-investigation.md`): 32 tokens x 24 rows and 24 x 32 lost 0.7 % and 3.0 % on a 512-token
@@ -78,3 +91,88 @@ The old reference was no less accurate, only different: kernel and old reference
 
 Tame inputs hide such differences. With values and rounding errors of similar size most partial sums fit into FP32 without rounding, and a kernel with
 its products in the wrong order still passed. The errors are therefore filled with `fp16_low`, about 1,000 times smaller, as in the engine.
+
+## Read pattern, cache settings and grid (2026-12-23)
+
+Speed against the shipped kernel, two rounds. An unchanged copy varied by up to 2 %.
+
+| Change | 512 x 8,192 | 512 x 4,096 | 64 x 8,192 |
+|---|---:|---:|---:|
+| Eight rows interleaved word by word, one contiguous read each (`packed`) | 1.10-1.11x | 1.09-1.10x | 1.14-1.15x |
+| `packed`, writes streamed past L1 | 1.12-1.13x | 1.13x | 1.19x |
+| Writes streamed past L1 only (cache setting 6) | 1.01-1.02x | 1.03x | 1.01-1.03x |
+| Writes with cache setting 7 only | 1.01x | 1.03x | 1.01-1.02x |
+| Writes with cache setting 2 or 4 | 1.00x | 1.00x | 1.00-1.01x |
+| Other cache settings for activations or weights | 0.99-1.00x | 0.99-1.01x | 0.98-1.01x |
+| Groups of 512 rows sharing the activations | 0.90-0.93x | 0.95x | 0.94x |
+| Grid with rows first | 0.71-0.73x | 0.93x | 1.00x |
+
+`packed` needs repacked weights: dword `d` of row `r` in a block goes to dword `8 * d + r % 8` of a 1,408-byte block for eight rows.
+On repacked weights `packed` and `packed` with streamed writes gave the shipped bits in six shapes, 8 to 512 tokens and 128 to 8,192 rows.
+
+### The other readers of these weights (2026-12-24)
+
+Four more kernels read them and would have to change too. All versions below gave the shipped bits: 12,288 rows of 2,048, four layers with weights of
+their own, four runs. Speed against the shipped kernel, medians of 40 to 100 interleaved rounds; an unchanged copy was within 0.2 %.
+
+| Kernel | Version for the new order | Speed |
+|---|---|---:|
+| `dense_q5k_row` | contiguous reads | 1.02x |
+| `dense_q5k_verify`, 2, 4, 8 tokens | contiguous reads | 1.00x, 1.00x, 1.01x |
+| `dense_q5k_gdn` | one row a thread, scattered reads | 0.93x |
+| `dense_q5k_gdn` | eight rows a thread, one a lane | **0.96-0.97x** |
+| `dense_q5k_m8`, 1, 2, 4, 8 tokens | one row a thread, scattered reads | 0.95x, 0.92x, 0.82x, 0.78x |
+| `dense_q5k_m8`, 1 to 5 tokens | eight rows a thread, one a lane | 0.98x, 0.98x, 0.98x, 0.99x, 1.00x |
+| `dense_q5k_m8`, 6, 7, 8 tokens | eight rows a thread, one a lane | 1.04x, 1.14x, 1.25-1.30x |
+
+`dense_q5k_gdn` runs at the memory limit (71 GB/s); with eight rows a thread it reads about 69. Two thirds of the gap is the read pattern, one third
+arithmetic between the reads. These did not close it: reading two panels ahead, reads of 64, 128 or 512 bytes, cache settings, groups of 1, 8 or 16
+threads, other row strides, fetching the next thread's weights. The order in the next section does.
+
+### Pieces of 32 bytes: no kernel loses more than 0.7 % (2026-12-24)
+
+Each row keeps 32 bytes in a row, and eight rows still share one 1,408-byte block. A kernel can then give each thread one row again, and
+`dense_q5k_prefill` still reads 256 contiguous bytes for eight rows. For row `r`, `l = r % 8`, the block starts at `(r / 8 * blocks + b) * 1408`:
+
+| Bytes of the Q5_K block | Place in the shared block |
+|---|---|
+| 0-15, header | `16 * l` |
+| 16-47, fifth bits | `128 + 32 * l` |
+| 48-175, nibbles, piece `p` of 32 bytes | `384 + 256 * p + 32 * l` |
+
+All versions gave the shipped bits. Same set-up as above, medians of 60 rounds; an unchanged copy was within 0.3 %:
+
+| Kernel | What changed besides the addresses | Speed |
+|---|---|---:|
+| `dense_q5k_prefill`, 512 x 8,192 and 64 x 8,192 | writes streamed past L1 | 1.11-1.15x and 1.17-1.22x |
+| `dense_q5k_row` | weights read with cache setting 5 | 1.01x |
+| `dense_q5k_verify`, 2, 4, 8 tokens | weights read with cache setting 5 (default: 0.98-0.99x) | 1.01-1.02x, 1.01x, 1.01x |
+| `dense_q5k_gdn` | activations 16 lanes wide | 1.00x |
+| `dense_q5k_m8`, 1 to 5 tokens | two pieces per 16-lane load, activations 16 lanes wide | 0.996x, 0.993x, 0.998x, 0.997x, 0.999x |
+| `dense_q5k_m8`, 6, 7, 8 tokens | the same | 1.01x, 1.04x, 1.02x |
+| `dense_q5k_m8`, 6, 7, 8 tokens | eight rows a thread, 256 registers | 1.03x, 1.12x, 1.25x |
+
+Other piece sizes: 64 bytes gives `dense_q5k_m8` 1.00x at 1 to 5 tokens, but `dense_q5k_gdn` 0.99x and `dense_q5k_prefill` only 1.05-1.13x. 128 bytes gives
+0.99x, 0.99x and 1.01-1.08x. One whole cache line per row for all parts gives `dense_q5k_gdn` 0.98x and `dense_q5k_prefill` 1.02-1.09x.
+
+Shipped on 2026-12-24. The loader makes the order once (`Qwen4ZeWeights::interleaved`, `qwen4_ze_interleave_q5k`), for `attn_qkv_gate` only.
+`dense_q5k_m8` still ships in the old order for the MTP draft's own weights; its version for the new order is `dense_q5k_gdn_verify`.
+The kernels in the new order are in `shaders/`. `compare/interleaved-32/` keeps the one that does not ship, `dense_q5k_m8` with eight rows a thread.
+
+The studio's cases and references use the new order. The older variants read the weights row by row and are in
+`studio/_archive/dense_q5k_prefill/`.
+
+## In the model (2026-12-24)
+
+`zero bench`, all experts resident, old and new build alternating; median of the ratios of the rounds. Same text and same accepted drafts in eight
+modes (nvfp4 and f32: greedy, MTP, DFlash 2; nvfp4 sampled; f32 n-gram with MTP).
+
+| | old | new | change by round |
+|---|---:|---:|---|
+| nvfp4, 2,048-token prompt | 647 | 655 tokens/s | +1.1 to +1.3 %, 4 rounds |
+| nvfp4, 512-token prompt | 662 | 672 | +1.1 to +1.7 % in 6 of 7 rounds, one disturbed (-5.5 %) |
+| nvfp4, 64 generated | 22.6 | 22.8 | +0.7 to +1.3 %, 4 rounds; unexplained, the one-token kernel is level |
+| f32, 2,048-token prompt | 660 | 662 | +0.3, -3.1, +1.5 %: unclear, repeats stopped |
+| f32, 64 generated | 23.9 | 24.0 | 0.0 to +0.5 %, 3 rounds |
+| MTP nvfp4, code / prose | 33.8 / 22.8 | 34.0 / 22.9 | +0.2 to +1.1 %, 3 rounds each |
+| MTP f32, code / prose | 36.5 / 24.4 | 36.6 / 24.4 | -0.3 to +0.4 %, 3 rounds each |

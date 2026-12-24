@@ -1,6 +1,7 @@
 // ze-options:
 // Qwen4 35B prefill. The 64 Q8_0 rows are beta first, alpha second. Each group
 // projects eight tokens onto 16 rows, splitting K=2048 across eight SIMD8 subgroups.
+// Weights and scales as pack_q8_tiles gives them: rows in tiles of eight, 128-byte weight pieces and 16-byte scale pieces by turns.
 // All buffers fit 32-bit offsets. Dispatch (4, tokens/8, 1) full groups only.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
@@ -24,9 +25,9 @@ kernel void gdn_rates(global const uint* restrict words, global const uint* rest
     const int8 f=as_int8(intel_sub_group_block_read8(low+at+64));
     #pragma unroll
     for (uint c=0;c<2;++c) {
-      const uint block=(first+c*8+lane)*64+j;
-      const uint8 q=vload8(block,weights);
-      const float scale=vload_half(block,scales);
+      const uint tile=(first+c*8)*64;
+      const uint8 q=vload8(tile+j/4*32+lane*4+j%4,weights);
+      const float scale=vload_half(tile+j/8*64+lane*8+j%8,scales);
       uint right[16];
       #pragma unroll
       for (uint w=0;w<8;++w) vstore2(as_uint2(convert_half4(as_char4(q[w]))),w,right);

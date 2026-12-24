@@ -72,18 +72,18 @@ int main(int argc, char** argv) {
   const auto wq=matrix(s.hidden,2*d*s.heads,2e-4f), wk=matrix(s.hidden,d*s.kv_heads,2e-4f),
       wv=matrix(s.hidden,d*s.kv_heads,2e-4f), wo=matrix(d*s.heads,s.hidden,1e-4f);
   // Q8_0 matrices split into words and scales; Q5_K ones are packed whole into the words.
-  const auto words=[&](const std::vector<uint8_t>& raw) {
-    if (!q5k) return upload(*context,test_value(pack_q8_rows(raw)).payload);
+  const auto words=[&](const std::vector<uint8_t>& raw, size_t width) {
+    if (!q5k) return upload(*context,test_value(pack_q8_tiles(raw,width)).payload);
     std::vector<uint8_t> packed(raw.size());
     test_ok(qwen4_ze_pack(type,raw,packed));
     return upload(*context,packed);
   };
-  const auto scales=[&](const std::vector<uint8_t>& raw) {
-    return upload(*context,test_value(pack_q8_rows(q5k?std::vector<uint8_t>(34):raw)).scales);
+  const auto scales=[&](const std::vector<uint8_t>& raw, size_t width) {
+    return upload(*context,test_value(q5k?pack_q8_rows(std::vector<uint8_t>(34)):pack_q8_tiles(raw,width)).scales);
   };
   const auto q_norm=noise(d,1.5f), k_norm=noise(d,1.5f);
-  const auto qw=words(wq), qs=scales(wq), kw=words(wk), ks=scales(wk), vw=words(wv), vs=scales(wv), ow=words(wo),
-      os=scales(wo);
+  const auto qw=words(wq,s.hidden), qs=scales(wq,s.hidden), kw=words(wk,s.hidden), ks=scales(wk,s.hidden),
+      vw=words(wv,s.hidden), vs=scales(wv,s.hidden), ow=words(wo,d*s.heads), os=scales(wo,d*s.heads);
   const auto qn=upload(*context,q_norm), kn=upload(*context,k_norm);
   const auto zeros=[&](size_t n) { return upload(*context,std::vector<float>(n)); };
   const auto keys=zeros(size_t(positions)*s.kv_heads*d), values=zeros(size_t(positions)*s.kv_heads*d);

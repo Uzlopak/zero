@@ -145,13 +145,14 @@ int main(int argc, char** argv) {
     return upload(*context,mixed);
   }();
   // Q8_0 shared matrices split into words and scales; Q5_K ones are packed whole into the words.
-  const auto words=[&](const std::vector<uint8_t>& raw) {
-    return q5k?pack(shared_type,raw):upload(*context,test_value(pack_q8_rows(raw)).payload);
+  const auto words=[&](const std::vector<uint8_t>& raw, size_t width) {
+    return q5k?pack(shared_type,raw):upload(*context,test_value(pack_q8_tiles(raw,width)).payload);
   };
-  const auto scales=[&](const std::vector<uint8_t>& raw) {
-    return upload(*context,test_value(pack_q8_rows(q5k?std::vector<uint8_t>(34):raw)).scales);
+  const auto scales=[&](const std::vector<uint8_t>& raw, size_t width) {
+    return upload(*context,test_value(q5k?pack_q8_rows(std::vector<uint8_t>(34)):pack_q8_tiles(raw,width)).scales);
   };
-  const auto gw=words(sg), gs=scales(sg), uw=words(su), us=scales(su), dw=words(sd), ds=scales(sd);
+  const auto gw=words(sg,s.hidden), gs=scales(sg,s.hidden), uw=words(su,s.hidden), us=scales(su,s.hidden),
+      dw=words(sd,s.shared_width), ds=scales(sd,s.shared_width);
   const auto router=noise(size_t(s.experts)*s.hidden,0.05f), shared_row=noise(s.hidden,0.05f);
   const auto router_b=upload(*context,router), shared_row_b=upload(*context,shared_row);
   const auto zeros=[&](size_t n) { return upload(*context,std::vector<float>(n)); };

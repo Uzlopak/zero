@@ -24,10 +24,16 @@ L0:
 (W)      mov (1|M0) a0.3<1>:ud r3.0<0;1,0>:d
 
         mov (8|M0) r7.0<1>:w 0x76543210:v
-        add (8|M0) r4.0<1>:ud r3.4<0;1,0>:ud r7.0<1;1,0>:uw {A@1}
-        mul (8|M0) r4.0<1>:ud r4.0<1;1,0>:ud r2.6<0;1,0>:uw {A@1}
-        add (8|M0) r5.0<1>:ud r4.0<1;1,0>:ud 32:w {A@1}
-        shr (8|M0) r6.0<1>:ud r4.0<1;1,0>:ud 4:w {A@1}
+// The eight rows share a tile: 128 bytes of weights and 16 bytes of scales a lane.
+(W)     mul (1|M0) r105.0<1>:ud r3.4<0;1,0>:ud r2.6<0;1,0>:uw {A@1}
+        shl (8|M0) r106.0<1>:ud r7.0<1;1,0>:uw 7:w
+        shl (8|M0) r107.0<1>:ud r7.0<1;1,0>:uw 4:w
+(W)     shr (1|M0) r105.1<1>:ud r105.0<0;1,0>:ud 4:w {I@3}
+        add (8|M0) r106.0<1>:ud r106.0<1;1,0>:ud r105.0<0;1,0>:ud {I@3}
+        add (8|M0) r107.0<1>:ud r107.0<1;1,0>:ud r105.1<0;1,0>:ud {I@2}
+        mov (8|M0) r4.0<1>:ud r106.0<1;1,0>:ud {I@2}
+        add (8|M0) r5.0<1>:ud r106.0<1;1,0>:ud 32:w
+        mov (8|M0) r6.0<1>:ud r107.0<1;1,0>:ud {I@3}
 (W)     mov (1|M0) r7.0<1>:ud 0:ud
 (W)     shr (1|M0) r3.5<1>:ud r2.3<0;1,0>:ud 6:w
 (W)     shl (1|M0) r3.6<1>:ud r3.4<0;1,0>:ud 2:w
@@ -56,10 +62,18 @@ Lloop:
 (W)     send.ugm (1|M0) r56 r10 null:0 a0.0 0x2280F500 {ExBSO,$6}
 (W)     send.ugm (1|M0) r64 r11 null:0 a0.0 0x2280F500 {ExBSO,$7}
         sync.allrd ($0,$1,$2,$3,$4,$5,$6,$7)
-        add (8|M0) r4.0<1>:ud r4.0<1;1,0>:ud 64:w
-        add (8|M0) r5.0<1>:ud r5.0<1;1,0>:ud 64:w
-        add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 4:w
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
+// r7 counts 64 a step: two steps to a weight piece, four to a scale piece.
+(W)     and (1|M0) r108.0<1>:ud r7.0<0;1,0>:ud 64:w {I@1}
+(W)     and (1|M0) r108.1<1>:ud r7.0<0;1,0>:ud -128:w
+(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w
+(W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w
+(W)     shl (1|M0) r108.1<1>:ud r108.1<0;1,0>:ud 3:w {I@3}
+(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@3}
+(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@3}
+        add3 (8|M0) r4.0<1>:d r106.0<1;0>:d r108.0<0;0>:d r108.1<0>:d {I@3}
+        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@2}
+        add (8|M0) r5.0<1>:ud r4.0<1;1,0>:ud 32:w {I@2}
 (W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 1024:w
 (W)     add (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 1024:w
 (W)     add (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 1024:w

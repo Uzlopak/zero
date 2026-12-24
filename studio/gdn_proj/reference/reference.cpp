@@ -1,9 +1,10 @@
 // What `gdn_proj` computes: for each of the first `elements` rows R of the 2048-row Q8_0 projection, y[R] is the
 // dot product of the row's int8 weights with the 4096 activations x, each weight scaled by its block's FP16 scale.
 // Each residual stream s then gets residual[s * 2048 + R] = y[R] * 2 / (1 + exp(-inject[s])) + residual[...].
-// Other residual entries keep their input values (the buffer is in-place).
+// The rows come in tiles of eight (studio/q8_rows.hpp). Other residual entries keep their input values (the buffer is in-place).
 // The sums follow the kernel's order: a 16-weight panel is a product then fused multiply-adds, scaled with one
 // fused multiply-add into a per-lane accumulator over the 16 tiles, and the eight lanes fold as a pairwise tree.
+#include "studio/q8_rows.hpp"
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstring>
@@ -60,9 +61,11 @@ Result<std::vector<char>> studio_reference_gdn_proj(const StudioCase& spec, cons
       x->second.size()<4096*4 || words->second.size()<rows*kPanels*16 || scales->second.size()<rows*kPanels ||
       inject->second.size()<kStreams*4)
     return failure("studio: gdn_proj needs elements = a multiple of 32 up to 2048, within its buffers");
+  const auto weights=studio_q8_rows(words->second,rows,kPanels*16);
+  const auto halves=studio_q8_row_scales(scales->second,rows,kPanels*16);
   std::vector<char> out(residual->second.begin(),residual->second.begin()+size);
   for (size_t row=0;row<rows;++row) {
-    const float y=project_row(x->second,words->second,scales->second,row);
+    const float y=project_row(x->second,weights,halves,row);
     for (size_t s=0;s<kStreams;++s) {
       const float gate=2.f/(1.f+std::exp(-load<float>(inject->second,s)));
       const size_t at=s*kRows+row;

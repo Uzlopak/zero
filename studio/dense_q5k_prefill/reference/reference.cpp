@@ -11,6 +11,7 @@
 // offset. The sums inside a matrix instruction follow studio/dpas.hpp.
 #include "studio/dpas.hpp"
 #include "studio/parallel.hpp"
+#include "studio/q5k_rows.hpp"
 #include "studio/reference.hpp"
 #include <bit>
 #include <cmath>
@@ -60,10 +61,12 @@ Result<std::vector<char>> studio_reference_dense_q5k_prefill(const StudioCase& s
   if (words->second.size()<tiles*k*16 || low->second.size()<tiles*k*16 || weights->second.size()<size_t(n)*blocks*176)
     return failure("studio: dense_q5k_prefill inputs are too short for m, k and n");
 
+  if (n%8) return failure("studio: dense_q5k_prefill rows come in groups of eight");
+  const auto packed=studio_q5k_rows(weights->second,n,blocks);
   std::vector<SubBlock> subs(size_t(n)*blocks*8);
   for (size_t r=0;r<n;++r)
     for (size_t b=0;b<blocks;++b) {
-      const char* block=weights->second.data()+(r*blocks+b)*176;
+      const char* block=packed.data()+(r*blocks+b)*176;
       const float d=half_at(block), dmin=half_at(block+2);
       const auto* scales=reinterpret_cast<const unsigned char*>(block+4);
       const auto* qh=reinterpret_cast<const unsigned char*>(block+16);

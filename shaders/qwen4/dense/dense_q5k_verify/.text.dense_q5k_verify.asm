@@ -30,7 +30,14 @@ L0:
         mov (8|M0) r167.0<1>:f 0.0:f
         mov (8|M0) r6.0<1>:ud r7.0<1;1,0>:uw {A@1}
         add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud r3.4<0;1,0>:ud {A@1}
-        mul (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 1408:uw {A@1}
+        and (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 7:ud {A@1}
+        and (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 0xFFFFFFF8:ud
+        sync.nop null {A@1}
+        mul (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 1408:uw
+        shl (8|M0) r7.0<1>:ud r7.0<1;1,0>:ud 5:w
+        sync.nop null {A@1}
+        add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud r7.0<1;1,0>:ud
+        sync.nop null {A@1}
 (W)     mov (1|M0) r3.5<1>:ud 8:ud
 (W)     shl (1|M0) r3.6<1>:ud r3.4<0;1,0>:ud 2:w
 (W)     mov (1|M0) r3.0<1>:ud 0x001F001F:ud
@@ -47,18 +54,24 @@ L0:
         mov (8|M0) r15.0<1>:ud 0x3C003C00:ud
 // Each 176-byte block contains 16 header bytes, 32 fifth-bit bytes
 // and four 32-byte panels of paired low and high nibbles.
-        add (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 16:ud
-        add (8|M0) r16.0<1>:ud r6.0<1;1,0>:ud 48:ud
-        add (8|M0) r17.0<1>:ud r6.0<1;1,0>:ud 80:ud
-        add (8|M0) r18.0<1>:ud r6.0<1;1,0>:ud 112:ud
-        add (8|M0) r19.0<1>:ud r6.0<1;1,0>:ud 144:ud
+        add (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 128:ud
+        add (8|M0) r16.0<1>:ud r6.0<1;1,0>:ud 384:ud
+        add (8|M0) r17.0<1>:ud r6.0<1;1,0>:ud 640:ud
+        add (8|M0) r18.0<1>:ud r6.0<1;1,0>:ud 896:ud
+        add (8|M0) r19.0<1>:ud r6.0<1;1,0>:ud 1152:ud
         sync.nop null {A@1}
-        send.ugm (8|M0) r20 r6 null:0 a0.2 0x22403500 {ExBSO,$0}
-        send.ugm (8|M0) r24 r7 null:0 a0.2 0x22804500 {ExBSO,$1}
-        send.ugm (8|M0) r32 r16 null:0 a0.2 0x22804500 {ExBSO,$2}
-        send.ugm (8|M0) r40 r17 null:0 a0.2 0x22804500 {ExBSO,$3}
-        send.ugm (8|M0) r48 r18 null:0 a0.2 0x22804500 {ExBSO,$4}
-        send.ugm (8|M0) r56 r19 null:0 a0.2 0x22804500 {ExBSO,$5}
+        mov (8|M0) r20.0<1>:uw 0x76543210:v {A@1}
+        sync.nop null {A@1}
+        shl (8|M0) r20.0<1>:ud r20.0<1;1,0>:uw 4:w
+        sync.nop null {A@1}
+        add (8|M0) r20.0<1>:ud r6.0<1;1,0>:ud -r20.0<1;1,0>:ud
+        sync.nop null {A@1}
+        send.ugm (8|M0) r20 r20 null:0 a0.2 0x224A3500 {ExBSO,$0}
+        send.ugm (8|M0) r24 r7 null:0 a0.2 0x228A4500 {ExBSO,$1}
+        send.ugm (8|M0) r32 r16 null:0 a0.2 0x228A4500 {ExBSO,$2}
+        send.ugm (8|M0) r40 r17 null:0 a0.2 0x228A4500 {ExBSO,$3}
+        send.ugm (8|M0) r48 r18 null:0 a0.2 0x228A4500 {ExBSO,$4}
+        send.ugm (8|M0) r56 r19 null:0 a0.2 0x228A4500 {ExBSO,$5}
         sync.allrd ($0,$1,$2,$3,$4,$5)
 Lloop:
 // Alternate r64..95 and r128..159. The two halves of each 32-channel
@@ -1052,18 +1065,18 @@ Lloop:
         sync.nop null {A@1}
 // The last 64 channels only need r56..63. Load the next block's
 // first three nibble panels while those channels are being projected.
-        add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 176:ud
+        add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud 1408:ud
 (W)     add (1|M0) r3.5<1>:d r3.5<0;1,0>:d -1:w
 (W)     cmp (8|M0) (gt)f0.1 null<1>:d r3.5<0;1,0>:d 0:w {A@1}
         sync.nop null {A@1}
 (W&~f0.1) jmpi LfinalPanels
-        add (8|M0) r16.0<1>:ud r6.0<1;1,0>:ud 48:ud
-        add (8|M0) r17.0<1>:ud r6.0<1;1,0>:ud 80:ud
-        add (8|M0) r18.0<1>:ud r6.0<1;1,0>:ud 112:ud
+        add (8|M0) r16.0<1>:ud r6.0<1;1,0>:ud 384:ud
+        add (8|M0) r17.0<1>:ud r6.0<1;1,0>:ud 640:ud
+        add (8|M0) r18.0<1>:ud r6.0<1;1,0>:ud 896:ud
         sync.nop null {A@1}
-        send.ugm (8|M0) r32 r16 null:0 a0.2 0x22804500 {ExBSO,$2}
-        send.ugm (8|M0) r40 r17 null:0 a0.2 0x22804500 {ExBSO,$3}
-        send.ugm (8|M0) r48 r18 null:0 a0.2 0x22804500 {ExBSO,$4}
+        send.ugm (8|M0) r32 r16 null:0 a0.2 0x228A4500 {ExBSO,$2}
+        send.ugm (8|M0) r40 r17 null:0 a0.2 0x228A4500 {ExBSO,$3}
+        send.ugm (8|M0) r48 r18 null:0 a0.2 0x228A4500 {ExBSO,$4}
         sync.allrd ($2,$3,$4)
 LfinalPanels:
 // Channels 192..223
@@ -1306,12 +1319,18 @@ LfinalPanels:
 // The header, fifth bits and last panel are dead once the final
 // group has its merged five-bit values. Never read past block eight.
 (W&~f0.1) jmpi LfinalGroup
-        add (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 16:ud
-        add (8|M0) r176.0<1>:ud r6.0<1;1,0>:ud 144:ud
+        add (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 128:ud
+        add (8|M0) r176.0<1>:ud r6.0<1;1,0>:ud 1152:ud
         sync.nop null {A@1}
-        send.ugm (8|M0) r20 r6 null:0 a0.2 0x22403500 {ExBSO,$0}
-        send.ugm (8|M0) r24 r7 null:0 a0.2 0x22804500 {ExBSO,$1}
-        send.ugm (8|M0) r56 r176 null:0 a0.2 0x22804500 {ExBSO,$5}
+        mov (8|M0) r20.0<1>:uw 0x76543210:v {A@1}
+        sync.nop null {A@1}
+        shl (8|M0) r20.0<1>:ud r20.0<1;1,0>:uw 4:w
+        sync.nop null {A@1}
+        add (8|M0) r20.0<1>:ud r6.0<1;1,0>:ud -r20.0<1;1,0>:ud
+        sync.nop null {A@1}
+        send.ugm (8|M0) r20 r20 null:0 a0.2 0x224A3500 {ExBSO,$0}
+        send.ugm (8|M0) r24 r7 null:0 a0.2 0x228A4500 {ExBSO,$1}
+        send.ugm (8|M0) r56 r176 null:0 a0.2 0x228A4500 {ExBSO,$5}
         sync.allrd ($0,$1,$5)
 LfinalGroup:
         mul (8|M0) r96.0<1>:ud r120.0<2;1,0>:uw 257:uw

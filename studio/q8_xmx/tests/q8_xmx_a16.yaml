@@ -15,6 +15,4 @@ stages:
     grid: [2, 2, 1]
     group: [128, 1, 1]
     args: [packed, weights, scales, y, step, 24, 512, 600]
-    variants:
-      as-shipped: {grid: [2, 2, 1], group: [128, 1, 1]}
 outputs: [y]

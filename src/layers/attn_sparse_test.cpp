@@ -88,10 +88,12 @@ int main(int argc, char** argv) {
   const auto iq_w=bf16(size_t(ih)*iw*s.hidden), ik_w=bf16(size_t(iw)*s.hidden);
   auto q_norm=noise(d,.5f), k_norm=noise(d,.5f), iq_norm=noise(iw,.5f), ik_norm=noise(iw,.5f);
   for (auto* norm:{&q_norm,&k_norm,&iq_norm,&ik_norm}) for (float& x:*norm) x+=1.f;
-  const auto words=[&](const std::vector<uint8_t>& raw) { return upload(*context,test_value(pack_q8_rows(raw)).payload); };
-  const auto scales=[&](const std::vector<uint8_t>& raw) { return upload(*context,test_value(pack_q8_rows(raw)).scales); };
-  const auto qw=words(wq), qs=scales(wq), kw=words(wk), ks=scales(wk), vw=words(wv), vs=scales(wv), ow=words(wo),
-      os=scales(wo);
+  const auto words=[&](const std::vector<uint8_t>& raw, size_t width) {
+    return upload(*context,test_value(pack_q8_tiles(raw,width)).payload); };
+  const auto scales=[&](const std::vector<uint8_t>& raw, size_t width) {
+    return upload(*context,test_value(pack_q8_tiles(raw,width)).scales); };
+  const auto qw=words(wq,s.hidden), qs=scales(wq,s.hidden), kw=words(wk,s.hidden), ks=scales(wk,s.hidden),
+      vw=words(wv,s.hidden), vs=scales(wv,s.hidden), ow=words(wo,d*s.heads), os=scales(wo,d*s.heads);
   const auto qn=upload(*context,q_norm), kn=upload(*context,k_norm), iqn=upload(*context,iq_norm),
       ikn=upload(*context,ik_norm);
   const auto index_q=upload(*context,iq_w), index_k=upload(*context,ik_w);

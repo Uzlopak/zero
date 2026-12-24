@@ -35,7 +35,9 @@ int main(int argc, char** argv) {
     // Nonzero views exercise base offsets; 70 tokens exercises both partial workgroups and partial tiles.
     std::vector<uint8_t> padded(offset+weights.size(),0);
     std::memcpy(padded.data()+offset,weights.data(),weights.size());
-    const auto wb=qwen4_test_upload(*context,padded), xb=qwen4_test_upload(*context,x);
+    const auto wb=qwen4_test_upload(*context,padded);
+    test_ok(qwen4_ze_interleave_q5k(weights,n,k,std::span(padded).subspan(offset)));
+    const auto mixed=qwen4_test_upload(*context,padded), xb=qwen4_test_upload(*context,x);
     const auto buffer=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,offset+bytes)); };
     auto high=buffer(size_t(m)*k*2), low=buffer(size_t(m)*k*2);
     auto tiled_high=buffer(size_t(padded_m)*k*2), tiled_low=buffer(size_t(padded_m)*k*2);
@@ -51,7 +53,7 @@ int main(int argc, char** argv) {
     test_ok(batch.add("baseline Q5_K",original.kernel,{(m+63)/64,n/128,1},{128,1,1},
         {ZeArg(high,offset),ZeArg(low,offset),ZeArg(wb,offset),ZeArg(expected,offset),u(m),u(k),u(n)}));
     test_ok(batch.add("tiled Q5_K",candidate.kernel,{(m+63)/64,(n+255)/256,1},{128,1,1},
-        {ZeArg(tiled_high,offset),ZeArg(tiled_low,offset),ZeArg(wb,offset),ZeArg(got,offset),u(m),u(k),u(n)}));
+        {ZeArg(tiled_high,offset),ZeArg(tiled_low,offset),ZeArg(mixed,offset),ZeArg(got,offset),u(m),u(k),u(n)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
     test_require(std::memcmp(got.mapped(),expected.mapped(),got.size())==0,"tiled Q5_K changed output bits");
@@ -62,7 +64,7 @@ int main(int argc, char** argv) {
       std::memcpy(one.mapped(),sentinel.data(),one.size());
       auto decode=test_value(ZeBatch::create(*context,1));
       test_ok(decode.add("row Q5_K",single.kernel,{n/32,1,1},{32,1,1},
-          {ZeArg(tiled_high,offset+t*k*2),ZeArg(tiled_low,offset+t*k*2),ZeArg(wb,offset),ZeArg(one,offset)}));
+          {ZeArg(tiled_high,offset+t*k*2),ZeArg(tiled_low,offset+t*k*2),ZeArg(mixed,offset),ZeArg(one,offset)}));
       test_ok(decode.prepare());
       test_ok(decode.run());
       test_require(std::memcmp(one.data<float>()+offset/4,got.data<float>()+offset/4+t*n,n*4)==0 &&
@@ -73,7 +75,7 @@ int main(int argc, char** argv) {
         std::fill_n(partial.data<float>(),partial.size()/4,99.f);
         auto check=test_value(ZeBatch::create(*context,1));
         test_ok(check.add("verify Q5_K",verify.kernel,{n/32,1,1},{32,1,1},
-            {ZeArg(tiled_high,offset+t*k*2),ZeArg(tiled_low,offset+t*k*2),ZeArg(wb,offset),
+            {ZeArg(tiled_high,offset+t*k*2),ZeArg(tiled_low,offset+t*k*2),ZeArg(mixed,offset),
              ZeArg(partial,offset),u(n),u(live)}));
         test_ok(check.prepare());
         test_ok(check.run());

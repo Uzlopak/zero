@@ -91,6 +91,46 @@ void dense(ZeContext& context, const std::string& directory, GgufType type, std:
     }
   }
 }
+// The delta net's projection on interleaved weights, each token against dense_q5k on the same rows as stored.
+void gdn_projection(ZeContext& context,const std::string& directory,std::mt19937& rng) {
+  const auto one=test_value(Qwen4ZeKernel::load(context,directory,"dense_q5k"));
+  const auto all=test_value(Qwen4ZeKernel::load(context,directory,"dense_q5k_gdn_verify"));
+  const auto& info=all.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes && !info.private_bytes,
+               "dense_q5k_gdn_verify requires spill-free SIMD8 with 128 GRFs");
+  const auto u=ZeArg::u32;
+  for (const auto& [k,n]:{std::pair{256u,24u},{768u,40u},{2048u,192u}}) {
+    const auto raw=qwen4_test_blocks(rng,n*(k/256),176,{0,2},0.001f);
+    const size_t prefix=n==40?4100:0;  // a dword-aligned weight view across a page
+    auto rows=test_value(ZeBuffer::create(context,raw.size()));
+    auto mixed=test_value(ZeBuffer::create(context,prefix+raw.size()));
+    test_ok(qwen4_ze_pack(GgufType::Q5_K,raw,{rows.data<uint8_t>(),raw.size()}));
+    test_ok(qwen4_ze_interleave_q5k(raw,n,k,{mixed.data<uint8_t>()+prefix,raw.size()}));
+    const uint32_t split=n/2+3;
+    for (const uint32_t m:widths) {
+      const size_t offset=m%2?1:1027;
+      const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,offset+size_t(m)*k,1.f));
+      auto want=test_value(ZeBuffer::create(context,size_t(m)*n*4));
+      auto y=qwen4_test_upload(context,std::vector<float>(size_t(m)*split+1,-777.f));
+      auto z=qwen4_test_upload(context,std::vector<float>(size_t(m)*(n-split)+1,-777.f));
+      auto batch=test_value(ZeBatch::create(context,m+1));
+      for (uint32_t t=0;t<m;++t)
+        test_ok(qwen4_ze_dense(batch,one.kernel,ZeArg(x,(offset+size_t(t)*k)*4),rows,ZeArg(want,size_t(t)*n*4),k,n));
+      test_ok(batch.add("projection",all.kernel,{(n+15)/16,1,1},{128,1,1},
+          {ZeArg(x,offset*4),ZeArg(mixed,prefix),y,z,u(k),u(n),u(split),u(m)}));
+      test_ok(batch.prepare());
+      test_ok(batch.run());
+      test_require(y.data<float>()[size_t(m)*split]==-777.f && z.data<float>()[size_t(m)*(n-split)]==-777.f,
+                   "dense_q5k_gdn_verify wrote past an output");
+      for (uint32_t t=0;t<m;++t) {
+        const float* whole=want.data<float>()+size_t(t)*n;
+        test_require(!std::memcmp(whole,y.data<float>()+size_t(t)*split,split*4) &&
+                     !std::memcmp(whole+split,z.data<float>()+size_t(t)*(n-split),(n-split)*4),
+                     "dense_q5k_gdn_verify differs at token "+std::to_string(t)+" of "+std::to_string(m));
+      }
+    }
+  }
+}
 // The EH input has a shared embedding followed by a different residual in each stream.
 void shared_embedding(ZeContext& context,const std::string& directory,std::mt19937& rng) {
   const auto one=test_value(Qwen4ZeKernel::load(context,directory,"dense_q5k"));
@@ -323,7 +363,7 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
       if (m<=8) identical("compact verify"+shape,expected,verify,expected.size()/4);
     }
   }
-  for (const auto& [k,n]:{std::pair{2048u,72u},{4096u,40u},{320u,17u},{512u,32u}}) {
+  for (const auto& [k,n]:{std::pair{2048u,72u},{4096u,40u},{320u,17u},{512u,32u},{256u,24u}}) {
     std::vector<uint32_t> words(size_t(n)*k/4);
     for (auto& v:words) v=uint32_t(rng());
     std::vector<_Float16> scales(size_t(n)*k/32);
@@ -332,7 +372,8 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
     const auto fp32=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(n)*k,0.05f));
     for (const uint32_t m:widths) {
       const std::string at=" k="+std::to_string(k)+" m="+std::to_string(m);
-      same(context,"dense_proj_q8_m8"+at,k,n,m,rng,
+      // Q8_0 tiles hold whole pieces of 256 values and eight rows.
+      if (k%256==0 && n%8==0) same(context,"dense_proj_q8_m8"+at,k,n,m,rng,
           [&](ZeBatch& b, const ZeArg& x, const ZeArg& y) {
             test_ok(b.add("dense_proj_q8",proj.kernel,{(n+15)/16,1,1},{128,1,1},{x,q8,q8_scales,y,u(k),u(n)}));
           },
@@ -600,6 +641,7 @@ int main(int argc, char** argv) {
   auto context=test_value(ZeContext::create());
   std::mt19937 rng(11);
   for (const auto type:{GgufType::Q5_K,GgufType::Q6_K}) dense(*context,argv[1],type,rng);
+  gdn_projection(*context,argv[1],rng);
   shared_embedding(*context,argv[1],rng);
   hyper(*context,argv[1],rng);
   shared_router(*context,argv[1]);

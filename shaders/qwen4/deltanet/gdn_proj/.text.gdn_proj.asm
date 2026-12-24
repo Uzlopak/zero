@@ -13,17 +13,26 @@ L0:
 (W)     shl (1|M0) r3.0<1>:ud r0.1<0;1,0>:ud 4:w
 (W)     add (1|M0) r3.0<1>:ud r0.8<0;1,0>:ub r3.0<0;1,0>:ud {A@1}
 (W)     mov (8|M0) r30.0<1>:uw 0x76543210:v
-(W)     shl (1|M0) r3.1<1>:ud r3.0<0;1,0>:ud 13:w {A@1}
-(W)     shl (1|M0) r28.0<1>:ud r3.0<0;1,0>:ud 3:w
-(W)     shl (1|M0) r24.0<1>:ud r3.0<0;1,0>:ud 9:w
+// Rows lie in groups of eight, in pieces of 128 bytes; their scales in pieces of 16. Row r's piece j is at
+// (r / 8) * 32768 + j * 1024 + (r % 8) * 128. Row pair r3.0 starts at (r3.0 / 4) * 32768 + (r3.0 % 4) * 256.
+(W)     shl (1|M0) r28.0<1>:ud r3.0<0;1,0>:ud 3:w {A@1}
+(W)     shr (1|M0) r3.3<1>:ud r3.0<0;1,0>:ud 2:w
+(W)     and (1|M0) r3.4<1>:ud r3.0<0;1,0>:ud 3:ud
+(W)     shl (1|M0) r3.1<1>:ud r3.3<0;1,0>:ud 7:w {I@2}
+(W)     add (1|M0) r3.1<1>:ud r3.1<0;1,0>:ud r3.4<0;1,0>:ud {I@1}
+(W)     shl (1|M0) r24.0<1>:ud r3.3<0;1,0>:ud 11:w
+(W)     shl (1|M0) r3.4<1>:ud r3.4<0;1,0>:ud 5:w
+(W)     add (1|M0) r24.0<1>:ud r24.0<0;1,0>:ud r3.4<0;1,0>:ud {I@1}
+(W)     shl (1|M0) r3.1<1>:ud r3.1<0;1,0>:ud 8:w {I@4}
+        sync.nop null {A@1}
 (W)     mov (1|M0) r3.2<1>:d 16:w
         shl (8|M0) r4.0<1>:ud r30.0<1;1,0>:uw 6:w {A@1}
         shl (8|M0) r12.0<1>:ud r30.0<1;1,0>:uw 4:w
         add (8|M0) r12.0<1>:ud r12.0<1;1,0>:ud r3.1<0;1,0>:ud {A@1}
-        add (8|M0) r13.0<1>:ud r12.0<1;1,0>:ud 128:uw {A@1}
-        add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 4096:uw {A@1}
-        add (8|M0) r15.0<1>:ud r12.0<1;1,0>:ud 4224:uw {A@1}
-(W)     add (1|M0) r25.0<1>:ud r24.0<0;1,0>:ud 256:uw
+        add (8|M0) r13.0<1>:ud r12.0<1;1,0>:ud 1024:uw {A@1}
+        add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 128:uw {A@1}
+        add (8|M0) r15.0<1>:ud r12.0<1;1,0>:ud 1152:uw {A@1}
+(W)     add (1|M0) r25.0<1>:ud r24.0<0;1,0>:ud 16:uw
         add (8|M0) r6.0<1>:ud r4.0<1;1,0>:ud 32:uw
         add (8|M0) r8.0<1>:ud r4.0<1;1,0>:ud 512:uw
         add (8|M0) r10.0<1>:ud r4.0<1;1,0>:ud 544:uw
@@ -56,12 +65,12 @@ Lpanels:
         send.ugm (8|M0) r48 r8 null:0 a0.0 0x22804500 {ExBSO,$4}
         send.ugm (8|M0) r56 r10 null:0 a0.0 0x22804500 {ExBSO,$6}
         sync.allwr null
-        add (8|M0) r12.0<1>:ud r12.0<1;1,0>:ud 256:uw
-        add (8|M0) r13.0<1>:ud r13.0<1;1,0>:ud 256:uw
-        add (8|M0) r14.0<1>:ud r14.0<1;1,0>:ud 256:uw
-        add (8|M0) r15.0<1>:ud r15.0<1;1,0>:ud 256:uw
-(W)     add (1|M0) r24.0<1>:ud r24.0<0;1,0>:ud 16:uw
-(W)     add (1|M0) r25.0<1>:ud r25.0<0;1,0>:ud 16:uw
+        add (8|M0) r12.0<1>:ud r12.0<1;1,0>:ud 2048:uw
+        add (8|M0) r13.0<1>:ud r13.0<1;1,0>:ud 2048:uw
+        add (8|M0) r14.0<1>:ud r14.0<1;1,0>:ud 2048:uw
+        add (8|M0) r15.0<1>:ud r15.0<1;1,0>:ud 2048:uw
+(W)     add (1|M0) r24.0<1>:ud r24.0<0;1,0>:ud 128:uw
+(W)     add (1|M0) r25.0<1>:ud r25.0<0;1,0>:ud 128:uw
         sync.nop null {A@1}
         send.ugm (8|M0) r108 r12 null:0 a0.1 0x22403500 {ExBSO,$8}
         send.ugm (8|M0) r112 r13 null:0 a0.1 0x22403500 {ExBSO,$9}
@@ -280,12 +289,12 @@ Lpanels:
 (W)     add (1|M0) r3.2<1>:d r3.2<0;1,0>:d -2:w
 (W)     cmp (8|M0) (gt)f0.0 null<1>:d r3.2<0;1,0>:d 0:w {A@1}
         sync.allwr null
-        add (8|M0) r12.0<1>:ud r12.0<1;1,0>:ud 256:uw
-        add (8|M0) r13.0<1>:ud r13.0<1;1,0>:ud 256:uw
-        add (8|M0) r14.0<1>:ud r14.0<1;1,0>:ud 256:uw
-        add (8|M0) r15.0<1>:ud r15.0<1;1,0>:ud 256:uw
-(W)     add (1|M0) r24.0<1>:ud r24.0<0;1,0>:ud 16:uw
-(W)     add (1|M0) r25.0<1>:ud r25.0<0;1,0>:ud 16:uw
+        add (8|M0) r12.0<1>:ud r12.0<1;1,0>:ud 2048:uw
+        add (8|M0) r13.0<1>:ud r13.0<1;1,0>:ud 2048:uw
+        add (8|M0) r14.0<1>:ud r14.0<1;1,0>:ud 2048:uw
+        add (8|M0) r15.0<1>:ud r15.0<1;1,0>:ud 2048:uw
+(W)     add (1|M0) r24.0<1>:ud r24.0<0;1,0>:ud 128:uw
+(W)     add (1|M0) r25.0<1>:ud r25.0<0;1,0>:ud 128:uw
         sync.nop null {A@1}
 // Suppress the final lookahead for all lanes, including on the last row pair.
 (W&f0.0) send.ugm (8|M0) r64 r12 null:0 a0.1 0x22403500 {ExBSO,$8}
