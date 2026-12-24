@@ -25,6 +25,9 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 
 - Find which kernel the engine really picks for Qwen4 (16 key heads, 32 value heads), in which phase (prompt, plain decode, MTP verify)
   and at how many tokens. Bench cases must have those shapes; a `1g` case may match no engine shape.
+- Without drafting, images or several sequences, prompts have two recordings: one for 8 tokens and one made for 1,024 that takes every multiple of 8.
+  The host changes only its group counts before a run, so arguments by value still say 1,024. A kernel takes the live count from its grid, the expert lists or
+  the step header (`moe_group` reads `step[1]`). Test it with the arguments of 1,024 and the grid of 24 or 1,016 tokens.
 - Say how much of a token or round the kernel takes. That bounds what tuning can give.
 - Measure a baseline at the engine's shapes before building anything. `ple_conv_batch`'s old `1g` case favoured `simd16` by 20 %; at 4 tokens it lost.
 - Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left.
@@ -87,6 +90,26 @@ Vary the split of the work first: channels and tokens a thread, message size, gr
 Also start from the shipped kernel and change one thing at a time. That shows which change helps: for `ple_accept` one edit to the start gave all of
 the gain of a rewrite. With equal times prefer the smallest change.
 
+### First check every matrix kernel for `dpasw`
+
+`dpasw.8x8` does the same as `dpas.8x8`, but two neighbouring threads share the eight rows of the last operand (the activations). Threads 2n and 2n + 1 of a
+group each load only four rows: the even thread rows 0-3, the odd one rows 4-7. The hardware passes them on. Each thread keeps its own weights and sums.
+
+- It works on the Arc 140T, although Intel's driver does not offer it for this GPU (the OpenCL extension for split matrices is missing). Measured on 2026-12-24:
+  no wrong value, and the same speed as `dpas`, 18.2 billion steps a second. `ocloc asm` accepts it.
+- Use it wherever the threads of a group read the same activations with different weights. It halves those loads and the registers they need.
+- `moe_iq4xs_joint` got 1.02x at 512 tokens, 1.07x at 1,024 and 1.13x at 2,048, with the same bits. Below 256 tokens memory sets the pace and nothing changed.
+- The change is small: add `(thread & 1) * 128` to the address of the tile, load 128 bytes instead of 256 (`0x2280F500` becomes `0x2240E500`), and write
+  `dpasw` instead of `dpas`. The first register may be odd.
+- Both threads must run the same `dpasw` on the same tile at the same time. So the kernel needs threads in pairs (no `require_disable_eufusion`), an even number
+  of threads a group, and jumps that go the same way in both.
+- Use the freed registers to have the next tile under way. One tile less ahead cost `moe_iq4xs_joint` 23 % at 1,024 tokens.
+- If the order of the tiles is free, put the four rows of a thread one after the other. Then one 512-byte load brings what took four.
+- Another instruction that the driver does not offer can hang the GPU and reset it for the whole desktop. Ask first, then run it once in a tiny kernel of
+  its own and compare with the CPU.
+
+### Then
+
 1. Copy the shipped dump to `studio/<kernel>/variants/<name>/` and edit `.text.<kernel>.asm`. Name it after what it does,
    in technical terms (`no-local-ids`, `block-messages`), never after where it came from (`ship-...`). Drop combinations that show nothing
    new; the README keeps their result.
@@ -96,7 +119,7 @@ the gain of a rewrite. With equal times prefer the smallest change.
 Beyond the pitfalls in the docs:
 
 - Write the assembly by hand, in a variant folder under `studio/`. No scripts that generate kernels: they left a `sync.nop {A@1}` after every address
-  line of `q8_xmx_a16`. Small programs in `build/` are only for checking bits and timing.
+  line of `q8_xmx_a16`. That includes the repeated blocks of an unrolled loop. Small programs in `build/` are only for checking bits and timing.
 - A register written by an in-order instruction needs its wait (`I@n`, `F@n`, `A@1`) even 3 or 4 instructions later.
 - A transposed load writes the whole register: wait for its `$n.dst` before writing another part of it.
 - Check that setup code has not overwritten a payload register before reading it.
@@ -104,6 +127,17 @@ Beyond the pitfalls in the docs:
   then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `scripts/check_ze_carry.sh` on every variant and
   `build/ze_studio CASE --kernels DIR --boundary 1` on the winner.
 - Every variant folder runs in every case, listed or not, so all test shapes must fit all variants.
+- A kernel with other arguments is no variant. Give it its own folder with a check program (`studio/moe_q4k_f16/rounding-errors/`).
+  - The build script skips it. Assemble a copy in `build/` with `ocloc asm -file <kernel>.bin -dump COPY -device arl-h`, which writes into COPY, and read what
+    it prints: `ocloc` returns 0 and writes a file even when it rejected an instruction.
+  - Every argument in `.ze_info` starts with its own `- arg_type:` line. Without it the entry overwrites the one before. In a test copy of `moe_q4k_f16` that
+    was the output, and the kernel wrote nothing. A buffer used only as a surface needs a single `bindless` entry of 4 bytes.
+  - Check that the start loads the new offset: `moe_iq4xs_joint` and `moe_q4k_f16` load the arguments up to byte 95.
+  - Give `check_ze_pointer.sh` and `check_ze_carry.sh` the `.asm` file. With a folder they stop with an error and have checked nothing.
+- Convert FP32 to packed FP16 eight values at a time. `mov (16|M0) r48.0<1>:hf r16.0<1;1,0>:f` assembles, but its first eight results are wrong. No shipped
+  kernel does it. The way back, FP16 to FP32, works with 16.
+- No 64-bit register instructions. `ocloc` assembles `mov (1|M0) r28.0<1>:uq ...`, but with it in `moe_group` the GPU was reset. Move the two halves as `:ud`,
+  as all shipped kernels do.
 - Degenerate arguments (0 tokens, 0 taps, width 0) must return at once: `count - 1` of 0 is a loop of 4 billion rounds.
 - A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a
   dispatch. Remove `per_thread_payload_arguments` and `offset_to_skip_per_thread_data_load` from `.ze_info` with it.
@@ -141,6 +175,8 @@ Beyond the pitfalls in the docs:
     dispatches (up to 128 tokens) and 0-1 % in long ones. Not a rule: the history of `conv` got 15 % slower at one token.
   - The order of the grid. Tokens first, so that neighbouring groups share weights, is right for `dense_q5k_prefill`: rows first was up to 27 % slower.
   - The group size, by changing `.ze_info` with it. 512 rows sharing one load of the activations were 5-10 % slower than 256.
+    One group for all 512 rows of an expert in `moe_iq4xs_joint`, so that one Xe core loads each tile once, was up to 20 % slower: at the end the
+    whole core waits for its last thread.
 - Fewer instructions help only in the unit that is busy. Integer `mov`s run beside float work: dropping a tenth of all instructions gave 0-2 %.
 - Put in the lanes what is summed separately (output rows), not what is summed together (channels). Then the sum needs no moves between lanes.
 - Write SIMD8 first: it is the native width. Keep 16 lanes only when timed faster, and say so. A `(16|M0)` instruction runs as two halves, so eight
@@ -169,10 +205,12 @@ Beyond the pitfalls in the docs:
     where many instructions lie in between: with the exact distance (`I@6`, `F@3`) it is practically free. Distances over 7 cannot be written;
     `@7` then waits for more than needed. The scan stops at labels and jumps. An integer result of a float runs in the integer unit.
   - **A distance of 8 is not safe.** `dense_q5k_gdn_verify` and `dense_q5k_m8` read a register eight instructions after it was written, without a wait: 10 and
-    6 wrong results in 105,000 runs, 0 in 150,000 with the waits, at the same speed (2026-12-24). The scan looks 11 instructions back. Where the
+    6 wrong results in 105,000 runs, 0 in 150,000 with the waits, at the same speed (2026-12-24). The scan looks 11 instructions back, as far as Intel's
+    compiler does: in 15 fresh listings it covered all of about 690 uses at a distance of 8-11, and from 12 on it leaves the wait out. Where the
     distance cannot be written, put `sync.nop null {A@1}` before the first reader.
   - Such an error shows only while other kernels run beside it: alone, 0 of 36,000. Stress a kernel with small dispatches beside it and no barrier between
-    them, over 100,000 times: `stress_beside.cpp` in this folder. Prove the old kernel wrong with the same test, or a pass says nothing.
+    them, over 100,000 times: `stress_beside.cpp` in this folder, written for the split Q5_K projections; another kernel needs its own arguments there.
+    Prove the old kernel wrong with the same test, or a pass says nothing.
   - To find the place, test copies that have one of the waits each.
   - Many correct runs of the kernel alone prove nothing about a wait. That kernel was right in 13,600 rounds alone and wrong in 12 of 80 in the model.
     Before shipping any change of waits or load order, soak it in the model (section 4).
@@ -277,6 +315,15 @@ Beyond the pitfalls in the docs:
   - Then swap single `.bin` files in a copy of `build/ze` to find the variant. Prove a suspected line from both sides: restore it in the wrong version, and
     remove it alone from the right one. Without its wait, the right version was wrong in 41 of 80 rounds.
 - Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.
+- With an NVFP4 cache, generating gives the bits of prompts. A change of the arithmetic keeps that only if it goes into every kernel of the step, and
+  `prefill_record.cpp` picks others for one token, for MTP and for layer 0. For gate and up: `moe_iq4xs_joint`, `moe_iq4xs_row`, `moe_iq4xs_verify` and
+  `moe_iq4xs_a16`; for down: `moe_q4k_f16` and `moe_q4k_row`.
+- To say what a change of the arithmetic does to the model, take the KL against the CPU reference with the same cache, never between two GPU paths: a changed
+  last digit alone tips near ties between experts and gave 0.005.
+  - `reference_kl.cpp` in this folder measures it. The CPU needs about 4 s a token, so keep its logits (`build/tail/reference-256.bin`, not in Git).
+  - State of 2026-12-24, 256 tokens of two texts: 0.008 and 0.022 with NVFP4, 4.8e-4 and 6.2e-3 for FP32 prompts, 2.5e-11 and 2.0e-3 for FP32 generating. The
+    NVFP4 format itself costs 0.021 and 0.039, measured in the reference.
+  - `set_batched(false)` does not give the usual one-token path with NVFP4. It switches to the FP32 kernels.
 - Cover edge values, 0 tokens, width 0, other head counts, and guards behind each output. An output that is also an input must be listed in
   `outputs:`, or it is not reset between variants.
 - A throwaway copy with parts cut out can hang the GPU, which resets it for everyone. A copy of `hc_up_mix_batch16` without its token loads did, cause not
@@ -292,6 +339,8 @@ Beyond the pitfalls in the docs:
   (`studio/gdn_replay/check.cpp` is an example).
   The same goes for one kernel that replaces two: run the old pair and the new one there, compare only the final output
   (`studio/attn_qsa_prefill_nvfp4/check.cpp`).
+- A second input that is added to the first (values and their rounding errors): put the numbers into one and zeros into the other, then the other way round. Both
+  must give the old kernel's bits. Then fill both and see results change, or the new buffer may not be read at all.
 - Fill NVFP4 keys and values with `fill: nvfp4`. Random bytes hold scales above 126, which the encoder never writes, and give `inf`.
 
 ## 5. Time it
@@ -319,6 +368,8 @@ Beyond the pitfalls in the docs:
 - Two dispatches without a wait between them still ran one after the other here. Do not count on overlap.
 - A studio gain may not show in the model. Claim a speedup for the engine only from `zero bench`, for pp and tg, and MTP if touched.
 - The model runs with all experts resident. Free memory is `MemAvailable` + `GPUReclaim`.
+- In your own programs that time the model, drop the first run of each prompt. It was 30-160 ms slower at 40-1,016 tokens, at least partly because the
+  engram rows come from disk.
 
 ## 6. Ship the winner
 

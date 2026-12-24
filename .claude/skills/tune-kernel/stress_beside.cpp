@@ -1,4 +1,6 @@
-// pair KERNEL_DIR KERNEL M ROUNDS: the split projection at the engine's shape, 12,288 rows of 2,048, many times; bits against the first run.
+// Build: like repeat.cpp.
+// stress_beside KERNEL_DIR KERNEL M ROUNDS [alone]: dense_q5k_gdn_verify or dense_q5k_m8 at the engine's shape, 12,288 rows of 2,048, 30 dispatches a round;
+// bits against the first round. Two small projections run beside each dispatch, without a barrier. With "alone" they are left out, and a missing wait hides.
 #include "layers/dense.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
@@ -20,7 +22,7 @@ int main(int argc,char** v) {
     for (size_t b=0;b<bytes;b+=176) { const _Float16 d=0.0002f,dm=0.002f; std::memcpy(&raw[b],&d,2); std::memcpy(&raw[b+2],&dm,2); }
     if (!std::strcmp(v[2],"dense_q5k_m8")) out=raw; else test_ok(qwen4_ze_interleave_q5k(raw,n,k,out)); w.push_back(device(bytes)); test_ok(c->copy(w.back().mapped(),out.data(),bytes)); }
   std::vector<float> x(size_t(m)*k); std::normal_distribution<float> g; for (auto& a:x) a=g(rng); const auto xb=device(x.size()*4); test_ok(c->copy(xb.mapped(),x.data(),x.size()*4));
-  const bool beside=argc>5; auto q8=test_value(Qwen4ZeKernel::load(*c,v[1],"dense_proj_q8_m8"));
+  const bool beside=argc<6 || std::strcmp(v[5],"alone"); auto q8=test_value(Qwen4ZeKernel::load(*c,v[1],"dense_proj_q8_m8"));
   // Bytes in any order will do for the two small projections beside it.
   std::vector<uint8_t> qb(size_t(64)*k); for (auto& b:qb) b=uint8_t(rng()); const auto words=device(qb.size()); test_ok(c->copy(words.mapped(),qb.data(),qb.size()));
   std::vector<_Float16> qs(size_t(64)*k/16,_Float16(0.001f)); const auto scales=device(qs.size()*4); test_ok(c->copy(scales.mapped(),qs.data(),qs.size()*2));

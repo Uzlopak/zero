@@ -1,4 +1,4 @@
-# List register uses within 11 instructions that no wait covers. A distance of 8 has failed (dense_q5k_gdn_verify, 1 in 10,000 runs). Stops at labels and jumps, so it proves nothing across them.
+# List register uses within 11 instructions that no wait covers. A distance of 8 has failed (dense_q5k_gdn_verify, 1 in 10,000 runs). Intel's compiler also covers 11 and no more. Stops at labels and jumps, so it proves nothing across them.
 # usage, from the repository root: find_missing_waits.py [FILE.asm ...]   (default: all of shaders/)
 import re,sys,os,glob
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import tighten_waits as t
