@@ -3,9 +3,11 @@
 Status, 2026-12-24: the host side has started. `src/qwen-image/` holds the three
 loaders, the sigma schedules, the noise generator and the PNG writer;
 `src/reference/qwen-image/` holds FP32 references of the DiT, text encoder and VAE
-decoder. They pass synthetic tests and the loaders accept the local files, but
-nothing has been compared with stable-diffusion.cpp and no model has run. There
-are no GPU kernels and no `zero image` command yet.
+decoder. The references were checked against stable-diffusion.cpp (step 0,
+`tests/qwen-image/oracle.dgl`, 256x256): with F32 weights and one-block models
+the text encoder agrees to 2e-6 and the DiT to 3e-5 once ggml's remaining
+rounding is mimicked; the VAE agrees to 3e-4. There are no GPU kernels and no
+`zero image` command yet.
 
 D1 is decided: INT16 (A16) for the large weight GEMMs, FP16/BF16 for attention
 and the VAE convolutions. D2-D5 follow the recommendations below.

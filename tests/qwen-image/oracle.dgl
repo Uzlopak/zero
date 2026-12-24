@@ -1,0 +1,56 @@
+# version: 0.0.0
+# stable-diffusion.cpp reference dump for Qwen-Image 2.1 Turbo, one .npy file per stage.
+# Run from a directory holding models/{dit.gguf,text.gguf,vae.safetensors} and out/:
+#   sd-cli -M dgl --script tests/qwen-image/oracle.dgl
+# Compare with qwen_image_reference_check. As written, ggml rounds activations inside its quantized and BF16
+# dot products, so expect about 1% (DiT) to 4% (text encoder). For a strict comparison pass wtype = "f32" to the
+# three loaders on models cut down to one block (full F32 weights do not fit): the text encoder then agrees to
+# 2e-6. ggml still keeps img_in and txt_in in BF16, uses an FP16 GELU table and FP16 VAE convolutions, which
+# accounts for 2e-3 on the DiT (3e-5 when the reference mimics the first two) and 3e-4 on the pixels.
+
+var {
+    dit_path = "models/dit.gguf"
+    text_path = "models/text.gguf"
+    vae_path = "models/vae.safetensors"
+    prompt = "a red apple on a wooden table"
+    seed = 42
+    width = 256
+    height = 256
+}
+
+fn step(x, predict, sigma, next, rng, path) {
+    y = sample(x, tensor::vector([sigma, next]), predict = predict, method = "euler", rng = rng, finish = false)
+    tensor::save(path, y)
+    return y
+}
+
+fn main() {
+    model = load_dit(dit_path, family = "qwen_image_2_1", attn_type = "off",
+                     model_args = "qwen_image_2_1_prefix_cache=false")
+    text = load_text_encoder(text_path, family = "qwen_image_2_1", attn_type = "off")
+    vae = load_vae(vae_path, family = "qwen_image_2_1", attn_type = "off")
+
+    base = tensor::zeros(latent_shape(vae, width = width, height = height))
+    condition = encode_prompt(text, prompt, width = width, height = height)
+    tensor::save("out/context.npy", condition.crossattn)
+    predict = predictor(model, condition)
+
+    rng = make_rng("cuda", seed = seed)
+    noise = tensor::randn_like(base, rng = rng)
+    tensor::save("out/noise.npy", noise)
+
+    x1 = step(noise, predict, 1.0, 0.978453, rng, "out/latent1.npy")
+    x2 = step(x1, predict, 0.978453, 0.95418, rng, "out/latent2.npy")
+    x3 = step(x2, predict, 0.95418, 0.926626, rng, "out/latent3.npy")
+    x4 = step(x3, predict, 0.926626, 0.89508, rng, "out/latent4.npy")
+    x5 = step(x4, predict, 0.89508, 0.845148, rng, "out/latent5.npy")
+    x6 = step(x5, predict, 0.845148, 0.704534, rng, "out/latent6.npy")
+    x7 = step(x6, predict, 0.704534, 0.414568, rng, "out/latent7.npy")
+    x8 = step(x7, predict, 0.414568, 0.0, rng, "out/latent8.npy")
+
+    decoded = dit_to_vae_latents(vae, x8)
+    tensor::save("out/vae_latent.npy", decoded)
+    tensor::save("out/pixels.npy", vae_decode(vae, decoded, dtype = "f32"))
+    image::save("out/image.png", vae_decode(vae, decoded))
+    return {}
+}

@@ -102,17 +102,24 @@ target_link_libraries(screen_codec_test PRIVATE zero_core)
 add_test(NAME screen_codec COMMAND screen_codec_test)
 # Qwen-Image 2.1: model files and host steps, and the FP32 CPU reference.
 add_library(qwen_image STATIC src/qwen-image/config.cpp src/qwen-image/schedule.cpp
-  src/qwen-image/noise.cpp src/qwen-image/png.cpp src/qwen-image/text_config.cpp src/qwen-image/vae_config.cpp)
+  src/qwen-image/noise.cpp src/qwen-image/png.cpp src/qwen-image/text_config.cpp src/qwen-image/vae_config.cpp
+  src/qwen-image/prompt.cpp src/format/npy.cpp)
 target_link_libraries(qwen_image PUBLIC zero_core)
 add_dependencies(qwen_image no_exceptions_policy)
 add_library(qwen_image_reference STATIC src/reference/qwen-image/ops.cpp src/reference/qwen-image/dit.cpp
   src/reference/qwen-image/text.cpp src/reference/qwen-image/vae.cpp)
 target_link_libraries(qwen_image_reference PUBLIC qwen_image reference_ops zero_core Threads::Threads)
-foreach(name IN ITEMS config schedule noise png)
+foreach(name IN ITEMS config schedule noise png prompt)
   add_executable(qwen_image_${name}_test src/qwen-image/${name}_test.cpp)
   target_link_libraries(qwen_image_${name}_test PRIVATE qwen_image)
   add_test(NAME qwen_image_${name} COMMAND qwen_image_${name}_test)
 endforeach()
+add_executable(npy_test src/format/npy_test.cpp)
+target_link_libraries(npy_test PRIVATE qwen_image)
+add_test(NAME npy COMMAND npy_test)
+# Manual: the references against the stable-diffusion.cpp dump of tests/qwen-image/oracle.dgl.
+add_executable(qwen_image_reference_check src/reference/qwen-image/check.cpp)
+target_link_libraries(qwen_image_reference_check PRIVATE qwen_image_reference)
 foreach(name IN ITEMS dit text vae)
   add_executable(qwen_image_${name}_reference_test src/reference/qwen-image/${name}_test.cpp)
   target_link_libraries(qwen_image_${name}_reference_test PRIVATE qwen_image_reference)
