@@ -27,3 +27,19 @@ Same bits. Three runs of 40 rounds with the order swapped every round; an unchan
 - Shipped: the 512 x 2,048 path does eight rows a thread, but the engine started groups for one row a thread, 512 instead of 64. The other 448 ended at
   once. Without them the shape takes 1.005-1.009x.
 - Shipped: `k` = 0 returns at once.
+
+## Alternating loads (2026-12-24): `weights-first-loads` replaced
+
+As in `studio/q8_xmx_verify/README.md`: all threads read the same activations, and loading the weights first made them ask at the same moment. Now the two
+alternate in the general path. Only the order of the lines changed, same bits. GPU time over the old order: 1.01x (4,096 x 2,048), 1.00x (2,048 x 8,192),
+1.02x (2,048 x 512). The gain is small because this kernel already reads about 69 GB/s, the memory limit. The path for 512 channels and 2,048 rows
+kept its order: four other orders were 0.1-1.4 % slower there.
+
+## Threads in pairs (2026-12-24): `paired-threads` not shipped
+
+Without `require_disable_eufusion: true` the bits are the same, but it is slower in all four shapes: 0.98x (4,096 x 2,048), 0.99x (2,048 x 8,192),
+0.98-0.99x (2,048 x 512), 0.98x (512 x 2,048).
+
+Why: a copy without loads was 1.43x faster in pairs at 2,048 rows and 1.69x at 8,192, so the arithmetic gains, but it is only 9 of 66 us and
+27 of 248 us. The copy with only the loads was 1-2 % slower in pairs from 1,024 rows on, as in the whole kernel. With alternating loads pairs win only at
+2,048 x 512 (1.03x) and lose 0.6-3 % elsewhere.

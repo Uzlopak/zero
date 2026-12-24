@@ -21,3 +21,14 @@ unchanged copy varies 0.998-1.002x:
 | 1 | 12.5 us, 47 GB/s | 1.027-1.030x | 0.998-1.003x |
 
 Eight experts are almost at the memory limit, so little is left. Not measured in the model.
+
+## Threads in pairs (2026-12-24): shipped
+
+The kernel had `require_disable_eufusion: true` in `.ze_info`. Without it the same assembly gives the same bits. GPU time a call in us, layers with
+their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs.cpp` (`ROUNDS KERNEL OLD_DIR NEW_DIR`):
+
+| Tokens | old (`unpaired-threads`) | shipped | speed |
+|---|---:|---:|---:|
+| 1 | 74.9 | 73.7 | 1.02 |
+
+Pairs are safe: the only jump is the loop. A new jump on something that differs between the two threads of a pair would need the setting back.

@@ -185,6 +185,26 @@ Beyond the pitfalls in the docs:
   see the docs): the pair takes one way. k, m and loop counts qualify. "Row below n" does not: with an odd row count the thread without a row ran on
   and wrote to `z[0]` of `dense_q5k_m8`. Test an odd count of whatever the threads divide. Taking instructions out also changes what a later `I@n`
   counts back to.
+- Look for `require_disable_eufusion: true` in `.ze_info` first. It roughly halves the arithmetic rate: `moe_q4k_f16` became 17 % faster at 1,024 tokens and
+  23-26 % at 2,048 just by removing it, with the same bits. It is needed only if two threads of a pair can jump differently; check every jump before
+  removing it, and never time a copy that fails that check. At the memory limit it changes nothing (`moe_hc_pack`).
+  - Of 13 kernels checked, ten gained and lost the setting: `moe_iq4xs_joint` 1.39x at 1,024 tokens and 1.48x at 2,048, `moe_iq4xs_a16` 1.35x,
+    `q8_xmx_a16` 1.14-1.28x, the others 1-12 %.
+  - It is not always a gain. `q8_xmx_verify` got 12-14 % slower in two of four shapes and `q8_xmx_row` 1-2 % in all; `q8_xmx_a16` lost up to 12 % at
+    64 tokens. Time small and large token counts and every shape before shipping. In `q8_xmx_verify` the arithmetic was 1.39x faster in pairs and the
+    reads lost more: all threads load the same activations, and a pair asks the L1 cache for the same lines at once.
+  - A jump on the thread's own rows ("row below n") can be made safe instead of keeping the setting. Decide with the pair's first row
+    (`row & ~(2 * rows a thread - 1)`), so that both threads go the same way. A second thread without rows repeats its partner's rows: the same
+    values are stored twice. In the tail store with a flag or a live count of 0 instead of jumping. A tail that handled only partial tiles now also
+    gets the full tile of the partner: `q8_xmx_a16` needed a fourth vector there.
+  - A split by thread number is safe between pairs (after thread 3), not inside one.
+  - One-thread groups pair with the neighbouring group, so there a value of the group is not safe either (`vision_expert_rank`).
+- To see whether arithmetic or memory sets the pace, time a copy without any loads and stores. Leaving out one part at a time showed only 5-16 % each for
+  `moe_q4k_f16` and hid that the arithmetic alone took 87 % of the time.
+- Try the order of the loads in a step. It costs nothing and keeps the bits. In `q8_xmx_verify` all threads read the same activations after their own weights;
+  alternating the two gave 1.25x at 512 rows and 1-4 % in the other shapes. Loading all activations first gave only half of that.
+- To find out why a version loses, sweep the thread count in small steps, also between the powers of two, then time copies with only the arithmetic, only the
+  loads, and the loads without one buffer each. A try with another channel count (3,840 instead of 4,096) shows whether a bad stride is involved.
 - `sync.allwr` waits for registers, not for stores. The barrier between kernels makes stores visible, so none is needed before the thread ends.
 - Contiguous data (`x[t][c]` over the lanes) needs one block message with a scalar pointer, not an address a lane: with the next token loaded ahead
   `conv` became 2-8 % faster at 1-4 tokens, 20 % at 64 and 6 % at 1,024. To see what a barrier costs, time the kernel on inputs that skip it.
@@ -221,6 +241,8 @@ Beyond the pitfalls in the docs:
 - A throwaway copy with parts cut out can hang the GPU, which resets it for everyone. A copy of `hc_up_mix_batch16` without its token loads did, cause not
   found. Run each such copy first alone, in its own process with few rounds, and stop at the first failure. Never jump to the end of a kernel while loads
   are still open.
+- When old and new differ, compare old with old first, and count the wrong values for each copy. 14 wrong values in `moe_iq4xs_verify` came from an input
+  buffer in the test that was half as long as needed: the kernel read into its own output, and the old one differed from itself as well.
 - Never run a kernel with arguments that would send it out of its buffers, also not the shipped one to show its bug: that can reset the GPU. Test the
   fixed kernel alone.
 - A block message writes whole blocks, so it breaks counts that are no multiple of its size. If the shipped kernel takes such counts, test them with

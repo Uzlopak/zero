@@ -56,13 +56,15 @@ L0:
         mov (8|M0) r23.0<1>:f 0.0:f
 // Two sets of registers take turns: the next 64 channels load while the current ones are multiplied.
 // K is a multiple of 256, so the loop does two steps a round. The last step loads nothing.
+// Loads of the activations and of the weights alternate. All threads read the same activations, and with the weights
+// first they ask for them at the same moment, which was up to 1.26x slower.
         sync.nop null {A@1}
+(W)     send.ugm (1|M0) r56 r10 null:0 a0.0 0x2300F700 {ExBSO,$5}
         send.ugm (8|M0) r24 r4 null:0 a0.1 0x22804500 {ExBSO,$0}
+(W)     send.ugm (1|M0) r40 r8 null:0 a0.0 0x2300F700 {ExBSO,$4}
+(W)     send.ugm (1|M0) r14 r7 null:0 a0.0 0x2220D500 {ExBSO,$3}
         send.ugm (8|M0) r32 r5 null:0 a0.1 0x22804500 {ExBSO,$1}
         send.ugm (8|M0) r12 r6 null:0 a0.2 0x22100500 {ExBSO,$2}
-(W)     send.ugm (1|M0) r14 r7 null:0 a0.0 0x2220D500 {ExBSO,$3}
-(W)     send.ugm (1|M0) r40 r8 null:0 a0.0 0x2300F700 {ExBSO,$4}
-(W)     send.ugm (1|M0) r56 r10 null:0 a0.0 0x2300F700 {ExBSO,$5}
         sync.allrd ($0,$1,$2,$3,$4,$5)
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
 // r7 counts 64 a step: two steps to a weight piece, four to a scale piece.
@@ -80,12 +82,12 @@ L0:
 (W)     add (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 1024:w
 Lloop:
         sync.nop null {A@1}
+(W)     send.ugm (1|M0) r160 r10 null:0 a0.0 0x2300F700 {ExBSO,$15}
         send.ugm (8|M0) r128 r4 null:0 a0.1 0x22804500 {ExBSO,$6}
+(W)     send.ugm (1|M0) r144 r8 null:0 a0.0 0x2300F700 {ExBSO,$14}
+(W)     send.ugm (1|M0) r178 r7 null:0 a0.0 0x2220D500 {ExBSO,$13}
         send.ugm (8|M0) r136 r5 null:0 a0.1 0x22804500 {ExBSO,$7}
         send.ugm (8|M0) r177 r6 null:0 a0.2 0x22100500 {ExBSO,$12}
-(W)     send.ugm (1|M0) r178 r7 null:0 a0.0 0x2220D500 {ExBSO,$13}
-(W)     send.ugm (1|M0) r144 r8 null:0 a0.0 0x2300F700 {ExBSO,$14}
-(W)     send.ugm (1|M0) r160 r10 null:0 a0.0 0x2300F700 {ExBSO,$15}
         sync.allrd ($6,$7,$12,$13,$14,$15)
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
 // r7 counts 64 a step: two steps to a weight piece, four to a scale piece.
@@ -191,12 +193,12 @@ Lloop:
 (W)     cmp (8|M0) (gt)f0.1 null<1>:d r3.5<0;1,0>:d 0:w {A@1}
         sync.nop null {A@1}
 (W&~f0.1) jmpi Llast
+(W)     send.ugm (1|M0) r56 r10 null:0 a0.0 0x2300F700 {ExBSO,$5}
         send.ugm (8|M0) r24 r4 null:0 a0.1 0x22804500 {ExBSO,$0}
+(W)     send.ugm (1|M0) r40 r8 null:0 a0.0 0x2300F700 {ExBSO,$4}
+(W)     send.ugm (1|M0) r14 r7 null:0 a0.0 0x2220D500 {ExBSO,$3}
         send.ugm (8|M0) r32 r5 null:0 a0.1 0x22804500 {ExBSO,$1}
         send.ugm (8|M0) r12 r6 null:0 a0.2 0x22100500 {ExBSO,$2}
-(W)     send.ugm (1|M0) r14 r7 null:0 a0.0 0x2220D500 {ExBSO,$3}
-(W)     send.ugm (1|M0) r40 r8 null:0 a0.0 0x2300F700 {ExBSO,$4}
-(W)     send.ugm (1|M0) r56 r10 null:0 a0.0 0x2300F700 {ExBSO,$5}
         sync.allrd ($0,$1,$2,$3,$4,$5)
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
 // r7 counts 64 a step: two steps to a weight piece, four to a scale piece.

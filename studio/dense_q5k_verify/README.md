@@ -24,3 +24,17 @@ Memory, at every token count. The time hardly depends on the tokens, 25 rounds, 
 
 It returns without output for 0 tokens and writes one row for 1 (`tests/m1.yaml`). Until 2026-12-24 it always wrote two. The engine never asks for fewer than two.
 The number of rows must be a multiple of 32; `src/runner/prefill_record.cpp` checks that.
+
+## Threads in pairs (2026-12-24): shipped
+
+The kernel had `require_disable_eufusion: true` in `.ze_info`. Without it the same assembly gives the same bits. GPU time a call in us, layers with
+their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs.cpp` (`ROUNDS KERNEL OLD_DIR NEW_DIR`):
+
+| Tokens | old (`unpaired-threads`) | shipped | speed |
+|---|---:|---:|---:|
+| 2 | 275 | 269 | 1.02 |
+| 3 | 276 | 270 | 1.02-1.03 |
+| 4 | 277 | 270 | 1.02-1.03 |
+| 8 | 282 | 273 | 1.03 |
+
+Pairs are safe: the jumps are the loop and the token count. A new jump on something that differs between the two threads of a pair would need the setting back.

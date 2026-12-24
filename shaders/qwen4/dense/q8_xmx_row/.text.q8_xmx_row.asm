@@ -50,13 +50,14 @@ Lbase:
 (W)     shl (1|M0) r3.6<1>:ud r3.4<0;1,0>:ud 2:w
 // Pipeline consecutive 256-channel panels. The last iteration skips
 // the speculative read, including for a single panel.
+// Loads of the shared activations and of the weights alternate, so that not all threads ask for the same lines at once.
 (W)     add (1|M0) r81.0<1>:ud r8.0<0;1,0>:ud 1024:w {I@4}
-(W)     send.ugm (1|M0) r32 r8 null:0 a0.1 0x2240E500 {ExBSO,A@1,$0}
-(W)     send.ugm (1|M0) r36 r81 null:0 a0.1 0x2240E500 {ExBSO,A@1,$7}
-(W)     send.ugm (1|M0) r10 r9 null:0 a0.2 0x2214B500 {ExBSO,A@1,$1}
         send.ugm (8|M0) r16 r6 null:0 a0.0 0x22884500 {ExBSO,A@1,$2}
+(W)     send.ugm (1|M0) r32 r8 null:0 a0.1 0x2240E500 {ExBSO,A@1,$0}
         send.ugm (8|M0) r24 r7 null:0 a0.0 0x22884500 {ExBSO,A@1,$3}
+(W)     send.ugm (1|M0) r36 r81 null:0 a0.1 0x2240E500 {ExBSO,A@1,$7}
         send.ugm (8|M0) r11 r5 null:0 a0.0 0x22180500 {ExBSO,A@1,$4}
+(W)     send.ugm (1|M0) r10 r9 null:0 a0.2 0x2214B500 {ExBSO,A@1,$1}
         sync.allrd ($0,$1,$2,$3,$4,$7)
 Lloop:
         add (1|M0) r3.5<1>:d r3.5<0;1,0>:d -1:w
@@ -68,12 +69,12 @@ Lloop:
         add (8|M0) r7.0<1>:ud r7.0<1;1,0>:ud 4096:w
 (W&~f0.1) jmpi Llast0
 (W)     add (1|M0) r81.0<1>:ud r8.0<0;1,0>:ud 1024:w {I@5}
-(W)     send.ugm (1|M0) r72 r8 null:0 a0.1 0x2240E500 {ExBSO,A@1,$8}
-(W)     send.ugm (1|M0) r76 r81 null:0 a0.1 0x2240E500 {ExBSO,A@1,$13}
-(W)     send.ugm (1|M0) r50 r9 null:0 a0.2 0x2214B500 {ExBSO,A@1,$9}
         send.ugm (8|M0) r56 r6 null:0 a0.0 0x22884500 {ExBSO,A@1,$10}
+(W)     send.ugm (1|M0) r72 r8 null:0 a0.1 0x2240E500 {ExBSO,A@1,$8}
         send.ugm (8|M0) r64 r7 null:0 a0.0 0x22884500 {ExBSO,A@1,$11}
+(W)     send.ugm (1|M0) r76 r81 null:0 a0.1 0x2240E500 {ExBSO,A@1,$13}
         send.ugm (8|M0) r51 r5 null:0 a0.0 0x22180500 {ExBSO,A@1,$12}
+(W)     send.ugm (1|M0) r50 r9 null:0 a0.2 0x2214B500 {ExBSO,A@1,$9}
         sync.allrd ($8,$9,$10,$11,$12,$13)
 Llast0:
         sync.allwr ($0,$2,$7)
@@ -121,12 +122,12 @@ Llast0:
         add (8|M0) r7.0<1>:ud r7.0<1;1,0>:ud 4096:w
 (W&~f0.1) jmpi Llast1
 (W)     add (1|M0) r81.0<1>:ud r8.0<0;1,0>:ud 1024:w {I@5}
-(W)     send.ugm (1|M0) r32 r8 null:0 a0.1 0x2240E500 {ExBSO,A@1,$0}
-(W)     send.ugm (1|M0) r36 r81 null:0 a0.1 0x2240E500 {ExBSO,A@1,$7}
-(W)     send.ugm (1|M0) r10 r9 null:0 a0.2 0x2214B500 {ExBSO,A@1,$1}
         send.ugm (8|M0) r16 r6 null:0 a0.0 0x22884500 {ExBSO,A@1,$2}
+(W)     send.ugm (1|M0) r32 r8 null:0 a0.1 0x2240E500 {ExBSO,A@1,$0}
         send.ugm (8|M0) r24 r7 null:0 a0.0 0x22884500 {ExBSO,A@1,$3}
+(W)     send.ugm (1|M0) r36 r81 null:0 a0.1 0x2240E500 {ExBSO,A@1,$7}
         send.ugm (8|M0) r11 r5 null:0 a0.0 0x22180500 {ExBSO,A@1,$4}
+(W)     send.ugm (1|M0) r10 r9 null:0 a0.2 0x2214B500 {ExBSO,A@1,$1}
         sync.allrd ($0,$1,$2,$3,$4,$7)
 Llast1:
         sync.allwr ($8,$10,$13)

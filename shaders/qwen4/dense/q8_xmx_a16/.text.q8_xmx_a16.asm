@@ -27,8 +27,13 @@ L0:
 (W)      send.ugm (1|M0) r117 r116 null:0 a0.0 0x22108500 {ExBSO,A@2,$1}
 (W)      sel (1|M0) (lt)f0.0 r3.7<1>:ud r2.2<0;1,0>:ud r117.0<0;1,0>:ud {$1.dst}
 (W)      cmp (8|M0) (lt)f1.0 null<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud {I@1}
-(W&f1.0)cmp (8|M0) (lt)f1.0 null<1>:ud r3.4<0;1,0>:ud r2.4<0;1,0>:ud
+// Threads run in pairs, and a jump takes both. The pair leaves if its first row is past the end; a second thread without
+// rows of its own repeats its partner's rows and stores the same values.
+(W)      and (1|M0) r3.2<1>:ud r3.4<0;1,0>:ud 0xFFFFFFC0:ud
+(W&f1.0)cmp (8|M0) (lt)f1.0 null<1>:ud r3.2<0;1,0>:ud r2.4<0;1,0>:ud {I@1}
 (W&~f1.0)jmpi Lend
+(W)      cmp (1|M0) (ge)f0.0 null<1>:ud r3.4<0;1,0>:ud r2.4<0;1,0>:ud
+(W&f0.0) mov (1|M0) r3.4<1>:ud r3.2<0;1,0>:ud {I@1}
 // Surfaces for the loads and the stores.
 (W)      mov (1|M0) a0.0<1>:ud r2.5<0;1,0>:d
 (W)      mov (1|M0) a0.1<1>:ud r2.6<0;1,0>:d
@@ -1475,7 +1480,9 @@ Lloop:
 (W)      shl (1|M0) r68.0<1>:d r68.0<0;1,0>:d 2:w {I@1}
 // r2.0 counts the live tokens remaining in the tile.
 (W)      add (1|M0) r2.0<1>:d r3.7<0;1,0>:d -r3.6<0;1,0>:d
-(W)      add (1|M0) r3.3<1>:d r3.4<0;1,0>:d 32:w
+// Both threads of a pair store whole tiles, or both go to the tail.
+(W)      and (1|M0) r3.3<1>:ud r3.4<0;1,0>:ud 0xFFFFFFC0:ud
+(W)      add (1|M0) r3.3<1>:d r3.3<0;1,0>:d 64:w {I@1}
 (W)      cmp (1|M0) (gt)f0.0 null<1>:ud r3.3<0;1,0>:ud r2.4<0;1,0>:ud {I@1}
 (W&f0.0)jmpi Ltail
 (W)      cmp (1|M0) (le)f1.0 null<1>:d r2.0<0;1,0>:d 0:w {I@1}
@@ -1543,10 +1550,11 @@ Lloop:
 (W)      send.ugm (1|M0) null r83 r64:4 a0.3 0x2200E504 {ExBSO,A@1,$15}
 (W)      jmpi Lend
 Ltail:
-// A partial row tile contains one, two or three complete SIMD8 vectors.
+// A vector past the last row stores nothing: its count of live tokens becomes 0 instead of a jump.
+// A partial row tile has one, two or three complete SIMD8 vectors, a full one beside it in the pair has four.
 (W)      add (1|M0) r3.3<1>:d r3.4<0;1,0>:d 0:w
 (W)      cmp (1|M0) (ge)f0.0 null<1>:ud r3.3<0;1,0>:ud r2.4<0;1,0>:ud {I@1}
-(W&f0.0)jmpi Lend
+(W&f0.0) mov (1|M0) r2.0<1>:d 0:w {I@1}
 (W)      add (1|M0) r72.0<1>:ud r68.0<0;1,0>:ud 0:w {I@1}
 (W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 0:w {I@1}
 (W&f1.0)send.ugm (1|M0) null r72 r4:1 a0.3 0x2200C504 {ExBSO,A@1,$0}
@@ -1597,7 +1605,7 @@ Ltail:
 (W&f1.0)send.ugm (1|M0) null r87 r64:1 a0.3 0x2200C504 {ExBSO,A@1,$15}
 (W)      add (1|M0) r3.3<1>:d r3.4<0;1,0>:d 8:w
 (W)      cmp (1|M0) (ge)f0.0 null<1>:ud r3.3<0;1,0>:ud r2.4<0;1,0>:ud {I@1}
-(W&f0.0)jmpi Lend
+(W&f0.0) mov (1|M0) r2.0<1>:d 0:w {I@1}
 (W)      add (1|M0) r88.0<1>:ud r68.0<0;1,0>:ud 32:w {I@1}
 (W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 0:w {I@1}
 (W&f1.0)send.ugm (1|M0) null r88 r5:1 a0.3 0x2200C504 {ExBSO,A@1,$0}
@@ -1648,7 +1656,7 @@ Ltail:
 (W&f1.0)send.ugm (1|M0) null r103 r65:1 a0.3 0x2200C504 {ExBSO,A@1,$15}
 (W)      add (1|M0) r3.3<1>:d r3.4<0;1,0>:d 16:w
 (W)      cmp (1|M0) (ge)f0.0 null<1>:ud r3.3<0;1,0>:ud r2.4<0;1,0>:ud {I@1}
-(W&f0.0)jmpi Lend
+(W&f0.0) mov (1|M0) r2.0<1>:d 0:w {I@1}
 (W)      add (1|M0) r104.0<1>:ud r68.0<0;1,0>:ud 64:w {I@1}
 (W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 0:w {I@1}
 (W&f1.0)send.ugm (1|M0) null r104 r6:1 a0.3 0x2200C504 {ExBSO,A@1,$0}
@@ -1697,6 +1705,57 @@ Ltail:
 (W)      add (1|M0) r119.0<1>:ud r118.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
 (W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 15:w {I@1}
 (W&f1.0)send.ugm (1|M0) null r119 r66:1 a0.3 0x2200C504 {ExBSO,A@1,$15}
+(W)      add (1|M0) r3.3<1>:d r3.4<0;1,0>:d 24:w
+(W)      cmp (1|M0) (ge)f0.0 null<1>:ud r3.3<0;1,0>:ud r2.4<0;1,0>:ud {I@1}
+(W&f0.0) mov (1|M0) r2.0<1>:d 0:w {I@1}
+(W)      add (1|M0) r120.0<1>:ud r68.0<0;1,0>:ud 96:w {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 0:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r120 r7:1 a0.3 0x2200C504 {ExBSO,A@1,$0}
+(W)      add (1|M0) r121.0<1>:ud r120.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 1:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r121 r11:1 a0.3 0x2200C504 {ExBSO,A@1,$1}
+(W)      add (1|M0) r122.0<1>:ud r121.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 2:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r122 r15:1 a0.3 0x2200C504 {ExBSO,A@1,$2}
+(W)      add (1|M0) r123.0<1>:ud r122.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 3:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r123 r19:1 a0.3 0x2200C504 {ExBSO,A@1,$3}
+(W)      add (1|M0) r124.0<1>:ud r123.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 4:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r124 r23:1 a0.3 0x2200C504 {ExBSO,A@1,$4}
+(W)      add (1|M0) r125.0<1>:ud r124.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 5:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r125 r27:1 a0.3 0x2200C504 {ExBSO,A@1,$5}
+(W)      add (1|M0) r126.0<1>:ud r125.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 6:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r126 r31:1 a0.3 0x2200C504 {ExBSO,A@1,$6}
+(W)      add (1|M0) r127.0<1>:ud r126.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 7:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r127 r35:1 a0.3 0x2200C504 {ExBSO,A@1,$7}
+(W)      add (1|M0) r128.0<1>:ud r127.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 8:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r128 r39:1 a0.3 0x2200C504 {ExBSO,A@1,$8}
+(W)      add (1|M0) r129.0<1>:ud r128.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 9:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r129 r43:1 a0.3 0x2200C504 {ExBSO,A@1,$9}
+(W)      add (1|M0) r130.0<1>:ud r129.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 10:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r130 r47:1 a0.3 0x2200C504 {ExBSO,A@1,$10}
+(W)      add (1|M0) r131.0<1>:ud r130.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 11:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r131 r51:1 a0.3 0x2200C504 {ExBSO,A@1,$11}
+(W)      add (1|M0) r132.0<1>:ud r131.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 12:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r132 r55:1 a0.3 0x2200C504 {ExBSO,A@1,$12}
+(W)      add (1|M0) r133.0<1>:ud r132.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 13:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r133 r59:1 a0.3 0x2200C504 {ExBSO,A@1,$13}
+(W)      add (1|M0) r134.0<1>:ud r133.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 14:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r134 r63:1 a0.3 0x2200C504 {ExBSO,A@1,$14}
+(W)      add (1|M0) r135.0<1>:ud r134.0<0;1,0>:ud r3.2<0;1,0>:ud {I@1}
+(W)      cmp (1|M0) (gt)f1.0 null<1>:d r2.0<0;1,0>:d 15:w {I@1}
+(W&f1.0)send.ugm (1|M0) null r135 r67:1 a0.3 0x2200C504 {ExBSO,A@1,$15}
 Lend:
 (W)      mov (8|M0) r255.0<1>:f r1.0<1;1,0>:f {Compacted}
 (W)      send.gtwy (1|M0) null r255 null:0 0x0 0x02000010 {EOT,A@1}

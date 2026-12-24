@@ -15,3 +15,14 @@ inside that round. `activations-ahead` loads each half of them for the next roun
 `iq4xs_row_bench`: 0.995-1.001x, an unchanged copy 0.996-1.000x.
 
 Eight experts take about 132 us for 8.9 MB, 67.5 GB/s. That is almost the memory limit, so nothing is left to hide.
+
+## Threads in pairs (2026-12-24): shipped
+
+The kernel had `require_disable_eufusion: true` in `.ze_info`. Without it the same assembly gives the same bits. GPU time a call in us, layers with
+their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs.cpp` (`ROUNDS KERNEL OLD_DIR NEW_DIR`):
+
+| Tokens | old (`unpaired-threads`) | shipped | speed |
+|---|---:|---:|---:|
+| 1 | 133.0 | 131.7 | 1.01 |
+
+Pairs are safe: the thread number decides one jump, but it splits after thread 3, between two pairs. A new jump on something that differs between the two threads of a pair would need the setting back.

@@ -19,3 +19,14 @@ Memory sets the pace: 49,152 rows reach the limit of about 69.5 GB/s, and the sm
 
 `group-of-eight-threads`: 64 rows a group instead of 32, so that eight threads could share the activations in the cache. No difference, also not with
 one-row products. It would need row counts that are multiples of 64.
+
+## Threads in pairs (2026-12-24): shipped
+
+The kernel had `require_disable_eufusion: true` in `.ze_info`. Without it the same assembly gives the same bits. GPU time a call in us, layers with
+their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs.cpp` (`ROUNDS KERNEL OLD_DIR NEW_DIR`):
+
+| Tokens | old (`unpaired-threads`) | shipped | speed |
+|---|---:|---:|---:|
+| 1 | 260 | 250 | 1.04 |
+
+Pairs are safe: the only jump is the loop. A new jump on something that differs between the two threads of a pair would need the setting back.

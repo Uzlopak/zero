@@ -75,3 +75,31 @@ in this block and before the loop. Same bits; three runs of 30 rounds with the o
 
 When timing small shapes, a version that runs after one with other buffers looks up to 1.6x slower, also with the cache cleared in between.
 Compare only versions in the same position.
+
+## Threads in pairs (2026-12-24): shipped
+
+The kernel had `require_disable_eufusion: true`, because a thread jumped when its own rows were past the end. Now both threads of a pair take the same way:
+
+- The pair leaves only if its first row is past the end. A second thread without rows repeats its partner's rows and stores the same values.
+- Both threads store whole tiles, or both go to the tail. There a vector past the last row stores nothing instead of jumping, and the tail has a
+  fourth vector for a full tile next to a partial one. Without that vector 8 of a tile's 32 rows stayed unwritten and `qwen4_ze_q8_a16_test` failed.
+
+Same bits, also for 8, 40, 136, 520 and 1,032 rows. Speed over the old version (`unpaired-threads`), layers with their own weights, measured with
+`studio/moe_iq4xs_joint/timing/threads_in_pairs.cpp` (`ROUNDS KERNEL OLD_DIR NEW_DIR`):
+
+| Tokens | 4,096 x 2,048 | 2,048 x 8,192 | 2,048 x 512 | 512 x 2,048 |
+|---:|---:|---:|---:|---:|
+| 64 | 0.92 | 1.05 | 0.88 | 0.99 |
+| 256 | 1.14 | 1.18-1.22 | 0.92-0.95 | 1.14-1.15 |
+| 512 | 1.19-1.25 | 1.27-1.31 | 1.25-1.30 | 1.18 |
+| 1,024 | 1.14 | 1.20 | 1.26-1.28 | 1.15-1.16 |
+
+At 64 tokens it loses 16 us on the 4,096 x 2,048 weights and gains 14 us on 2,048 x 8,192. Why few threads lose is not known.
+
+## Other times and cache settings for the activation loads (2026-12-24): not shipped
+
+`q8_xmx_verify` gained from alternating its loads. Here the activations already load half a block before the weights, so that swap does not exist. Tried against the
+shipped version, same bits, four shapes at 64, 256, 512 and 1,024 tokens:
+
+- Second activation pair moved between the weight loads, behind the first, second or fourth of them: 0.86-1.01x, 0.84-1.01x and 0.81-1.00x. The later, the slower.
+- Cache settings of the activation loads: 2 gave 0.69-0.98x, 3 (past L1) 0.64-1.04x, 7 0.89-0.99x, 4 no difference.
