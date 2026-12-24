@@ -1,5 +1,6 @@
 // The dispatches of the decoder's building blocks.
 #include "qwen-image/vae_gpu_state.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace zero::qwen_image {
@@ -7,11 +8,6 @@ Result<ZeBuffer*> VaeGpu::State::device(const std::string& name, size_t bytes) {
   if (const auto found=buffers.find(name);found!=buffers.end()) return &found->second;
   ZERO_ASSIGN(buffer,ZeBuffer::create(*context,bytes,ZeMemory::device));
   return &buffers.emplace(name,std::move(buffer)).first->second;
-}
-
-Result<ZeBuffer*> VaeGpu::State::tensor(const char* role, const Planes& p, uint32_t bytes_per_value) {
-  return device(std::string(role)+':'+std::to_string(p.channels)+'x'+std::to_string(p.height)+'x'+
-                std::to_string(p.width),p.values()*bytes_per_value);
 }
 
 Result<ZeBuffer*> VaeGpu::State::upload(const std::string& name, const void* source, size_t bytes) {
@@ -27,7 +23,7 @@ Status VaeGpu::State::convolve(const std::string& name, const Conv& c, const ZeB
   ZERO_ASSIGN(packed,pack_conv(c));
   ZERO_ASSIGN(weights,upload(name+".weight",packed.weights.data(),packed.weights.size()*sizeof(_Float16)));
   ZERO_ASSIGN(bias,upload(name+".bias",packed.bias.data(),packed.bias.size()*sizeof(float)));
-  return recording->add("vae_conv",loaded[conv].kernel,{(in.width+31)/32,in.height,(c.outputs+15)/16},{8,1,1},
+  return dispatch("vae_conv",conv,{(in.width+31)/32,in.height,(c.outputs+15)/16},
       {x,*weights,*bias,y,ZeArg::u32(in.width),ZeArg::u32(in.stride()),ZeArg::u32(uint32_t(in.plane())),
        ZeArg::u32(in.groups()),ZeArg::u32(c.kernel),ZeArg::u32(add)});
 }
@@ -41,29 +37,37 @@ Result<ZeBuffer*> VaeGpu::State::prepare(const std::string& name, Prep mode, con
     return failure("Qwen-Image VAE: normalization width differs",ErrorCode::validation);
   const ZeBuffer* weights=&x;  // unused without a norm
   if (normed) { ZERO_ASSIGN(uploaded,upload(name+".gamma",gamma.data(),gamma.size_bytes())); weights=uploaded; }
-  ZERO_ASSIGN(y,tensor("half",out,2));
-  ZERO_CHECK(recording->add("vae_prep",loaded[prep].kernel,{(out.width+7)/8,out.height,1},{8,1,1},
+  ZERO_ASSIGN(y,acquire(out,2));
+  ZERO_CHECK(dispatch("vae_prep",prep,{(out.width+7)/8,out.height,1},
       {x,*weights,*y,ZeArg::u32(out.width),ZeArg::u32(in.stride()),ZeArg::u32(uint32_t(in.plane())),
        ZeArg::u32(out.stride()),ZeArg::u32(uint32_t(out.plane())),ZeArg::u32(in.groups()),
        ZeArg::u32(static_cast<uint32_t>(mode))}));
+  ZERO_CHECK(dispatch("vae_border",border,
+      {(std::max(out.width+2,out.height)+7)/8,out.groups(),1},
+      {*y,ZeArg::u32(out.width),ZeArg::u32(out.height),ZeArg::u32(out.stride()),ZeArg::u32(uint32_t(out.plane()))}));
   return y;
 }
 
 Result<ZeBuffer*> VaeGpu::State::residual(const std::string& name, const ResidualBlock& block, ZeBuffer& x,
-                                          Planes& shape) {
+                                          Planes& shape, bool keep) {
   const Planes out{block.first.outputs,shape.height,shape.width};
   ZERO_ASSIGN(entry,prepare(name+".in",Prep::norm_silu,x,shape,block.gamma_in));
-  ZERO_ASSIGN(middle,tensor("middle",out,4));
+  ZERO_ASSIGN(middle,acquire(out,4));
   ZERO_CHECK(convolve(name+".first",block.first,*entry,shape,*middle,false));
+  ZERO_CHECK(release(entry));
   ZeBuffer* stream=&x;
   if (block.shortcut.outputs) {
     ZERO_ASSIGN(plain,prepare(name+".plain",Prep::copy,x,shape,{}));
-    ZERO_ASSIGN(widened,tensor("stream",out,4));
+    ZERO_ASSIGN(widened,acquire(out,4));
     ZERO_CHECK(convolve(name+".shortcut",block.shortcut,*plain,shape,*widened,false));
+    ZERO_CHECK(release(plain));
+    if (!keep) ZERO_CHECK(release(&x));
     stream=widened;
   }
   ZERO_ASSIGN(second,prepare(name+".out",Prep::norm_silu,*middle,out,block.gamma_out));
+  ZERO_CHECK(release(middle));
   ZERO_CHECK(convolve(name+".second",block.second,*second,out,*stream,true));
+  ZERO_CHECK(release(second));
   shape=out;
   return stream;
 }
@@ -73,24 +77,28 @@ Status VaeGpu::State::attend(const VaeDecoder& v, ZeBuffer& x, const Planes& sha
   const uint32_t groups=shape.groups();
   const Planes qkv_shape{3*shape.channels,shape.height,shape.width};
   ZERO_ASSIGN(normed,prepare("attention",Prep::norm,x,shape,v.attention_gamma));
-  ZERO_ASSIGN(qkv,tensor("qkv",qkv_shape,4));
+  // Its padding columns are read and must stay zero, so it is not from the shared buffers.
+  ZERO_ASSIGN(qkv,device("qkv",qkv_shape.values()*4));
   ZERO_CHECK(convolve("attention.qkv",v.to_qkv,*normed,shape,*qkv,false));
+  ZERO_CHECK(release(normed));
   ZERO_ASSIGN(q,device("q",size_t(tiles)*groups*128*2));
   ZERO_ASSIGN(k,device("k",size_t(tiles)*groups*64*4));
   ZERO_ASSIGN(value,device("v",size_t(key_groups)*groups*256*2));
   ZERO_ASSIGN(score,device("scores",size_t(tokens)*tokens*4));
   ZERO_ASSIGN(p,device("p",size_t(tiles)*key_groups*128*2));
-  ZERO_CHECK(recording->add("vae_attn_pack",loaded[pack].kernel,{tiles,groups,1},{8,1,1},
+  ZERO_CHECK(dispatch("vae_attn_pack",pack,{tiles,groups,1},
       {*qkv,*q,*k,*value,ZeArg::u32(wide),ZeArg::u32(shape.stride()),ZeArg::u32(uint32_t(shape.plane())),
        ZeArg::u32(groups)}));
-  ZERO_CHECK(recording->add("vae_attn_scores",loaded[scores].kernel,{tiles,tiles,1},{8,1,1},
+  ZERO_CHECK(dispatch("vae_attn_scores",scores,{tiles,tiles,1},
       {*q,*k,*score,ZeArg::u32(tiles),ZeArg::u32(groups),ZeArg::f32(1.0f/std::sqrt(float(shape.channels)))}));
-  ZERO_CHECK(recording->add("vae_softmax",loaded[softmax].kernel,{tokens,1,1},{8,1,1},
+  ZERO_CHECK(dispatch("vae_softmax",softmax,{tokens,1,1},
       {*score,*p,ZeArg::u32(tokens),ZeArg::u32(wide),ZeArg::u32(shape.width)}));
-  ZERO_ASSIGN(mixed,tensor("half",shape,2));
-  ZERO_CHECK(recording->add("vae_attn_values",loaded[values].kernel,{tiles,groups,1},{8,1,1},
+  ZERO_ASSIGN(mixed,acquire(shape,2));
+  ZERO_CHECK(dispatch("vae_attn_values",values,{tiles,groups,1},
       {*p,*value,*mixed,ZeArg::u32(key_groups),ZeArg::u32(groups),ZeArg::u32(wide),ZeArg::u32(shape.width),
        ZeArg::u32(shape.stride()),ZeArg::u32(uint32_t(shape.plane()))}));
-  return convolve("attention.projection",v.projection,*mixed,shape,x,true);
+  ZERO_CHECK(convolve("attention.projection",v.projection,*mixed,shape,x,true));
+  ZERO_CHECK(release(mixed));
+  return {};
 }
 }

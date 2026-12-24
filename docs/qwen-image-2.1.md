@@ -12,11 +12,14 @@ The VAE decoder runs on the GPU (step 2): `shaders/qwen-image/vae/`, recorded
 as one batch by `src/qwen-image/vae_gpu.cpp`, FP16 convolution inputs and
 weights on the matrix engine. On sd.cpp's 256x256 latent its pixels differ from
 sd.cpp's by 3e-5, and at 512x512 it differs from the FP32 reference by 3e-4
-(`qwen_image_vae_check` writes the PNG). Not done yet: activation
-buffers are one per role and shape, 2.1 GB at 512x512 and 6.9 GB at 1024x1024
-where the plan expects 1.5-2 GB, so they need reuse; the middle attention
-stores its whole score matrix; nothing is timed or tuned. There is no DiT or
-text encoder kernel and no `zero image` command.
+(`qwen_image_vae_check` writes the PNG). Activations share one block
+planned from a dry run of the recording (`src/qwen-image/scratch.hpp`): device
+buffers, weights included, are 1.4 GB at 512x512 and 4.1 GB at 1024x1024; the
+plan's 1.5-2 GB estimate assumed FP16 tensors. Past 1024x1024 the block would
+exceed the driver's 4 GB allocation limit and the activations stay in separate
+allocations (8.2 GB at 1280x1280). Not done yet: the middle attention stores its
+whole score matrix, and nothing is timed or tuned. There is no DiT or text
+encoder kernel and no `zero image` command.
 
 D1 is decided: INT16 (A16) for the large weight GEMMs, FP16/BF16 for attention
 and the VAE convolutions. D2-D5 follow the recommendations below.

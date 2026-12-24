@@ -8,17 +8,19 @@ Status VaeGpu::State::record(const VaeDecoder& v) {
   Planes shape{v.latent_channels,latent_height,latent_width};
   ZERO_ASSIGN(mean,upload("mean",v.mean.data(),v.mean.size()*4));
   ZERO_ASSIGN(deviation,upload("deviation",v.deviation.data(),v.deviation.size()*4));
-  ZERO_ASSIGN(z,tensor("half",shape,2));
-  ZERO_CHECK(recording->add("vae_latent",loaded[latent].kernel,{(shape.width+7)/8,shape.height,shape.channels},
-      {8,1,1},{noise,*mean,*deviation,*z,ZeArg::u32(shape.width),ZeArg::u32(shape.height),ZeArg::u32(shape.stride()),
+  ZERO_ASSIGN(z,acquire(shape,2));
+  ZERO_CHECK(dispatch("vae_latent",latent,{(shape.width+7)/8,shape.height,shape.channels},{noise,*mean,*deviation,*z,ZeArg::u32(shape.width),ZeArg::u32(shape.height),ZeArg::u32(shape.stride()),
                ZeArg::u32(uint32_t(shape.plane()))}));
   const Planes quantized_shape{v.post_quant.outputs,shape.height,shape.width};
-  ZERO_ASSIGN(quantized,tensor("quantized",quantized_shape,4));
+  ZERO_ASSIGN(quantized,acquire(quantized_shape,4));
   ZERO_CHECK(convolve("post_quant",v.post_quant,*z,shape,*quantized,false));
+  ZERO_CHECK(release(z));
   ZERO_ASSIGN(entry,prepare("input",Prep::copy,*quantized,quantized_shape,{}));
+  ZERO_CHECK(release(quantized));
   shape={v.input.outputs,shape.height,shape.width};
-  ZERO_ASSIGN(x,tensor("stream",shape,4));
+  ZERO_ASSIGN(x,acquire(shape,4));
   ZERO_CHECK(convolve("input",v.input,*entry,quantized_shape,*x,false));
+  ZERO_CHECK(release(entry));
   ZERO_ASSIGN(before,residual("middle.0",v.middle_first,*x,shape));
   ZERO_CHECK(attend(v,*before,shape));
   ZERO_ASSIGN(stream,residual("middle.2",v.middle_second,*before,shape));
@@ -35,9 +37,9 @@ Status VaeGpu::State::record(const VaeDecoder& v) {
       const size_t grid=size_t(outputs)*up.temporal*4;
       if (outputs%16 || grid%start.channels) return failure("Qwen-Image VAE: bad upsampling shortcut");
       doubled={outputs,start.height*2,start.width*2};
-      ZERO_ASSIGN(made,tensor("stream",doubled,4));
+      ZERO_ASSIGN(made,acquire(doubled,4));
       larger=made;
-      ZERO_CHECK(recording->add("vae_dup",loaded[dup].kernel,{doubled.width,doubled.height,doubled.groups()},{8,1,1},
+      ZERO_CHECK(dispatch("vae_dup",dup,{doubled.width,doubled.height,doubled.groups()},
           {*stream,*larger,ZeArg::u32(start.stride()),ZeArg::u32(uint32_t(start.plane())),ZeArg::u32(doubled.stride()),
            ZeArg::u32(uint32_t(doubled.plane())),ZeArg::u32(up.temporal),
            ZeArg::u32(static_cast<uint32_t>(grid/start.channels))}));
@@ -49,19 +51,21 @@ Status VaeGpu::State::record(const VaeDecoder& v) {
     if (!larger) continue;
     ZERO_ASSIGN(nearest,prepare(name+".nearest",Prep::nearest,*stream,shape,{}));
     const Planes resampled{shape.channels,doubled.height,doubled.width};
+    ZERO_CHECK(release(stream));
     ZERO_CHECK(convolve(name+".resample",up.resample,*nearest,resampled,*larger,true));
+    ZERO_CHECK(release(nearest));
     stream=larger;
     shape=doubled;
   }
   ZERO_ASSIGN(head_in,prepare("head",Prep::norm_silu,*stream,shape,v.head_gamma));
   output={v.head.outputs,shape.height,shape.width};
-  ZERO_ASSIGN(image,tensor("image",output,4));
-  output_buffer="image:"+std::to_string(output.channels)+'x'+std::to_string(output.height)+'x'+
-                std::to_string(output.width);
+  ZERO_CHECK(release(stream));
+  ZERO_ASSIGN(made,acquire(output,4));
+  image=made;
   ZERO_CHECK(convolve("head",v.head,*head_in,shape,*image,false));
   ZERO_ASSIGN(host,ZeBuffer::create(*context,size_t(output.height)*output.width*4));
   pixels=std::move(host);
-  return recording->add("vae_rgba",loaded[rgba].kernel,{(output.width+7)/8,output.height,1},{8,1,1},
+  return dispatch("vae_rgba",rgba,{(output.width+7)/8,output.height,1},
       {*image,pixels,ZeArg::u32(output.width),ZeArg::u32(output.stride())});
 }
 
@@ -79,7 +83,7 @@ Result<std::unique_ptr<VaeGpu>> VaeGpu::create(ZeContext& context, const std::st
   s.context=&context;
   s.latent_height=latent_height; s.latent_width=latent_width; s.latent_channels=v.latent_channels;
   constexpr std::array<const char*,State::kernels> names{"vae_conv","vae_prep","vae_dup","vae_latent","vae_rgba",
-      "vae_attn_pack","vae_attn_scores","vae_softmax","vae_attn_values"};
+      "vae_attn_pack","vae_attn_scores","vae_softmax","vae_attn_values","vae_border"};
   for (const char* name:names) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     s.loaded.push_back(std::move(kernel));
@@ -88,6 +92,13 @@ Result<std::unique_ptr<VaeGpu>> VaeGpu::create(ZeContext& context, const std::st
   s.noise=std::move(noise);
   ZERO_ASSIGN(batch,ZeBatch::create(context,512));
   s.recording.emplace(std::move(batch));
+  s.planning=true;
+  s.activations.emplace(context,Scratch::Mode::plan);
+  ZERO_CHECK(s.record(v));
+  const size_t activations=s.activations->used();
+  s.planning=false;
+  s.activations.emplace(context);
+  ZERO_CHECK(s.activations->reserve(activations));
   ZERO_CHECK(s.record(v));
   ZERO_CHECK(s.recording->prepare());
   return gpu;
@@ -105,10 +116,9 @@ Result<std::vector<uint8_t>> VaeGpu::decode(std::span<const float> values, bool 
 
 Result<std::vector<float>> VaeGpu::values() const {
   State& s=*state_;
-  const auto found=s.buffers.find(s.output_buffer);
-  if (found==s.buffers.end()) return failure("Qwen-Image VAE: nothing was recorded");
+  if (!s.image) return failure("Qwen-Image VAE: nothing was recorded");
   std::vector<float> blocked(s.output.values());
-  ZERO_CHECK(s.context->copy(blocked.data(),found->second.mapped(),blocked.size()*4));
+  ZERO_CHECK(s.context->copy(blocked.data(),s.image->mapped(),blocked.size()*4));
   return from_planes(s.output,blocked);
 }
 
@@ -117,6 +127,7 @@ uint32_t VaeGpu::width() const { return state_->output.width; }
 size_t VaeGpu::device_bytes() const {
   size_t total=0;
   for (const auto& [name,buffer]:state_->buffers) total+=buffer.size();
+  total+=state_->activations->reserved();
   return total;
 }
 Result<ZeBatch::Times> VaeGpu::timings() const { return state_->recording->timings(); }
