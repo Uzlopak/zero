@@ -34,3 +34,28 @@ Pairs are safe: every jump depends on the expert, its list length or the loop, w
 | MTP decode, prose prompt | 26.8, 26.8 | 27.3, 27.3 | 1.9 % |
 
 The MTP runs of both builds gave the same tokens.
+
+## Variant `dpasw`: two threads share a tile (2026-12-24), not shipped
+
+Every thread loaded all eight token rows of a tile (256 bytes). With `dpasw.8x8` the threads of a pair load four rows each and both calculate with all
+eight. Changes: 64 `dpas` became `dpasw`, 32 tile loads became half as large, and odd threads start 128 bytes further on. It was taken out of
+`shaders/` again the same day on request: ask before shipping it. `dpas` is a copy of the shipped kernel. GPU time a layer in us, layers with their own weights:
+
+| Tokens | shipped (`dpas`) | `dpasw` | speed |
+|---|---:|---:|---:|
+| 8, 32, 128, 256 | | | 1.00-1.01 |
+| 512 | 3,481 | 3,406 | 1.02 |
+| 1,024 | 4,559 | 4,266 | 1.07 |
+| 2,048 | 6,944 | 6,145 | 1.13-1.14 |
+
+- Bits: no word differs at 8 to 2,048 tokens. `compare/beside.cpp` runs two small projections beside each dispatch: 0 of 2,000 dispatches differ.
+- In the real model eight prompt lengths (8 to 1,016 tokens after 1,035 cached ones) give the same state hash with both kernels. Not timed with `zero bench`.
+- 16 registers are free now. They could hold a further tile ahead (not tried).
+
+One group of threads for more rows of an expert (shipped: 32 rows) gained nothing with 128 rows and lost with more. Speed against 32 rows, before `dpasw`:
+
+| Tokens | 128 rows | 256 rows | 512 rows |
+|---|---:|---:|---:|
+| 256 | 0.997 | 0.985 | 0.970 |
+| 1,024 | 0.996 | 0.935 | 0.859 |
+| 2,048 | 0.999 | 0.908 | 0.804 |
