@@ -1,7 +1,7 @@
 // ze-options: -cl-intel-256-GRF-per-thread
 // Attention of heads of 128 on the matrix engine, a subgroup of 8 per (head, 8 queries), lane = query, over two
 // key sources in dit_qkv's layouts: the text prefix (prefix_count keys), then the image (image_count keys; 0 in
-// the prefix pass). causal: a query sees prefix keys up to its own index. The softmax runs along the keys 16 at
+// the prefix pass). causal: a query sees prefix keys up to its own index. Query head h reads key head h / group. The softmax runs along the keys 16 at
 // a time: a new maximum rescales what has been summed. out[token][heads * 128] is FP32.
 // Grid (query tiles, heads). Stateful addressing.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
@@ -11,7 +11,8 @@ __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(8, 1, 1)))
 kernel void dit_attn(global const uint* restrict q, global const uint* restrict prefix_k, global const uint* restrict prefix_v,
                      global const uint* restrict image_k, global const uint* restrict image_v, global float* restrict out,
                      uint width, uint queries, uint query_tiles, uint prefix_count, uint prefix_tiles, uint image_count,
-                     uint image_tiles, uint causal) {
+                     uint image_tiles, uint causal, uint group_size) {
+  const uint key_head = get_group_id(1) / group_size;
   const uint tile = get_group_id(0), head = get_group_id(1), lane = get_sub_group_local_id();
   const int query = (int)(tile * 8 + lane);
   int8 query_block[8];
@@ -32,7 +33,7 @@ kernel void dit_attn(global const uint* restrict q, global const uint* restrict 
       float8 score[2];
       #pragma unroll
       for (uint half_ = 0; half_ < 2; ++half_) {
-        global const uint* key = keys + ((size_t)head * tiles + group * 2 + half_) * 512;
+        global const uint* key = keys + ((size_t)key_head * tiles + group * 2 + half_) * 512;
         float8 sum = (float8)(0.0f);
         #pragma unroll
         for (uint g = 0; g < 8; ++g)
@@ -55,7 +56,7 @@ kernel void dit_attn(global const uint* restrict q, global const uint* restrict 
       const float4 b4 = both.lo + both.hi;
       total = total * shrink + b4.x + b4.y + b4.z + b4.w;
       const int8 weights = as_int8(convert_half16_rte((float16)(p0, p1)));
-      global const uint* tiles_v = values + ((size_t)head * (tiles / 2) + group) * 1024;
+      global const uint* tiles_v = values + ((size_t)key_head * (tiles / 2) + group) * 1024;
       #pragma unroll
       for (uint c = 0; c < 16; ++c)
         acc[c] = intel_sub_group_f16_f16_matrix_mad_k16(as_int8(intel_sub_group_block_read8(tiles_v + c * 64)), weights,

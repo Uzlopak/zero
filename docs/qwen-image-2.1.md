@@ -18,8 +18,17 @@ buffers, weights included, are 1.4 GB at 512x512 and 4.1 GB at 1024x1024; the
 plan's 1.5-2 GB estimate assumed FP16 tensors. Past 1024x1024 the block would
 exceed the driver's 4 GB allocation limit and the activations stay in separate
 allocations (8.2 GB at 1280x1280). Not done yet: the middle attention stores its
-whole score matrix, and nothing is timed or tuned. There is no DiT or text
-encoder kernel and no `zero image` command.
+whole score matrix, and nothing is timed or tuned.
+
+The DiT (`shaders/qwen-image/dit/`, `dit_gpu.cpp`) and the text encoder
+(`shaders/qwen-image/text/`, `text_gpu.cpp`, one layer at a time) run on the GPU
+too, with INT16 activations in the large GEMMs and FP16 attention.
+`qwen_image_check` runs prompt to PNG. At 256x256, against the FP32 reference:
+conditioning 1.6e-3, first DiT step 1.4e-4; the 8-step latent is within 7e-3 of
+sd.cpp's. 512x512 and 1024x1024 produce images but have no oracle. Device
+buffers for the DiT are 4.6 GB at 256x256 and 5.8 GB at 1024x1024, the text
+encoder's 0.9 GB. Not done: `zero image` (step 5), any timing or tuning (step
+6), read-ahead for the text layers, and buffer reuse inside the DiT.
 
 D1 is decided: INT16 (A16) for the large weight GEMMs, FP16/BF16 for attention
 and the VAE convolutions. D2-D5 follow the recommendations below.

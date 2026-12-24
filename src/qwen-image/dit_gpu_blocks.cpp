@@ -50,7 +50,7 @@ Status DitGpu::State::block(const Block& b, ZeBuffer& stream, uint32_t m, bool p
   ZERO_CHECK(dispatch("dit_attn",attention,{query_tiles,heads,1},
       {*operand_q,*b.prefix_k,*b.prefix_v,*image_k,*image_v,*mixed,ZeArg::u32(hidden),ZeArg::u32(m),
        ZeArg::u32(query_tiles),ZeArg::u32(text),ZeArg::u32(prefix_tiles),ZeArg::u32(prefix?0:image),
-       ZeArg::u32(image_tiles),ZeArg::u32(prefix)}));
+       ZeArg::u32(image_tiles),ZeArg::u32(prefix),ZeArg::u32(1)}));
   ZERO_CHECK(quantize(*mixed,m,hidden,hidden,false));
   ZERO_CHECK(project(b.out,*normed,m));
   ZERO_CHECK(row_op(Rows::gated_add,*normed,*mod,stream,m,hidden,hidden));

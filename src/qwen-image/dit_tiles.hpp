@@ -14,4 +14,7 @@ struct TiledWeight {
   std::vector<uint32_t> words;
 };
 [[nodiscard]] Result<TiledWeight> tile_weight(const Matrix&);
+// Q8_0 rows in eights for text_gemm: per 32 weights the eight rows' scales as floats, then dword d * 8 + l = weights
+// 4d..4d+3 of row l.
+[[nodiscard]] Result<std::vector<uint32_t>> tile_q8(const Matrix&);
 }

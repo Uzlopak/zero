@@ -1,0 +1,25 @@
+#pragma once
+// The text encoder on the GPU: one layer's dispatches recorded once and run per layer, with that layer's weights
+// copied into the same buffers, so the device holds one layer and the embedding table.
+#include "qwen-image/text_config.hpp"
+#include "ze/batch.hpp"
+#include <memory>
+#include <span>
+#include <string>
+
+namespace zero::qwen_image {
+class TextGpu {
+ public:
+  // For prompts of `tokens` tokens. The context and `weights`, with the file they borrow, must outlive the object.
+  [[nodiscard]] static Result<std::unique_ptr<TextGpu>> create(ZeContext&, const std::string& kernel_directory,
+      const TextWeights& weights, uint32_t tokens);
+  ~TextGpu();
+  // The residual stream after the last block, [tokens - drop][hidden].
+  [[nodiscard]] Result<std::vector<float>> encode(std::span<const uint32_t> tokens, uint32_t drop);
+  size_t device_bytes() const;
+ private:
+  struct State;
+  TextGpu();
+  std::unique_ptr<State> state_;
+};
+}

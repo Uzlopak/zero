@@ -1,0 +1,75 @@
+// The text encoder on the GPU against the CPU reference, on a small random two-layer Q8_0 model with grouped
+// key heads. Also tile_q8 and text_embed, through it.
+#include "core/test_support.hpp"
+#include "qwen-image/text_gpu.hpp"
+#include "reference/qwen-image/text.hpp"
+#include "runner/test_support.hpp"
+#include <list>
+
+using namespace zero;
+using namespace zero::qwen_image;
+
+namespace {
+std::mt19937 rng(29);
+struct Model {
+  std::list<std::vector<uint8_t>> bytes;
+  TextWeights w;
+  Matrix f32(uint32_t columns) {
+    auto v=qwen4_test_noise(rng,columns,0.3f);
+    for (float& x:v) x+=1.0f;
+    bytes.emplace_back(v.size()*4);
+    std::memcpy(bytes.back().data(),v.data(),bytes.back().size());
+    return {GgufType::F32,bytes.back(),1,columns};
+  }
+  Matrix q8(uint32_t rows, uint32_t columns, float scale) {
+    bytes.push_back(qwen4_test_blocks(rng,size_t(rows)*columns/32,34,{0},scale));
+    return {GgufType::Q8_0,bytes.back(),rows,columns};
+  }
+  Model() {
+    TextConfig& c=w.config;
+    c={2,256,4,2,128,256,64};
+    w.embedding=q8(c.vocabulary,c.hidden,0.008f);
+    for (uint32_t i=0;i<c.layers;++i) {
+      TextBlock b;
+      b.attn_norm=f32(c.hidden); b.ffn_norm=f32(c.hidden); b.q_norm=f32(c.head_dim); b.k_norm=f32(c.head_dim);
+      b.q=q8(c.heads*c.head_dim,c.hidden,0.002f); b.k=q8(c.kv_heads*c.head_dim,c.hidden,0.002f);
+      b.v=q8(c.kv_heads*c.head_dim,c.hidden,0.001f); b.output=q8(c.hidden,c.heads*c.head_dim,0.001f);
+      b.gate=q8(c.ffn,c.hidden,0.001f); b.up=q8(c.ffn,c.hidden,0.001f); b.down=q8(c.hidden,c.ffn,0.001f);
+      w.blocks.push_back(b);
+    }
+  }
+};
+double relative(std::span<const float> got, std::span<const float> want) {
+  test_require(got.size()==want.size(),"size differs");
+  double error=0, norm=0;
+  for (size_t i=0;i<got.size();++i) {
+    error+=std::pow(double(got[i])-want[i],2);
+    norm+=std::pow(double(want[i]),2);
+  }
+  return std::sqrt(error/norm);
+}
+}
+
+int main(int argc, char** argv) {
+  test_require(argc==2,"usage: qwen_image_text_gpu_test KERNEL_DIR");
+  auto context=test_value(ZeContext::create());
+  const Model model;
+  for (const uint32_t length:{3u,21u,75u}) {
+    auto gpu=test_value(TextGpu::create(*context,argv[1],model.w,length));
+    for (int pass=0;pass<2;++pass) {
+      std::vector<uint32_t> tokens(length);
+      for (auto& t:tokens) t=uint32_t(rng()%model.w.config.vocabulary);
+      const auto want=test_value(encode_text(model.w,tokens,1));
+      const double error=relative(test_value(gpu->encode(tokens,1)),want);
+      // Without attention and MLP the output would be the embedding: how far the layers move it.
+      auto plain=model.w;
+      plain.blocks.clear(); plain.config.layers=0;
+      const double moved=relative(test_value(encode_text(plain,tokens,1)),want);
+      std::cout<<length<<" tokens: relative rms "<<error<<", layers move "<<moved<<'\n';
+      test_require(moved>0.2,"the random layers barely change the embedding");
+      // Attention runs in FP16: 3e-4 to 5e-4 here, 6e-5 without it. A wrong RoPE base moves the output by 0.5.
+      test_require(error<2e-3,"hidden states differ from the reference");
+    }
+    test_require(!gpu->encode(std::vector<uint32_t>(length+1),0),"a wrong prompt length is rejected");
+  }
+}

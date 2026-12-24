@@ -4,6 +4,7 @@
 //   2: SiLU                                               3: GELU, tanh form
 //   4: y += tanh(p) x                                     5: y += p[0] x (the Euler step)
 //   6: planar [w][m] to rows                              7: rows to planar
+//   9: RMS norm (eps 1e-6) times p                     10: y += x
 //   8: the timestep embedding [cos(t f_j)..., sin(t f_j)...] of t = 1000 p[0], f_j = 10000^(-2j/w)
 // w is a multiple of 8. Grid (m). Stateful addressing.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
@@ -14,7 +15,7 @@ kernel void dit_rows(global const float* restrict x, global const float* restric
   const size_t at = (size_t)row * w;
   global const float* param = p + offset;
   float mean = 0.0f, factor = 1.0f;
-  if (mode < 2) {
+  if (mode < 2 || mode == 9) {
     float sum = 0.0f;
     if (mode == 0) {
       for (uint i = lane; i < w; i += 8) sum += x[at + i];
@@ -26,6 +27,8 @@ kernel void dit_rows(global const float* restrict x, global const float* restric
   }
   for (uint i = lane; i < w; i += 8) {
     if (mode < 2) y[at + i] = (x[at + i] - mean) * factor * (1.0f + param[i]);
+    else if (mode == 9) y[at + i] = x[at + i] * factor * param[i];
+    else if (mode == 10) y[at + i] += x[at + i];
     else if (mode == 2) y[at + i] = x[at + i] / (1.0f + exp(-x[at + i]));
     else if (mode == 3) {
       const float v = x[at + i];
