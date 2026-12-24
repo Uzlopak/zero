@@ -24,3 +24,16 @@ Speed over two runs, 21 rounds each:
 wait for the weights is not what holds it back.
 
 With one token no block loads a second one: `r85.0` is set to all ones, so the skip for shared embeddings holds everywhere.
+
+## Missing wait, fixed 2026-12-24
+
+The weight unpacking read `r26` and `r27` eight instructions after they were written, without a wait. It gave a wrong state in the model about once in 150-200 passes of 8 tokens with the FP32 cache.
+Stress test at 8 tokens beside two `dense_proj_q8_m8` dispatches without a barrier (`.claude/skills/tune-kernel/stress_beside.cpp`):
+
+| Version | Wrong dispatches |
+|---|---:|
+| Before | 10 of 104,970 |
+| Six waits (shipped) | 0 of 149,970 |
+
+The wait before the `bfn` of the fifth bits is the one that counts: alone it gave 0 of 119,970, each of the five others alone 15 to 17.
+Time with the six waits: 0.999-1.000x at 1, 2, 4 and 8 tokens. Older variants in this folder may still have the gap.

@@ -1,10 +1,10 @@
-# List register uses within 7 instructions of a unit that no wait covers. Stops at labels and jumps, so it proves nothing across them.
+# List register uses within 11 instructions that no wait covers. A distance of 8 has failed (dense_q5k_gdn_verify, 1 in 10,000 runs). Stops at labels and jumps, so it proves nothing across them.
 # usage, from the repository root: find_missing_waits.py [FILE.asm ...]   (default: all of shaders/)
 import re,sys,os,glob
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import tighten_waits as t
 fs=sys.argv[1:] or sorted(glob.glob('shaders/**/.text*.asm',recursive=True)); total=0; bad=0
 for f in fs:
-    L=open(f).read().split('\n'); q={'I':[],'F':[]}; cov={'I':0,'F':0}; hits=[]
+    L=open(f).read().split('\n'); q={'I':[],'F':[]}; cov={'I':0,'F':0}; hits=[]; issued=0
     def reset():
         for P in 'IF': q[P]=[]; cov[P]=0
     def apply(own,pipe):
@@ -20,14 +20,15 @@ for f in fs:
             continue
         if x.pipe=='?' and re.search(r'^\S*\.?\S*:(ud|d|uw|w|ub|b)$',(re.sub(r'^.*?\|M\d+\)\s*(\([a-z]+\)\S+\s+)?','',s).split() or [''])[0]): x.pipe='I'
         if own: apply(own,x.pipe)
+        issued+=1; x.at=issued
         rd={r for r in x.rd if not isinstance(r,str)}; wr={r for r in x.wr if not isinstance(r,str)}
         for P in 'IF':
             for i in range(cov[P],len(q[P])):
                 y=q[P][i]; d=len(q[P])-i
-                if d>7: continue
+                if issued-y.at>11: continue
                 yw={r for r in y.wr if not isinstance(r,str)}; yr={r for r in y.rd if not isinstance(r,str)}
                 kind='read-after-write' if yw&rd else 'write-after-write' if yw&wr and y.pipe!=x.pipe else 'write-after-read' if yr&wr and y.pipe!=x.pipe and x.pipe else None
-                if kind and not any(yw&rd and (yw&rd)<=z.wr for z in q[P][i+1:]): hits.append((kind,k+1,d,y.pipe,x.pipe,s[:120],y.k+1,L[y.k].split('//')[0].strip()[:110]))
+                if kind and not any(yw&rd and (yw&rd)<=z.wr for z in q[P][i+1:]): hits.append((kind,k+1,issued-y.at,y.pipe,x.pipe,s[:120],y.k+1,L[y.k].split('//')[0].strip()[:110]))
         if x.pipe in q: q[x.pipe].append(x); 
         elif x.pipe=='?': q['I'].append(x); 
     total+=1

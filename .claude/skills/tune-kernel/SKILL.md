@@ -168,6 +168,12 @@ Beyond the pitfalls in the docs:
   - `find_missing_waits.py` in this folder lists register uses that no wait covers, in all kernels or the files given. It must report 0. Add the wait even
     where many instructions lie in between: with the exact distance (`I@6`, `F@3`) it is practically free. Distances over 7 cannot be written;
     `@7` then waits for more than needed. The scan stops at labels and jumps. An integer result of a float runs in the integer unit.
+  - **A distance of 8 is not safe.** `dense_q5k_gdn_verify` and `dense_q5k_m8` read a register eight instructions after it was written, without a wait: 10 and
+    6 wrong results in 105,000 runs, 0 in 150,000 with the waits, at the same speed (2026-12-24). The scan looks 11 instructions back. Where the
+    distance cannot be written, put `sync.nop null {A@1}` before the first reader.
+  - Such an error shows only while other kernels run beside it: alone, 0 of 36,000. Stress a kernel with small dispatches beside it and no barrier between
+    them, over 100,000 times: `stress_beside.cpp` in this folder. Prove the old kernel wrong with the same test, or a pass says nothing.
+  - To find the place, test copies that have one of the waits each.
   - Many correct runs of the kernel alone prove nothing about a wait. That kernel was right in 13,600 rounds alone and wrong in 12 of 80 in the model.
     Before shipping any change of waits or load order, soak it in the model (section 4).
   - It pays where unpacking weights is a real part of the work: `hc_up_mix_batch16` and `hc_up_mix_gdn` 2-3.5 %, `hc_down_prefill` 0.7 %.

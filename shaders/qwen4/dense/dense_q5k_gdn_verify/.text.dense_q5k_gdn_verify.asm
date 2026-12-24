@@ -129,11 +129,14 @@ L1256:
         shr (8|M0) r31.0<1>:ud r5.0<1;1,0>:ud 1:w
         shr (8|M0) r32.0<1>:ud r5.0<1;1,0>:ud 2:w
         shr (8|M0) r33.0<1>:ud r5.0<1;1,0>:ud 3:w
+        sync.nop null {A@1}
         sync.allwr ($0,$2,$3)
         shr (8|M0) r11.0<1>:ud r6.0<1;1,0>:ud 4:w
         shr (8|M0) r13.0<1>:ud r7.0<1;1,0>:ud 4:w
         shr (8|M0) r15.0<1>:ud r8.0<1;1,0>:ud 4:w
         shr (8|M0) r17.0<1>:ud r9.0<1;1,0>:ud 4:w
+// Each step of the unpacking waits for the one before: without it a register was now and then read too early, at any distance.
+        sync.nop null {A@1}
         and (8|M0) r26.0<1>:ud r26.0<1;1,0>:ud 0x10101010:ud
         and (8|M0) r27.0<1>:ud r27.0<1;1,0>:ud 0x10101010:ud
         and (8|M0) r28.0<1>:ud r28.0<1;1,0>:ud 0x10101010:ud
@@ -142,6 +145,7 @@ L1256:
         and (8|M0) r31.0<1>:ud r31.0<1;1,0>:ud 0x10101010:ud
         and (8|M0) r32.0<1>:ud r32.0<1;1,0>:ud 0x10101010:ud
         and (8|M0) r33.0<1>:ud r33.0<1;1,0>:ud 0x10101010:ud
+        sync.nop null {A@1}
         bfn.0xF8 (8|M0) r10.0<1>:ud r6.0<1;0>:ud r95.0<0;0>:ud r26.0<1>:ud
         bfn.0xF8 (8|M0) r11.0<1>:ud r11.0<1;0>:ud r95.0<0;0>:ud r27.0<1>:ud
         bfn.0xF8 (8|M0) r12.0<1>:ud r7.0<1;0>:ud r95.0<0;0>:ud r28.0<1>:ud
@@ -175,6 +179,7 @@ L1256:
         mov (8|M0) r106.0<4>:ub r15.1<4;1,0>:ub
         mov (8|M0) r116.0<4>:ub r16.1<4;1,0>:ub
         mov (8|M0) r118.0<4>:ub r17.1<4;1,0>:ub
+        sync.nop null {A@1}
         mov (8|M0) r89.0<1>:f r89.0<4;1,0>:ub
         mov (8|M0) r87.0<1>:f r87.0<4;1,0>:ub
         mov (8|M0) r86.0<1>:f r86.0<4;1,0>:ub
@@ -199,6 +204,7 @@ L1256:
         mov (8|M0) r106.0<1>:f r106.0<4;1,0>:ub {I@3}
         mov (8|M0) r116.0<1>:f r116.0<4;1,0>:ub {I@2}
         mov (8|M0) r118.0<1>:f r118.0<4;1,0>:ub {I@1}
+        sync.nop null {A@1}
         mov (8|M0) r92.0<1>:f r10.0<4;1,0>:ub
         mov (8|M0) r99.0<1>:f r11.0<4;1,0>:ub
         mov (8|M0) r114.0<1>:f r12.0<4;1,0>:ub
@@ -207,6 +213,7 @@ L1256:
         mov (8|M0) r117.0<1>:f r15.0<4;1,0>:ub
         mov (8|M0) r119.0<1>:f r16.0<4;1,0>:ub
         mov (8|M0) r121.0<1>:f r17.0<4;1,0>:ub
+        sync.nop null {A@1}
         mad (8|M0) r89.0<1>:f r25.0<0;0>:f r89.0<1;0>:f r24.0<0>:f
         mad (8|M0) r87.0<1>:f r25.1<0;0>:f r87.0<1;0>:f r24.1<0>:f
         mad (8|M0) r86.0<1>:f r25.2<0;0>:f r86.0<1;0>:f r24.2<0>:f

@@ -40,3 +40,15 @@ The new weight order is described in `studio/dense_q5k_prefill/README.md`.
 
 The jump out for a row that does not exist stays `goto`/`join`: threads run in pairs and a `jmpi` takes one way for both. The first version had `jmpi`
 there and wrote to `z[0]` when the row count was odd; `tests/odd-rows.yaml` shows it.
+
+## Missing wait, fixed 2026-12-24
+
+The weight unpacking read `r26` and `r27` eight instructions after they were written, without a wait. The kernel had this since 2026-12-18.
+Stress test at 8 tokens beside two `dense_proj_q8_m8` dispatches without a barrier (`.claude/skills/tune-kernel/stress_beside.cpp`):
+
+| Version | Wrong dispatches |
+|---|---:|
+| Before | 6 of 104,970 |
+| Six waits (shipped) | 0 of 149,970 |
+
+Time with the six waits: 0.999-1.000x at 1, 2, 4 and 8 tokens. Older variants in this folder may still have the gap.
