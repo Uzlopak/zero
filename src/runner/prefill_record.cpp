@@ -316,6 +316,15 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     else
       ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,live},128,{buffer("index_q"),*pooled,buffer("scores"),
           ZeArg(step,16),u(blocks),u(stride_)}));
+    // Prompt kernels that merge, gate and pack themselves. The full one is recorded beside the dense and the sparse path, and the
+    // gates let one of the three run; the sparse one takes the place of attn_qsa. Either way the merge needs its own gate.
+    const bool fused=!split && !pending && kernels_.contains("attn_full_prefill_nvfp4");
+    const bool fused_sparse=!split && !pending && kernels_.contains("attn_qsa_prefill_nvfp4");
+    auto& full=half?half->full:full_gate_;
+    auto& merge=half?half->merge:merge_gate_;
+    // qsa_select lists every position for a token that does not select, whatever the scores hold.
+    auto& list=fused_sparse?(half?half->list:list_gate_):sparse;
+    batch.set_gate(&*list);
     ZERO_CHECK(add("qsa_select",{live,1,1},128,{buffer("scores"),buffer("cells"),ZeArg(step,16),u(blocks),u(stride_),
         u(cells)}));
     // The segments' partial sums live only until attn_merge joins them: a slice of the chunk's tokens at a time,
@@ -323,21 +332,28 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     for (uint32_t at=0;at<live;at+=qwen4_attn_slice) {
       const uint32_t slice=std::min(live-at,qwen4_attn_slice);
       const ZeArg query(buffer("q"),size_t(at)*heads*d*4);
-      batch.set_gate(&*sparse);
-      const ZeArg selected(buffer("cells"),size_t(at)*cells*4);
-      if (split) ZERO_CHECK(split->attend(batch,slice,segments,query,buffer("partials"),selected,cells));
+      batch.set_gate(&*list);
+      const ZeArg selected(buffer("cells"),size_t(at)*cells*4), gates(buffer("qg"),size_t(at)*heads*2*d*4);
+      if (fused_sparse) ZERO_CHECK(add("attn_qsa_prefill_nvfp4",{kv,slice,1},128,{query,gates,*keys,*values,selected,
+          buffer("partials"),tiles,u(cells),u(kv),u(m),u(at)}));
+      else if (split) ZERO_CHECK(split->attend(batch,slice,segments,query,buffer("partials"),selected,cells));
       else ZERO_CHECK(add("attn_qsa",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
           selected,u(cells),u(kv)}));
       batch.set_gate(&*dense);
       const ZeArg causal(step,16+size_t(at)*16);
       if (split) ZERO_CHECK(split->attend(batch,slice,segments,query,buffer("partials"),causal,0));
       else ZERO_CHECK(add("attn_g8",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,causal,u(kv)}));
-      batch.set_gate(nullptr);
-      const ZeArg gates(buffer("qg"),size_t(at)*heads*2*d*4);
+      if (fused) {
+        batch.set_gate(&*full);
+        ZERO_CHECK(add("attn_full_prefill_nvfp4",{kv,slice/8,1},128,{query,gates,*keys,*values,causal,buffer("partials"),tiles,
+            u(kv),u(m),u(at)}));
+      }
+      batch.set_gate(fused || fused_sparse?&*merge:nullptr);
       // Partials are local to this slice. Store scales and DPAS tiles at their chunk offsets.
       // Every slot of a gate holds the same grid. A closed dense gate selects the full QSA stride.
       ZERO_CHECK(add("attn_merge_q16_compact",{heads,slice,1},64,
           {buffer("partials"),gates,tiles,u(m),u(heads),u(at),dense->args}));
+      batch.set_gate(nullptr);
     }
     return xmx(*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
   };

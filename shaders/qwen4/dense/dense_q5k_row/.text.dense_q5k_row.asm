@@ -1082,7 +1082,7 @@ LfinalPanels:
         dpas.8x1 (8|M0) r120:f null:f r8:hf r84.0:hf {$11}
         dpas.8x1 (8|M0) r120:f r120:f r8:hf r86.0:hf {$11}
         shr (8|M0) r17.0<1>:ud r21.0<1;1,0>:ud 26:ud
-        shr (8|M0) r18.0<1>:ud r22.0<1;1,0>:ud 26:ud
+        shr (8|M0) r18.0<1>:ud r22.0<1;1,0>:ud 26:ud {F@1}
         sync.nop null {A@1}
         and (8|M0) r17.0<1>:ud r17.0<1;1,0>:ud 48:ud
         and (8|M0) r18.0<1>:ud r18.0<1;1,0>:ud 48:ud

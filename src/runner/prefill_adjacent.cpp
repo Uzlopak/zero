@@ -67,6 +67,12 @@ Status AdjacentPrefill::bind(ZeContext& context,const Qwen4Config& c,std::map<st
     half.dense.emplace(std::move(dense));
     ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots));
     half.sparse.emplace(std::move(sparse));
+    ZERO_ASSIGN(full,ZeGate::create(context));
+    half.full.emplace(std::move(full));
+    ZERO_ASSIGN(merge,ZeGate::create(context));
+    half.merge.emplace(std::move(merge));
+    ZERO_ASSIGN(list,ZeGate::create(context,false,qwen4_qsa_gate_slots));
+    half.list.emplace(std::move(list));
   }
   using enum AdjacentScope;
   for (const auto& range:adjacent_ranges(c)) {

@@ -39,7 +39,7 @@ inline uint64_t adjacent_bytes(const Qwen4Config& c,uint64_t row_bytes) {
   // As in the fit model, allow one MiB per plain and timed command list.
   const uint64_t normalized=uint64_t(adjacent_chunk)*c.hidden*c.hc_count*sizeof(float);
   return normalized+adjacent_width*(row_bytes+20)+64+
-         2ull*c.layers*(1u<<20)+2ull*16*(128+2*qwen4_qsa_gate_slots);
+         2ull*c.layers*(1u<<20)+2ull*16*2*(3*ZeGate::kSlots+2*qwen4_qsa_gate_slots);
 }
 
 inline bool adjacent_fits(uint64_t available,uint64_t reserve,uint64_t bytes) {
@@ -51,6 +51,7 @@ struct PrefillHalf {
   ZeBuffer step,rows;
   // The second chunk may cross into sparse attention while the first stays dense.
   std::optional<ZeGate> dense,sparse;
+  std::optional<ZeGate> full,merge,list;  // see Qwen4ZePrefill
 };
 
 struct AdjacentPrefill {

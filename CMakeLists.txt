@@ -368,6 +368,7 @@ target_link_libraries(ze_paged_test PRIVATE zero_ze)
 add_test(NAME ze_paged COMMAND ze_paged_test)
 file(GLOB_RECURSE zero_ze_asm CONFIGURE_DEPENDS shaders/.text.*.asm)
 add_test(NAME ze_asm_carry COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_ze_carry.sh ${zero_ze_asm})
+add_test(NAME ze_asm_pointer COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_ze_pointer.sh ${zero_ze_asm})
 # Opt-in hardware probes for the multi-agent cache. DMA-BUF import support varies by driver.
 foreach(probe IN ITEMS ze_alias_test ze_alias_bench)
   add_executable(${probe} EXCLUDE_FROM_ALL src/bench/${probe}.cpp src/bench/ze_alias.cpp)
@@ -978,6 +979,19 @@ foreach(name IN ITEMS attn_merge_q16_compact gdn_out_q16)
 endforeach()
 add_dependencies(qwen4_ze_attn_merge_q16_compact_test ze_kernel_attn_merge)
 add_dependencies(qwen4_ze_gdn_out_q16_test ze_kernel_gdn_out_sigmoid)
+zero_ze_kernel(attn_full_prefill_nvfp4)
+add_executable(qwen4_ze_attn_full_prefill_test src/layers/attn_full_prefill_test.cpp)
+target_link_libraries(qwen4_ze_attn_full_prefill_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_attn_full_prefill_test ze_kernel_attn_full_prefill_nvfp4 ze_kernel_attn_g8_nvfp4 ze_kernel_attn_merge_q16_compact)
+add_test(NAME qwen4_ze_attn_full_prefill COMMAND qwen4_ze_attn_full_prefill_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_attn_full_prefill PROPERTIES RUN_SERIAL TRUE)
+zero_ze_kernel(attn_qsa_prefill_nvfp4)
+add_executable(qwen4_ze_attn_qsa_prefill_test src/layers/attn_qsa_prefill_test.cpp)
+target_link_libraries(qwen4_ze_attn_qsa_prefill_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_attn_qsa_prefill_test ze_kernel_attn_qsa_prefill_nvfp4 ze_kernel_attn_qsa_nvfp4 ze_kernel_attn_merge_q16_compact
+  ze_kernel_qsa_select ze_kernel_attn_g8_nvfp4 ze_kernel_attn_full_prefill_nvfp4)
+add_test(NAME qwen4_ze_attn_qsa_prefill COMMAND qwen4_ze_attn_qsa_prefill_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_attn_qsa_prefill PROPERTIES RUN_SERIAL TRUE)
 zero_ze_kernel(q8_xmx_a16)
 zero_ze_kernel(q8_xmx_row)
 zero_ze_kernel(q8_xmx_verify)
@@ -1147,7 +1161,7 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_q4k_f16 ze_kernel_moe_q4k_row ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_router_decode ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_dense_bf16_decode ze_kernel_dense_bf16_prefill
   ze_kernel_f16_pack ze_kernel_f16_pack_tiled ze_kernel_dense_q5k_prefill ze_kernel_dense_q5k_row ze_kernel_dense_q5k_verify ze_kernel_gdn_rates ze_kernel_gdn_decode ze_kernel_gdn_proj ze_kernel_gdn_prefill ze_kernel_moe_iq4xs_row
   ze_kernel_moe_iq4xs_verify ze_kernel_moe_iq4xs_joint ze_kernel_moe_tile_a16 ze_kernel_moe_iq4xs_a16 ze_kernel_moe_q4k_decode
-  ze_kernel_q16_pack ze_kernel_q8_xmx_row ze_kernel_q8_xmx_verify ze_kernel_q8_xmx_a16 ze_kernel_attn_merge_q16_compact ze_kernel_gdn_out_q16
+  ze_kernel_q16_pack ze_kernel_q8_xmx_row ze_kernel_q8_xmx_verify ze_kernel_q8_xmx_a16 ze_kernel_attn_merge_q16_compact ze_kernel_attn_full_prefill_nvfp4 ze_kernel_attn_qsa_prefill_nvfp4 ze_kernel_gdn_out_q16
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join_m ze_kernel_dense_q5k_m8 ze_kernel_dense_q5k_gdn_verify
   ze_kernel_hc_down_verify ze_kernel_hc_up_q6k_m8 ze_kernel_dense_proj_q8_m8 ze_kernel_gdn_replay ze_kernel_ple_conv_batch
   ze_kernel_hc_down_prefill ze_kernel_hc_pack ze_kernel_moe_hc_pack

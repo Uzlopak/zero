@@ -63,7 +63,7 @@ experts, no drafting and one sequence, as recorded by
 | 9 | `qsa_keys`* | Write and pool the index keys |
 | 10 | `qsa_score`* | Score the blocks. Sparse only; `qsa_score_nvfp4_pair` with NVFP4 |
 | 11 | `qsa_select` | Pick the blocks. Sparse only |
-| 12 | `attn_qsa`* or `attn_g8`*, then `attn_merge_q16_compact` | Four times, 256 tokens each: sparse or dense attention, then merge, gate and pack |
+| 12 | `attn_full_prefill_nvfp4` or `attn_qsa_prefill_nvfp4`; otherwise `attn_g8`* or `attn_qsa`*, then `attn_merge_q16_compact` | Four times, 256 tokens each. The first two do attention, merge, gate and pack at once with NVFP4: full attention up to 2,048 visible keys from 32 tokens on, sparse attention from 8 tokens on. The others: dense or sparse attention, then merge, gate and pack |
 | 13 | `q8_xmx_a16` | Output projection |
 
 A piece uses sparse or dense attention for all its tokens, chosen by its last

@@ -166,6 +166,10 @@ class Qwen4ZePrefill {
   uint32_t midpoint_=0;
   std::vector<ZeBuffer> layer_counts_;  // Preserve every layer's counts when profiling a single submission.
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
+  // full: attn_full_prefill_nvfp4, which takes the place of attn_g8 and the merge; merge: attn_merge_q16_compact, for the paths
+  // whose kernel does not merge itself (attn_full_prefill_nvfp4 and, on the sparse path, attn_qsa_prefill_nvfp4 do).
+  // list: qsa_select and attn_qsa_prefill_nvfp4, which also run without the indexer's query and scores (qwen4_attn_qsa_early).
+  std::optional<ZeGate> full_gate_, merge_gate_, list_gate_;
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   uint32_t capacity_=0;
   bool qsa_pair_=false;                           // two exact E4M3 queries per score subgroup

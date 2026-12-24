@@ -24,7 +24,7 @@ L0:
 (W)     mov (1|M0) a0.1<1>:ud r6.1<0;1,0>:d
 // The 212-byte row contains 128 low-nibble bytes, 64 high-pair bytes,
 // 16 signed scales and d at byte 208. Load both halves before computing.
-        add (8|M0) r8.0<1>:ud r1.0<1;1,0>:ud 208:uw
+        add (8|M0) r8.0<1>:ud r1.0<1;1,0>:ud 208:uw {I@3}
         add (8|M0) r9.0<1>:ud r1.0<1;1,0>:ud 192:uw
         add (8|M0) r10.0<1>:ud r1.0<1;1,0>:ud 0:uw
         add (8|M0) r11.0<1>:ud r1.0<1;1,0>:ud 32:uw

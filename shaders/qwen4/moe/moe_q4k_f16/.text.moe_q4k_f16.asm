@@ -197,7 +197,7 @@ Lchunk:
         mov (8|M0) r242.0<1>:f 0.0:f {Compacted}
         mov (8|M0) r243.0<1>:f 0.0:f {Compacted}
         mov (8|M0) r244.0<1>:f 0.0:f {Compacted}
-(W)     cmp (8|M0)    (eq)f0.0   null<1>:ud    r0.5<0;1,0>:ud  0:w
+(W)     cmp (8|M0)    (eq)f0.0   null<1>:ud    r0.5<0;1,0>:ud  0:w {I@6}
 (W&f0.0) jmpi                                Lstore
 // A pair a + 256*b times 257 leaves a and b in bytes 0 and 2.
 // Insert these nibbles as FP16 mantissas at exponent 10, then subtract

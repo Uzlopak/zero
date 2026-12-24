@@ -102,6 +102,18 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     ZERO_ASSIGN(fused,Qwen4ZeKernel::load(context,directory,"moe_hc_pack"));
     p->kernels_.emplace("moe_hc_pack",std::move(fused));
   }
+  // Vision adds its values in another order, and a pair of prompts or a split cache binds other rows.
+  if (nvfp4 && !vision && !pair.peer && !weights.prefix() && config.head_dim==256 && config.heads==8*config.kv_heads) {
+    const uint32_t chunk=adjacent?adjacent_chunk:width;
+    if (qwen4_attn_full_width(chunk)) {
+      ZERO_ASSIGN(full,Qwen4ZeKernel::load(context,directory,"attn_full_prefill_nvfp4"));
+      p->kernels_.emplace("attn_full_prefill_nvfp4",std::move(full));
+    }
+    if (qwen4_attn_qsa_width(chunk) && config.indexer_top_k/config.pool==qwen4_attn_qsa_blocks) {
+      ZERO_ASSIGN(fused,Qwen4ZeKernel::load(context,directory,"attn_qsa_prefill_nvfp4"));
+      p->kernels_.emplace("attn_qsa_prefill_nvfp4",std::move(fused));
+    }
+  }
   p->row_bytes_=size_t(config.ple.heads())*engram.row_bytes();
   const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
     ZERO_ASSIGN(made,ZeBuffer::create(context,bytes));
@@ -117,6 +129,12 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     p->dense_gate_.emplace(std::move(dense));
     ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots));
     p->sparse_gate_.emplace(std::move(sparse));
+    ZERO_ASSIGN(full,ZeGate::create(context));
+    p->full_gate_.emplace(std::move(full));
+    ZERO_ASSIGN(merge,ZeGate::create(context));
+    p->merge_gate_.emplace(std::move(merge));
+    ZERO_ASSIGN(list,ZeGate::create(context,false,qwen4_qsa_gate_slots));
+    p->list_gate_.emplace(std::move(list));
   }
   p->stride_=std::max(1u,positions/config.pool);
 
@@ -252,7 +270,25 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   }
   // All dense gate slots dispatch attn_g8. On each replay set Z before
   // opening the gate, including when a short prompt follows a long one.
-  const auto open=[&](ZeGate& dense,const ZeGate& sparse,uint32_t last)->Status {
+  const auto open=[&](ZeGate& dense,const ZeGate& sparse,const ZeGate& full,const ZeGate& merge,const ZeGate& list,
+                      uint32_t count,uint32_t last)->Status {
+    const bool selects=qwen4_qsa_selects_at(last,c_.indexer_top_k/c_.pool);
+    const bool listed=list.used && (selects || qwen4_attn_qsa_early(count,last));
+    ZERO_CHECK(listed?list.open():list.close());
+    if (listed && !selects) {
+      ZERO_CHECK(dense.close());
+      ZERO_CHECK(sparse.close());
+      ZERO_CHECK(full.close());
+      return merge.close();
+    }
+    if (full.used && qwen4_attn_full_at(last,c_.indexer_top_k/c_.pool)) {
+      ZERO_CHECK(dense.close());
+      ZERO_CHECK(sparse.close());
+      ZERO_CHECK(merge.close());
+      return full.open();
+    }
+    ZERO_CHECK(full.close());
+    ZERO_CHECK(listed?merge.close():merge.open());
     const uint32_t runs=dense_segments(0,last+1);
     auto* grids=dense.grids.data<uint32_t>();
     for (uint32_t slot=0;slot<dense.used;++slot) grids[slot*(ZeGate::kStrideBytes/sizeof(uint32_t))+2]=runs;
@@ -261,8 +297,8 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   // Each chunk of a pair takes the path of its own last row, as it would alone.
   if (adjacent_) for (uint32_t i=0;i<adjacent_->halves.size();++i) {
     auto& half=adjacent_->halves[i];
-    ZERO_CHECK(open(*half.dense,*half.sparse,position+(i+1)*adjacent_chunk-1));
-  } else ZERO_CHECK(open(*dense_gate_,*sparse_gate_,end-1));
+    ZERO_CHECK(open(*half.dense,*half.sparse,*half.full,*half.merge,*half.list,adjacent_chunk,position+(i+1)*adjacent_chunk-1));
+  } else ZERO_CHECK(open(*dense_gate_,*sparse_gate_,*full_gate_,*merge_gate_,*list_gate_,width,end-1));
   if (yield) {
     if (!midpoint_ || profile) return failure("invalid prefill layer yield",ErrorCode::internal);
     ZERO_CHECK(batches_.front().run());
