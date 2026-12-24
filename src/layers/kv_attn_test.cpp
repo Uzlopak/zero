@@ -8,6 +8,7 @@
 #include "ze/batch.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -55,11 +56,66 @@ std::vector<float> merged(const float* partials) {
   }
   return out;
 }
+// Every E2M1 code under every scale byte, against the CPU decode, bit for bit. One visible key has weight 1, so a
+// token's output is that position's value row: 8 key heads hold the 128 scale bytes 0x00..0x7F (NaN), each over a
+// group with all 16 codes. The dual kernels read the row from the private tail (boundary 0) and from the prefix (1).
+void exhaustive_decode(ZeContext& context, const char* directory) {
+  constexpr uint32_t kvs=8, all=8*kvs;
+  std::vector<uint8_t> value_rows(kvs*row_bytes), key_rows(kvs*row_bytes,0), unused(kvs*row_bytes,0x7F);
+  std::vector<float> want(size_t(kvs)*d);
+  for (uint32_t h=0;h<kvs;++h) {
+    uint8_t* bytes=value_rows.data()+h*row_bytes;
+    for (uint32_t i=0;i<d/2;++i) bytes[i]=uint8_t((2*i%16)|((2*i+1)%16)<<4);
+    for (uint32_t g=0;g<d/16;++g) bytes[d/2+g]=uint8_t(h*(d/16)+g);
+    std::fill_n(key_rows.data()+h*row_bytes+d/2,d/16,uint8_t(0x38));
+    test_ok(qwen4_nvfp4_load(std::span<const uint8_t>(bytes,row_bytes),std::span(want).subspan(h*d,d)));
+  }
+  const auto q=zeros(context,size_t(all)*d*4), step=zeros(context,16);
+  const auto k=upload(context,key_rows), v=upload(context,value_rows), poison=upload(context,unused);
+  const auto cells=upload(context,std::vector<uint32_t>{1,0});
+  const auto u=[](uint32_t x) { return ZeArg::u32(x); };
+  const auto check=[&](const std::string& name, uint32_t boundary, bool dual, bool listed) {
+    auto kernel=test_value(Qwen4ZeKernel::load(context,directory,name.c_str()));
+    auto partials=zeros(context,size_t(all)*runs*(d+2)*4);
+    const auto& pk=dual && !boundary?poison:k;
+    const auto& pv=dual && !boundary?poison:v;
+    const auto& tk=boundary?poison:k;
+    const auto& tv=boundary?poison:v;
+    auto batch=test_value(ZeBatch::create(context,1));
+    const std::array<uint32_t,3> grid{kvs,1,runs}, group{128,1,1};
+    if (dual && listed)
+      test_ok(batch.add("dual",kernel.kernel,grid,group,{q,partials,pk,pv,tk,tv,u(boundary),u(1),cells,u(2),u(kvs)}));
+    else if (dual)
+      test_ok(batch.add("dual",kernel.kernel,grid,group,{q,partials,pk,pv,tk,tv,u(boundary),u(1),step,u(kvs)}));
+    else if (listed) test_ok(batch.add("single",kernel.kernel,grid,group,{q,partials,k,v,cells,u(2),u(kvs)}));
+    else test_ok(batch.add("single",kernel.kernel,grid,group,{q,partials,k,v,step,u(kvs)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    for (uint32_t h=0;h<all;++h) {
+      const float* at=partials.data<float>()+size_t(h)*runs*(d+2);
+      test_require(at[d]==0.f && at[d+1]==1.f,name+": one key has peak 0 and total 1");
+      for (uint32_t c=0;c<d;++c) {
+        // -0 sums to +0; NaN payloads do not matter.
+        const float expected=want[size_t(h/8)*d+c];
+        test_require(std::isnan(expected)?std::isnan(at[c]):at[c]==expected,
+            name+" decodes scale byte "+std::to_string(h/8*(d/16)+c/16)+" code "+std::to_string(c%16)+
+            " as "+std::to_string(at[c])+", the CPU as "+std::to_string(expected));
+      }
+    }
+  };
+  for (const char* name:{"attn_g8_nvfp4","vision_attn_g8_rows8_nvfp4"}) check(name,0,false,false);
+  for (const char* name:{"attn_qsa_nvfp4","vision_attn_qsa_rows8_nvfp4"}) check(name,0,false,true);
+  for (const uint32_t boundary:{0u,1u}) {
+    check("attn_g8_dual_nvfp4",boundary,true,false);
+    check("attn_qsa_dual_nvfp4",boundary,true,true);
+  }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_kv_attn_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
+  exhaustive_decode(*context,argv[1]);
   auto dense=test_value(Qwen4ZeKernel::load(*context,argv[1],"attn_g8_nvfp4"));
   auto listed=test_value(Qwen4ZeKernel::load(*context,argv[1],"attn_qsa_nvfp4"));
   test_require(dense.kernel.info().spill_bytes==0 && listed.kernel.info().spill_bytes==0,"the NVFP4 attention spills");

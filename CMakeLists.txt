@@ -881,7 +881,8 @@ add_test(NAME qwen4_ze_kv COMMAND qwen4_ze_kv_test ${CMAKE_CURRENT_BINARY_DIR}/z
 set_tests_properties(qwen4_ze_kv PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_kv_attn_test src/layers/kv_attn_test.cpp)
 target_link_libraries(qwen4_ze_kv_attn_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_kv_attn_test ze_kernel_attn_g8_nvfp4 ze_kernel_attn_qsa_nvfp4)
+add_dependencies(qwen4_ze_kv_attn_test ze_kernel_attn_g8_nvfp4 ze_kernel_attn_qsa_nvfp4
+  ze_kernel_attn_g8_dual_nvfp4 ze_kernel_attn_qsa_dual_nvfp4)
 add_test(NAME qwen4_ze_kv_attn COMMAND qwen4_ze_kv_attn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_kv_attn PROPERTIES RUN_SERIAL TRUE)
 # attn_g8_nvfp4.cl and attn_qsa_nvfp4.cl must be what the generator makes of their shared body.

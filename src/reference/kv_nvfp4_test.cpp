@@ -1,7 +1,9 @@
 #include "reference/kv_nvfp4.hpp"
 #include "core/test_support.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <random>
 #include <vector>
 
 namespace {
@@ -108,6 +110,35 @@ void cache_row() {
   test_require(row[0]==0 && row[1]==6,"the cache rounds to BF16 before quantizing");
 }
 
+// The most a round trip may lose, checked from the format's definition rather than the encoder's thresholds: the
+// scale is an E4M3 value nearest amax / 6, and no other code under that scale is nearer any value than the stored one.
+// With normal scales (amax from about 0.09 to 2688) that bounds every error by the scale, and storing a loaded row
+// again changes nothing.
+void loss() {
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<float> exponent(-3.f,11.f), unit(-1.f,1.f);
+  for (int round=0;round<20000;++round) {
+    std::vector<float> row(16);
+    const float magnitude=std::exp2(exponent(rng));
+    for (float& x:row) x=magnitude*unit(rng);
+    float amax=0;
+    for (const float x:row) amax=std::max(amax,std::abs(x));
+    if (amax<0.1f || amax>2600.f) continue;
+    const Bytes packed=store(row);
+    const float s=qwen4_e4m3(packed[8]), target=amax*(1.f/6.f);
+    for (uint32_t byte=1;byte<0x7F;++byte)
+      test_require(std::abs(s-target)<=std::abs(qwen4_e4m3(uint8_t(byte))-target),"the scale is the nearest E4M3");
+    const auto back=load(packed);
+    for (size_t i=0;i<16;++i) {
+      const float error=std::abs(back[i]-row[i]);
+      for (const float code:{0.f,.5f,1.f,1.5f,2.f,3.f,4.f,6.f})
+        test_require(error<=std::abs(std::abs(row[i])-code*s),"the code is the nearest one");
+      test_require(error<=s && std::signbit(back[i])==std::signbit(row[i]),"the error is at most the scale");
+    }
+    test_require(store(back)==packed,"storing a loaded row changes nothing");
+  }
+}
+
 void shapes() {
   std::vector<float> row(15);
   Bytes out(9);
@@ -126,5 +157,6 @@ int main() {
   scales();
   non_finite();
   cache_row();
+  loss();
   shapes();
 }

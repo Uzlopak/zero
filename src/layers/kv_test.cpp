@@ -32,13 +32,15 @@ ZeBuffer zeros(ZeContext& context, size_t bytes) {
   return buffer;
 }
 
-// Groups 0..11 of the first value row are edge cases; every other value has a random sign and magnitude.
+// The leading value groups are edge cases, then every rounding boundary of the format: for each pair of neighbouring
+// E4M3 scales a largest magnitude on their tie, and for each scale the seven code midpoints under a largest
+// magnitude of 6 times it, both as BF16 holds them. Every other value has a random sign and magnitude.
 std::vector<float> values(std::mt19937& rng) {
   std::uniform_real_distribution<float> exponent(-14.f,10.f), mantissa(1.f,2.f);
   std::vector<float> v(size_t(tokens)*kv*width);
   for (float& x:v) x=(rng()&1 ? -1.f : 1.f)*mantissa(rng)*std::exp2(std::floor(exponent(rng)));
   const auto up=[](float x) { return std::nextafter(x,INFINITY); };
-  const std::vector<std::vector<float>> edges{
+  std::vector<std::vector<float>> edges{
       {0,.5f,1,1.5f,2,3,4,6,-0.f,-.5f,-1,-1.5f,-2,-3,-4,-6},
       {.25f,.75f,1.25f,1.75f,2.5f,3.5f,5,6,up(.25f),up(.75f),up(1.25f),up(1.75f),up(2.5f),up(3.5f),up(5),-.25f},
       {NAN,1,-3000,1000},
@@ -51,6 +53,14 @@ std::vector<float> values(std::mt19937& rng) {
       {6.375f,1},
       {7.125f,-1},
       {6,1.f+0x1p-8f,.25f+0x1p-20f,1.f+3*0x1p-8f,-(.75f-0x1p-20f)}};
+  for (uint32_t byte=1;byte<0x7E;++byte) {
+    const float s=qwen4_e4m3(uint8_t(byte)), next=qwen4_e4m3(uint8_t(byte+1));
+    edges.push_back({qwen4_bf16(3*(s+next)),-s});
+    std::vector<float> midpoints{6*s};
+    for (const float m:{.25f,.75f,1.25f,1.75f,2.5f,3.5f,5.f}) midpoints.push_back((byte&1 ? -m : m)*s);
+    edges.push_back(midpoints);
+  }
+  test_require(edges.size()*16<=v.size(),"the edge groups fit the values");
   for (size_t g=0;g<edges.size();++g) {
     std::fill_n(v.begin()+ptrdiff_t(g*16),16,0.f);
     std::copy(edges[g].begin(),edges[g].end(),v.begin()+ptrdiff_t(g*16));
