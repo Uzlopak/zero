@@ -1,7 +1,14 @@
 # Qwen-Image 2.1 in Zero
 
-Status: plan, 2026-12-21. Nothing is implemented, and no decision below has
-been agreed yet.
+Status, 2026-12-24: the host side has started. `src/qwen-image/` holds the three
+loaders, the sigma schedules, the noise generator and the PNG writer;
+`src/reference/qwen-image/` holds FP32 references of the DiT, text encoder and VAE
+decoder. They pass synthetic tests and the loaders accept the local files, but
+nothing has been compared with stable-diffusion.cpp and no model has run. There
+are no GPU kernels and no `zero image` command yet.
+
+D1 is decided: INT16 (A16) for the large weight GEMMs, FP16/BF16 for attention
+and the VAE convolutions. D2-D5 follow the recommendations below.
 
 Zero has no image generation today. This plan adds Qwen-Image 2.1 text-to-image,
 starting with the 8-step Turbo weights, on the Level Zero engine and Xe assembly
