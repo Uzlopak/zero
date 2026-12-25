@@ -31,10 +31,15 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 - Say how much of a token or round the kernel takes. That bounds what tuning can give.
 - Measure a baseline at the engine's shapes before building anything. `ple_conv_batch`'s old `1g` case favoured `simd16` by 20 %; at 4 tokens it lost.
 - Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left.
-  At the limit, stop: rows that threads share already come from the cache, so keeping them in registers saved `ple_conv_batch` nothing.
+  Rows that threads share come from the cache, not from memory: keeping them in registers saved `ple_conv_batch` nothing.
+- Moving less data and holding less intermediate memory is always preferred, and so is faster arithmetic that the memory limit hides (the user's
+  rule, 2026-12-25). On battery or throttled, arithmetic sets the pace, and the faster kernel then keeps the throughput up. So the limit does not end the work:
+  - Look for data that only one later kernel reads, such as the packed copy of `hc_pack` and `moe_hc_pack`, and let that kernel read the source.
+  - Ship faster arithmetic even where `zero bench` cannot see it. Show the gain on copies of the old and new kernel without loads and stores.
 - Look at the kernels right before and after. Fusing `ple_gate` with its three norms gave far more than tuning it alone.
   Work moved into a kernel that reads its input many times is repeated as often: `hc_down_prefill` reads each token 33 times, so taking over the
-  packing of `hc_pack` gained nothing.
+  packing of `hc_pack` made the pair no faster. With `hc_down_prefill_long` the same move looks like a gain (`studio/hc_down_prefill_long`): retest
+  such a result when the reading kernel changes.
 - Look at what two kernels in a row pass each other through memory. `attn_g8` and `attn_qsa` wrote 1,032 bytes of partial sums a token, head and
   64 keys, and the merge read them back; tuning either alone gave at most 1.3x. One kernel for both, with the same order of additions and the same bits,
   gave 2.4x (`attn_full_prefill_nvfp4`) and 1.8x (`attn_qsa_prefill_nvfp4`).
@@ -349,6 +354,10 @@ Beyond the pitfalls in the docs:
   (`studio/gdn_replay/check.cpp` is an example).
   The same goes for one kernel that replaces two: run the old pair and the new one there, compare only the final output
   (`studio/attn_qsa_prefill_nvfp4/check.cpp`).
+- A kernel that decides something by its token count can take it from `group_count` in `.ze_info` (`- arg_type: group_count`, size 12), with no new
+  argument. The engine's any-length recordings launch indirectly, so test that path too: record through a base `ZeGate` at 1,024 tokens, `resize()`
+  to the count and `open()`, and read the launch arguments back before the run, as a wrong count sends the kernel past its buffers
+  (`studio/hc_pack/below-128/check.cpp`).
 - A second input that is added to the first (values and their rounding errors): put the numbers into one and zeros into the other, then the other way round. Both
   must give the old kernel's bits. Then fill both and see results change, or the new buffer may not be read at all.
 - Fill NVFP4 keys and values with `fill: nvfp4`. Random bytes hold scales above 126, which the encoder never writes, and give `inf`.
@@ -361,6 +370,10 @@ Beyond the pitfalls in the docs:
   it is free again.
 - One thing at a time. No build, test run or second model beside a timing, also not in a parallel tool call. If runs overlapped, discard
   the numbers and say so.
+- Other sessions share the GPU. Hold their lock for every GPU run, bit checks of untested kernels included (a hang resets the GPU for everyone),
+  and tell them first. Announce a timing window, so that they neither run nor compile in it. Checking for other users is no replacement: a check by
+  process names missed another session's soak, and `hc_pack` read twice as slow. Two lock files are in use, `build/qwen-vl/gpu.lock` (vision and
+  ASR scripts) and `build/decode-tune/gpu.lock`, and they do not exclude each other.
 - The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_batch` took
   55-90 us there and 16 in a loop without the reset. Time short dispatches in such a loop too, as the engine's inputs were just written.
 - A kernel without a studio case can be timed in the engine's own recording: put the variant's `.bin` into a copy of `build/ze`, build the stage
