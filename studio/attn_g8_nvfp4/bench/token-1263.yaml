@@ -1,0 +1,15 @@
+# One decoded token over 1263 cached keys: 16 query heads on 2 KV heads, one run per 64 keys, 32 runs as the engine
+# launches it. Buffers hold 8 tokens, so that tokens8-slm, which takes eight, stays inside them.
+name: attn_g8_nvfp4-token-1263
+buffers:
+  q: {bytes: 131072, fill: noise}
+  keys: {bytes: 363744, fill: nvfp4}
+  values: {bytes: 363744, fill: nvfp4}
+  step: {bytes: 128, words: [1262, 0, 0, 0, 1262, 0, 0, 0, 1262, 0, 0, 0, 1262, 0, 0, 0, 1262, 0, 0, 0, 1262, 0, 0, 0, 1262, 0, 0, 0, 1262, 0, 0, 0]}
+  partials: {bytes: 4227072}
+stages:
+  - kernel: attn_g8_nvfp4
+    grid: [2, 1, 32]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+outputs: [partials]
