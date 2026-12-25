@@ -29,7 +29,7 @@ Status TextGpu::State::record() {
   ZERO_CHECK(project(*wv,*values,hidden,kv));
   ZERO_CHECK(b.add("text_qkv",loaded[qkv].kernel,{t,c.heads,1},{8,1,1},
       {*wide,*keys,*values,*q_norm,*k_norm,*operand_q,*operand_k,*operand_v,ZeArg::u32(c.heads*c.head_dim),
-       ZeArg::u32(kv),ZeArg::u32(c.kv_heads),ZeArg::u32(query_tiles),ZeArg::u32(key_tiles),ZeArg::f32(5e6f)}));
+       ZeArg::u32(kv),ZeArg::u32(c.kv_heads),ZeArg::u32(query_tiles),ZeArg::u32(key_tiles),ZeArg::f32(5e6f),positions}));
   // Causal attention over one key source.
   ZERO_CHECK(b.add("dit_attn",loaded[attention].kernel,{query_tiles,c.heads,1},{8,1,1},
       {*operand_q,*operand_k,*operand_v,*operand_k,*operand_v,*mixed,ZeArg::u32(c.heads*c.head_dim),ZeArg::u32(t),

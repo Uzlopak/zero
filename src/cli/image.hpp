@@ -1,11 +1,13 @@
 #pragma once
-// `zero image`: text to image with Qwen-Image 2.1, under sd-cli's flag names.
+// `zero image`: text to image and edits with Qwen-Image 2.1, under sd-cli's flag names.
 #include "qwen-image/pipeline.hpp"
 #include <span>
 #include <string_view>
 
 namespace zero::cli {
-using ImageOptions=qwen_image::GenerateOptions;
+struct ImageOptions : qwen_image::GenerateOptions {
+  std::string image{};  // --image: the file to edit, read by run_image
+};
 // The arguments after `image`. Sizes are multiples of 32.
 [[nodiscard]] Result<ImageOptions> parse_image(std::span<const std::string_view>);
 std::string_view image_help();

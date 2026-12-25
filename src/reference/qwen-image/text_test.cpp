@@ -59,6 +59,17 @@ int main() {
   rms_norm_rows(b,ones,1e-6f);
   for (uint32_t i=0;i<hidden;++i)
     test_require(test_fp32_close(out[i],second[i]+(a[i%head]+b[i%head])/2),"shared value head, causal mean");
+  // A picture replaces the first token's embedding, and its addition comes after the layer.
+  TextImage image;
+  image.height=image.width=1; image.rows=first;
+  image.deep={std::vector<float>(hidden,0.5f)};
+  const std::vector<uint32_t> other{1,0};
+  const auto seen=test_value(encode_text(weights,other,0,{&image,1}));
+  const auto plain=test_value(encode_text(weights,tokens,0));
+  for (uint32_t i=0;i<2*hidden;++i)
+    test_require(test_fp32_close(seen[i],plain[i]+(i<hidden?0.5f:0.0f)),"picture rows and their addition");
+  image.start=2;
+  test_require(!encode_text(weights,other,0,{&image,1}),"a picture past the prompt is rejected");
   test_require(!encode_text(weights,tokens,2),"dropping every token is rejected");
   test_require(!encode_text(weights,std::vector<uint32_t>{3},0),"a token past the vocabulary is rejected");
   model.tensors.pop_back();

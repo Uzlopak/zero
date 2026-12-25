@@ -62,6 +62,13 @@ bool json_content(std::string_view type) {
 }
 }
 
+bool ServeApi::authorized(const HttpCall& call) const {
+  if (options_.api_key.empty() && options_.api_keys.empty()) return true;
+  bool valid = !options_.api_key.empty() && same_secret(call.authorization, "Bearer " + options_.api_key);
+  for (const auto& key : options_.api_keys) valid |= !key.empty() && same_secret(call.authorization, "Bearer " + key);
+  return valid;
+}
+
 bool ServeApi::handle_control(const HttpCall& call, Responder& reply, AudioUpload& upload) {
   LoggedResponder out(reply,call,options_.log);
   const auto refuse = [&](int code, std::string_view message, std::string_view detail = {}) {
@@ -89,11 +96,7 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& reply, AudioUploa
     out.send(200, "application/json", idle_slots_ ? R"({"status":"ok","sleeping":true})" : R"({"status":"ok"})");
     return true;
   }
-  if (!options_.api_key.empty() || !options_.api_keys.empty()) {
-    bool valid = !options_.api_key.empty() && same_secret(call.authorization, "Bearer " + options_.api_key);
-    for (const auto& key : options_.api_keys) valid |= !key.empty() && same_secret(call.authorization, "Bearer " + key);
-    if (!valid) return refuse(401, "missing or wrong API key", "invalid_api_key");
-  }
+  if (!authorized(call)) return refuse(401, "missing or wrong API key", "invalid_api_key");
   if (control && options_.api_key.empty() && options_.api_keys.empty()) return refuse(403,"slot control requires authentication");
   if (audio) {
     if (call.body.size() > http_body_limit) return refuse(413, "audio upload exceeds 8 MiB");

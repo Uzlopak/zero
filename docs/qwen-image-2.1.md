@@ -29,8 +29,7 @@ sd.cpp's. 512x512 and 1024x1024 produce images but have no oracle. Device
 buffers for the DiT are 4.6 GB at 256x256 and 5.8 GB at 1024x1024, the text
 encoder's 0.9 GB. `zero image` (step 5) runs, and `zero serve --diffusion-model` (or `qwen-image` in the
 `zero` menu) serves a page and `POST /v1/images/generations` on 127.0.0.1, one image at a
-time, loading each stage per request. Not done: chat and images in one server, image
-editing, any timing or tuning (step
+time, loading each stage per request. Chat and images in one server take turns, see [idle.md](idle.md). Not done: any timing or tuning (step
 6), read-ahead for the text layers, and buffer reuse inside the DiT.
 
 D1 is decided: INT16 (A16) for the large weight GEMMs, FP16/BF16 for attention
@@ -114,7 +113,7 @@ order of summation.
 `1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0`
 (8 steps, CFG 1, so one pass per step). The base model uses the Flux shift with
 base shift 0.5 at 256 tokens and max shift 0.9 at 8192 tokens, `shift_terminal`
-0.02, and CFG around 6. The timestep is σ·1000. Weights cannot tell Turbo from
+0.02. Diffusers samples it without guidance by default (`true_cfg_scale` 1.0). The timestep is σ·1000. Weights cannot tell Turbo from
 base (the DiT GGUF has no metadata), so the schedule is a flag.
 
 **VAE decoder.** Wan 2.2 style, z_dim 64, 4 output channels (RGBA), dec_dim 144,
@@ -469,6 +468,23 @@ in the style of `qwen4_ze_check`. Benchmarks and model runs wait for a yes.
   (`b64_json`). Qwen4 (~18 GB) and this pipeline (13.6 GB) do not both fit in
   30 GB, so that combination needs a residency policy before it is offered.
 - **Previews.** TAEQI2.1 (sd.cpp `taesd.md`) for fast step previews.
+
+### Editing (works since 2026-12-25)
+
+`zero image --image FILE --mmproj FILE`, `"image"` in `POST /v1/images/generations` or `/v1/images/edits`, and the upload on the
+page. One picture an edit, fitted to at most 1024x1024.
+
+- The picture goes two ways: through the vision tower (`vision_gpu.cpp`, the tower of `src/qwen-vl` with 4,096-wide mergers and
+  DeepStack after blocks 8, 16 and 24) into the text encoder, and through the VAE encoder into the DiT's prefix.
+- `dit_rope` and `text_qkv` take positions from a buffer, `dit_attn_pack` a list of how many keys each token sees.
+- The CPU reference of the tower (`src/reference/qwen-image/vision.cpp`) agrees with llama.cpp's CPU path to 5.2e-4, 1.1e-3 and
+  1.7e-3 for the DeepStack rows and 4.8e-3 for the last ones (one 320x256 picture), when both round the pixels to FP16. In FP32 the
+  last rows differ by 2.4e-2: the tower is that sensitive to its input.
+- On the GPU, against the CPU references: text encoder with two pictures 3.6e-4 to 4.9e-4, DiT with pictures 1.5e-5 to 1.1e-4 (small
+  random models), vision tower with the real projector 1.3e-3 to 3.8e-3 (64 and 196 cells, pixels in FP16 on both sides).
+- One 1024x1024 edit with Turbo took 75 s, loading included (one run). It followed the prompt and kept the rest of the picture.
+- The mergers' GELU is the exact form in the reference and the tanh form in `vl_merger_pack` and llama.cpp. For the first DeepStack
+  rows that changes the difference to llama.cpp from 2.7e-3 to 2.4e-3, for the others by less than 1 %.
 
 ## Parallel packages
 

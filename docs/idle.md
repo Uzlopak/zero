@@ -31,6 +31,14 @@ wake. Request bodies are validated after the model becomes available.
 Health checks, the web interface's monitoring requests, model metadata and
 stream lookups neither wake the model nor restart the timer.
 
+## Making room for a picture
+
+`zero serve --model ... --diffusion-model ... --llm ... --vae ... [--image-mmproj ...]` (or `qwen4 + qwen-image` in the `zero` menu)
+serves the chat and Qwen-Image together, with the pictures at `/image`. A picture request waits for the replies in progress; replies
+asked for meanwhile wait for the picture. If the picture's largest stage does not fit in the free memory, Qwen4 is saved and unloaded
+first, as above, and the next request that needs it loads it again. This needs no idle timeout. Prompts cached in RAM are lost then;
+those in `--cache-disk` are not.
+
 ## Check the state
 
 `GET /health` stays public and returns HTTP 200. While the model is unavailable

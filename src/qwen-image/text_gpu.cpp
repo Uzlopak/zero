@@ -67,6 +67,31 @@ Status TextGpu::State::load_layer(const TextBlock& block) {
   return {};
 }
 
+Status TextGpu::State::place(std::span<const TextImage> images) {
+  ZERO_ASSIGN(axes,text_positions(tokens,images));
+  auto* to=positions.data<float>();
+  for (size_t t=0;t<tokens;++t)
+    for (uint32_t pair=0;pair<64;++pair) to[t*64+(pair%8)*8+pair/8]=float(axes[t][mrope_axis(pair)]);
+  return {};
+}
+
+Status TextGpu::State::add_deep(std::span<const TextImage> images, size_t layer) {
+  const uint32_t hidden=weights->config.hidden;
+  for (const TextImage& image:images) {
+    if (layer>=image.deep.size()) continue;
+    // `wide` is free between two layers, and wider than the stream.
+    const uint32_t count=image.height*image.width;
+    ZERO_CHECK(context->copy(wide->mapped(),image.deep[layer].data(),image.deep[layer].size()*4));
+    ZERO_ASSIGN(to,ZeBuffer::view(*x,size_t(image.start)*hidden*4,size_t(count)*hidden*4));
+    ZERO_ASSIGN(batch,ZeBatch::create(*context,1));
+    ZERO_CHECK(batch.add("dit_rows",loaded[rows].kernel,{count,1,1},{8,1,1},
+        {*wide,*wide,to,ZeArg::u32(count),ZeArg::u32(hidden),ZeArg::u32(10),ZeArg::u32(0)}));
+    ZERO_CHECK(batch.prepare());
+    ZERO_CHECK(batch.run());
+  }
+  return {};
+}
+
 TextGpu::TextGpu() : state_(std::make_unique<State>()) {}
 TextGpu::~TextGpu()=default;
 
@@ -74,7 +99,7 @@ Result<std::unique_ptr<TextGpu>> TextGpu::create(ZeContext& context, const std::
                                                  const TextWeights& w, uint32_t tokens) {
   const TextConfig& c=w.config;
   if (c.head_dim!=128 || !c.kv_heads || c.heads%c.kv_heads || c.hidden%128 || c.ffn%32 ||
-      (size_t(c.kv_heads)*c.head_dim)%128 || w.blocks.size()!=c.layers || !c.layers ||
+      (size_t(c.kv_heads)*c.head_dim)%128 || c.hidden>std::max(2*c.ffn,c.heads*c.head_dim) || w.blocks.size()!=c.layers || !c.layers ||
       w.embedding.type!=GgufType::Q8_0 || w.embedding.raw.size()!=size_t(c.vocabulary)*(c.hidden/32)*34)
     return failure("Qwen-Image text: unsupported model widths or embedding",ErrorCode::unsupported);
   if (!tokens || tokens>8192) return failure("Qwen-Image text: unsupported prompt length",ErrorCode::validation);
@@ -90,6 +115,8 @@ Result<std::unique_ptr<TextGpu>> TextGpu::create(ZeContext& context, const std::
   ZERO_CHECK(s.allocate());
   ZERO_ASSIGN(ids,ZeBuffer::create(context,size_t(tokens)*4));
   s.ids=std::move(ids);
+  ZERO_ASSIGN(positions,ZeBuffer::create(context,size_t(tokens)*64*4));
+  s.positions=std::move(positions);
   for (auto* batch:{&s.embed_run,&s.layer_run}) {
     ZERO_ASSIGN(made,ZeBatch::create(context,32));
     batch->emplace(std::move(made));
@@ -100,7 +127,8 @@ Result<std::unique_ptr<TextGpu>> TextGpu::create(ZeContext& context, const std::
   return gpu;
 }
 
-Result<std::vector<float>> TextGpu::encode(std::span<const uint32_t> tokens, uint32_t drop, bool profile) {
+Result<std::vector<float>> TextGpu::encode(std::span<const uint32_t> tokens, uint32_t drop,
+                                           std::span<const TextImage> images, bool profile) {
   State& s=*state_;
   const TextConfig& c=s.weights->config;
   if (tokens.size()!=s.tokens || drop>=s.tokens)
@@ -108,10 +136,15 @@ Result<std::vector<float>> TextGpu::encode(std::span<const uint32_t> tokens, uin
   if (std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c.vocabulary; }))
     return failure("Qwen-Image text: token outside the vocabulary",ErrorCode::validation);
   std::memcpy(s.ids.mapped(),tokens.data(),tokens.size_bytes());
+  ZERO_CHECK(check_images(images,c.hidden,c.layers));
+  ZERO_CHECK(s.place(images));
   ZERO_CHECK(s.embed_run->run(profile));
-  for (const TextBlock& block:s.weights->blocks) {
-    ZERO_CHECK(s.load_layer(block));
+  for (const TextImage& image:images)
+    ZERO_CHECK(s.context->copy(s.x->data<float>()+size_t(image.start)*c.hidden,image.rows.data(),image.rows.size()*4));
+  for (size_t layer=0;layer<s.weights->blocks.size();++layer) {
+    ZERO_CHECK(s.load_layer(s.weights->blocks[layer]));
     ZERO_CHECK(s.layer_run->run(profile));
+    ZERO_CHECK(s.add_deep(images,layer));
   }
   std::vector<float> out(size_t(s.tokens-drop)*c.hidden);
   const auto* from=s.x->data<uint8_t>()+size_t(drop)*c.hidden*4;

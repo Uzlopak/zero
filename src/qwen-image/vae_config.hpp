@@ -1,5 +1,5 @@
 #pragma once
-// The Qwen-Image 2.1 VAE decoder (Wan 2.2 layout). Its temporal kernels are 1, so a still image is pure 2-D;
+// The Qwen-Image 2.1 VAE (Wan 2.2 layout). Its temporal kernels are 1, so a still image is pure 2-D;
 // time_conv never runs for one frame and is not read.
 #include "core/status.hpp"
 #include "format/safetensors.hpp"
@@ -33,6 +33,24 @@ struct VaeDecoder {
   std::vector<float> head_gamma;
   Conv head;
 };
+struct DownBlock {
+  std::vector<ResidualBlock> residual;
+  Conv resample;            // outputs is 0 in the last block, which keeps the size
+  uint32_t temporal{1};     // channel grouping factor of the AvgDown3D shortcut
+};
+// Pictures to latents, for editing. The mirror of the decoder.
+struct VaeEncoder {
+  uint32_t image_channels{}, latent_channels{};
+  std::vector<float> mean, deviation;
+  Conv input;
+  std::vector<DownBlock> down;
+  ResidualBlock middle_first, middle_second;
+  std::vector<float> attention_gamma;
+  Conv to_qkv, projection;
+  std::vector<float> head_gamma;
+  Conv head, quant;         // twice the latent's channels: the mean, then the log variance, which is not used
+};
+[[nodiscard]] Result<VaeEncoder> load_vae_encoder(std::span<const SafeTensor> tensors);
 // Copies and widens the decoder's BF16 or F32 tensors.
 [[nodiscard]] Result<VaeDecoder> load_vae_decoder(std::span<const SafeTensor> tensors);
 }

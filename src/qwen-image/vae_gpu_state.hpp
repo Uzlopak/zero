@@ -1,5 +1,5 @@
 #pragma once
-// What VaeGpu's recording functions share.
+// What the decoder's and the encoder's recordings share.
 #include "qwen-image/scratch.hpp"
 #include "qwen-image/vae_gpu.hpp"
 #include "runner/kernel.hpp"
@@ -8,8 +8,8 @@
 #include <vector>
 
 namespace zero::qwen_image {
-struct VaeGpu::State {
-  enum Kernel { conv, prep, dup, latent, rgba, pack, scores, softmax, values, border, conv_prep, kernels };
+struct VaeRecorder {
+  enum Kernel { conv, prep, dup, latent, rgba, pack, scores, softmax, values, border, conv_prep, down, kernels };
   ZeContext* context{};
   std::vector<Qwen4ZeKernel> loaded;
   std::map<std::string,ZeBuffer> buffers;  // ZeArg keeps their addresses, which a map does not move
@@ -21,11 +21,27 @@ struct VaeGpu::State {
     if (planning) return {};
     return recording->add(name,loaded[kernel].kernel,grid,{group,1,1},args);
   }
-  uint32_t latent_height{}, latent_width{}, latent_channels{};
   Planes output;              // the last convolution's
   ZeBuffer* image{};          // its buffer, never released
-  ZeBuffer noise, pixels;     // shared: what the host writes and reads
 
+  [[nodiscard]] Status load(ZeContext&, const std::string& kernel_directory);
+  // Calls record(), which dispatches everything, twice: to size the activations' block, then for real.
+  template<class Record> [[nodiscard]] Status record_twice(Record record) {
+    ZERO_ASSIGN(batch,ZeBatch::create(*context,512));
+    recording.emplace(std::move(batch));
+    planning=true;
+    activations.emplace(*context,Scratch::Mode::plan);
+    ZERO_CHECK(record());
+    const size_t bytes=activations->used();
+    planning=false;
+    activations.emplace(*context);
+    ZERO_CHECK(activations->reserve(bytes));
+    ZERO_CHECK(record());
+    return recording->prepare();
+  }
+  // The last convolution's values, [channel][row][column].
+  [[nodiscard]] Result<std::vector<float>> output_values() const;
+  size_t device_bytes() const;
   // The buffer of this name, created zero-filled in device memory on first use. A name holds one shape.
   [[nodiscard]] Result<ZeBuffer*> device(const std::string& name, size_t bytes);
   // A buffer for an activation tensor: FP32 (4 bytes a value) or the FP16 input of a convolution (2). The
@@ -48,7 +64,12 @@ struct VaeGpu::State {
   // input is released unless `keep`.
   [[nodiscard]] Result<ZeBuffer*> residual(const std::string& name, const ResidualBlock&, ZeBuffer& x, Planes&,
                                            bool keep=false);
-  [[nodiscard]] Status attend(const VaeDecoder&, ZeBuffer& x, const Planes&);
+  // The attention between the two middle blocks, in place.
+  [[nodiscard]] Status attend(std::span<const float> gamma, const Conv& to_qkv, const Conv& projection, ZeBuffer& x, const Planes&);
+};
+struct VaeGpu::State : VaeRecorder {
+  uint32_t latent_height{}, latent_width{}, latent_channels{};
+  ZeBuffer noise, pixels;     // shared: what the host writes and reads
   [[nodiscard]] Status record(const VaeDecoder&);
 };
 }

@@ -10,17 +10,30 @@
   textarea { width: 100%; box-sizing: border-box; }
   .row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; margin: .75rem 0; }
   label { display: flex; flex-direction: column; font-size: .85rem; }
+  [hidden] { display: none !important; }
   #error { color: #d33; }
+  #drop { border: 2px dashed #8888; border-radius: .4rem; padding: .75rem; margin: .75rem 0; }
+  #drop.over { border-color: #48f; }
+  #source { max-height: 14rem; width: auto; }
   img { max-width: 100%; height: auto; display: block; margin: 1rem 0 .5rem; border-radius: .4rem; }
 </style>
 <h1>Qwen-Image</h1>
+<p id="chat" hidden><a href="/">Chat</a> · Pictures and chat take turns: a reply waits until the picture is done.</p>
 <form>
+  <div id="drop" hidden>
+    <label>Picture to change (optional; drop or paste one here)<input id="file" type="file" accept="image/*"></label>
+    <img id="source" alt="Picture to change" hidden>
+    <button id="clear" type="button" hidden>Remove picture</button>
+  </div>
   <label>Prompt<textarea id="prompt" rows="3" required></textarea></label>
   <div class="row">
     <label>Size<select id="size">
+      <option id="same" value="" hidden disabled>As the picture</option>
       <option>512x512</option><option>768x512</option><option>512x768</option><option>768x768</option>
       <option selected>1024x1024</option><option>1280x768</option><option>768x1280</option>
     </select></label>
+    <label>Model<select id="model"></select></label>
+    <label>Steps<input id="steps" type="number" min="1" max="100"></label>
     <label>Seed (empty: random)<input id="seed" inputmode="numeric" pattern="[0-9]{0,15}"></label>
     <button id="go">Generate</button>
     <button id="stop" type="button" hidden>Stop</button>
@@ -32,15 +45,76 @@
   <img id="image" alt="">
   <figcaption id="caption"></figcaption>
   <a id="save" download>Save PNG</a>
+  <button id="again" type="button" hidden>Change this picture</button>
 </figure>
 <script>
 const $ = id => document.getElementById(id);
-let controller;
+let controller, models = [];
+const chosen = () => models.find(m => m.id === $('model').value);
+const showSteps = () => { $('steps').value = chosen().steps; $('steps').disabled = chosen().fixed_steps; };
+$('model').onchange = showSteps;
+// A server that listens beyond this computer asks for its key.
+let key = '';
+const ask = async (path, options = {}) => {
+  const send = () => fetch(path, { ...options, headers: { ...options.headers, ...(key && { Authorization: `Bearer ${key}` }) } });
+  let response = await send();
+  if (response.status === 401 && (key = window.prompt('API key') || '')) response = await send();
+  return response;
+};
+ask('/v1/images/models').then(r => r.json()).then(list => {
+  $('chat').hidden = !list.chat;
+  models = list.data;
+  $('drop').hidden = $('again').hidden = !list.edits;
+  $('model').replaceChildren(...models.map(m => new Option(m.id)));
+  showSteps();
+}).catch(() => { $('error').textContent = 'Could not read the list of models. Reload the page.'; });
+// The picture is shrunk here to what the model takes: about a megapixel, sides in steps of 32.
+let picture = null;
+const setPicture = async blob => {
+  $('error').textContent = '';
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const scale = Math.min(1, 1024 / Math.sqrt(bitmap.width * bitmap.height), 2048 / Math.max(bitmap.width, bitmap.height));
+    const side = n => Math.max(32, Math.floor(n * scale / 32) * 32);
+    const canvas = Object.assign(document.createElement('canvas'), { width: side(bitmap.width), height: side(bitmap.height) });
+    const paint = canvas.getContext('2d');
+    paint.imageSmoothingQuality = 'high';
+    paint.fillStyle = '#fff';
+    paint.fillRect(0, 0, canvas.width, canvas.height);
+    paint.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    picture = canvas.toDataURL('image/png');
+    $('source').src = picture; $('source').hidden = $('clear').hidden = false;
+    $('same').value = `${canvas.width}x${canvas.height}`;
+    $('same').textContent = `As the picture (${$('same').value})`;
+    $('same').hidden = $('same').disabled = false; $('same').selected = true;
+    $('prompt').placeholder = 'What should change?';
+  } catch { $('error').textContent = 'The browser cannot read this file as a picture.'; }
+};
+$('clear').onclick = () => {
+  picture = null; $('file').value = ''; $('source').hidden = $('clear').hidden = true; $('prompt').placeholder = '';
+  if ($('same').selected) $('size').value = '1024x1024';
+  $('same').hidden = $('same').disabled = true;
+};
+$('file').onchange = () => { if ($('file').files[0]) setPicture($('file').files[0]); };
+document.ondragover = event => { event.preventDefault(); $('drop').classList.add('over'); };
+document.ondragleave = () => $('drop').classList.remove('over');
+document.ondrop = event => {
+  event.preventDefault(); $('drop').classList.remove('over');
+  if (!$('drop').hidden && event.dataTransfer.files[0]) setPicture(event.dataTransfer.files[0]);
+};
+document.onpaste = event => {
+  const file = [...event.clipboardData.files].find(f => f.type.startsWith('image/'));
+  if (file && !$('drop').hidden) { event.preventDefault(); setPicture(file); }
+};
+$('again').onclick = async () => {
+  await setPicture(await (await fetch($('image').src)).blob());
+  $('prompt').value = ''; $('prompt').focus(); $('drop').scrollIntoView();
+};
 $('stop').onclick = () => controller.abort();
 $('prompt').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('go').click(); };
 document.querySelector('form').onsubmit = async event => {
   event.preventDefault();
-  const prompt = $('prompt').value, size = $('size').value;
+  const prompt = $('prompt').value, size = $('size').value, model = $('model').value, steps = Number($('steps').value);
   const seed = $('seed').value ? Number($('seed').value) : Math.floor(Math.random() * 1e9);
   controller = new AbortController();
   $('go').disabled = true; $('stop').hidden = false; $('error').textContent = '';
@@ -50,8 +124,8 @@ document.querySelector('form').onsubmit = async event => {
   const timer = setInterval(tick, 1000);
   tick();
   try {
-    const response = await fetch('/v1/images/generations', { method: 'POST', signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, size, seed, stream: true }) });
+    const response = await ask('/v1/images/generations', { method: 'POST', signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, size, seed, model, steps, stream: true, ...(picture && { image: picture }) }) });
     if (!response.ok) throw new Error((await response.json()).error.message);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let pending = '', done = false;
@@ -68,7 +142,7 @@ document.querySelector('form').onsubmit = async event => {
         if (data.type === 'image') {
           const url = 'data:image/png;base64,' + data.b64_json;
           $('image').src = url; $('image').alt = prompt; $('save').href = url; $('save').download = `qwen-image-${seed}.png`;
-          $('caption').textContent = `${prompt} · ${size} · seed ${seed} · ${Math.round((Date.now() - started) / 1000)} s`;
+          $('caption').textContent = `${prompt} · ${size} · ${model}, ${steps} steps · seed ${seed} · ${Math.round((Date.now() - started) / 1000)} s`;
           $('result').hidden = false;
           done = true;
         }

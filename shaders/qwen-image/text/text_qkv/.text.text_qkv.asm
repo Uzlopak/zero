@@ -7,6 +7,9 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
+// a0.2: positions [tokens][8][8] FP32. Block i has the position of pair 8l + i in lane l, on that pair's axis. The angle of
+// each i loads its block into r1, at token * 256 + i * 32.
+(W)     mov (1|M0) a0.2<1>:ud r5.7<0;1,0>:ud {A@1}
 (W)     shr (1|M0)               r3.7<1>:ud    r3.5<0;1,0>:ud    23:w               {A@1}
 (W)     cmp (8|M0)    (ne)f1.1   null<1>:f     r3.5<0;1,0>:f     0.0:f              
 (W)     and (1|M0)               r33.5<1>:d    r3.7<0;1,0>:d     255:w               {I@1}
@@ -510,14 +513,17 @@ L6040:
         sync.nop                             null                             {Compacted,F@1}
         math.inv (8|M0)          r7.0<1>:f     r7.0<1;1,0>:f                    {$13}
         or (8|M0)     (ne)f1.1   null<1>:uw    r8.0<1;1,0>:uw    r9.0<1;1,0>:uw   {I@1}
-        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r33.0<0;1,0>:f   {Compacted,$13.dst}
+(W)     shl (1|M0) r8.0<1>:ud r58.1<0;1,0>:ud 8:w {A@1}
+(W)     send.ugm (1|M0) r1 r8 null:0 a0.2 0x2210C500 {ExBSO,A@1,$15}
+        sync.nop null {$15.dst}
+        mul (8|M0) acc0.0<1>:f r7.0<1;1,0>:f r1.0<1;1,0>:f {$13.dst}
 (W)     mov (1|M0)               r31.7<1>:ud   0x37D00AE2:ud                             
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted}
 (W)     not (1|M0)               f1.1<1>:uw    f1.1<0;1,0>:uw                   {Compacted}
 (W)     mov (1|M0)               r31.6<1>:ud   0xB492923A:ud                             
 (W)     mov (1|M0)               r31.5<1>:ud   0xAD47D74E:ud                             
 (W)     mov (1|M0)               r31.4<1>:ud   0x310F74F6:ud                             
-(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r33.0<0;1,0>:f    r88.0<1;1,0>:f   {I@4}
+(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r1.0<1;1,0>:f     r88.0<1;1,0>:f  {I@4}
 (W)     mov (1|M0)               r31.3<1>:ud   0x3E2AAAAB:ud                             
 (W)     mov (1|M0)               r31.2<1>:f    8.333332e-03:f                              
 (W)     mov (1|M0)               r31.1<1>:f    0xB95009D4:f                              
@@ -1263,10 +1269,14 @@ L15304:
         sync.nop                             null                             {Compacted,F@1}
         math.inv (8|M0)          r7.0<1>:f     r7.0<1;1,0>:f                    {$10}
         or (8|M0)     (ne)f1.0   null<1>:uw    r8.0<1;1,0>:uw    r9.0<1;1,0>:uw   {I@1}
-        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r33.0<0;1,0>:f   {Compacted,$10.dst}
+(W)     shl (1|M0) r8.0<1>:ud r58.1<0;1,0>:ud 8:w {A@1}
+(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 32:uw {A@1}
+(W)     send.ugm (1|M0) r1 r8 null:0 a0.2 0x2210C500 {ExBSO,A@1,$15}
+        sync.nop null {$15.dst}
+        mul (8|M0) acc0.0<1>:f r7.0<1;1,0>:f r1.0<1;1,0>:f {$10.dst}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted}
 (W)     not (1|M0)               f1.0<1>:uw    f1.0<0;1,0>:uw                   {Compacted}
-(f1.0)  cmp (8|M0)    (eq)f1.0   null<1>:f     r33.0<0;1,0>:f    r89.0<1;1,0>:f   {I@1}
+(f1.0)  cmp (8|M0)    (eq)f1.0   null<1>:f     r1.0<1;1,0>:f     r89.0<1;1,0>:f  {I@1}
 (~f1.0) sel (8|M0)               r118.0<1>:f   acc0.0<1;1,0>:f   1.0:f              
         cmp (8|M0)    (gt)f1.0   null<1>:f     (abs)r118.0<1;1,0>:f  10000.0:f           {F@1}
         mov (8|M0)               r42.0<1>:f    (abs)r118.0<1;1,0>:f             {Compacted}
@@ -1990,10 +2000,14 @@ L24128:
         sync.nop                             null                             {Compacted,F@1}
         math.inv (8|M0)          r7.0<1>:f     r7.0<1;1,0>:f                    {$7}
         or (8|M0)     (ne)f1.1   null<1>:uw    r8.0<1;1,0>:uw    r9.0<1;1,0>:uw   {I@1}
-        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r33.0<0;1,0>:f   {Compacted,$7.dst}
+(W)     shl (1|M0) r8.0<1>:ud r58.1<0;1,0>:ud 8:w {A@1}
+(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 64:uw {A@1}
+(W)     send.ugm (1|M0) r1 r8 null:0 a0.2 0x2210C500 {ExBSO,A@1,$15}
+        sync.nop null {$15.dst}
+        mul (8|M0) acc0.0<1>:f r7.0<1;1,0>:f r1.0<1;1,0>:f {$7.dst}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted}
 (W)     not (1|M0)               f1.1<1>:uw    f1.1<0;1,0>:uw                   {Compacted}
-(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r33.0<0;1,0>:f    r90.0<1;1,0>:f   {I@1}
+(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r1.0<1;1,0>:f     r90.0<1;1,0>:f  {I@1}
 (~f1.1) sel (8|M0)               r119.0<1>:f   acc0.0<1;1,0>:f   1.0:f              
         cmp (8|M0)    (gt)f1.1   null<1>:f     (abs)r119.0<1;1,0>:f  10000.0:f           {F@1}
         mov (8|M0)               r43.0<1>:f    (abs)r119.0<1;1,0>:f             {Compacted}
@@ -2719,10 +2733,14 @@ L32960:
         sync.nop                             null                             {Compacted,F@1}
         math.inv (8|M0)          r7.0<1>:f     r7.0<1;1,0>:f                    {$4}
         or (8|M0)     (ne)f1.0   null<1>:uw    r8.0<1;1,0>:uw    r9.0<1;1,0>:uw   {I@1}
-        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r33.0<0;1,0>:f   {Compacted,$4.dst}
+(W)     shl (1|M0) r8.0<1>:ud r58.1<0;1,0>:ud 8:w {A@1}
+(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 96:uw {A@1}
+(W)     send.ugm (1|M0) r1 r8 null:0 a0.2 0x2210C500 {ExBSO,A@1,$15}
+        sync.nop null {$15.dst}
+        mul (8|M0) acc0.0<1>:f r7.0<1;1,0>:f r1.0<1;1,0>:f {$4.dst}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted}
 (W)     not (1|M0)               f1.0<1>:uw    f1.0<0;1,0>:uw                   {Compacted}
-(f1.0)  cmp (8|M0)    (eq)f1.0   null<1>:f     r33.0<0;1,0>:f    r92.0<1;1,0>:f   {I@1}
+(f1.0)  cmp (8|M0)    (eq)f1.0   null<1>:f     r1.0<1;1,0>:f     r92.0<1;1,0>:f  {I@1}
 (~f1.0) sel (8|M0)               r122.0<1>:f   acc0.0<1;1,0>:f   1.0:f              
         cmp (8|M0)    (gt)f1.0   null<1>:f     (abs)r122.0<1;1,0>:f  10000.0:f           {F@1}
         mov (8|M0)               r46.0<1>:f    (abs)r122.0<1;1,0>:f             {Compacted}
@@ -3448,10 +3466,14 @@ L41800:
         sync.nop                             null                             {Compacted,F@1}
         math.inv (8|M0)          r7.0<1>:f     r7.0<1;1,0>:f                    {$1}
         or (8|M0)     (ne)f1.1   null<1>:uw    r8.0<1;1,0>:uw    r9.0<1;1,0>:uw   {I@1}
-        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r33.0<0;1,0>:f   {Compacted,$1.dst}
+(W)     shl (1|M0) r8.0<1>:ud r58.1<0;1,0>:ud 8:w {A@1}
+(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 128:uw {A@1}
+(W)     send.ugm (1|M0) r1 r8 null:0 a0.2 0x2210C500 {ExBSO,A@1,$15}
+        sync.nop null {$15.dst}
+        mul (8|M0) acc0.0<1>:f r7.0<1;1,0>:f r1.0<1;1,0>:f {$1.dst}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted}
 (W)     not (1|M0)               f1.1<1>:uw    f1.1<0;1,0>:uw                   {Compacted}
-(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r33.0<0;1,0>:f    r125.0<1;1,0>:f  {I@1}
+(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r1.0<1;1,0>:f     r125.0<1;1,0>:f {I@1}
 (~f1.1) sel (8|M0)               r38.0<1>:f    acc0.0<1;1,0>:f   1.0:f              
         cmp (8|M0)    (gt)f1.1   null<1>:f     (abs)r38.0<1;1,0>:f  10000.0:f            {F@1}
         mov (8|M0)               r50.0<1>:f    (abs)r38.0<1;1,0>:f              {Compacted}
@@ -4177,10 +4199,14 @@ L50632:
         sync.nop                             null                             {Compacted,F@1}
         math.inv (8|M0)          r7.0<1>:f     r7.0<1;1,0>:f                    {$14}
         or (8|M0)     (ne)f1.0   null<1>:uw    r8.0<1;1,0>:uw    r9.0<1;1,0>:uw   {I@1}
-        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r33.0<0;1,0>:f   {Compacted,$14.dst}
+(W)     shl (1|M0) r8.0<1>:ud r58.1<0;1,0>:ud 8:w {A@1}
+(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 160:uw {A@1}
+(W)     send.ugm (1|M0) r1 r8 null:0 a0.2 0x2210C500 {ExBSO,A@1,$15}
+        sync.nop null {$15.dst}
+        mul (8|M0) acc0.0<1>:f r7.0<1;1,0>:f r1.0<1;1,0>:f {$14.dst}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted}
 (W)     not (1|M0)               f1.0<1>:uw    f1.0<0;1,0>:uw                   {Compacted}
-(f1.0)  cmp (8|M0)    (eq)f1.0   null<1>:f     r33.0<0;1,0>:f    r117.0<1;1,0>:f  {I@1}
+(f1.0)  cmp (8|M0)    (eq)f1.0   null<1>:f     r1.0<1;1,0>:f     r117.0<1;1,0>:f {I@1}
 (~f1.0) sel (8|M0)               r50.0<1>:f    acc0.0<1;1,0>:f   1.0:f              
         cmp (8|M0)    (gt)f1.0   null<1>:f     (abs)r50.0<1;1,0>:f  10000.0:f            {F@1}
         mov (8|M0)               r54.0<1>:f    (abs)r50.0<1;1,0>:f              {Compacted}
@@ -4906,10 +4932,14 @@ L59472:
         sync.nop                             null                             {Compacted,F@1}
         math.inv (8|M0)          r7.0<1>:f     r7.0<1;1,0>:f                    {$11}
         or (8|M0)     (ne)f1.1   null<1>:uw    r8.0<1;1,0>:uw    r9.0<1;1,0>:uw   {I@1}
-        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r33.0<0;1,0>:f   {Compacted,$11.dst}
+(W)     shl (1|M0) r8.0<1>:ud r58.1<0;1,0>:ud 8:w {A@1}
+(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 192:uw {A@1}
+(W)     send.ugm (1|M0) r1 r8 null:0 a0.2 0x2210C500 {ExBSO,A@1,$15}
+        sync.nop null {$15.dst}
+        mul (8|M0) acc0.0<1>:f r7.0<1;1,0>:f r1.0<1;1,0>:f {$11.dst}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted}
 (W)     not (1|M0)               f1.1<1>:uw    f1.1<0;1,0>:uw                   {Compacted}
-(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r33.0<0;1,0>:f    r115.0<1;1,0>:f  {I@1}
+(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r1.0<1;1,0>:f     r115.0<1;1,0>:f {I@1}
 (~f1.1) sel (8|M0)               r114.0<1>:f   acc0.0<1;1,0>:f   1.0:f              
         cmp (8|M0)    (gt)f1.1   null<1>:f     (abs)r114.0<1;1,0>:f  10000.0:f           {F@1}
         mov (8|M0)               r102.0<1>:f   (abs)r114.0<1;1,0>:f             {Compacted}
@@ -5635,9 +5665,13 @@ L68304:
         mul (8|M0)               r7.0<1>:f     r122.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted,F@1}
         math.inv (8|M0)          r7.0<1>:f     r7.0<1;1,0>:f                    {@1,$8}
 (W)     not (1|M0)               f0.1<1>:uw    f1.1<0;1,0>:uw                   {Compacted}
-        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r33.0<0;1,0>:f   {Compacted,$8.dst}
+(W)     shl (1|M0) r8.0<1>:ud r58.1<0;1,0>:ud 8:w {A@1}
+(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 224:uw {A@1}
+(W)     send.ugm (1|M0) r1 r8 null:0 a0.2 0x2210C500 {ExBSO,A@1,$15}
+        sync.nop null {$15.dst}
+        mul (8|M0) acc0.0<1>:f r7.0<1;1,0>:f r1.0<1;1,0>:f {$8.dst}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted}
-(f0.1)  cmp (8|M0)    (eq)f0.1   null<1>:f     r33.0<0;1,0>:f    r122.0<1;1,0>:f  {I@1}
+(f0.1)  cmp (8|M0)    (eq)f0.1   null<1>:f     r1.0<1;1,0>:f     r122.0<1;1,0>:f {I@1}
 (~f0.1) sel (8|M0)               r114.0<1>:f   acc0.0<1;1,0>:f   1.0:f              
         cmp (8|M0)    (gt)f0.0   null<1>:f     (abs)r114.0<1;1,0>:f  10000.0:f           {F@1}
         mov (8|M0)               r38.0<1>:f    (abs)r114.0<1;1,0>:f             {Compacted}

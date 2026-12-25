@@ -1,6 +1,6 @@
 // cos and sin of the 3-axis RoPE for dit_heads_q4k and _q5k, computed once a picture size. The angle code (up to L50056) is dit_qkv's,
 // instruction for instruction, so the values keep its bits.
-// Args: table, image, text, rows, columns (see dit_qkv.cl). Grid (tokens): lane l holds dims 16l..16l + 15.
+// Args: table, positions [tokens][3] FP32 (sequence, row, column). Grid (tokens): lane l holds dims 16l..16l + 15.
 // table[token / 16][8 dim groups][16 tokens][4][8 floats], for the pairs i of a group:
 //   0, 1: -sin, cos of pairs 0-3, 4-7; 2, 3: cos, sin of pairs 0-3, 4-7
 L0:
@@ -15,76 +15,23 @@ L0:
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
 (W)     mul (1|M0)               acc0.0<1>:ud  r80.1<0;1,0>:ud   r3.0<0;1,0>:uw   {A@1}
-(W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r3.3<0;1,0>:d     0:w              
 (W)     mach (1|M0)              r8.0<1>:ud    r80.1<0;1,0>:ud   r3.0<0;1,0>:ud   {AccWrEn}
 (W)     shl (1|M0)               r4.0<1>:d     r80.6<0;1,0>:d    7:w               {Compacted}
 (W)     mov (1|M0)               r7.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     mov (8|M0)               r67.0<1>:w    0x76543210:v                              
 (W)     mov (1|M0)               r2.0<1>:f     r8.0<0;1,0>:f                    {Compacted,I@4}
 (W)     add (1|M0)               r67.4<1>:d    r7.0<0;1,0>:d     r4.0<0;1,0>:d    {Compacted,I@2}
-(f0.0)  goto (8|M0)                          L896                  L896                
-L256:
-(W)     cmp (8|M0)    (eq)f1.1   null<1>:d     r3.6<0;1,0>:d     0:w              
-(W)     mov (1|M0)               r34.2<1>:f    r3.4<0;1,0>:ud                  
-(f1.1)  goto (8|M0)                          L712                  L712                
-L304:
-(W)     xor (1|M0)               cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x30:uw              {A@1}
-(W)     mov (1|M0)               r4.0<1>:f     r3.6<0;1,0>:ud                   {Compacted,A@1}
-(W)     mov (1|M0)               r3.3<1>:f     0xB4C00000:f                               {Compacted}
-(W)     math.inv (1|M0)          r4.1<1>:f     r4.0<0;1,0>:f                    {@2,$2}
-(W)     mov (1|M0)               r3.0<1>:f     r80.1<0;1,0>:ud                  {Compacted}
-        sync.allwr                           ($1,$2)                
-(W)     mad (1|M0)               r6.1<1>:f     r4.1<0;0>:f       r3.3<0;0>:f       r4.1<0>:f        {F@2}
-(W)     mov (1|M0)               r2.0<1>:ud    r4.0<0;1,0>:f                   
-(W)     mov (1|M0)               r6.3<1>:ud    r3.0<0;1,0>:f                    {F@2}
-(W)     mul (1|M0)               r6.2<1>:f     r3.0<0;1,0>:f     r6.1<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r6.4<1>:d     r3.6<0;1,0>:d     -r2.0<0;1,0>:d   {I@2}
-(W)     add (1|M0)               r6.5<1>:d     r80.1<0;1,0>:d    -r6.3<0;1,0>:d   {I@2}
-(W)     mov (1|M0)               r7.0<1>:ud    r6.2<0;1,0>:f                    {F@1}
-(W)     mov (1|M0)               r8.0<1>:f     r6.4<0;1,0>:ud                   {Compacted,I@3}
-(W)     mov (1|M0)               r8.1<1>:f     r6.5<0;1,0>:ud                   {I@2}
-(W)     mov (1|M0)               r7.1<1>:f     r7.0<0;1,0>:ud                   {Compacted,I@1}
-(W)     mad (1|M0)               r2.0<1>:f     r3.0<0;0>:f       r7.1<0;0>:f       -r4.0<0>:f       {Compacted,F@1}
-(W)     mad (1|M0)               r2.1<1>:f     r8.1<0;0>:f       r7.1<0;0>:f       -r8.0<0>:f      
-(W)     add (1|M0)               r9.0<1>:f     r2.0<0;1,0>:f     r2.1<0;1,0>:f    {Compacted,F@1}
-(W)     mul (1|M0)               r10.0<1>:f    r6.1<0;1,0>:f     r9.0<0;1,0>:f    {Compacted,F@1}
-(W)     xor (1|M0)               cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x30:uw              {A@1}
-(W)     mov (1|M0)               r11.0<1>:ud   r10.0<0;1,0>:f                   {A@1}
-(W)     add (1|M0)               r11.1<1>:d    r11.0<0;1,0>:d    r7.0<0;1,0>:d    {Compacted,I@1}
-(W)     mul (1|M0)               acc0.0<1>:d   r11.1<0;1,0>:d    r3.12<0;1,0>:uw  {I@1}
-(W)     mach (1|M0)              r14.0<1>:d    r11.1<0;1,0>:d    r3.6<0;1,0>:d   
-(W)     add (1|M0)               r12.0<1>:d    r80.1<0;1,0>:d    -r14.0<0;1,0>:d  {Compacted,I@1}
-(W)     cmp (1|M0)    (ge)f1.1   r13.0<1>:ud   r12.0<0;1,0>:ud   r3.6<0;1,0>:ud   {I@1}
-(W)     and (1|M0)               r4.0<1>:d     r3.6<0;1,0>:d     r13.0<0;1,0>:d   {Compacted,I@1}
-(W)     add3 (1|M0)              r34.1<1>:d    r11.0<0;0>:d      r7.0<0;0>:d       -r13.0<0>:d     
-(W)     add3 (1|M0)              r34.0<1>:d    r80.1<0;0>:d      -r14.0<0;0>:d     -r4.0<0>:d       {I@2}
-        goto (8|M0)                          L712                  L744                
-L712:
-        join (8|M0)                          L744                                
-L728:
-(W)     mov (2|M0)               r34.0<1>:d    -1:w                              
-L744:
-        join (8|M0)                          L896                                
-L760:
-(W)     shr (1|M0)               r2.0<1>:ud    r3.5<0;1,0>:ud    1:w              
-(W)     shr (1|M0)               r8.0<1>:ud    r3.6<0;1,0>:ud    1:w              
-(W)     add3 (1|M0)              r4.0<1>:d     r2.0<0;0>:d       -r3.5<0;0>:d      r34.1<0>:d       {I@2}
-        sync.nop                             null                             {Compacted,$1.dst}
-(W)     add3 (1|M0)              r6.1<1>:d     r8.0<0;0>:d       -r3.6<0;0>:d      r34.0<0>:d       {I@2}
-(W)     mov (1|M0)               r34.3<1>:f    r4.0<0;1,0>:d                    {Compacted,I@2}
-(W)     mov (1|M0)               r6.1<1>:f     r6.1<0;1,0>:d                    {Compacted,I@1}
-(W)     mov (1|M0)               r6.2<1>:f     r34.3<0;1,0>:f                   {F@2}
-(W)     mov (1|M0)               r34.3<1>:f    r34.2<0;1,0>:f                  
-        goto (8|M0)                          L896                  L968                
-L896:
-        join (8|M0)                          L968                                
-L912:
-(W)     mov (1|M0)               r34.3<1>:f    r80.1<0;1,0>:ud                 
-        sync.nop                             null                             {Compacted,$1.dst}
-(W)     mov (1|M0)               r6.2<1>:f     r34.3<0;1,0>:f                   {F@1}
-(W)     mov (1|M0)               r6.1<1>:f     r6.2<0;1,0>:f                    {F@1}
-L968:
-        join (8|M0)                          L984                                
+// r34.3 r6.2 r6.1: the token's sequence, row and column
+        sync.nop null {$1.dst}
+(W)     mov (1|M0) a0.0<1>:ud r3.3<0;1,0>:ud {A@1}
+(W)     mul (1|M0) r8.0<1>:ud r80.1<0;1,0>:ud 12:uw {A@1}
+(W)     send.ugm (1|M0) r7 r8 null:0 a0.0 0x2210A500 {ExBSO,A@1,$2}
+        sync.nop null {$2.dst}
+        sync.nop null {$2.src}
+(W)     mov (1|M0) r34.3<1>:f r7.0<0;1,0>:f
+(W)     mov (1|M0) r6.2<1>:f r7.1<0;1,0>:f
+(W)     mov (1|M0) r6.1<1>:f r7.2<0;1,0>:f
+        sync.nop null {A@1}
 L984:
         mov (8|M0)               r86.0<1>:d    r67.0<1;1,0>:uw                 
 (W)     mov (1|M0)               r3.0<1>:hf    -qnan(0x1F8):hf                             

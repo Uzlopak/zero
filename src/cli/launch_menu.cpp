@@ -107,6 +107,8 @@ std::string launch_frame(const LaunchMenu& menu,const LaunchMemory& memory,std::
   if (selected==LaunchKey::cache || selected==LaunchKey::ramsize || selected==LaunchKey::disksize)
     out+=std::format("\n  {}\n",hint(s.value(LaunchKey::cache)));
   else if (selected==LaunchKey::drafts) out+="\n  More drafts help only while they are accepted, and take more memory.\n";
+  else if (s.both() && selected==LaunchKey::model)
+    out+="\n  Chat, and pictures at /image. Without room for both they take turns; a disk cache keeps the chat's prompts.\n";
   else out+="\n\n";
   out+='\n';
   if (s.image()) {

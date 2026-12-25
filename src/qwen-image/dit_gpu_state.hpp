@@ -11,9 +11,11 @@
 
 namespace zero::qwen_image {
 struct DitGpu::State {
-  enum Kernel { proj_q4k, proj_q5k, heads_q4k, heads_q5k, swiglu, attention, norm_pack, rope, dense, rows, kernels };
-  // A projection: tiled Q4_K or Q5_K.
-  struct Tiled { ZeBuffer* words{}; uint32_t rows{}, columns{}; bool five{}; };
+  enum Kernel { proj_q4k, proj_q5k, proj_q8, heads_q4k, heads_q5k, heads_q8, swiglu, swiglu_q8, attention, norm_pack, rope, dense, rows, kernels };
+  static constexpr std::array<const char*,kernels> names{"dit_proj_q4k","dit_proj_q5k","dit_proj_q8","dit_heads_q4k",
+      "dit_heads_q5k","dit_heads_q8","dit_swiglu","dit_swiglu_q8","dit_attn_pack","dit_norm_pack","dit_rope","dit_dense","dit_rows"};
+  // A projection: tiled Q4_K, Q5_K or Q8_0.
+  struct Tiled { ZeBuffer* words{}; uint32_t rows{}, columns{}; GgufType type{GgufType::Q4_K}; };
   // A small one: FP32 for dit_dense.
   struct Dense { ZeBuffer* words{}; uint32_t rows{}, columns{}; };
   struct Block { Tiled qkv, out, up, down; ZeBuffer *norms{}, *prefix{}; };
@@ -24,16 +26,22 @@ struct DitGpu::State {
   std::vector<uint32_t> staging;  // tiled weights on their way to the device
   size_t device_total{};
   DitConfig config;
-  uint32_t text{}, height{}, width{}, image{};  // image = height * width tokens
+  uint32_t rows_in{}, text{}, height{}, width{}, image{};  // the encoder's rows; tokens of the prefix and the image
+  std::vector<DitImage> references;
+  DitLayout layout;
   Dense img_in, time_in, time_out, modulation, norm_out, proj_out, text_in, text_out;
   ZeBuffer* text_norm{};
   std::vector<Block> blocks;
   std::optional<ZeBatch> prefix_run, step_run, load_run, store_run;
   ZeBatch* recording{};
   // Shared: what the host writes and reads.
-  ZeBuffer context_in, latent_in, latent_out, velocity_out, control;  // control: sigma, step, zero
+  ZeBuffer context_in, references_in, latent_in, latent_out, velocity_out, control;  // control: sigma, step, zero
   // Activations; the image and prefix passes use the same ones, and every block the same again.
   ZeBuffer *x{}, *h{}, *normed{}, *words{}, *mlp_words{}, *wide{}, *queries{}, *image_keys{}, *sinusoid{}, *time_hidden{}, *embedded{}, *mod{}, *scale{}, *velocity{}, *text_hidden{};
+  // Shared, written once: [tokens][3] positions of the two passes, and how many keys each token of the prefix sees.
+  ZeBuffer prefix_positions, image_positions, visible;
+  // The reference pictures' latents as rows.
+  ZeBuffer* patches{};
   // cos and sin of the positions, computed with the prefix.
   ZeBuffer *text_rope{}, *image_rope{};
   // [8][hidden]: 1 + p of the four modulation rows, then tanh(p) of rows 1 and 3 (the gates); row 4 stays zero.
@@ -48,6 +56,10 @@ struct DitGpu::State {
   [[nodiscard]] Status upload_weights(const DitWeights&);
   [[nodiscard]] Status allocate();
 
+  // The kernel for a weight's type, given the Q4_K one of a family that lists Q4_K, Q5_K, Q8_0 in a row.
+  static Kernel of_type(Kernel q4k, GgufType type) {
+    return static_cast<Kernel>(q4k+(type==GgufType::Q8_0?2:type==GgufType::Q5_K?1:0));
+  }
   [[nodiscard]] Status dispatch(const char* name, Kernel kernel, std::array<uint32_t,3> grid,
                                 std::initializer_list<ZeArg> args, uint32_t group=8) {
     return recording->add(name,loaded[kernel].kernel,grid,{group,1,1},args);
@@ -67,6 +79,8 @@ struct DitGpu::State {
   [[nodiscard]] Status time_rows(uint32_t at);
   // All blocks over the m rows of `stream`; the prefix pass is causal and only keeps the keys and values.
   [[nodiscard]] Status run_blocks(ZeBuffer& stream, uint32_t m, bool prefix);
+  // The prefix's first layer input: the text's rows and the pictures' patches, each projected to its place.
+  [[nodiscard]] Status embed_prefix();
   [[nodiscard]] Status record_prefix();
   [[nodiscard]] Status record_step();
 };

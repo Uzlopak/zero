@@ -92,12 +92,22 @@ void qwen_image() {
   test_require(s.image() && s.shown()==std::vector<LaunchKey>{LaunchKey::model,LaunchKey::port},"only a model and a port");
   const auto args=s.arguments({"/models","/drafter","/store","/image"});
   test_require(has(args,{"--diffusion-model","/image/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf"}) && has(args,{"--port","8080"}) &&
+               has(args,{"--diffusion-model","/image/qwen-image-2.1-Q8_0.gguf"}) &&
+               has(args,{"--image-mmproj","/image/mmproj-Qwen3VL-8B-Instruct-F16.gguf"}) &&
                has(args,{"--vae","/image/qwen_image_2.1_vae_bf16.safetensors"}) && !has(args,{"--model"}),"image command");
   auto again=settings();
   again.load(s.save());
   test_require(again.image(),"saved");
   const auto frame=launch_frame({s},{},"",0);
   test_require(frame.contains("< qwen-image >") && !frame.contains("KV cache"),"frame");
+  s.step(LaunchKey::model,1);
+  test_require(s.both() && !s.image() && shows(s,LaunchKey::context),"chat and pictures keep the chat's settings");
+  const auto two=s.arguments({"/models","/drafter","/store","/image"});
+  test_require(has(two,{"--model","/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"}) &&
+               has(two,{"--diffusion-model","/image/qwen-image-2.1-Q8_0.gguf"}) && has(two,{"--port","8080"}),"one command for both");
+  test_require(launch_frame({s},{},"",0).contains("pictures at /image"),"what it does");
+  again.load(s.save());
+  test_require(again.both(),"saved too");
 }
 
 void keys_and_movement() {

@@ -25,6 +25,7 @@ struct ValidatedWeights {
 // Owns tensor metadata; payload is read from the open GGUF in bounded chunks.
 [[nodiscard]] Result<WeightPlan> plan_weight_spans(std::span<const GgufTensor>, uint64_t file_bytes,
                                                   size_t staging_bytes);
+[[nodiscard]] Result<ValidatedWeights> plan_deepstack_weights(const GgufFile&, size_t staging_bytes);
 [[nodiscard]] Result<ValidatedWeights> plan_projector_weights(const GgufFile&, const DecoderVisionConfig&,
                                                                size_t staging_bytes);
 [[nodiscard]] Result<ValidatedWeights> plan_projector_weights(const GgufFile&, const GgufFile&,
@@ -44,6 +45,8 @@ class ProjectorWeights {
                                                       const DecoderVisionConfig&, size_t staging_bytes);
   [[nodiscard]] static Result<ProjectorWeights> load(ZeContext&, const GgufFile&, const GgufFile&,
                                                       const Qwen4Config&, const Tokenizer&, size_t staging_bytes);
+  // A projector with DeepStack, for the image model (validate_deepstack_projector).
+  [[nodiscard]] static Result<ProjectorWeights> load_deepstack(ZeContext&, const GgufFile&, size_t staging_bytes);
   ProjectorWeights(ProjectorWeights&&) noexcept = default;
   ProjectorWeights& operator=(ProjectorWeights&&) = delete;
   ProjectorWeights(const ProjectorWeights&) = delete;

@@ -32,7 +32,7 @@ void gated_add(std::span<float> residual, std::span<const float> x, std::span<co
 // are returned through `own_keys`/`own_values`.
 Status block_pass(const DitWeights& w, const DitBlock& block, std::span<float> x, std::span<const float> modulation,
     std::span<const std::array<float,3>> positions, std::span<const float> prefix_keys,
-    std::span<const float> prefix_values, bool causal, std::vector<float>& own_keys, std::vector<float>& own_values) {
+    std::span<const float> prefix_values, std::span<const uint32_t> visible, std::vector<float>& own_keys, std::vector<float>& own_values) {
   const DitConfig& c=w.config;
   std::vector<float> h(x.begin(),x.end());
   layer_norm_rows(h,c.hidden,1e-6f);
@@ -56,7 +56,7 @@ Status block_pass(const DitWeights& w, const DitBlock& block, std::span<float> x
   std::vector<float> values(prefix_values.begin(),prefix_values.end());
   keys.insert(keys.end(),own_keys.begin(),own_keys.end());
   values.insert(values.end(),own_values.begin(),own_values.end());
-  ZERO_ASSIGN(attended,attention(q,keys,values,c.hidden,c.head_dim,causal));
+  ZERO_ASSIGN(attended,attention(q,keys,values,c.hidden,c.head_dim,visible));
   ZERO_ASSIGN(projected,linear(block.to_out,attended));
   gated_add(x,projected,modulation,1,c.hidden);
   h.assign(x.begin(),x.end());
@@ -97,10 +97,13 @@ void rope_3d(std::span<float> head, const std::array<uint32_t,3>& axes, const st
     }
 }
 
-Result<DitPrefix> dit_prefix(const DitWeights& w, std::span<const float> context) {
+Result<DitPrefix> dit_prefix(const DitWeights& w, std::span<const float> context) { return dit_prefix(w,context,{},{}); }
+
+Result<DitPrefix> dit_prefix(const DitWeights& w, std::span<const float> context, std::span<const DitImage> images,
+                             std::span<const float> latents) {
   const DitConfig& c=w.config;
   if (context.empty() || context.size()%c.context) return failure("Qwen-Image: context width differs from the model");
-  const size_t tokens=context.size()/c.context;
+  ZERO_ASSIGN(layout,dit_layout(static_cast<uint32_t>(context.size()/c.context),images));
   ZERO_ASSIGN(norm,decode_vector(w.text_norm));
   for (float& weight:norm) weight+=1.0f;
   std::vector<float> text(context.begin(),context.end());
@@ -108,16 +111,31 @@ Result<DitPrefix> dit_prefix(const DitWeights& w, std::span<const float> context
   ZERO_ASSIGN(inner,linear(w.text_in,text));
   // GELU, tanh approximation.
   for (float& x:inner) x=0.5f*x*(1.0f+std::tanh(0.79788456080286535588f*x*(1.0f+0.044715f*x*x)));
-  ZERO_ASSIGN(x,linear(w.text_out,inner));
+  ZERO_ASSIGN(rows,linear(w.text_out,inner));
+  std::vector<float> patches;
+  for (const DitImage& image:images) {
+    const size_t tokens=size_t(image.height)*image.width, at=patches.size();
+    if (latents.size()-at<tokens*c.latent_channels) return failure("Qwen-Image: a reference latent is too short");
+    for (size_t t=0;t<tokens;++t)
+      for (size_t channel=0;channel<c.latent_channels;++channel) patches.push_back(latents[at+channel*tokens+t]);
+  }
+  if (patches.size()!=latents.size()) return failure("Qwen-Image: more reference latents than pictures");
+  ZERO_ASSIGN(pictures,linear(w.img_in,patches));
+  std::vector<float> x;
+  x.reserve(size_t(layout.tokens())*c.hidden);
+  for (size_t t=0;t<layout.tokens();++t) {
+    const auto& from=layout.picture[t]?pictures:rows;
+    const auto row=std::span(from).subspan(size_t(layout.source[t])*c.hidden,c.hidden);
+    x.insert(x.end(),row.begin(),row.end());
+  }
   ZERO_ASSIGN(time,time_rows(w,0.0f));
-  std::vector<std::array<float,3>> positions(tokens);
-  for (size_t t=0;t<tokens;++t) positions[t].fill(static_cast<float>(t));
   DitPrefix prefix;
-  prefix.tokens=static_cast<uint32_t>(tokens);
+  prefix.tokens=layout.tokens();
+  prefix.next=layout.next;
   prefix.keys.resize(c.layers);
   prefix.values.resize(c.layers);
   for (uint32_t i=0;i<c.layers;++i)
-    ZERO_CHECK(block_pass(w,w.blocks[i],x,time.modulation,positions,{},{},true,prefix.keys[i],prefix.values[i]));
+    ZERO_CHECK(block_pass(w,w.blocks[i],x,time.modulation,layout.positions,{},{},layout.visible,prefix.keys[i],prefix.values[i]));
   return prefix;
 }
 
@@ -135,16 +153,12 @@ Result<std::vector<float>> dit_step(const DitWeights& w, const DitPrefix& prefix
       patches[t*c.latent_channels+channel]=latent[channel*tokens+t];
   ZERO_ASSIGN(x,linear(w.img_in,patches));
   ZERO_ASSIGN(time,time_rows(w,sigma));
-  // Image rows and columns are centred; the sequence coordinate follows the text.
-  std::vector<std::array<float,3>> positions(tokens);
-  for (uint32_t row=0;row<height;++row)
-    for (uint32_t column=0;column<width;++column)
-      positions[size_t(row)*width+column]={static_cast<float>(prefix.tokens),
-          static_cast<float>(row)-static_cast<float>(height-height/2),
-          static_cast<float>(column)-static_cast<float>(width-width/2)};
+  std::vector<std::array<float,3>> positions;
+  append_picture(positions,prefix.next,height,width);
+  const std::vector<uint32_t> visible(tokens,static_cast<uint32_t>(prefix.tokens+tokens));
   std::vector<float> keys, values;
   for (uint32_t i=0;i<c.layers;++i)
-    ZERO_CHECK(block_pass(w,w.blocks[i],x,time.modulation,positions,prefix.keys[i],prefix.values[i],false,keys,values));
+    ZERO_CHECK(block_pass(w,w.blocks[i],x,time.modulation,positions,prefix.keys[i],prefix.values[i],visible,keys,values));
   ZERO_ASSIGN(scale,linear(w.norm_out,time.embedded));
   layer_norm_rows(x,c.hidden,1e-6f);
   scale_rows(x,scale,0,c.hidden);

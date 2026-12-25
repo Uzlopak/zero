@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 namespace zero::qwen_image {
 Result<std::vector<float>> linear(const Matrix& w, std::span<const float> input) {
@@ -57,19 +58,20 @@ void layer_norm_rows(std::span<float> x, uint32_t width, float epsilon) {
 }
 
 Result<std::vector<float>> attention(std::span<const float> q, std::span<const float> keys,
-    std::span<const float> values, uint32_t width, uint32_t head_dim, bool causal) {
+    std::span<const float> values, uint32_t width, uint32_t head_dim, std::span<const uint32_t> visible_keys) {
   if (!head_dim || !width || width%head_dim || q.size()%width || keys.size()%width || keys.empty() ||
       values.size()!=keys.size())
     return failure("Qwen-Image: attention shapes differ");
   const size_t queries=q.size()/width, positions=keys.size()/width, heads=width/head_dim;
-  if (causal && queries>positions) return failure("Qwen-Image: causal attention needs a key per query");
+  if (visible_keys.size()!=queries || std::ranges::any_of(visible_keys,[&](uint32_t n) { return !n || n>positions; }))
+    return failure("Qwen-Image: a query sees no key or keys past the end");
   const float scale=1.0f/std::sqrt(static_cast<float>(head_dim));
   std::vector<float> out(q.size(),0.0f);
   ZERO_CHECK(parallel_ranges(queries,4,[&](size_t first,size_t last)->Status {
     std::vector<float> weights(positions);
     for (size_t t=first;t<last;++t)
       for (size_t h=0;h<heads;++h) {
-        const size_t column=h*head_dim, visible=causal?t+1:positions;
+        const size_t column=h*head_dim, visible=visible_keys[t];
         float peak=-std::numeric_limits<float>::infinity();
         for (size_t p=0;p<visible;++p) {
           float dot=0;
@@ -86,5 +88,13 @@ Result<std::vector<float>> attention(std::span<const float> q, std::span<const f
     return {};
   }));
   return out;
+}
+
+Result<std::vector<float>> attention(std::span<const float> q, std::span<const float> keys,
+    std::span<const float> values, uint32_t width, uint32_t head_dim, bool causal) {
+  if (!width) return failure("Qwen-Image: attention shapes differ");
+  std::vector<uint32_t> visible(q.size()/width,static_cast<uint32_t>(keys.size()/width));
+  if (causal) std::iota(visible.begin(),visible.end(),1u);
+  return attention(q,keys,values,width,head_dim,visible);
 }
 }

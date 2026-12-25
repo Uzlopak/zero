@@ -28,7 +28,7 @@ Result<DitGpu::State::Tiled> DitGpu::State::upload(Result<TiledWeight> made) {
   ZERO_ASSIGN(buffer,device(tiled.words.size()*4));
   ZERO_CHECK(context->copy(buffer->mapped(),tiled.words.data(),buffer->size()));
   staging=std::move(tiled.words);
-  return Tiled{buffer,tiled.rows,tiled.columns,tiled.five};
+  return Tiled{buffer,tiled.rows,tiled.columns,tiled.type};
 }
 
 Result<DitGpu::State::Dense> DitGpu::State::upload_dense(const Matrix& w) {
@@ -76,8 +76,8 @@ Status DitGpu::State::upload_weights(const DitWeights& w) {
   ZERO_CHECK(constant(minus_one,&minus,4));
   for (const DitBlock& from:w.blocks) {
     Block b;
-    if (from.gate_up.type!=GgufType::Q4_K)
-      return failure("Qwen-Image DiT: gate and up have to be Q4_K",ErrorCode::unsupported);
+    if (from.gate_up.type!=GgufType::Q4_K && from.gate_up.type!=GgufType::Q8_0)
+      return failure("Qwen-Image DiT: gate and up have to be Q4_K or Q8_0",ErrorCode::unsupported);
     const Matrix *const heads[]={&from.to_q,&from.to_k,&from.to_v}, *const out[]={&from.to_out}, *const down[]={&from.out};
     ZERO_ASSIGN(qkv,upload(tile_weight(heads,std::move(staging))));
     ZERO_ASSIGN(mixed,upload(tile_weight(out,std::move(staging))));

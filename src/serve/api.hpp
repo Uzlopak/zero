@@ -103,6 +103,8 @@ class ServeApi {
   size_t sequence_count() const { return slots_.size(); }
   // Saves the sequence to the prompt cache file once no reply is running.
   [[nodiscard]] Status save_cache();
+  // Whether the call carries a valid API key, or none is configured.
+  bool authorized(const HttpCall&) const;
  private:
   friend class IdleServer;
   friend class zero::agent::Replay;

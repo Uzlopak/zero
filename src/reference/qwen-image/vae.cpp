@@ -50,7 +50,7 @@ Result<Image> residual(const ResidualBlock& block, const Image& x) {
 }
 
 // One head over all pixels, without a mask.
-Result<Image> attend(const VaeDecoder& v, const Image& x) {
+Result<Image> attend(const auto& v, const Image& x) {
   ZERO_ASSIGN(qkv,convolve(v.to_qkv,channel_norm(x,v.attention_gamma)));
   const size_t pixels=size_t(x.height)*x.width, width=x.channels;
   std::array<std::vector<float>,3> parts;
@@ -65,6 +65,32 @@ Result<Image> attend(const VaeDecoder& v, const Image& x) {
     for (size_t c=0;c<width;++c) planar.values[c*pixels+p]=mixed[p*width+c];
   ZERO_ASSIGN(out,convolve(v.projection,planar));
   ZERO_CHECK(add(out,x));
+  return out;
+}
+
+// The strided convolution pads only the right and bottom edge, so it is every second value, from 1 on, of the ordinary one.
+Image odd_pixels(const Image& in) {
+  Image out=blank(in.channels,in.height/2,in.width/2);
+  for (size_t c=0;c<out.channels;++c)
+    for (size_t y=0;y<out.height;++y)
+      for (size_t x=0;x<out.width;++x)
+        out.values[(c*out.height+y)*out.width+x]=in.values[(c*in.height+2*y+1)*in.width+2*x+1];
+  return out;
+}
+
+// AvgDown3D of one frame: the (channel, time, row, column) grid of 2x2 pixels, in groups of consecutive entries, one mean a
+// group. With temporal 2 the frame is the last time step and the one before is zero. Side 1 only groups channels.
+Image average_down(const Image& in, uint32_t channels, uint32_t temporal, uint32_t side) {
+  Image out=blank(channels,in.height/side,in.width/side);
+  const size_t group=size_t(in.channels)*temporal*side*side/channels;
+  for (size_t c=0;c<in.channels;++c)
+    for (size_t dy=0;dy<side;++dy)
+      for (size_t dx=0;dx<side;++dx) {
+        const size_t o=(((c*temporal+temporal-1)*side+dy)*side+dx)/group;
+        for (size_t y=0;y<out.height;++y)
+          for (size_t x=0;x<out.width;++x)
+            out.values[(o*out.height+y)*out.width+x]+=in.values[(c*in.height+y*side+dy)*in.width+x*side+dx]/float(group);
+      }
   return out;
 }
 
@@ -147,6 +173,39 @@ Result<Image> decode_latent(const VaeDecoder& v, const Image& latent) {
   x=channel_norm(x,v.head_gamma);
   silu(x);
   return convolve(v.head,x);
+}
+
+Result<Image> encode_image(const VaeEncoder& v, const Image& image) {
+  uint32_t reduction=1;
+  for (const DownBlock& down:v.down) if (down.resample.outputs) reduction*=2;
+  if (image.channels!=v.image_channels || !image.height || !image.width || image.height%reduction || image.width%reduction ||
+      image.values.size()!=size_t(image.channels)*image.height*image.width)
+    return failure("Qwen-Image VAE: image shape does not fit the encoder",ErrorCode::validation);
+  ZERO_ASSIGN(x,convolve(v.input,image));
+  for (const DownBlock& down:v.down) {
+    const Image input=x;
+    for (const ResidualBlock& block:down.residual) {
+      ZERO_ASSIGN(next,residual(block,x));
+      x=std::move(next);
+    }
+    if (down.resample.outputs) {
+      ZERO_ASSIGN(full,convolve(down.resample,x));
+      x=odd_pixels(full);
+    }
+    ZERO_CHECK(add(x,average_down(input,x.channels,down.temporal,down.resample.outputs?2:1)));
+  }
+  ZERO_ASSIGN(before,residual(v.middle_first,x));
+  ZERO_ASSIGN(attended,attend(v,before));
+  ZERO_ASSIGN(after,residual(v.middle_second,attended));
+  x=channel_norm(after,v.head_gamma);
+  silu(x);
+  ZERO_ASSIGN(head,convolve(v.head,x));
+  ZERO_ASSIGN(moments,convolve(v.quant,head));
+  Image latent=blank(v.latent_channels,moments.height,moments.width);
+  const size_t pixels=size_t(latent.height)*latent.width;
+  for (size_t c=0;c<latent.channels;++c)
+    for (size_t p=0;p<pixels;++p) latent.values[c*pixels+p]=(moments.values[c*pixels+p]-v.mean[c])/v.deviation[c];
+  return latent;
 }
 
 std::vector<uint8_t> image_bytes(const Image& image) {

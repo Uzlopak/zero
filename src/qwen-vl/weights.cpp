@@ -31,6 +31,11 @@ Result<WeightPlan> plan_weight_spans(std::span<const GgufTensor> tensors, uint64
   return plan;
 }
 
+Result<ValidatedWeights> plan_deepstack_weights(const GgufFile& file, size_t staging_bytes) {
+  ZERO_ASSIGN(config, validate_deepstack_projector(file));
+  ZERO_ASSIGN(plan, plan_weight_spans(file.tensors(), file.mapped_size(), staging_bytes));
+  return ValidatedWeights{std::move(config), std::move(plan)};
+}
 Result<ValidatedWeights> plan_projector_weights(const GgufFile& file, const DecoderVisionConfig& decoder,
                                                 size_t staging_bytes) {
   ZERO_ASSIGN(config, validate_projector(file, decoder));
@@ -56,6 +61,10 @@ Result<ProjectorWeights> ProjectorWeights::load(ZeContext& context, const GgufFi
                                                 const Qwen4Config& config, const Tokenizer& tokenizer,
                                                 size_t staging_bytes) {
   ZERO_ASSIGN(validated, plan_projector_weights(file, decoder, config, tokenizer, staging_bytes));
+  return upload(context, file, std::move(validated));
+}
+Result<ProjectorWeights> ProjectorWeights::load_deepstack(ZeContext& context, const GgufFile& file, size_t staging_bytes) {
+  ZERO_ASSIGN(validated, plan_deepstack_weights(file, staging_bytes));
   return upload(context, file, std::move(validated));
 }
 Result<ProjectorWeights> ProjectorWeights::upload(ZeContext& context, const GgufFile& file,

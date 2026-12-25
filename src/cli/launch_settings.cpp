@@ -12,7 +12,7 @@ constexpr std::array<std::string_view,launch_keys> names{
 Result<LaunchSettings> LaunchSettings::create(std::vector<std::string> tables) {
   if (tables.empty()) return failure("no engram table (*.gguf_file) found");
   LaunchSettings s;
-  s.choices_={{{"qwen4","qwen-image"},{"on","off"},{"on","off"},{"off","mtp","dflash2","ngram","ngram+mtp","ngram+dflash2"},
+  s.choices_={{{"qwen4","qwen-image","qwen4 + qwen-image"},{"on","off"},{"on","off"},{"off","mtp","dflash2","ngram","ngram+mtp","ngram+dflash2"},
                {"auto","1","2","3","4","5","6","7"},std::move(tables),
                {"8192","16384","32768","65536","131072","262144","524288","1048576"},{"1","2","3","4","5","6","7","8"},
                {"nvfp4","f32"},{"all","32","64","128"},{"none","ram","disk"},{"512","1024","2048","4096","8192"},
@@ -119,11 +119,17 @@ std::vector<std::string> LaunchSettings::model_arguments(const LaunchPaths& path
 }
 
 std::vector<std::string> LaunchSettings::arguments(const LaunchPaths& paths) const {
-  if (image())
-    return {"--diffusion-model",paths.image_dir+"/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf",
+  std::vector<std::string> pictures{"--diffusion-model",paths.image_dir+"/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf",
+            "--diffusion-model",paths.image_dir+"/qwen-image-2.1-Q8_0.gguf",
             "--llm",paths.image_dir+"/Qwen-Image-2.1-Turbo-Uncensored-Q8_0.gguf",
-            "--vae",paths.image_dir+"/qwen_image_2.1_vae_bf16.safetensors","--port",std::string(value(LaunchKey::port))};
+            "--vae",paths.image_dir+"/qwen_image_2.1_vae_bf16.safetensors",
+            "--image-mmproj",paths.image_dir+"/mmproj-Qwen3VL-8B-Instruct-F16.gguf"};
+  if (image()) {
+    pictures.insert(pictures.end(),{"--port",std::string(value(LaunchKey::port))});
+    return pictures;
+  }
   auto args=model_arguments(paths);
+  if (both()) args.insert(args.end(),pictures.begin(),pictures.end());
   const auto kv=std::ranges::find(args,"-ctk");
   args.insert(kv,{"--parallel",std::string(value(LaunchKey::parallel))});
   if (value(LaunchKey::think)=="on") args.push_back("--think");

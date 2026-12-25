@@ -37,15 +37,17 @@ void IdleServer::cancel() {
 IdleServer::Use::~Use() {
   std::lock_guard lock(owner.mutex_);
   if (activity) owner.deadline_=Clock::now()+owner.timeout_;
+  if (holds) --owner.holders_;
   --owner.users_;
   owner.changed_.notify_all();
 }
 
 bool IdleServer::with_live(const std::function<void(ServeApi&)>& work) {
   std::unique_lock lock(mutex_);
-  if (!live_ || releasing_) return false;
+  if (!live_ || releasing_ || exclusive_) return false;
   ++users_;
-  Use use{*this};
+  ++holders_;
+  Use use{*this,false,true};
   auto* api=live_.get();
   lock.unlock();
   work(*api);
@@ -72,7 +74,8 @@ Status IdleServer::save_cache() {
   changed_.wait(lock,[&] {return !releasing_ && !users_;});
   if (!live_) return {};
   ++users_;
-  Use use{*this};
+  ++holders_;
+  Use use{*this,false,true};
   auto* model=live_.get();
   lock.unlock();
   return model->save_cache();
@@ -81,7 +84,7 @@ Status IdleServer::save_cache() {
 void IdleServer::monitor() {
   std::unique_lock lock(mutex_);
   while (!stopping_) {
-    changed_.wait(lock,[&] {return stopping_ || (live_ && !users_);});
+    changed_.wait(lock,[&] {return stopping_ || (timeout_.count() && live_ && !users_);});
     if (stopping_) break;
     const auto due=deadline_;
     if (changed_.wait_until(lock,due,[&] {return stopping_ || users_ || due!=deadline_;})) continue;
@@ -110,16 +113,72 @@ void IdleServer::monitor() {
   }
 }
 
-ServeApi* IdleServer::wake() {
+Status IdleServer::exclusive(const std::function<bool()>& wanted,const std::function<bool()>& fits,
+                             const std::function<Status()>& work) {
+  {
+    std::lock_guard lock(mutex_);
+    ++users_;
+  }
+  // Declared before the lock, as it takes the mutex when it ends.
+  Use use{*this};
   std::unique_lock lock(mutex_);
-  if (releasing_) {
-    ++waiting_;
-    changed_.notify_all();
-    changed_.wait(lock,[&] {return stopping_ || !releasing_;});
-    --waiting_;
+  const auto wait=[&](auto ready) {
+    // The client's leaving is not announced, so look for it now and then.
+    while (!stopping_ && !ready()) {
+      changed_.wait_for(lock,std::chrono::milliseconds(200));
+      lock.unlock();
+      const bool still=wanted();
+      lock.lock();
+      if (!still) return false;
+    }
+    return !stopping_;
+  };
+  if (!wait([&] {return !exclusive_;})) return failure("cancelled");
+  exclusive_=true;
+  struct End {
+    IdleServer& owner;
+    std::unique_lock<std::mutex>& lock;
+    ~End() {
+      if (!lock.owns_lock()) lock.lock();
+      owner.exclusive_=false;
+      owner.changed_.notify_all();
+    }
+  } end{*this,lock};
+  if (!wait([&] {return !holders_ && !releasing_ && !wake_;})) return failure("cancelled");
+  if (live_ && !fits()) {
+    auto model=std::move(live_);
+    lock.unlock();
+    if (const auto saved=model->save_cache();!saved) {
+      lock.lock();
+      live_=std::move(model);
+      return failure("could not save the prompt cache before unloading the chat model: "+saved.error().message,saved.error().code);
+    }
+    model.reset();
+    if (metadata_.options_.log) metadata_.options_.log("model released to make room for an image");
+  } else lock.unlock();
+  return work();
+}
+
+ServeApi* IdleServer::wake(Use& use) {
+  std::unique_lock lock(mutex_);
+  const auto hold=[&]() -> ServeApi* {
+    if (!live_) return nullptr;
+    ++holders_;
+    use.holds=true;
+    return live_.get();
+  };
+  if (use.holds) return stopping_?nullptr:live_.get();
+  // Either can begin while waiting for the other.
+  while (!stopping_ && (exclusive_ || releasing_)) {
+    if (releasing_) {
+      ++waiting_;
+      changed_.notify_all();
+      changed_.wait(lock,[&] {return stopping_ || !releasing_;});
+      --waiting_;
+    } else changed_.wait(lock,[&] {return stopping_ || !exclusive_;});
   }
   if (stopping_) return nullptr;
-  if (live_) return live_.get();
+  if (live_) return hold();
   if (wake_) {
     // All clients of one attempt see the same failure, even if a later request retries it.
     const auto current=wake_;
@@ -127,7 +186,11 @@ ServeApi* IdleServer::wake() {
     changed_.notify_all();
     changed_.wait(lock,[&] {return stopping_ || current->complete;});
     --waiting_;
-    return stopping_ || current->failed ? nullptr : live_.get();
+    if (stopping_ || current->failed) return nullptr;
+    if (live_ && !exclusive_ && !releasing_) return hold();
+    // A picture took the model before this caller got it.
+    lock.unlock();
+    return wake(use);
   }
   wake_=std::make_shared<Wake>();
   lock.unlock();
@@ -141,10 +204,11 @@ ServeApi* IdleServer::wake() {
   wake_->complete=true;
   wake_.reset();
   changed_.notify_all();
-  return live_.get();
+  return hold();
 }
 
 void IdleServer::handle(const HttpCall& call,Responder& out) {
+  if (side_ && side_(call,out)) return;
   std::unique_lock lock(mutex_);
   if (stopping_) {
     lock.unlock();
@@ -152,13 +216,17 @@ void IdleServer::handle(const HttpCall& call,Responder& out) {
   }
   ++users_;
   Use use{*this};
-  auto* control=live_ ? live_.get() : &metadata_;
+  auto* control=live_ && !exclusive_ ? live_.get() : &metadata_;
+  if (control!=&metadata_) {
+    ++holders_;
+    use.holds=true;
+  }
   changed_.notify_all();
   lock.unlock();
   AudioUpload upload;
   if (control->handle_control(call,out,upload) || !out.alive()) return;
   use.activity=true;
-  auto* api=wake();
+  auto* api=wake(use);
   if (!api) return ServeApi::reject(out,503,"model unavailable","model_unavailable");
   if (out.alive()) api->handle_model(call,out,upload);
 }

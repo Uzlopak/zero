@@ -68,7 +68,8 @@ rest goes to stage 2. There is no final norm.
 
 ## Stage 2: diffusion transformer (DiT)
 
-32 blocks, Q4_K and Q5_K projections. The text and the image tokens are handled
+32 blocks. The Turbo file has Q4_K and Q5_K projections, the normal model's file Q8_0;
+each type has its own kernels. The normal model runs with `--sigmas flux --steps 40`. The text and the image tokens are handled
 in two passes: the text once, then the image once per denoising step, attending
 to the text's saved keys and values.
 
@@ -120,12 +121,12 @@ After the last step `dit_rows` turns the rows back into planar channels.
 | # | Kernel | Purpose |
 |---:|---|---|
 | 1 | `dit_norm_pack` | Gated add of the block before; LayerNorm and scale; pack as INT16 |
-| 2 | `dit_heads_q4k` or `_q5k` | Q, K and V projections, query and key norms, rotary positions, FP16 attention operands |
+| 2 | `dit_heads_q4k`, `_q5k` or `_q8` | Q, K and V projections, query and key norms, rotary positions, FP16 attention operands |
 | 3 | `dit_attn_pack` | Attention to the text's keys, then the image's; pack as INT16 |
-| 4 | `dit_proj_q4k` or `_q5k` | Output projection |
+| 4 | `dit_proj_q4k`, `_q5k` or `_q8` | Output projection |
 | 5 | `dit_norm_pack` | Gated add; LayerNorm and scale; pack as INT16 |
-| 6 | `dit_swiglu` | Gate and up projections, SiLU(gate) × up, pack as INT16 |
-| 7 | `dit_proj_q4k` | Down projection |
+| 6 | `dit_swiglu` (Q4_K) or `dit_swiglu_q8` | Gate and up projections, SiLU(gate) × up, pack as INT16 |
+| 7 | `dit_proj_q4k` or `_q8` | Down projection |
 
 The last block's gated add is a `dit_rows` after it. In the text pass the last block
 stops after `dit_heads`, as only its keys and values are read again.
@@ -135,7 +136,7 @@ stops after `dit_heads`, as only its keys and values are read again.
 - INT16 activations: per 16 tokens and 32 channels 1,152 bytes: 16 scales, 16 sums,
   then high and low bytes of tokens 0-3, 8-11, 4-7 and 12-15.
 - Weights: per 64 rows and 32 columns one piece, see `dit_tiles.hpp`. Q4_K nibbles go
-  to `dpasw` as they are.
+  and Q8_0 bytes go to `dpasw` as they are; Q8_0 has no minimum to add.
 - Keys and values share a buffer: 8,192 bytes per head and 16 tokens, in the order
   `dit_attn_pack` reads them.
 - Positions: `dit_rope` writes a table of cos and sin once per image, for the text

@@ -1,6 +1,5 @@
 // Records the whole decoder as one batch and runs it.
 #include "qwen-image/vae_gpu_state.hpp"
-#include <array>
 #include <cstring>
 
 namespace zero::qwen_image {
@@ -24,7 +23,7 @@ Status VaeGpu::State::record(const VaeDecoder& v) {
   ZERO_CHECK(release(entry));
   recording->set_section("middle");
   ZERO_ASSIGN(before,residual("middle.0",v.middle_first,*x,shape));
-  ZERO_CHECK(attend(v,*before,shape));
+  ZERO_CHECK(attend(v.attention_gamma,v.to_qkv,v.projection,*before,shape));
   ZERO_ASSIGN(stream,residual("middle.2",v.middle_second,*before,shape));
 
   for (size_t i=0;i<v.up.size();++i) {
@@ -84,27 +83,11 @@ Result<std::unique_ptr<VaeGpu>> VaeGpu::create(ZeContext& context, const std::st
     return failure("Qwen-Image VAE: unsupported decoder or size",ErrorCode::unsupported);
   std::unique_ptr<VaeGpu> gpu(new VaeGpu);
   State& s=*gpu->state_;
-  s.context=&context;
+  ZERO_CHECK(s.load(context,directory));
   s.latent_height=latent_height; s.latent_width=latent_width; s.latent_channels=v.latent_channels;
-  constexpr std::array<const char*,State::kernels> names{"vae_conv","vae_prep","vae_dup","vae_latent","vae_rgba",
-      "vae_attn_pack","vae_attn_scores","vae_softmax","vae_attn_values","vae_border","vae_conv_prep"};
-  for (const char* name:names) {
-    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
-    s.loaded.push_back(std::move(kernel));
-  }
   ZERO_ASSIGN(noise,ZeBuffer::create(context,size_t(v.latent_channels)*latent_height*latent_width*4));
   s.noise=std::move(noise);
-  ZERO_ASSIGN(batch,ZeBatch::create(context,512));
-  s.recording.emplace(std::move(batch));
-  s.planning=true;
-  s.activations.emplace(context,Scratch::Mode::plan);
-  ZERO_CHECK(s.record(v));
-  const size_t activations=s.activations->used();
-  s.planning=false;
-  s.activations.emplace(context);
-  ZERO_CHECK(s.activations->reserve(activations));
-  ZERO_CHECK(s.record(v));
-  ZERO_CHECK(s.recording->prepare());
+  ZERO_CHECK(s.record_twice([&] { return s.record(v); }));
   return gpu;
 }
 
@@ -118,22 +101,10 @@ Result<std::vector<uint8_t>> VaeGpu::decode(std::span<const float> values, bool 
   return std::vector<uint8_t>(bytes,bytes+s.pixels.size());
 }
 
-Result<std::vector<float>> VaeGpu::values() const {
-  State& s=*state_;
-  if (!s.image) return failure("Qwen-Image VAE: nothing was recorded");
-  std::vector<float> blocked(s.output.values());
-  ZERO_CHECK(s.context->copy(blocked.data(),s.image->mapped(),blocked.size()*4));
-  return from_planes(s.output,blocked);
-}
-
+Result<std::vector<float>> VaeGpu::values() const { return state_->output_values(); }
 uint32_t VaeGpu::height() const { return state_->output.height; }
 uint32_t VaeGpu::width() const { return state_->output.width; }
-size_t VaeGpu::device_bytes() const {
-  size_t total=0;
-  for (const auto& [name,buffer]:state_->buffers) total+=buffer.size();
-  total+=state_->activations->reserved();
-  return total;
-}
+size_t VaeGpu::device_bytes() const { return state_->device_bytes(); }
 Result<ZeBatch::Times> VaeGpu::timings() const { return state_->recording->timings(); }
 const ZeBatch& VaeGpu::batch() const { return *state_->recording; }
 }

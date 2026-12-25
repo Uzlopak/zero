@@ -182,6 +182,13 @@ kernels:
         offset:          152
         size:            4
         addrmode:        bindless
+      - arg_type:        arg_bypointer
+        offset:          156
+        size:            4
+        arg_index:       14
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
   - name:            Intel_Symbol_Table_Void_Program
     execution_env:
       disable_mid_thread_preemption: true
@@ -279,5 +286,11 @@ kernels_misc_info:
         access_qualifier: NONE
         type_name:       'float;4'
         type_qualifiers: NONE
+      - index:           14
+        name:            positions
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float*;8'
+        type_qualifiers: restrict const
 l1_cache_policy: wbp
 ...

@@ -1,5 +1,4 @@
 #include "format/qwen4_decode.hpp"
-#include "reference/base/ops.hpp"
 #include "reference/qwen-image/ops.hpp"
 #include "reference/qwen-image/text.hpp"
 #include <algorithm>
@@ -7,7 +6,23 @@
 
 namespace zero::qwen_image {
 namespace {
-Status block_pass(const TextConfig& c, const TextBlock& block, std::vector<float>& x, float rope_base) {
+// M-RoPE: pair p is values p and p + dims / 2 of a head, turned by the token's position on that pair's axis.
+void rotate(std::vector<float>& x, uint32_t heads, uint32_t dims, std::span<const std::array<uint32_t,3>> positions,
+            float base) {
+  for (size_t t=0;t<positions.size();++t)
+    for (uint32_t head=0;head<heads;++head) {
+      float* v=x.data()+(t*heads+head)*dims;
+      for (uint32_t p=0;p<dims/2;++p) {
+        const float angle=float(positions[t][mrope_axis(p)])*std::pow(base,-2.0f*float(p)/float(dims));
+        const float cosine=std::cos(angle), sine=std::sin(angle), a=v[p], b=v[p+dims/2];
+        v[p]=a*cosine-b*sine;
+        v[p+dims/2]=a*sine+b*cosine;
+      }
+    }
+}
+
+Status block_pass(const TextConfig& c, const TextBlock& block, std::vector<float>& x,
+                  std::span<const std::array<uint32_t,3>> positions, float rope_base) {
   const size_t tokens=x.size()/c.hidden;
   std::vector<float> h=x;
   ZERO_ASSIGN(attn_norm,decode_vector(block.attn_norm));
@@ -19,12 +34,8 @@ Status block_pass(const TextConfig& c, const TextBlock& block, std::vector<float
   ZERO_ASSIGN(k_norm,decode_vector(block.k_norm));
   rms_norm_rows(q,q_norm,1e-6f);
   rms_norm_rows(k,k_norm,1e-6f);
-  for (size_t at=0;at<q.size();at+=c.head_dim)
-    ZERO_CHECK(ref_rope(std::span(q).subspan(at,c.head_dim),
-        static_cast<uint32_t>(at/(size_t(c.heads)*c.head_dim)),c.head_dim,rope_base));
-  for (size_t at=0;at<k.size();at+=c.head_dim)
-    ZERO_CHECK(ref_rope(std::span(k).subspan(at,c.head_dim),
-        static_cast<uint32_t>(at/(size_t(c.kv_heads)*c.head_dim)),c.head_dim,rope_base));
+  rotate(q,c.heads,c.head_dim,positions,rope_base);
+  rotate(k,c.kv_heads,c.head_dim,positions,rope_base);
   // Grouped-query attention: query head h reads key/value head h / group.
   const size_t width=size_t(c.heads)*c.head_dim, group=c.heads/c.kv_heads;
   std::vector<float> keys(tokens*width), values(tokens*width);
@@ -50,7 +61,7 @@ Status block_pass(const TextConfig& c, const TextBlock& block, std::vector<float
 }
 
 Result<std::vector<float>> encode_text(const TextWeights& w, std::span<const uint32_t> tokens, uint32_t drop,
-                                       float rope_base) {
+                                       std::span<const TextImage> images, float rope_base) {
   const TextConfig& c=w.config;
   if (drop>=tokens.size()) return failure("Qwen-Image: no prompt tokens left");
   ZERO_ASSIGN(row_bytes,qwen4_row_bytes(w.embedding.type,c.hidden));
@@ -62,7 +73,16 @@ Result<std::vector<float>> encode_text(const TextWeights& w, std::span<const uin
     ZERO_CHECK(qwen4_decode_row(w.embedding.type,w.embedding.raw.subspan(tokens[t]*row_bytes,row_bytes),
                                 std::span(x).subspan(t*c.hidden,c.hidden)));
   }
-  for (const TextBlock& block:w.blocks) ZERO_CHECK(block_pass(c,block,x,rope_base));
+  ZERO_CHECK(check_images(images,c.hidden,c.layers));
+  ZERO_ASSIGN(positions,text_positions(static_cast<uint32_t>(tokens.size()),images));
+  for (const TextImage& image:images)
+    std::ranges::copy(image.rows,x.begin()+static_cast<std::ptrdiff_t>(size_t(image.start)*c.hidden));
+  for (size_t layer=0;layer<w.blocks.size();++layer) {
+    ZERO_CHECK(block_pass(c,w.blocks[layer],x,positions,rope_base));
+    for (const TextImage& image:images)
+      if (layer<image.deep.size())
+        for (size_t i=0;i<image.deep[layer].size();++i) x[size_t(image.start)*c.hidden+i]+=image.deep[layer][i];
+  }
   x.erase(x.begin(),x.begin()+static_cast<std::ptrdiff_t>(size_t(drop)*c.hidden));
   return x;
 }

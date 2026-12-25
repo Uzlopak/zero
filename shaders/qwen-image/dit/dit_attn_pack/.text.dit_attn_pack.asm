@@ -2,6 +2,7 @@
 // output projection. FP16 operands, FP32 sums. Args: q, prefix, image, words, m, prefix_count, image_count, heads, causal.
 // A thread: one head, 8 queries. 64 threads a group: 512 queries of one head, so a core loads each key and value once.
 // Grid (query tiles / 64, heads). Threads 2n and 2n + 1 share keys and values: each loads half of the rows (dpasw).
+// causal: image is a list instead, how many keys each query may see: [m rounded up to 16] uint32; image_count is 0.
 // Jumps depend on the counts, causal and the group of keys, which are the same in both.
 //
 // q[head][query tile of 8, their number rounded up to even][8 dim groups of 16]: 8 registers, dword i * 8 + l = dims 2i, 2i + 1
@@ -165,13 +166,15 @@ LGroup:
         mul (8|M0) r31.0<1>:f r31.0<1;1,0>:f 0x3DB504F3:f
 (W&f0.0) cmp (1|M0) (eq)f0.0 null<1>:ud r1.4<0;1,0>:ud 0x0:ud {I@1}
 (W&f0.0) jmpi LAll
-// r6: how many keys of this source the lane's query may see, all of them or those up to its own index
-(W)     mov (8|M0) r6.0<1>:uw 0x76543210:uv {A@1}
-        mov (8|M0) r6.0<1>:d r6.0<1;1,0>:uw {A@1}
-(W)     shl (1|M0) r2.4<1>:ud r2.5<0;1,0>:ud 3:w {A@1}
-        add3 (8|M0) r6.0<1>:d r6.0<1;0>:d r2.4<0;0>:d 1:w {A@1}
-        cmp (8|M0) (eq)f0.0 null<1>:ud r1.4<0;1,0>:ud 0x0:ud {A@1}
-(f0.0)  mov (8|M0) r6.0<1>:d r2.3<0;1,0>:d {A@1}
+// r6: how many keys of this source the lane's query may see: all of them, or with causal as many as the list says
+        mov (8|M0) r6.0<1>:d r2.3<0;1,0>:d {A@1}
+(W)     cmp (1|M0) (eq)f0.0 null<1>:ud r1.4<0;1,0>:ud 0x0:ud {A@1}
+(W&f0.0) jmpi LLimit
+(W)     shl (1|M0) r5.0<1>:ud r2.5<0;1,0>:ud 5:w {A@1}
+(W)     send.ugm (1|M0) r6 r5 null:0 a0.2 0x2210C500 {ExBSO,A@1,$8}
+        sync.nop null {$8.dst}
+        sync.nop null {$8.src}
+LLimit:
         sel (8|M0) (lt)f0.0 r6.0<1>:d r6.0<1;1,0>:d r2.3<0;1,0>:d {A@1}
 (W)     mov (1|M0) r2.4<1>:ud r2.2<0;1,0>:ud {A@1}
 (W)     mov (1|M0) a0.8<1>:uw 512:uw {A@1}

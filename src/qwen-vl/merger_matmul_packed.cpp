@@ -4,7 +4,7 @@ namespace zero::vl {
 Status record_merger_matmul_packed(ZeContext& ctx,ZeBatch& batch,const ZeKernel& kernel,VisionGrid grid,uint32_t width,
                                    const ZeBuffer& input,const ZeBuffer& weights,const ZeBuffer& output) {
   const uint64_t rows=uint64_t(grid.width)*grid.height;
-  if(!rows || rows>1024 || (width!=4608 && width!=2048)) return failure("invalid merger shape",ErrorCode::validation);
+  if(!rows || rows>1024 || (width!=4608 && width!=2048 && width!=4096)) return failure("invalid merger shape",ErrorCode::validation);
   for(const ZeBuffer* b : {&input,&weights,&output}) if(b->allocation_context()!=ctx.context() || uintptr_t(b->mapped())%4) return failure("invalid merger buffer",ErrorCode::validation);
   const std::less<const uint8_t*> before;
   auto overlap=[&](const ZeBuffer& a,const ZeBuffer& b) {return before(a.data<uint8_t>(),b.data<uint8_t>()+b.size()) && before(b.data<uint8_t>(),a.data<uint8_t>()+a.size());};

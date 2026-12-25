@@ -1,4 +1,4 @@
-// The whole decoder against the CPU reference, on a small random model: a block that changes width, both kinds of
+// The whole decoder and encoder against the CPU reference, on a small random model: a block that changes width, both kinds of
 // upsampling shortcut, the attention block, blocks wide enough for vae_conv_prep and widths that are not multiples of the kernels' tiles.
 #include "core/test_support.hpp"
 #include "qwen-image/vae_gpu.hpp"
@@ -42,11 +42,52 @@ VaeDecoder model() {
   v.head_gamma=gamma(128); v.head=conv(4,128,3);
   return v;
 }
+// Both shortcuts, one with a change of width, and a last block that keeps the size.
+VaeEncoder encoder() {
+  VaeEncoder v;
+  v.latent_channels=32; v.image_channels=4;
+  v.mean=random(32,1.0f); v.deviation=gamma(32);
+  v.input=conv(32,4,3);
+  v.down={{{block(32,32)},conv(32,32,3),1},{{block(32,64),block(64,64)},conv(64,64,3),2},{{block(64,64)},{},1}};
+  v.middle_first=block(64,64); v.middle_second=block(64,64);
+  v.attention_gamma=gamma(64); v.to_qkv=conv(192,64,1); v.projection=conv(64,64,1);
+  v.head_gamma=gamma(64); v.head=conv(64,64,3); v.quant=conv(64,64,1);
+  return v;
+}
+
+void encodes(ZeContext& context, const char* kernels) {
+  const VaeEncoder v=encoder();
+  for (const auto& [height,width]:{std::pair{16u,16u},std::pair{20u,72u},std::pair{8u,140u}}) {
+    auto gpu=test_value(VaeEncoderGpu::create(context,kernels,v,height,width));
+    // Two pictures through one recording.
+    for (int pass=0;pass<2;++pass) {
+      std::vector<uint8_t> rgba(size_t(height)*width*4);
+      for (uint8_t& b:rgba) b=uint8_t(rng());
+      Image picture{4,height,width,std::vector<float>(rgba.size())};
+      for (size_t p=0;p<size_t(height)*width;++p)
+        for (size_t c=0;c<4;++c) picture.values[c*height*width+p]=float(rgba[p*4+c])/127.5f-1.0f;
+      const auto got=test_value(gpu->encode(rgba));
+      const auto want=test_value(encode_image(v,picture));
+      test_require(got.size()==want.values.size() && want.height==height/4 && want.width==width/4,"latent size");
+      double error=0, norm=0;
+      for (size_t i=0;i<got.size();++i) {
+        error+=std::pow(double(got[i])-want.values[i],2);
+        norm+=std::pow(double(want.values[i]),2);
+      }
+      const double relative=std::sqrt(error/norm);
+      std::cout<<"encode "<<height<<'x'<<width<<": relative rms "<<relative<<'\n';
+      test_require(relative<3e-3,"encode differs from the reference");
+    }
+    test_require(!gpu->encode(std::vector<uint8_t>(3)),"a wrong picture size is rejected");
+  }
+  test_require(!VaeEncoderGpu::create(context,kernels,v,18,16),"a side that cannot be halved twice is rejected");
+}
 }
 
 int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen_image_vae_gpu_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
+  encodes(*context,argv[1]);
   const VaeDecoder v=model();
   for (const auto& [height,width]:{std::pair{4u,4u},std::pair{5u,18u},std::pair{2u,34u}}) {
     auto gpu=test_value(VaeGpu::create(*context,argv[1],v,height,width));

@@ -70,6 +70,25 @@ int main(int argc, char** argv) {
       // Attention runs in FP16: 3e-4 to 5e-4 here, 6e-5 without it. A wrong RoPE base moves the output by 0.5.
       test_require(error<2e-3,"hidden states differ from the reference");
     }
+    if (length>=21) {
+      // Two pictures, with additions after one and after both layers.
+      const auto& c=model.w.config;
+      std::vector<TextImage> images(2);
+      images[0]={2,2,4,qwen4_test_noise(rng,8*c.hidden,0.02f),{qwen4_test_noise(rng,8*c.hidden,0.02f)}};
+      images[1]={12,3,2,qwen4_test_noise(rng,6*c.hidden,0.02f),{qwen4_test_noise(rng,6*c.hidden,0.02f),qwen4_test_noise(rng,6*c.hidden,0.02f)}};
+      std::vector<uint32_t> tokens(length,5);
+      const auto want=test_value(encode_text(model.w,tokens,1,images));
+      const double error=relative(test_value(gpu->encode(tokens,1,images)),want);
+      // The same pictures laid out as one row have the same values but other positions.
+      auto flat=images;
+      flat[0].height=1; flat[0].width=8;
+      const double moved=relative(test_value(encode_text(model.w,tokens,1,flat)),want);
+      std::cout<<length<<" tokens with pictures: relative rms "<<error<<", other positions move "<<moved<<'\n';
+      test_require(moved>1e-2,"the positions barely matter");
+      test_require(error<2e-3,"hidden states with pictures differ from the reference");
+      images[1].start=9;
+      test_require(!gpu->encode(tokens,1,images),"pictures over each other are rejected");
+    }
     test_require(!gpu->encode(std::vector<uint32_t>(length+1),0),"a wrong prompt length is rejected");
   }
 }

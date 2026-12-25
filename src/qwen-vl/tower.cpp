@@ -57,15 +57,15 @@ Status Tower::ensure(uint32_t rows) {
   scratch_f32_=std::move(f32); scratch_f16_=std::move(f16); qkv_=std::move(qkv); packed_=std::move(packed); capacity_rows_=rows;
   return {};
 }
-Result<ZeBatch> Tower::record(std::span<const VisionGrid> grids,VisionGrid grid) {
+Result<ZeBatch> Tower::record(std::span<const VisionGrid> grids,VisionGrid grid,uint32_t first,uint32_t last) {
   // Reserve for both attention dispatches and the four-dispatch MLP variant.
-  ZERO_ASSIGN(batch,ZeBatch::create(ctx_,ProjectorConfig::layers*(11+2*uint32_t(grids.size()-1))));
+  ZERO_ASSIGN(batch,ZeBatch::create(ctx_,(last-first)*(11+2*uint32_t(grids.size()-1))));
   const bool small=uint64_t(grid.width)*grid.height*4<32;
   const bool direct=!small && kernels_.attention.info().name=="vl_attention_packed_out";
   const auto& rope=!small && kernels_.attention_interleave && kernels_.attention_interleave->info().name=="vl_rope_interleave"
       ? *kernels_.attention_interleave : kernels_.rope;
-  const ZeBuffer* residual=&input_;
-  for(uint32_t i=0;i<ProjectorConfig::layers;++i) {
+  const ZeBuffer* residual=first?&output_:&input_;
+  for(uint32_t i=first;i<last;++i) {
     const auto& l=layers_[i];
     batch.set_section("vision.block."+std::to_string(i));
     ZERO_CHECK(record_block_input(ctx_,batch,kernels_.norm_pack,kernels_.qkv,rope,grid,*residual,
@@ -110,6 +110,27 @@ Result<const ZeBuffer*> Tower::run(VisionGrid grid,const ZeBuffer& input,bool re
     if(before(source,p+internal->size()) && before(p,source+input.size())) return failure("tower input overlaps internal workspace");
   }
   return run_group({&grid,1},[&](size_t,const ZeBuffer& dst) { return ctx_.copy(dst.mapped(),input.mapped(),dst.size()); },reuse);
+}
+Status Tower::run_tapped(VisionGrid grid,const Writer& write,std::span<const uint32_t> blocks,const Tap& tap) {
+  ZERO_ASSIGN(cells,tower_cells({&grid,1}));
+  if(!write || !tap || blocks.empty() || blocks.back()+1!=ProjectorConfig::layers)
+    return failure("tower taps must end at the last block");
+  for(size_t i=1;i<blocks.size();++i) if(blocks[i]<=blocks[i-1]) return failure("tower taps must ascend");
+  ZERO_CHECK(ensure(cells*4));
+  const size_t bytes=size_t(cells)*4*1152*4;
+  ZERO_ASSIGN(input,ZeBuffer::view(input_,0,bytes));
+  ZERO_CHECK(write(0,input));
+  ZERO_ASSIGN(rows,ZeBuffer::view(output_,0,bytes));
+  ZERO_ASSIGN(scratch,ZeBuffer::view(post_attention_,0,bytes));
+  uint32_t next=0;
+  for(const uint32_t block:blocks) {
+    ZERO_ASSIGN(batch,record({&grid,1},grid,next,block+1));
+    ZERO_CHECK(batch.run(DispatchTrace::current()!=nullptr));
+    // The input is only read by block 0, so it is free from here on.
+    ZERO_CHECK(tap(block,rows,input,scratch));
+    next=block+1;
+  }
+  return {};
 }
 Result<const ZeBuffer*> Tower::run_group(std::span<const VisionGrid> grids,const Writer& write,bool reuse) {
   ZERO_ASSIGN(cells,tower_cells(grids));

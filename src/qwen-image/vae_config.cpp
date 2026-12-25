@@ -82,6 +82,70 @@ class Source {
  private:
   std::unordered_map<std::string,const SafeTensor*> named_;
 };
+
+// The published statistics belong to the 64-channel latent; other widths (tests) stay as they are.
+void statistics(auto& v) {
+  v.mean.assign(v.latent_channels,0.0f);
+  v.deviation.assign(v.latent_channels,1.0f);
+  if (v.latent_channels!=latent_mean.size()) return;
+  std::copy(latent_mean.begin(),latent_mean.end(),v.mean.begin());
+  std::copy(latent_deviation.begin(),latent_deviation.end(),v.deviation.begin());
+}
+
+// Two residual blocks with attention between them, in either half.
+[[nodiscard]] Status load_middle(const Source& source, const std::string& half, uint32_t width, auto& v) {
+  ZERO_ASSIGN(first,source.residual(half+".middle.0",width));
+  ZERO_ASSIGN(second,source.residual(half+".middle.2",width));
+  ZERO_ASSIGN(gamma,source.values(half+".middle.1.norm.gamma",width));
+  ZERO_ASSIGN(to_qkv,source.conv(half+".middle.1.to_qkv",width));
+  ZERO_ASSIGN(projection,source.conv(half+".middle.1.proj",width));
+  if (to_qkv.outputs!=3ull*width || to_qkv.kernel!=1 || projection.outputs!=width)
+    return failure("Qwen-Image VAE: bad attention block",ErrorCode::validation);
+  v.middle_first=std::move(first); v.middle_second=std::move(second);
+  v.attention_gamma=std::move(gamma); v.to_qkv=std::move(to_qkv); v.projection=std::move(projection);
+  return {};
+}
+}
+
+Result<VaeEncoder> load_vae_encoder(std::span<const SafeTensor> tensors) {
+  const Source source(tensors);
+  VaeEncoder v;
+  ZERO_ASSIGN(input,source.conv("encoder.conv1",0));
+  uint32_t width=input.outputs;
+  v.image_channels=input.inputs;
+  v.input=std::move(input);
+  for (uint32_t i=0;source.has("encoder.downsamples."+std::to_string(i)+".downsamples.0.residual.2.weight");++i) {
+    const std::string name="encoder.downsamples."+std::to_string(i)+".downsamples.";
+    DownBlock down;
+    const uint32_t entry=width;
+    uint32_t j=0;
+    for (;source.has(name+std::to_string(j)+".residual.2.weight");++j) {
+      ZERO_ASSIGN(block,source.residual(name+std::to_string(j),width));
+      width=block.first.outputs;
+      down.residual.push_back(std::move(block));
+    }
+    uint32_t factor=1;
+    if (source.has(name+std::to_string(j)+".resample.1.weight")) {
+      ZERO_ASSIGN(resample,source.conv(name+std::to_string(j)+".resample.1",width));
+      if (resample.outputs!=width || resample.kernel!=3)
+        return failure("Qwen-Image VAE: bad downsampling convolution",ErrorCode::validation);
+      down.temporal=source.has(name+std::to_string(j)+".time_conv.weight")?2:1;
+      factor=down.temporal*4;
+      down.resample=std::move(resample);
+    }
+    if ((uint64_t(entry)*factor)%width) return failure("Qwen-Image VAE: bad downsampling shortcut",ErrorCode::validation);
+    v.down.push_back(std::move(down));
+  }
+  if (v.down.empty()) return failure("Qwen-Image VAE: the file has no encoder",ErrorCode::validation);
+  ZERO_CHECK(load_middle(source,"encoder",width,v));
+  ZERO_ASSIGN(head_gamma,source.values("encoder.head.0.gamma",width));
+  ZERO_ASSIGN(head,source.conv("encoder.head.2",width));
+  ZERO_ASSIGN(quant,source.conv("conv1",head.outputs));
+  if (quant.outputs%2) return failure("Qwen-Image VAE: odd latent width",ErrorCode::validation);
+  v.latent_channels=quant.outputs/2;
+  v.head_gamma=std::move(head_gamma); v.head=std::move(head); v.quant=std::move(quant);
+  statistics(v);
+  return v;
 }
 
 Result<VaeDecoder> load_vae_decoder(std::span<const SafeTensor> tensors) {
@@ -92,22 +156,8 @@ Result<VaeDecoder> load_vae_decoder(std::span<const SafeTensor> tensors) {
   v.latent_channels=post_quant.inputs;
   uint32_t width=input.outputs;
   v.post_quant=std::move(post_quant); v.input=std::move(input);
-  // The published statistics belong to the 64-channel latent; other widths (tests) stay as they are.
-  v.mean.assign(v.latent_channels,0.0f);
-  v.deviation.assign(v.latent_channels,1.0f);
-  if (v.latent_channels==latent_mean.size()) {
-    std::copy(latent_mean.begin(),latent_mean.end(),v.mean.begin());
-    std::copy(latent_deviation.begin(),latent_deviation.end(),v.deviation.begin());
-  }
-  ZERO_ASSIGN(middle_first,source.residual("decoder.middle.0",width));
-  ZERO_ASSIGN(middle_second,source.residual("decoder.middle.2",width));
-  v.middle_first=std::move(middle_first); v.middle_second=std::move(middle_second);
-  ZERO_ASSIGN(attention_gamma,source.values("decoder.middle.1.norm.gamma",width));
-  ZERO_ASSIGN(to_qkv,source.conv("decoder.middle.1.to_qkv",width));
-  ZERO_ASSIGN(projection,source.conv("decoder.middle.1.proj",width));
-  if (to_qkv.outputs!=3ull*width || to_qkv.kernel!=1 || projection.outputs!=width)
-    return failure("Qwen-Image VAE: bad attention block",ErrorCode::validation);
-  v.attention_gamma=std::move(attention_gamma); v.to_qkv=std::move(to_qkv); v.projection=std::move(projection);
+  statistics(v);
+  ZERO_CHECK(load_middle(source,"decoder",width,v));
 
   for (uint32_t i=0;source.has("decoder.upsamples."+std::to_string(i)+".upsamples.0.residual.2.weight");++i) {
     const std::string name="decoder.upsamples."+std::to_string(i)+".upsamples.";

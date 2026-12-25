@@ -25,6 +25,8 @@ class LaunchSettings {
   // The next or previous choice, around the ends.
   void step(LaunchKey,int direction);
   [[nodiscard]] bool image() const { return value(LaunchKey::model)=="qwen-image"; }
+  // Chat and pictures from one server.
+  [[nodiscard]] bool both() const { return value(LaunchKey::model)=="qwen4 + qwen-image"; }
   // Qwen-Image takes only a port. Only the size of the chosen prompt cache has a row; without a cache it stays, disabled.
   [[nodiscard]] std::vector<LaunchKey> shown() const;
   [[nodiscard]] bool disabled(LaunchKey key) const {

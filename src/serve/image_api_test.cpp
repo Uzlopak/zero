@@ -24,12 +24,13 @@ HttpCall post(std::string body,std::string host="127.0.0.1:8080") {
 int main() {
   ImageRequest seen;
   bool refuse=false;
-  ImageApi api("<html>page</html>",[&](const ImageRequest& r,const ImageApi::Progress& progress)->Result<std::vector<uint8_t>> {
+  const std::vector<ImageModel> models{{"Turbo-Q4_K",8,true},{"qwen-image-2.1-Q8_0",40,false}};
+  ImageApi api("<html>page</html>",models,[&](const ImageRequest& r,const ImageApi::Progress& progress)->Result<std::vector<uint8_t>> {
     seen=r;
     if (refuse) return failure("no \"memory\"");
     if (!progress("denoising",1,8)) return failure("cancelled");
     return std::vector<uint8_t>{'M','a','n','M'};
-  });
+  },true);
   const auto call=[&](HttpCall request) { Reply reply; api.handle(request,reply); return reply; };
 
   const auto page=call({"GET","/","","","localhost:8080",""});
@@ -46,6 +47,40 @@ int main() {
   for (const auto* bad:{"nonsense",R"({})",R"({"prompt":""})",R"({"prompt":"x","size":"500x500"})",
                         R"({"prompt":"x","size":"512"})",R"({"prompt":"x","seed":-1})",R"({"prompt":"x","n":2})"})
     test_require(call(post(bad)).status==400,bad);
+
+  test_require(call(post(R"({"prompt":"x"})")).status==200 && seen.model==0 && seen.steps==8,"the first model is the default");
+  test_require(call(post(R"({"prompt":"x","model":"qwen-image-2.1-Q8_0"})")).status==200 && seen.model==1 && seen.steps==40,
+               "a model by name, with its steps");
+  test_require(call(post(R"({"prompt":"x","model":"qwen-image-2.1-Q8_0","steps":20})")).status==200 && seen.steps==20,"steps");
+  test_require(call(post(R"({"prompt":"x","steps":8})")).status==200,"Turbo's own steps");
+  for (const auto* bad:{R"({"prompt":"x","model":"other"})",R"({"prompt":"x","steps":20})",
+                        R"({"prompt":"x","model":"qwen-image-2.1-Q8_0","steps":0})",R"({"prompt":"x","model":"qwen-image-2.1-Q8_0","steps":101})"})
+    test_require(call(post(bad)).status==400,bad);
+  const auto listed=call({"GET","/v1/models","","","localhost",""});
+  test_require(listed.status==200 && listed.body==R"({"object":"list","data":[{"id":"Turbo-Q4_K","object":"model","steps":8,"fixed_steps":true},)"
+      R"({"id":"qwen-image-2.1-Q8_0","object":"model","steps":40,"fixed_steps":false}],"edits":true,"chat":false})","the models");
+
+  const std::string picture=R"({"prompt":"make it red","image":"data:image/png;base64,iVBORw0KGgo="})";
+  test_require(call(post(picture)).status==200 && seen.picture==std::vector<uint8_t>{0x89,'P','N','G','\r','\n',0x1a,'\n'},"a picture to edit");
+  test_require(call(post(R"({"prompt":"a cat"})")).status==200 && seen.picture.empty(),"and none without it");
+  const auto edit=[&](std::string body) { auto request=post(std::move(body)); request.path="/v1/images/edits"; return call(request).status; };
+  test_require(edit(picture)==200 && edit(R"({"prompt":"x"})")==400,"edits need a picture");
+  for (const auto* bad:{R"({"prompt":"x","image":7})",R"({"prompt":"x","image":""})",R"({"prompt":"x","image":"http://example.org/a.png"})"})
+    test_require(call(post(bad)).status==400,bad);
+  ImageApi blind("",models,[](const ImageRequest&,const ImageApi::Progress&)->Result<std::vector<uint8_t>> { return failure("unused"); });
+  Reply refused;
+  blind.handle(post(picture),refused);
+  test_require(refused.status==400 && refused.body.find("--mmproj")!=std::string::npos,"without a projector");
+
+  test_require(call({"GET","/v1/images/models","","","localhost",""}).body==listed.body && call({"GET","/image","","","localhost",""}).status==200,
+               "the names used beside a chat server");
+  ImageApi beside("page",models,[](const ImageRequest&,const ImageApi::Progress&)->Result<std::vector<uint8_t>> { return failure("unused"); });
+  beside.beside_chat(false);
+  Reply other;
+  beside.handle({"GET","/v1/images/models","","","my-computer",""},other);
+  test_require(other.status==200 && other.body.contains("\"chat\":true"),"the chat server decides who may call");
+  for (const auto* path:{"/image","/v1/images/models","/v1/images/edits"}) test_require(beside.takes(path),path);
+  for (const auto* path:{"/","/v1/models","/images","/v1/chat/completions"}) test_require(!beside.takes(path),path);
 
   const auto stream=call(post(R"({"prompt":"a cat","stream":true})"));
   test_require(stream.ended && stream.events.size()==2 &&

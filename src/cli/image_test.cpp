@@ -24,6 +24,9 @@ int main() {
   test_require(test_value(parse({"--trace-graph","g"})).trace_graph=="g" && defaults.trace_graph.empty(),"graphs");
   const auto flux=test_value(parse({"--sigmas","flux","--steps","20"}));
   test_require(flux.flux_schedule && flux.steps==20,"flux schedule");
+  const auto edit=test_value(parse({"--image","in.png","--mmproj","m.gguf"}));
+  test_require(edit.image=="in.png" && edit.mmproj=="m.gguf" && defaults.image.empty(),"a picture to edit");
+  test_require(!parse({"--image","in.png"}),"a picture without the projector");
   test_require(!parse({"-W","500"}),"a width that is not a multiple of 32");
   test_require(!parse({"-H","0"}),"a zero height");
   test_require(!parse({"-W","4096"}),"too large");

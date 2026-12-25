@@ -2,7 +2,9 @@
 #include "qwen-image/png.hpp"
 #include "ze/context.hpp"
 #include "ze/kernels.hpp"
+#include <fstream>
 #include <iostream>
+#include <iterator>
 
 namespace zero::cli {
 Result<int> run_image(std::span<const std::string_view> args) {
@@ -11,6 +13,11 @@ Result<int> run_image(std::span<const std::string_view> args) {
     return 0;
   }
   ZERO_ASSIGN(options,parse_image(args));
+  if (!options.image.empty()) {
+    std::ifstream in(options.image,std::ios::binary);
+    options.picture.assign(std::istreambuf_iterator<char>(in),{});
+    if (options.picture.empty()) return failure("cannot read "+options.image,ErrorCode::io);
+  }
   ZERO_ASSIGN(context,ZeContext::create());
   const auto progress=[](std::string_view stage,uint32_t step,uint32_t steps) {
     std::cerr<<stage;

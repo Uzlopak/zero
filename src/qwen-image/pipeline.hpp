@@ -15,11 +15,16 @@ struct GenerateOptions {
   uint32_t width=1024, height=1024, steps=8;
   uint64_t seed=42;
   bool flux_schedule=false;  // --sigmas flux; the default is the fixed schedule of the Turbo weights
+  // Editing: a picture file's bytes, and the vision projector of the text encoder that reads it.
+  std::vector<uint8_t> picture{};
+  std::string mmproj{};
   std::string trace_graph{};  // --trace-graph DIR: GPU time per kernel and a Mermaid flowchart per stage
 };
 // Called before each piece of work: the stage, and the step within it (0 of 0 outside denoising).
 // A false return stops the generation with an error.
 using Progress=std::function<bool(std::string_view stage, uint32_t step, uint32_t steps)>;
+// The most memory any stage takes, for a caller that can make room first.
+[[nodiscard]] Result<uint64_t> generation_memory(const GenerateOptions&);
 // RGBA8, options.width*options.height*4 bytes. Fails instead of starting a stage that does not fit in memory.
 [[nodiscard]] Result<std::vector<uint8_t>> generate(ZeContext&, const std::string& kernels, const GenerateOptions&,
                                                     const Progress&);

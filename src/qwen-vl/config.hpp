@@ -1,6 +1,7 @@
 #pragma once
 #include "model/vision.hpp"
 #include <array>
+#include <vector>
 
 namespace zero {
 class GgufFile;
@@ -21,7 +22,12 @@ struct ProjectorConfig {
   VisionTokens tokens;
   std::array<float, 3> mean, stddev;
   float epsilon;
+  uint32_t output = output_width;       // width of the text model's rows
+  std::vector<uint32_t> deep = {};      // DeepStack blocks, each with a merger of its own
 };
+
+// The Qwen3-VL projector of an image model's text encoder: DeepStack, any output width. No decoder to compare with.
+[[nodiscard]] Result<ProjectorConfig> validate_deepstack_projector(const GgufFile& projector);
 
 [[nodiscard]] Result<ProjectorConfig> validate_projector(const GgufFile& projector,
                                                          const DecoderVisionConfig& decoder);

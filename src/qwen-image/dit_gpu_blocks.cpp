@@ -1,6 +1,5 @@
 // The dispatches of the two passes.
 #include "qwen-image/dit_gpu_state.hpp"
-#include <tuple>
 
 namespace zero::qwen_image {
 Status DitGpu::State::row_op(Rows mode, const ZeBuffer& from, const ZeBuffer& p, ZeBuffer& to, uint32_t m, uint32_t w,
@@ -21,7 +20,8 @@ Status DitGpu::State::add_and_norm(ZeBuffer& stream, const ZeBuffer& from, uint3
 }
 
 Status DitGpu::State::project(const Tiled& w, const ZeBuffer& from, ZeBuffer& to, uint32_t m) {
-  return dispatch(w.five?"dit_proj_q5k":"dit_proj_q4k",w.five?proj_q5k:proj_q4k,grid(m,w.rows,1024),
+  const Kernel kernel=of_type(proj_q4k,w.type);
+  return dispatch(names[kernel],kernel,grid(m,w.rows,1024),
       {from,*w.words,to,ZeArg::u32(m),ZeArg::u32(w.columns),ZeArg::u32(w.rows)},512);
 }
 
@@ -50,17 +50,18 @@ Status DitGpu::State::run_blocks(ZeBuffer& stream, uint32_t m, bool prefix) {
     recording->set_section("block "+std::to_string(i));
     // The MLP of the block before is added here; the first block adds nothing.
     ZERO_CHECK(add_and_norm(stream,i?*normed:stream,m,i?gate_mlp:no_gate,scale_attention));
-    ZERO_CHECK(dispatch(b.qkv.five?"dit_heads_q5k":"dit_heads_q4k",b.qkv.five?heads_q5k:heads_q4k,grid(m,b.qkv.rows,1024),
+    const Kernel project_heads=of_type(heads_q4k,b.qkv.type), gated=b.up.type==GgufType::Q8_0?swiglu_q8:swiglu;
+    ZERO_CHECK(dispatch(names[project_heads],project_heads,grid(m,b.qkv.rows,1024),
         {*words,*b.qkv.words,*queries,prefix?*b.prefix:*image_keys,prefix?*text_rope:*image_rope,*b.norms,ZeArg::u32(m),
          ZeArg::u32(hidden),ZeArg::u32(b.qkv.rows),ZeArg::u32(0)},512));
     // Only the keys and values of the text are read again.
     if (prefix && i+1==blocks.size()) break;
     ZERO_CHECK(dispatch("dit_attn_pack",attention,{((m+7)/8+63)/64,heads,1},
-        {*queries,*b.prefix,*image_keys,*words,ZeArg::u32(m),ZeArg::u32(text),ZeArg::u32(prefix?0:image),
+        {*queries,*b.prefix,prefix?visible:*image_keys,*words,ZeArg::u32(m),ZeArg::u32(text),ZeArg::u32(prefix?0:image),
          ZeArg::u32(heads),ZeArg::u32(prefix)},512));
     ZERO_CHECK(project(b.out,*words,*normed,m));
     ZERO_CHECK(add_and_norm(stream,*normed,m,gate_attention,scale_mlp));
-    ZERO_CHECK(dispatch("dit_swiglu",swiglu,grid(m,ffn,512),
+    ZERO_CHECK(dispatch(names[gated],gated,grid(m,ffn,512),
         {*words,*b.up.words,*mlp_words,ZeArg::u32(m),ZeArg::u32(hidden),ZeArg::u32(b.up.rows)},512));
     ZERO_CHECK(project(b.down,*mlp_words,*normed,m));
   }
@@ -68,15 +69,43 @@ Status DitGpu::State::run_blocks(ZeBuffer& stream, uint32_t m, bool prefix) {
   return prefix?Status{}:row_op(Rows::gated_add,*normed,*mod,stream,m,hidden,3*hidden);
 }
 
+Status DitGpu::State::embed_prefix() {
+  const size_t hidden=size_t(config.hidden)*4, channels=size_t(config.latent_channels)*4;
+  ZERO_CHECK(row_op(Rows::rms_norm,context_in,*text_norm,*wide,rows_in,config.context));
+  ZERO_CHECK(small(text_in,*wide,*normed,rows_in));
+  ZERO_CHECK(row_op(Rows::gelu,*normed,*normed,*normed,rows_in,config.hidden));
+  // Runs of text and whole pictures, each projected straight to its place in the prefix.
+  uint32_t token=0, row=0;
+  size_t patch=0;
+  const auto text_until=[&](uint32_t end) -> Status {
+    if (row==end) return {};
+    ZERO_ASSIGN(from,ZeBuffer::view(*normed,row*hidden,(end-row)*hidden));
+    ZERO_ASSIGN(to,ZeBuffer::view(*text_hidden,token*hidden,(end-row)*hidden));
+    ZERO_CHECK(small(text_out,from,to,end-row));
+    token+=end-row;
+    row=end;
+    return {};
+  };
+  for (const DitImage& picture:references) {
+    ZERO_CHECK(text_until(picture.start));
+    const uint32_t count=picture.height*picture.width;
+    ZERO_ASSIGN(planar,ZeBuffer::view(references_in,patch*channels,count*channels));
+    ZERO_ASSIGN(as_rows,ZeBuffer::view(*patches,patch*channels,count*channels));
+    ZERO_ASSIGN(to,ZeBuffer::view(*text_hidden,token*hidden,count*hidden));
+    ZERO_CHECK(row_op(Rows::to_rows,planar,planar,as_rows,count,config.latent_channels));
+    ZERO_CHECK(small(img_in,as_rows,to,count));
+    patch+=count;
+    token+=count;
+    row+=count/4;
+  }
+  return text_until(rows_in);
+}
+
 Status DitGpu::State::record_prefix() {
-  ZERO_CHECK(row_op(Rows::rms_norm,context_in,*text_norm,*wide,text,config.context));
-  ZERO_CHECK(small(text_in,*wide,*normed,text));
-  ZERO_CHECK(row_op(Rows::gelu,*normed,*normed,*normed,text,config.hidden));
-  ZERO_CHECK(small(text_out,*normed,*text_hidden,text));
+  ZERO_CHECK(embed_prefix());
   ZERO_CHECK(time_rows(2));
-  for (const auto& [table,m,of_image]:{std::tuple{text_rope,text,0u},{image_rope,image,1u}})
-    ZERO_CHECK(dispatch("dit_rope",rope,{m,1,1},
-        {*table,ZeArg::u32(of_image),ZeArg::u32(text),ZeArg::u32(height),ZeArg::u32(width)}));
+  ZERO_CHECK(dispatch("dit_rope",rope,{text,1,1},{*text_rope,prefix_positions}));
+  ZERO_CHECK(dispatch("dit_rope",rope,{image,1,1},{*image_rope,image_positions}));
   return run_blocks(*text_hidden,text,true);
 }
 

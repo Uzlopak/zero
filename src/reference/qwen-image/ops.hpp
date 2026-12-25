@@ -15,7 +15,9 @@ void rms_norm_rows(std::span<float> x, std::span<const float> scale, float epsil
 // Subtracts the mean and divides by sqrt(variance + epsilon) over each run of `width` values.
 void layer_norm_rows(std::span<float> x, uint32_t width, float epsilon);
 // softmax(q k / sqrt(head_dim)) v. Keys and values hold `positions` rows of q's width; a causal query i sees
-// keys [0,i].
+// keys [0,i], or [0,visible[i]) in the second form.
 [[nodiscard]] Result<std::vector<float>> attention(std::span<const float> q, std::span<const float> keys,
     std::span<const float> values, uint32_t width, uint32_t head_dim, bool causal);
+[[nodiscard]] Result<std::vector<float>> attention(std::span<const float> q, std::span<const float> keys,
+    std::span<const float> values, uint32_t width, uint32_t head_dim, std::span<const uint32_t> visible);
 }

@@ -1,5 +1,5 @@
 #pragma once
-// The VAE decoder on the GPU: one batch, recorded for a fixed latent size.
+// The VAE on the GPU: the decoder and the encoder, each one batch recorded for a fixed size.
 #include "qwen-image/vae_planes.hpp"
 #include "ze/batch.hpp"
 #include <memory>
@@ -26,6 +26,22 @@ class VaeGpu {
  private:
   struct State;
   VaeGpu();
+  std::unique_ptr<State> state_;
+};
+// Pictures to latents, for editing.
+class VaeEncoderGpu {
+ public:
+  // Height and width are the picture's, multiples of the reduction (16). The context must outlive the object.
+  [[nodiscard]] static Result<std::unique_ptr<VaeEncoderGpu>> create(ZeContext&, const std::string& kernel_directory,
+      const VaeEncoder&, uint32_t height, uint32_t width);
+  ~VaeEncoderGpu();
+  // Interleaved RGBA bytes to the normalized latent [channel][row][column], the mean without sampling.
+  [[nodiscard]] Result<std::vector<float>> encode(std::span<const uint8_t> rgba, bool profile=false);
+  size_t device_bytes() const;
+  const ZeBatch& batch() const;
+ private:
+  struct State;
+  VaeEncoderGpu();
   std::unique_ptr<State> state_;
 };
 }

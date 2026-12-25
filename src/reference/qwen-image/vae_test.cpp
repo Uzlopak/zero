@@ -42,6 +42,24 @@ struct Model {
     add("decoder.head.0.gamma",{4},1);
     conv("decoder.head.2",4,4,3);
   }
+  // One downsampling block with temporal 2, then the middle.
+  static Model encoder() {
+    Model m;
+    m.tensors.clear();
+    m.conv("encoder.conv1",4,4,3);
+    m.block("encoder.downsamples.0.downsamples.0");
+    m.conv("encoder.downsamples.0.downsamples.1.resample.1",4,4,3);
+    m.add("encoder.downsamples.0.downsamples.1.time_conv.weight",{1});
+    m.block("encoder.middle.0");
+    m.block("encoder.middle.2");
+    m.add("encoder.middle.1.norm.gamma",{4},1);
+    m.conv("encoder.middle.1.to_qkv",12,4,1);
+    m.conv("encoder.middle.1.proj",4,4,1);
+    m.add("encoder.head.0.gamma",{4},1);
+    m.conv("encoder.head.2",4,4,3);
+    m.conv("conv1",4,4,1);
+    return m;
+  }
   void set(const std::string& name, size_t index, float value) {
     for (auto& t:tensors)
       if (t.name==name && index*4<t.bytes.size())
@@ -97,9 +115,47 @@ void decoder() {
   model.tensors.pop_back();
   test_require(!load_vae_decoder(model.tensors),"a missing tensor is rejected");
 }
+
+void encoder() {
+  Model model=Model::encoder();
+  for (size_t i=0;i<4;++i) {
+    model.set("encoder.conv1.weight",(i*4+i)*9+4,1);
+    model.set("encoder.head.2.weight",(i*4+i)*9+4,1);
+    model.set("conv1.weight",i*4+i,1);
+  }
+  const auto expect=[](const VaeEncoder& vae, const Image& image, std::array<float,4> x) {
+    const auto latent=test_value(encode_image(vae,image));
+    test_require(latent.channels==2 && latent.height==1 && latent.width==1,"halved once, the mean only");
+    float sum=0;
+    for (const float value:x) sum+=value*value;
+    for (size_t c=0;c<2;++c) {
+      const float y=x[c]/std::sqrt(sum/4+1e-12f);
+      test_require(test_fp32_close(latent.values[c],y/(1+std::exp(-y))),"encoded value");
+    }
+  };
+  Image image{4,2,2,{}};
+  for (size_t i=0;i<16;++i) image.values.push_back(float(i*i%7)-2);
+  // Zero block weights leave the shortcut: groups of 8 of the 32 entries (channel, time, row, column), of which the first
+  // four are the missing frame. Output c is the sum of channel c's four pixels over 8.
+  std::array<float,4> want{};
+  for (size_t i=0;i<16;++i) want[i/4]+=image.values[i]/8;
+  const auto vae=test_value(load_vae_encoder(model.tensors));
+  test_require(vae.latent_channels==2 && vae.image_channels==4 && vae.down.size()==1 && vae.down[0].temporal==2,"encoder shape");
+  expect(vae,image,want);
+  // The strided convolution: its first tap reads the top-left pixel of each 2x2, as only the far edges are padded.
+  for (size_t c=0;c<4;++c) {
+    model.set("encoder.downsamples.0.downsamples.1.resample.1.weight",(c*4+c)*9,1);
+    want[c]+=image.values[c*4];
+  }
+  expect(test_value(load_vae_encoder(model.tensors)),image,want);
+  test_require(!encode_image(vae,Image{4,1,2,std::vector<float>(8)}),"an odd side is rejected");
+  model.tensors.pop_back();
+  test_require(!load_vae_encoder(model.tensors),"a missing tensor is rejected");
+}
 }
 
 int main() {
+  encoder();
   shift_and_pad();
   decoder();
 }

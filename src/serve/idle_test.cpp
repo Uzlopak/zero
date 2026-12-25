@@ -162,6 +162,74 @@ void active_and_queued() {
   test_require(first.ended && second.ended,"both requests finished");
   IdleServerTest::expire(server);
 }
+// A picture's turn: it waits for the running reply, the model makes way only without room, and chat comes back after it.
+void exclusive(bool room) {
+  int loads=0;
+  std::atomic<bool> working=false;
+  IdleServer server(std::make_unique<ServeApi>(fake_engine(),ApiOptions{}),[&]() -> Result<Api> {
+    test_require(!working,"no reload during the work");
+    ++loads;
+    return std::make_unique<ServeApi>(fake_engine(),ApiOptions{});
+  },0s);
+  struct Blocked : ApiTestResponse {
+    std::binary_semaphore entered{0},resume{0};
+    bool event(std::string_view text) override {
+      if (events.empty()) { entered.release(); resume.acquire(); }
+      return ApiTestResponse::event(text);
+    }
+  } running;
+  std::thread reply([&] {server.handle({"POST","/v1/completions","","application/json","localhost",R"({"prompt":"test","stream":true})"},running);});
+  test_require(running.entered.try_acquire_for(5s),"a reply is running");
+  std::binary_semaphore asked(0),started(0),finish(0);
+  Status done=failure("not run");
+  std::thread picture([&] {
+    done=server.exclusive([&] {asked.release();return true;},[&] {return room;},[&]() -> Status {
+      working=true;
+      started.release();
+      finish.acquire();
+      working=false;
+      return {};
+    });
+  });
+  test_require(asked.try_acquire_for(5s) && !working,"the picture waits for the reply");
+  running.resume.release();
+  reply.join();
+  test_require(running.ended && started.try_acquire_for(5s),"then it runs");
+  test_require(call(server,"/health").status==200 && call(server,"/v1/models","GET","").status==200,"monitoring goes on meanwhile");
+  ApiTestResponse later;
+  std::thread message([&] {later=call(server,"/v1/chat/completions","POST");});
+  std::this_thread::sleep_for(50ms);
+  test_require(working && !loads,"a message waits for the picture");
+  finish.release();
+  picture.join();
+  message.join();
+  test_ok(done);
+  test_require(later.status==200 && loads==(room?0:1),"and is answered after it, with a reload only if the model left");
+  test_require(!server.exclusive([] {return true;},[] {return true;},[] {return Status(failure("broken"));}) &&
+               call(server,"/v1/chat/completions","POST").status==200,"a failed picture leaves the chat usable");
+}
+// A client that leaves while waiting gives up its turn; attached routes come first.
+void exclusive_given_up() {
+  IdleServer server(make_api(),[]() -> Result<Api> {return make_api();},0s);
+  server.attach([](const HttpCall& request,Responder& out) {
+    if (request.path!="/image") return false;
+    out.send(200,"text/html","page");
+    return true;
+  });
+  test_require(call(server,"/image").body=="page" && call(server,"/v1/models").status==200,"attached routes");
+  test_require(server.authorized({"GET","/","Bearer spare","","",""}) && !server.authorized({"GET","/","Bearer no","","",""}),"keys");
+  std::binary_semaphore started(0),finish(0);
+  std::thread first([&] {
+    test_ok(server.exclusive([] {return true;},[] {return true;},[&]() -> Status {started.release();finish.acquire();return {};}));
+  });
+  test_require(started.try_acquire_for(5s),"first turn");
+  bool ran=false;
+  test_require(!server.exclusive([] {return false;},[] {return true;},[&]() -> Status {ran=true;return {};}) && !ran,"left while waiting");
+  finish.release();
+  first.join();
+  server.cancel();
+  test_require(!server.exclusive([] {return true;},[] {return true;},[&]() -> Status {ran=true;return {};}) && !ran,"none after a stop");
+}
 struct Saving : ServeModel {
   bool& fail;
   int& saves;
@@ -218,4 +286,7 @@ int main() {
   zero::serve::coalesced(false,true);
   zero::serve::active_and_queued();
   zero::serve::save_before_release();
+  zero::serve::exclusive(true);
+  zero::serve::exclusive(false);
+  zero::serve::exclusive_given_up();
 }

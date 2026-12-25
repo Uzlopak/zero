@@ -1,5 +1,7 @@
 #include "serve/image_api.hpp"
 #include "serve/json.hpp"
+#include "serve/request.hpp"
+#include <algorithm>
 #include <simdjson.h>
 
 namespace zero::serve {
@@ -23,7 +25,7 @@ std::string error_body(std::string_view message) { return R"({"error":{"message"
 
 struct Parsed { ImageRequest request; bool stream=false; };
 
-[[nodiscard]] Result<Parsed> parse(std::string_view body) {
+[[nodiscard]] Result<Parsed> parse(std::string_view body, std::span<const ImageModel> models, bool edits, bool need_picture) {
   simdjson::dom::parser parser;
   simdjson::dom::object object;
   if (parser.parse(body.data(),body.size()).get_object().get(object)) return failure("the body is not a JSON object");
@@ -31,7 +33,26 @@ struct Parsed { ImageRequest request; bool stream=false; };
   std::string_view text;
   if (object["prompt"].get_string().get(text) || text.empty()) return failure("prompt is required");
   parsed.request.prompt=text;
+  if (auto field=object["model"];!field.error()) {
+    if (field.get_string().get(text)) return failure("model is a string");
+    const auto found=std::ranges::find(models,text,&ImageModel::name);
+    if (found==models.end()) return failure("unknown model '"+std::string(text)+"'; GET /v1/models lists them");
+    parsed.request.model=static_cast<size_t>(found-models.begin());
+  }
+  const ImageModel& model=models[parsed.request.model];
+  parsed.request.steps=model.steps;
   uint64_t n=0;
+  if (auto field=object["steps"];!field.error()) {
+    if (field.get_uint64().get(n) || !n || n>100) return failure("steps are 1 to 100");
+    if (model.fixed_steps && n!=model.steps) return failure(model.name+" always takes "+std::to_string(model.steps)+" steps");
+    parsed.request.steps=static_cast<uint32_t>(n);
+  }
+  if (auto field=object["image"];!field.error()) {
+    if (field.get_string().get(text)) return failure("image is a data URL such as data:image/png;base64,...");
+    if (!edits) return failure("this server was started without --mmproj, so it cannot change pictures");
+    ZERO_ASSIGN(picture,image_data_url(text));
+    parsed.request.picture=std::move(picture);
+  } else if (need_picture) return failure("image is required");
   if (auto field=object["n"];!field.error() && (field.get_uint64().get(n) || n!=1)) return failure("only n=1 is supported");
   if (auto field=object["seed"];!field.error() && field.get_uint64().get(parsed.request.seed))
     return failure("seed is a non-negative integer");
@@ -60,17 +81,24 @@ bool local_host(std::string_view host) {
 
 void ImageApi::handle(const HttpCall& call, Responder& out) {
   constexpr std::string_view json="application/json";
-  if (!local_host(call.host)) { out.send(403,json,error_body("only local requests are served")); return; }
-  if (call.method=="GET" && (call.path=="/" || call.path=="/index.html"))
+  if (local_only_ && !local_host(call.host)) { out.send(403,json,error_body("only local requests are served")); return; }
+  if (call.method=="GET" && (call.path=="/image" || (!beside_chat_ && (call.path=="/" || call.path=="/index.html"))))
     out.send(200,"text/html; charset=utf-8",page_);
   else if (call.method=="GET" && call.path=="/health") out.send(200,json,R"({"status":"ok"})");
-  else if (call.method=="POST" && call.path=="/v1/images/generations") generations(call,out);
+  else if (call.method=="GET" && (call.path=="/v1/images/models" || call.path=="/v1/models")) {
+    std::string list=R"({"object":"list","data":[)";
+    for (const auto& model:models_)
+      list+=std::string(&model==&models_.front()?"":",")+R"({"id":)"+json_quote(model.name)+R"(,"object":"model","steps":)"+
+            std::to_string(model.steps)+",\"fixed_steps\":"+(model.fixed_steps?"true":"false")+"}";
+    out.send(200,json,list+"],\"edits\":"+(edits_?"true":"false")+",\"chat\":"+(beside_chat_?"true":"false")+"}");
+  }
+  else if (call.method=="POST" && (call.path=="/v1/images/generations" || call.path=="/v1/images/edits")) generations(call,out);
   else out.send(404,json,error_body("not found"));
 }
 
 void ImageApi::generations(const HttpCall& call, Responder& out) {
   constexpr std::string_view json="application/json";
-  const auto parsed=parse(call.body);
+  const auto parsed=parse(call.body,models_,edits_,call.path=="/v1/images/edits");
   if (!parsed) { out.send(400,json,error_body(parsed.error().message)); return; }
   const bool stream=parsed->stream;
   if (stream && !out.begin_stream()) return;

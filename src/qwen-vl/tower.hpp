@@ -45,6 +45,10 @@ class Tower {
   // Fill each final input slice directly. The writer must complete before returning.
   using Writer=std::function<Status(size_t,const ZeBuffer&)>;
   [[nodiscard]] Result<const ZeBuffer*> run_group(std::span<const VisionGrid>,const Writer&,bool reuse=true);
+  // One image, stopping after each of the ascending `blocks`, of which the last must be the tower's last: `tap` gets that
+  // block's rows [4 * cells,1152] and two buffers of the same size to work in, and must finish before it returns.
+  using Tap=std::function<Status(uint32_t block,const ZeBuffer& rows,const ZeBuffer& scratch0,const ZeBuffer& scratch1)>;
+  [[nodiscard]] Status run_tapped(VisionGrid,const Writer&,std::span<const uint32_t> blocks,const Tap&);
   size_t retained_bytes() const;
   size_t recording_count() const { return recordings_.size(); }
   uint32_t capacity_rows() const { return capacity_rows_; }
@@ -58,7 +62,8 @@ class Tower {
   Tower(ZeContext& ctx,TowerKernels kernels,size_t capacity)
     : ctx_(ctx),kernels_(kernels),recordings_(capacity) {}
   [[nodiscard]] Status ensure(uint32_t rows);
-  [[nodiscard]] Result<ZeBatch> record(std::span<const VisionGrid> grids,VisionGrid grid);
+  [[nodiscard]] Result<ZeBatch> record(std::span<const VisionGrid> grids,VisionGrid grid,uint32_t first=0,
+                                       uint32_t last=ProjectorConfig::layers);
   ZeContext& ctx_;
   TowerKernels kernels_;
   std::array<Layer,ProjectorConfig::layers> layers_{};

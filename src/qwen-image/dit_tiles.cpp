@@ -50,17 +50,34 @@ void tile_block(const uint8_t* at, bool five, size_t tile, size_t lane, uint32_t
   }
 }
 
+// One row's 32-column Q8_0 block into lane `lane` of row tile `tile`.
+void tile_q8_block(const uint8_t* at, size_t tile, size_t lane, uint32_t* to) {
+  to+=tile/4*288;
+  const float scale=half(at);
+  std::memcpy(to+256+tile%4*8+lane,&scale,4);
+  for (size_t q=0;q<8;++q) std::memcpy(to+tile%4*64+q*8+lane,at+2+4*q,4);
+}
+
+// Bytes of a block of a row, its columns, and the dwords of 64 rows and 32 columns tiled.
+struct Layout { size_t bytes, columns, size; };
+Layout layout(GgufType type) {
+  return type==GgufType::Q8_0?Layout{34,32,576}:type==GgufType::Q5_K?Layout{176,256,448}:Layout{144,256,384};
+}
+
 template<class Row> Result<TiledWeight> tile(GgufType type, uint32_t rows, uint32_t columns, std::vector<uint32_t> reuse, Row row) {
-  const bool five=type==GgufType::Q5_K;
-  const size_t bytes=five?176:144, size=five?448:384, blocks=columns/256;
-  TiledWeight out{rows,columns,five,std::move(reuse)};
-  out.words.resize(size_t(rows/64)*(columns/32)*size);
+  const auto [bytes,block,size]=layout(type);
+  const size_t blocks=columns/block, pieces=columns/32;
+  TiledWeight out{rows,columns,type,std::move(reuse)};
+  out.words.resize(size_t(rows/64)*pieces*size);
   ZERO_CHECK(parallel_ranges(rows/64,1,[&](size_t first,size_t last)->Status {
     for (size_t r=first;r<last;++r)
       for (size_t i=0;i<64;++i) {
         const uint8_t* from=row(r,i);
-        for (size_t b=0;b<blocks;++b)
-          tile_block(from+b*bytes,five,i/8,i%8,out.words.data()+(r*(columns/32)+b*8)*size,size);
+        for (size_t b=0;b<blocks;++b) {
+          uint32_t* to=out.words.data()+(r*pieces+b*(block/32))*size;
+          if (type==GgufType::Q8_0) tile_q8_block(from+b*bytes,i/8,i%8,to);
+          else tile_block(from+b*bytes,type==GgufType::Q5_K,i/8,i%8,to,size);
+        }
       }
     return {};
   }));
@@ -68,10 +85,10 @@ template<class Row> Result<TiledWeight> tile(GgufType type, uint32_t rows, uint3
 }
 
 Status check(const Matrix& w) {
-  if (w.type!=GgufType::Q4_K && w.type!=GgufType::Q5_K)
-    return failure("Qwen-Image: the DiT kernels take Q4_K and Q5_K weights",ErrorCode::unsupported);
-  const size_t bytes=w.type==GgufType::Q5_K?176:144;
-  if (!w.rows || w.rows%64 || !w.columns || w.columns%256 || w.raw.size()!=size_t(w.rows)*(w.columns/256)*bytes)
+  if (w.type!=GgufType::Q4_K && w.type!=GgufType::Q5_K && w.type!=GgufType::Q8_0)
+    return failure("Qwen-Image: the DiT kernels take Q4_K, Q5_K and Q8_0 weights",ErrorCode::unsupported);
+  const auto [bytes,block,size]=layout(w.type);
+  if (!w.rows || w.rows%64 || !w.columns || w.columns%block || w.raw.size()!=size_t(w.rows)*(w.columns/block)*bytes)
     return failure("Qwen-Image: bad weight shape for tiling",ErrorCode::validation);
   return {};
 }

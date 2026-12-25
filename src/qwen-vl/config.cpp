@@ -55,7 +55,7 @@ template <auto Member, class T>
   return {};
 }
 
-[[nodiscard]] Status validate_tensors(const GgufFile& file) {
+[[nodiscard]] Status validate_tensors(const GgufFile& file, uint64_t output, std::span<const uint32_t> deep) {
   std::unordered_map<std::string_view, const GgufTensor*> remaining;
   for (const auto& tensor : file.tensors()) remaining.emplace(tensor.name, &tensor);
   const auto require = [&](std::string_view name, GgufType type, std::initializer_list<uint64_t> shape) -> Status {
@@ -71,9 +71,9 @@ template <auto Member, class T>
   using enum GgufType;
   constexpr uint64_t width = Config::width, patch = Config::patch, grid = Config::position_grid;
   constexpr uint64_t ffn = Config::feed_forward_width, merged = width * Config::merge * Config::merge;
-  const auto norm = [&](const std::string& base) -> Status {
-    ZERO_CHECK(require(base + ".weight", F32, {width}));
-    return require(base + ".bias", F32, {width});
+  const auto norm = [&](const std::string& base, uint64_t values = Config::width) -> Status {
+    ZERO_CHECK(require(base + ".weight", F32, {values}));
+    return require(base + ".bias", F32, {values});
   };
   const auto linear = [&](const std::string& base, uint64_t in, uint64_t out) -> Status {
     ZERO_CHECK(require(base + ".weight", F16, {in, out}));
@@ -94,7 +94,13 @@ template <auto Member, class T>
   }
   ZERO_CHECK(norm("v.post_ln"));
   ZERO_CHECK(linear("mm.0", merged, merged));
-  ZERO_CHECK(linear("mm.2", merged, Config::output_width));
+  ZERO_CHECK(linear("mm.2", merged, output));
+  for (const uint32_t layer : deep) {
+    const auto base = "v.deepstack." + std::to_string(layer);
+    ZERO_CHECK(norm(base + ".norm", merged));
+    ZERO_CHECK(linear(base + ".fc1", merged, merged));
+    ZERO_CHECK(linear(base + ".fc2", merged, output));
+  }
   if (!remaining.empty()) return invalid(remaining.begin()->first, "unexpected projector tensor");
 
   // GgufFile already enforces bounds and unique names. Reject aliased payload spans here.
@@ -109,10 +115,8 @@ template <auto Member, class T>
   }
   return {};
 }
-}
-
-Result<ProjectorConfig> validate_projector(const GgufFile& file, const DecoderVisionConfig& decoder) {
-  ZERO_CHECK(decoder_compatibility(decoder));
+// Everything but the output width and the DeepStack flags, which the callers judge.
+[[nodiscard]] Result<ProjectorConfig> validate_common(const GgufFile& file) {
   ZERO_CHECK(require_metadata<&GgufMetadata::text>(file, "general.architecture", String, "clip"));
   ZERO_CHECK(require_metadata<&GgufMetadata::text>(file, "general.type", String, "mmproj"));
   ZERO_CHECK(require_metadata<&GgufMetadata::text>(file, "clip.projector_type", String, "qwen3vl_merger"));
@@ -126,18 +130,22 @@ Result<ProjectorConfig> validate_projector(const GgufFile& file, const DecoderVi
       {"clip.vision.spatial_merge_size", Config::merge}, {"clip.vision.block_count", Config::layers},
       {"clip.vision.attention.head_count", Config::heads}, {"clip.vision.embedding_length", Config::width},
       {"clip.vision.feed_forward_length", Config::feed_forward_width}, {"clip.vision.patch_size", Config::patch},
-      {"clip.vision.image_size", Config::patch * Config::position_grid},
-      {"clip.vision.projection_dim", Config::output_width}};
+      {"clip.vision.image_size", Config::patch * Config::position_grid}};
   for (const auto& [key, expected] : dimensions)
     ZERO_CHECK(require_metadata<&GgufMetadata::integer>(file, key, U32, expected));
-  if (decoder.hidden != Config::output_width)
-    return invalid("clip.vision.projection_dim", "differs from decoder hidden width");
+  constexpr std::string_view width_key = "clip.vision.projection_dim";
+  const auto* output = metadata(file, width_key);
+  if (!output || output->type != U32 || !output->integer || output->integer > 8192 || output->integer % 128)
+    return invalid(width_key, "missing or unsupported");
 
   constexpr std::string_view deep_key = "clip.vision.is_deepstack_layers";
   const auto* deep = metadata(file, deep_key);
   if (!deep || deep->type != Array || deep->array_type != Bool || deep->array_size != Config::layers ||
-      deep->array_bytes.size() != Config::layers || std::ranges::any_of(deep->array_bytes, [](auto b) { return b != 0; }))
-    return invalid(deep_key, "expected 27 false Boolean flags");
+      deep->array_bytes.size() != Config::layers)
+    return invalid(deep_key, "expected 27 Boolean flags");
+  std::vector<uint32_t> layers;
+  for (uint32_t i = 0; i < Config::layers; ++i)
+    if (deep->array_bytes[i]) layers.push_back(i);
 
   constexpr std::string_view epsilon_key = "clip.vision.attention.layer_norm_epsilon";
   const auto* epsilon = metadata(file, epsilon_key);
@@ -152,8 +160,28 @@ Result<ProjectorConfig> validate_projector(const GgufFile& file, const DecoderVi
     if (mean[i] != 0.5f) return invalid("clip.vision.image_mean", "expected 0.5 for each channel");
     if (stddev[i] != 0.5f) return invalid(std_key, "expected 0.5 for each channel");
   }
-  ZERO_CHECK(validate_tensors(file));
-  return ProjectorConfig{decoder.tokens, mean, stddev, static_cast<float>(epsilon->real)};
+  ZERO_CHECK(validate_tensors(file, output->integer, layers));
+  return ProjectorConfig{{}, mean, stddev, static_cast<float>(epsilon->real), uint32_t(output->integer), std::move(layers)};
+}
+}
+
+Result<ProjectorConfig> validate_projector(const GgufFile& file, const DecoderVisionConfig& decoder) {
+  ZERO_CHECK(decoder_compatibility(decoder));
+  ZERO_ASSIGN(config, validate_common(file));
+  if (config.output != Config::output_width) return invalid("clip.vision.projection_dim", "expected 2048");
+  if (decoder.hidden != Config::output_width)
+    return invalid("clip.vision.projection_dim", "differs from decoder hidden width");
+  if (!config.deep.empty()) return invalid("clip.vision.is_deepstack_layers", "expected 27 false Boolean flags");
+  config.tokens = decoder.tokens;
+  return config;
+}
+
+Result<ProjectorConfig> validate_deepstack_projector(const GgufFile& file) {
+  ZERO_ASSIGN(config, validate_common(file));
+  // The kernels work on whole blocks between two taps, and the last block has the ordinary merger.
+  if (config.deep.empty() || config.deep.back() + 1 >= Config::layers)
+    return invalid("clip.vision.is_deepstack_layers", "expected DeepStack blocks before the last one");
+  return config;
 }
 
 Result<ProjectorConfig> validate_projector(const GgufFile& projector, const GgufFile& decoder,

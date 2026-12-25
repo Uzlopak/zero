@@ -106,6 +106,35 @@ void one_block() {
   const auto two=test_value(dit_prefix(weights,longer));
   for (uint32_t i=0;i<width;++i)
     test_require(two.values[0][i]==prefix.values[0][i] && two.keys[0][i]==prefix.keys[0][i],"causal prefix");
+
+  // A 2x2 reference picture in the place of the second row, with another of text behind it. Its tokens average the
+  // values of the text before and of all four of its own, so they get the same attention output.
+  longer.insert(longer.end(),context.begin(),context.end());
+  std::vector<float> latents(width*4);
+  for (size_t i=0;i<latents.size();++i) latents[i]=static_cast<float>(i*i%13)-4;
+  const DitImage picture{1,2,2};
+  const auto edited=test_value(dit_prefix(weights,longer,{&picture,1},latents));
+  test_require(edited.tokens==6 && edited.next==4,"the picture's four tokens replace one row");
+  for (uint32_t i=0;i<width;++i) {
+    test_require(edited.values[0][i]==prefix.values[0][i],"the text before does not see the picture");
+    std::vector<float> token(width);
+    for (uint32_t channel=0;channel<width;++channel) token[channel]=latents[channel*4+3];
+    layer_norm_rows(token,width,1e-6f);
+    test_require(test_fp32_close(edited.values[0][4*width+i],token[i]*(1+chunks[0])),"a picture token's value");
+  }
+  test_require(!dit_prefix(weights,longer,{&picture,1},std::span(latents).first(width)),"a short latent is rejected");
+  test_require(!dit_prefix(weights,longer,{},latents),"a latent without a picture is rejected");
+}
+
+// What a token sees: uniform weights, so the output is the mean of the visible values.
+void visibility() {
+  const std::vector<float> q(6,0.0f), values{1,2,3,4,5,6};
+  const std::vector<uint32_t> visible{1,3,3};
+  const auto out=test_value(attention(q,q,values,2,2,visible));
+  test_require(test_fp32_close(out[0],1) && test_fp32_close(out[2],3) && test_fp32_close(out[4],3) &&
+               test_fp32_close(out[5],4),"each query averages the values it sees");
+  const std::vector<uint32_t> none{0,1,1}, past{1,1,4};
+  test_require(!attention(q,q,values,2,2,none) && !attention(q,q,values,2,2,past),"bad limits are rejected");
 }
 }
 
@@ -113,4 +142,5 @@ int main() {
   embeddings();
   skeleton();
   one_block();
+  visibility();
 }

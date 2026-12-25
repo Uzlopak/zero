@@ -1,23 +1,48 @@
-// The dispatches of the decoder's building blocks.
+// The dispatches of the building blocks of both directions.
 #include "qwen-image/vae_gpu_state.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace zero::qwen_image {
-Result<ZeBuffer*> VaeGpu::State::device(const std::string& name, size_t bytes) {
+Status VaeRecorder::load(ZeContext& in, const std::string& directory) {
+  context=&in;
+  constexpr std::array<const char*,kernels> names{"vae_conv","vae_prep","vae_dup","vae_latent","vae_rgba",
+      "vae_attn_pack","vae_attn_scores","vae_softmax","vae_attn_values","vae_border","vae_conv_prep","vae_down"};
+  for (const char* name:names) {
+    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(in,directory,name));
+    loaded.push_back(std::move(kernel));
+  }
+  return {};
+}
+
+Result<std::vector<float>> VaeRecorder::output_values() const {
+  if (!image) return failure("Qwen-Image VAE: nothing was recorded");
+  std::vector<float> blocked(output.values());
+  ZERO_CHECK(context->copy(blocked.data(),image->mapped(),blocked.size()*4));
+  return from_planes(output,blocked);
+}
+
+size_t VaeRecorder::device_bytes() const {
+  size_t total=activations->reserved();
+  for (const auto& [name,buffer]:buffers) total+=buffer.size();
+  return total;
+}
+
+Result<ZeBuffer*> VaeRecorder::device(const std::string& name, size_t bytes) {
   if (const auto found=buffers.find(name);found!=buffers.end()) return &found->second;
   ZERO_ASSIGN(buffer,ZeBuffer::create(*context,bytes,ZeMemory::device));
   return &buffers.emplace(name,std::move(buffer)).first->second;
 }
 
-Result<ZeBuffer*> VaeGpu::State::upload(const std::string& name, const void* source, size_t bytes) {
+Result<ZeBuffer*> VaeRecorder::upload(const std::string& name, const void* source, size_t bytes) {
   const bool present=buffers.contains(name);
   ZERO_ASSIGN(buffer,device(name,bytes));
   if (!present) ZERO_CHECK(context->copy(buffer->mapped(),source,bytes));
   return buffer;
 }
 
-Status VaeGpu::State::convolve(const std::string& name, const Conv& c, const ZeBuffer& x, const Planes& in,
+Status VaeRecorder::convolve(const std::string& name, const Conv& c, const ZeBuffer& x, const Planes& in,
                                ZeBuffer& y, bool add) {
   if (c.inputs!=in.channels) return failure("Qwen-Image VAE: block input width differs",ErrorCode::validation);
   ZERO_ASSIGN(packed,pack_conv(c));
@@ -30,7 +55,7 @@ Status VaeGpu::State::convolve(const std::string& name, const Conv& c, const ZeB
        ZeArg::u32(tiles),ZeArg::u32(c.kernel),ZeArg::u32(add),ZeArg::u32(split.chunk)},ConvGrid::threads*8);
 }
 
-Result<ZeBuffer*> VaeGpu::State::prepare(const std::string& name, Prep mode, const ZeBuffer& x, const Planes& in,
+Result<ZeBuffer*> VaeRecorder::prepare(const std::string& name, Prep mode, const ZeBuffer& x, const Planes& in,
                                          std::span<const float> gamma) {
   const uint32_t scale=mode==Prep::nearest?2:1;
   const Planes out{in.channels,in.height*scale,in.width*scale};
@@ -46,7 +71,7 @@ Result<ZeBuffer*> VaeGpu::State::prepare(const std::string& name, Prep mode, con
   return y;
 }
 
-Result<ZeBuffer*> VaeGpu::State::convolve_prepared(const std::string& name, const Conv& c, const ZeBuffer& x, const Planes& in,
+Result<ZeBuffer*> VaeRecorder::convolve_prepared(const std::string& name, const Conv& c, const ZeBuffer& x, const Planes& in,
                                                    const std::string& next, std::span<const float> gamma) {
   const Planes out{c.outputs,in.height,in.width};
   if (!fuses(in,c.outputs)) {
@@ -74,7 +99,7 @@ Result<ZeBuffer*> VaeGpu::State::convolve_prepared(const std::string& name, cons
   return y;
 }
 
-Result<ZeBuffer*> VaeGpu::State::residual(const std::string& name, const ResidualBlock& block, ZeBuffer& x,
+Result<ZeBuffer*> VaeRecorder::residual(const std::string& name, const ResidualBlock& block, ZeBuffer& x,
                                           Planes& shape, bool keep) {
   const Planes out{block.first.outputs,shape.height,shape.width};
   ZERO_ASSIGN(entry,prepare(name+".in",Prep::norm_silu,x,shape,block.gamma_in));
@@ -95,14 +120,15 @@ Result<ZeBuffer*> VaeGpu::State::residual(const std::string& name, const Residua
   return stream;
 }
 
-Status VaeGpu::State::attend(const VaeDecoder& v, ZeBuffer& x, const Planes& shape) {
+Status VaeRecorder::attend(std::span<const float> gamma, const Conv& to_qkv, const Conv& projection, ZeBuffer& x,
+                           const Planes& shape) {
   const uint32_t wide=(shape.width+7)/8*8, tokens=shape.height*wide, tiles=tokens/8, key_groups=(tiles+1)/2;
   const uint32_t groups=shape.groups();
   const Planes qkv_shape{3*shape.channels,shape.height,shape.width};
-  ZERO_ASSIGN(normed,prepare("attention",Prep::norm,x,shape,v.attention_gamma));
+  ZERO_ASSIGN(normed,prepare("attention",Prep::norm,x,shape,gamma));
   // Its padding columns are read and must stay zero, so it is not from the shared buffers.
   ZERO_ASSIGN(qkv,device("qkv",qkv_shape.values()*4));
-  ZERO_CHECK(convolve("attention.qkv",v.to_qkv,*normed,shape,*qkv,false));
+  ZERO_CHECK(convolve("attention.qkv",to_qkv,*normed,shape,*qkv,false));
   ZERO_CHECK(release(normed));
   ZERO_ASSIGN(q,device("q",size_t(tiles)*groups*128*2));
   ZERO_ASSIGN(k,device("k",size_t(tiles)*groups*64*4));
@@ -120,7 +146,7 @@ Status VaeGpu::State::attend(const VaeDecoder& v, ZeBuffer& x, const Planes& sha
   ZERO_CHECK(dispatch("vae_attn_values",values,{tiles,groups,1},
       {*p,*value,*mixed,ZeArg::u32(key_groups),ZeArg::u32(groups),ZeArg::u32(wide),ZeArg::u32(shape.width),
        ZeArg::u32(shape.stride()),ZeArg::u32(uint32_t(shape.plane()))}));
-  ZERO_CHECK(convolve("attention.projection",v.projection,*mixed,shape,x,true));
+  ZERO_CHECK(convolve("attention.projection",projection,*mixed,shape,x,true));
   ZERO_CHECK(release(mixed));
   return {};
 }

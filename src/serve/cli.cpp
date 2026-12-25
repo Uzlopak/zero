@@ -8,6 +8,7 @@
 #include "core/penalties.hpp"
 #include "core/kv_cache_type.hpp"
 #include "core/loading_progress.hpp"
+#include "core/memory.hpp"
 #include "core/dispatch_trace.hpp"
 #include "core/startup_trace.hpp"
 #include "serve/backend.hpp"
@@ -22,6 +23,7 @@
 #include "ze/context.hpp"
 #include "core/terminal.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -53,7 +55,10 @@ constexpr std::string_view usage =
     "       [--cache-disk DIR [--cache-disk-max-size MIB] [--cache-disk-max-age DAYS] [--cache-disk-min-tokens N]]  private cache, 8192 MiB, 30 days, 1000 tokens\n"
     "       [--start-prompt-cache [--start-cache-dir DIR [--start-cache-max-size MIB] [--start-cache-max-age DAYS]]]  keep conversation starts, 2048 MiB, 30 days\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
-    "  --diffusion-model FILE --llm FILE --vae FILE [--port N]  serve Qwen-Image instead: a page and /v1/images/generations\n"
+    "  --diffusion-model FILE --llm FILE --vae FILE [--mmproj FILE] [--port N]  serve Qwen-Image instead: a page and /v1/images/generations;\n"
+    "                                  repeat --diffusion-model to choose on the page; --mmproj lets it change uploaded pictures\n"
+    "                                  with --model as well: chat at / and pictures at /image, --image-mmproj for the pictures;\n"
+    "                                  without memory for both, Qwen4 is unloaded for an image and reloaded for the next message\n"
     "  --no-stats                      keep plain log lines instead of the full-screen statistics view\n"
     "  --ple FILE                      Qwen4 engram table in Q8_0 or BF16 format\n"
     "  --asr-model DIR                 enable Qwen3-ASR WAV transcription and chat input_audio\n"
@@ -83,6 +88,7 @@ struct Options {
   bool fake = false, fit = false, stats = true;
   bool trace_startup = false;
   std::string trace_graph,slot_path,asr_model;
+  ImageFiles images;  // with a diffusion model: Qwen-Image beside the chat
 };
 
 Result<Options> parse(int argc, char** argv) {
@@ -108,6 +114,7 @@ Result<Options> parse(int argc, char** argv) {
     if (flag == "--draft" || flag == "--start-prompt-cache") { options.backend.qwen4.emplace_back(flag); continue; }
     if (i + 1 == argc) return failure(std::string(flag) + " needs a value\n" + std::string(usage) + penalty_help);
     const std::string_view value = argv[++i];
+    if (options.images.set(flag,value)) continue;
     if (flag == "--model") options.backend.gguf = value;
     else if (flag=="--asr-model") {
       if (value.empty() || !options.asr_model.empty()) return failure("expected one --asr-model DIR");
@@ -192,6 +199,9 @@ Result<Options> parse(int argc, char** argv) {
       options.api.sampling.top_p = top_p;
     } else return failure("unknown option " + std::string(flag) + "\n" + std::string(usage) + penalty_help);
   }
+  if (!options.images.diffusion.empty()) ZERO_CHECK(options.images.check());
+  else if (!options.images.llm.empty() || !options.images.vae.empty() || !options.images.mmproj.empty())
+    return failure("--llm, --vae and --image-mmproj need --diffusion-model");
   if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage) + penalty_help);
   if (options.fake && std::ranges::find(options.backend.qwen4,"--mmproj")!=options.backend.qwen4.end())
     return failure("--mmproj requires a Qwen4 model");
@@ -280,7 +290,8 @@ template<class Api>
       : options.host.contains(':') ? "[" + options.host + "]" : options.host;
   const auto base = std::format("http://{}:{}", reachable, server->port());
 #ifdef ZERO_WEB_UI
-  const std::string links = std::format("chat {0}/   statistics {0}/console   API {0}/v1", base);
+  const std::string links = std::format("chat {0}/   {1}statistics {0}/console   API {0}/v1", base,
+                                        options.images.diffusion.empty() ? "" : "images " + base + "/image   ");
 #else
   const std::string links = std::format("API {}/v1", base);
 #endif
@@ -307,6 +318,7 @@ template<class Api>
 #ifdef ZERO_WEB_UI
     std::cerr << "chat       " << base << "/\nstatistics " << base << "/console" << std::endl;
 #endif
+    if (!options.images.diffusion.empty()) std::cerr << "images     " << base << "/image" << std::endl;
     options.api.log(loaded);
     auto next = std::chrono::steady_clock::now();
     while (!stop_requested() && ze_usable()) {
@@ -369,11 +381,27 @@ Status run(Options& options,std::span<const char* const> original) {
   const auto model=engine.model_id;
   const auto context=engine.context;
   auto initial=std::make_unique<ServeApi>(std::move(engine),options.api);
-  if (!options.idle_seconds) return serve(*initial,options,model,context,loaded);
+  if (!options.idle_seconds && options.images.diffusion.empty()) return serve(*initial,options,model,context,loaded);
   IdleServer idle(std::move(initial),[&]()->Result<std::unique_ptr<ServeApi>> {
     ZERO_ASSIGN(reloaded,load(options));
     return std::make_unique<ServeApi>(std::move(reloaded),options.api);
   },std::chrono::seconds(options.idle_seconds));
+  if (options.images.diffusion.empty()) return serve(idle,options,model,context,loaded);
+  // One GPU and rarely room for both: an image waits for running replies, and the chat model makes way if it must.
+  ImageService images(options.images,[&](uint64_t need,const ImageApi::Progress& progress,const std::function<Status()>& work) {
+    return idle.exclusive([&] {return progress("waiting for the chat",0,0);},[&] {
+      const auto available=available_memory();
+      return available && *available>=need;
+    },work);
+  });
+  images.api().beside_chat(options.api.local_only);
+  idle.attach([&](const HttpCall& call,Responder& out) {
+    if (!images.api().takes(call.path)) return false;
+    if (call.path!="/image" && !idle.authorized(call))
+      out.send(401,"application/json",R"({"error":{"message":"missing or wrong API key","code":"invalid_api_key"}})");
+    else images.api().handle(call,out);
+    return true;
+  });
   return serve(idle,options,model,context,loaded);
 }
 }
@@ -383,14 +411,16 @@ int zero::run_serve_cli(int argc, char** argv, const char* executable) {
     std::cout << usage << penalty_help;
     return 0;
   }
-  // Qwen-Image has no chat: it gets its own server.
-  for (int i = 1; i < argc; ++i)
-    if (std::string_view(argv[i]) == "--diffusion-model") {
-      const auto result = run_image_server(argc, argv);
-      if (result) return *result;
-      std::cerr << "zero serve: " << result.error().message << '\n';
-      return 1;
-    }
+  // Qwen-Image without a chat model gets its own server.
+  const auto given = [&](std::string_view flag) {
+    return std::any_of(argv + 1, argv + argc, [&](const char* word) { return word == flag; });
+  };
+  if (given("--diffusion-model") && !given("--model") && !given("-m") && !given("--fake")) {
+    const auto result = run_image_server(argc, argv);
+    if (result) return *result;
+    std::cerr << "zero serve: " << result.error().message << '\n';
+    return 1;
+  }
   zero::CliArguments arguments(argc, argv);
   auto options = parse(argc, arguments.argv());
   if (!options) {

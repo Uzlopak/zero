@@ -9,7 +9,9 @@
 #include "qwen-image/schedule.hpp"
 #include "qwen-image/text_gpu.hpp"
 #include "qwen-image/vae_gpu.hpp"
+#include "qwen-image/vision_gpu.hpp"
 #include "ze/context.hpp"
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <optional>
@@ -43,29 +45,86 @@ class StageTrace {
                  std::to_string(available>>20)+" MiB are available");
 }
 
-[[nodiscard]] Result<std::vector<float>> encode(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
-                                                const Progress& progress) {
+constexpr uint32_t picture_cells=1024;  // 1024x1024 pixels in cells of 32x32
+
+// The picture to edit, as the text encoder and as the DiT see it.
+struct Reference {
+  SeenPicture seen;
+  std::vector<float> latent;
+};
+
+constexpr uint64_t text_memory=uint64_t(2)<<30, vision_memory=uint64_t(3)<<30;
+[[nodiscard]] Result<uint64_t> diffusion_memory(const GenerateOptions& o) {
+  std::error_code error;
+  const auto bytes=std::filesystem::file_size(o.diffusion_model,error);
+  if (error) return failure("cannot read "+o.diffusion_model,ErrorCode::io);
+  return bytes+(uint64_t(2)<<30);
+}
+// Device buffers: 1.4 GB at 512x512, 4.1 GB at 1024x1024, 8.2 GB at 1280x1280.
+uint64_t decoder_memory(const GenerateOptions& o) { return (uint64_t(1)<<30)+uint64_t(o.width)*o.height*5200; }
+
+[[nodiscard]] Result<Reference> look(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
+                                     const Progress& progress) {
+  if (!progress("looking at the picture",0,0)) return failure("cancelled");
+  ZERO_CHECK(fits("the vision tower",vision_memory));
+  Reference out;
+  {
+    ZERO_ASSIGN(file,GgufFile::open(o.mmproj));
+    ZERO_ASSIGN(vision,VisionGpu::create(context,kernels,file));
+    ZERO_ASSIGN(seen,vision->encode(o.picture,picture_cells));
+    out.seen=std::move(seen);
+  }
+  const uint32_t height=out.seen.grid.height*32, width=out.seen.grid.width*32;
+  ZERO_CHECK(fits("the VAE encoder",(uint64_t(1)<<30)+uint64_t(width)*height*1700));
+  ZERO_ASSIGN(file,SafeTensorsFile::open(o.vae));
+  ZERO_ASSIGN(weights,load_vae_encoder(file.tensors()));
+  ZERO_ASSIGN(vae,VaeEncoderGpu::create(context,kernels,weights,height,width));
+  ZERO_ASSIGN(latent,vae->encode(out.seen.rgba));
+  for (const float x:latent)
+    if (!std::isfinite(x)) return failure("the VAE encoder produced a non-finite latent");
+  out.latent=std::move(latent);
+  return out;
+}
+
+// The prompt's rows, and where the pictures lie among them.
+struct Conditioning {
+  std::vector<float> rows;
+  std::vector<DitImage> images;
+};
+
+[[nodiscard]] Result<Conditioning> encode(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
+                                          const Reference* reference, const Progress& progress) {
   if (!progress("encoding the prompt",0,0)) return failure("cancelled");
-  ZERO_CHECK(fits("the text encoder",uint64_t(2)<<30));
+  ZERO_CHECK(fits("the text encoder",text_memory));
   StageTrace trace(o);
   ZERO_ASSIGN(file,GgufFile::open(o.llm));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(weights,load_text(file.tensors(),{file.data(),file.mapped_size()}));
-  ZERO_ASSIGN(prompt,encode_prompt(tokenizer,o.prompt));
+  std::vector<VisionGrid> grids;
+  if (reference) grids.push_back(reference->seen.grid);
+  ZERO_ASSIGN(prompt,encode_prompt(tokenizer,o.prompt,grids));
+  std::vector<TextImage> images;
+  Conditioning out;
+  if (reference) {
+    images.push_back(reference->seen.image);
+    images[0].start=prompt.pictures[0];
+    // The DiT's rows begin after the dropped ones, and its pictures have 2x2 latent tokens a cell.
+    out.images.push_back({prompt.pictures[0]-prompt.drop,images[0].height*2,images[0].width*2});
+  }
   ZERO_ASSIGN(encoder,TextGpu::create(context,kernels,weights,static_cast<uint32_t>(prompt.tokens.size())));
   trace.loaded();
-  ZERO_ASSIGN(conditioning,encoder->encode(prompt.tokens,prompt.drop,trace.on()));
+  ZERO_ASSIGN(conditioning,encoder->encode(prompt.tokens,prompt.drop,images,trace.on()));
   ZERO_CHECK(trace.finish("text_encoder",prompt.tokens.size(),"token"));
-  return conditioning;
+  out.rows=std::move(conditioning);
+  return out;
 }
 
 [[nodiscard]] Result<std::vector<float>> denoise(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
-                                                 std::span<const float> conditioning, const Progress& progress) {
+                                                 const Conditioning& conditioning, std::span<const float> references,
+                                                 const Progress& progress) {
   if (!progress("loading the diffusion model",0,0)) return failure("cancelled");
-  std::error_code error;
-  const auto bytes=std::filesystem::file_size(o.diffusion_model,error);
-  if (error) return failure("cannot read "+o.diffusion_model);
-  ZERO_CHECK(fits("the diffusion model",bytes+(uint64_t(2)<<30)));
+  ZERO_ASSIGN(need,diffusion_memory(o));
+  ZERO_CHECK(fits("the diffusion model",need));
   StageTrace trace(o);
   ZERO_ASSIGN(file,GgufFile::open(o.diffusion_model));
   ZERO_ASSIGN(weights,load_dit(file.tensors(),{file.data(),file.mapped_size()}));
@@ -78,9 +137,9 @@ class StageTrace {
     sigmas=std::move(shifted);
   }
   ZERO_ASSIGN(dit,DitGpu::create(context,kernels,weights,
-      static_cast<uint32_t>(conditioning.size()/weights.config.context),height,width));
+      static_cast<uint32_t>(conditioning.rows.size()/weights.config.context),height,width,conditioning.images));
   trace.loaded();
-  ZERO_CHECK(dit->prefix(conditioning,trace.on()));
+  ZERO_CHECK(dit->prefix(conditioning.rows,references,trace.on()));
   ZERO_CHECK(dit->set_latent(noise));
   for (size_t i=0;i+1<sigmas.size();++i) {
     if (!progress("denoising",static_cast<uint32_t>(i+1),static_cast<uint32_t>(sigmas.size()-1))) return failure("cancelled");
@@ -96,9 +155,7 @@ class StageTrace {
 [[nodiscard]] Result<std::vector<uint8_t>> decode(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
                                                   std::span<const float> latent, const Progress& progress) {
   if (!progress("decoding",0,0)) return failure("cancelled");
-  // Device buffers: 1.4 GB at 512x512, 4.1 GB at 1024x1024, 8.2 GB at 1280x1280.
-  const uint64_t pixels=uint64_t(o.width)*o.height;
-  ZERO_CHECK(fits("the VAE decoder",(uint64_t(1)<<30)+pixels*5200));
+  ZERO_CHECK(fits("the VAE decoder",decoder_memory(o)));
   StageTrace trace(o);
   ZERO_ASSIGN(file,SafeTensorsFile::open(o.vae));
   ZERO_ASSIGN(weights,load_vae_decoder(file.tensors()));
@@ -110,10 +167,22 @@ class StageTrace {
 }
 }
 
+Result<uint64_t> generation_memory(const GenerateOptions& o) {
+  ZERO_ASSIGN(diffusion,diffusion_memory(o));
+  return std::max({text_memory,o.picture.empty()?0:vision_memory,diffusion,decoder_memory(o)});
+}
+
 Result<std::vector<uint8_t>> generate(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
                                       const Progress& progress) {
-  ZERO_ASSIGN(conditioning,encode(context,kernels,o,progress));
-  ZERO_ASSIGN(latent,denoise(context,kernels,o,conditioning,progress));
+  std::optional<Reference> reference;
+  if (!o.picture.empty()) {
+    if (o.mmproj.empty()) return failure("editing a picture needs the vision projector (--mmproj)",ErrorCode::validation);
+    ZERO_ASSIGN(seen,look(context,kernels,o,progress));
+    reference.emplace(std::move(seen));
+  }
+  ZERO_ASSIGN(conditioning,encode(context,kernels,o,reference?&*reference:nullptr,progress));
+  const std::span<const float> references=reference?std::span<const float>(reference->latent):std::span<const float>{};
+  ZERO_ASSIGN(latent,denoise(context,kernels,o,conditioning,references,progress));
   return decode(context,kernels,o,latent,progress);
 }
 }
