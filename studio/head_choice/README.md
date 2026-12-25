@@ -23,7 +23,11 @@ raises one 64-bit value to `key << 32 | ~row` with an atomic maximum, and `head_
 
 The heads themselves take the same time within the noise. Three runs with the first version of the blocks and three with the hand-written ones, which had a compiler
 running beside them; one 384 us outlier at 8 tokens is left out. A token takes about 40 ms and an MTP round about 87 ms, so this is about 0.05 % and 0.2-0.3 %.
-Not measured in the model yet.
+Speed in the model is not measured yet (`zero bench`).
+
+In the model (`soak.cpp`, 2026-12-25, 32 tokens a run): plain, sampled, penalised, speculative and two-sequence greedy decoding gave the same tokens, none wrong, in
+80 rounds with an NVFP4 cache and 24 with FP32 (both with MTP), and 40 with DFlash 2. The hash of the tokens equals the old kernels'. Each plain greedy token was
+also the highest logit. Not run: two sequences with sampling, more than two sequences.
 
 ## Bits
 
