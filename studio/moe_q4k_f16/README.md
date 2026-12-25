@@ -32,6 +32,7 @@ A new jump on something that differs between threads would need the setting back
 | `write-back-stores` (cache setting 7 on the output) | 1.7-2 % faster at 2,048 tokens, 0.3 % at 1,024, nothing below; about 0.1 % of a prompt |
 | `compacted` (31 to 26 KB of code) | 0.6-1.5 % faster with the old setting, nothing with pairs |
 | `prefetch-next-panel` (the next step pair's weights) | 0.985-1.006 with the old setting, 0.995-1.000 with pairs |
+| `dpasw` (a pair shares each token tile, each thread loads half; 2026-12-25) | 0.993-1.010 at 8 to 2,048 tokens, same bits |
 | other cache settings of loads and stores | 0.98-1.01; stores 1 up to 19 % slower, weight loads 5 2.6 times slower |
 
 With pairs, memory sets the pace: copies without the FP32 updates, the ones product or the weight unpacking are only 0-2 % faster. The room left is
