@@ -37,6 +37,14 @@ int main() {
   test_require(!parse({"--sigmas","linear"}),"an unknown schedule");
   test_require(!parse({"--seed","-1"}),"a negative seed");
   test_require(!parse({"--seed"}),"a missing value");
-  test_require(!parse({"--cfg-scale","4"}),"an unsupported flag");
+  test_require(defaults.cfg_scale==1.0f && defaults.negative_prompt.empty(),"no guidance");
+  const auto steered=test_value(parse({"--cfg-scale","2.5","--negative-prompt","blurry"}));
+  test_require(steered.cfg_scale==2.5f && steered.negative_prompt=="blurry","guidance");
+  test_require(test_value(parse({"--cfg-scale","3"})).negative_prompt.empty(),"guidance against an empty prompt");
+  test_require(!parse({"--negative-prompt","blurry"}),"a negative prompt that guidance would ignore");
+  test_require(!parse({"--cfg-scale","0.5"}),"a scale below 1");
+  test_require(!parse({"--cfg-scale","inf"}),"a scale that is not finite");
+  test_require(!parse({"--cfg-scale","x"}),"a scale that is not a number");
+  test_require(!parse({"--nonsense","4"}),"an unsupported flag");
   test_require(!parse_image(std::vector<std::string_view>{"-p","x"}),"missing model files");
 }

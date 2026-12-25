@@ -41,7 +41,7 @@ Status DitGpu::State::time_rows(uint32_t at) {
   return row_op(Rows::gated_add,*second_gate,*mod,*factors,8,hidden,3*hidden);
 }
 
-Status DitGpu::State::run_blocks(ZeBuffer& stream, uint32_t m, bool prefix) {
+Status DitGpu::State::run_blocks(ZeBuffer& stream, uint32_t m, Condition& c, bool prefix) {
   const uint32_t hidden=config.hidden, heads=config.heads, ffn=config.ffn;
   // Rows of `factors`: 1 + p at 0..3, tanh at 4..7; the scales are modulation rows 0 and 2, the gates 1 and 3.
   constexpr uint32_t scale_attention=0, scale_mlp=2, no_gate=4, gate_attention=5, gate_mlp=7;
@@ -52,12 +52,12 @@ Status DitGpu::State::run_blocks(ZeBuffer& stream, uint32_t m, bool prefix) {
     ZERO_CHECK(add_and_norm(stream,i?*normed:stream,m,i?gate_mlp:no_gate,scale_attention));
     const Kernel project_heads=of_type(heads_q4k,b.qkv.type), gated=b.up.type==GgufType::Q8_0?swiglu_q8:swiglu;
     ZERO_CHECK(dispatch(names[project_heads],project_heads,grid(m,b.qkv.rows,1024),
-        {*words,*b.qkv.words,*queries,prefix?*b.prefix:*image_keys,prefix?*text_rope:*image_rope,*b.norms,ZeArg::u32(m),
+        {*words,*b.qkv.words,*queries,prefix?*c.keys[i]:*image_keys,prefix?*c.text_rope:*c.image_rope,*b.norms,ZeArg::u32(m),
          ZeArg::u32(hidden),ZeArg::u32(b.qkv.rows),ZeArg::u32(0)},512));
     // Only the keys and values of the text are read again.
     if (prefix && i+1==blocks.size()) break;
     ZERO_CHECK(dispatch("dit_attn_pack",attention,{((m+7)/8+63)/64,heads,1},
-        {*queries,*b.prefix,prefix?visible:*image_keys,*words,ZeArg::u32(m),ZeArg::u32(text),ZeArg::u32(prefix?0:image),
+        {*queries,*c.keys[i],prefix?c.visible:*image_keys,*words,ZeArg::u32(m),ZeArg::u32(c.text),ZeArg::u32(prefix?0:image),
          ZeArg::u32(heads),ZeArg::u32(prefix)},512));
     ZERO_CHECK(project(b.out,*words,*normed,m));
     ZERO_CHECK(add_and_norm(stream,*normed,m,gate_attention,scale_mlp));
@@ -69,11 +69,11 @@ Status DitGpu::State::run_blocks(ZeBuffer& stream, uint32_t m, bool prefix) {
   return prefix?Status{}:row_op(Rows::gated_add,*normed,*mod,stream,m,hidden,3*hidden);
 }
 
-Status DitGpu::State::embed_prefix() {
+Status DitGpu::State::embed_prefix(Condition& c) {
   const size_t hidden=size_t(config.hidden)*4, channels=size_t(config.latent_channels)*4;
-  ZERO_CHECK(row_op(Rows::rms_norm,context_in,*text_norm,*wide,rows_in,config.context));
-  ZERO_CHECK(small(text_in,*wide,*normed,rows_in));
-  ZERO_CHECK(row_op(Rows::gelu,*normed,*normed,*normed,rows_in,config.hidden));
+  ZERO_CHECK(row_op(Rows::rms_norm,c.context_in,*text_norm,*wide,c.rows_in,config.context));
+  ZERO_CHECK(small(text_in,*wide,*normed,c.rows_in));
+  ZERO_CHECK(row_op(Rows::gelu,*normed,*normed,*normed,c.rows_in,config.hidden));
   // Runs of text and whole pictures, each projected straight to its place in the prefix.
   uint32_t token=0, row=0;
   size_t patch=0;
@@ -86,7 +86,7 @@ Status DitGpu::State::embed_prefix() {
     row=end;
     return {};
   };
-  for (const DitImage& picture:references) {
+  for (const DitImage& picture:c.references) {
     ZERO_CHECK(text_until(picture.start));
     const uint32_t count=picture.height*picture.width;
     ZERO_ASSIGN(planar,ZeBuffer::view(references_in,patch*channels,count*channels));
@@ -98,25 +98,37 @@ Status DitGpu::State::embed_prefix() {
     token+=count;
     row+=count/4;
   }
-  return text_until(rows_in);
+  return text_until(c.rows_in);
 }
 
-Status DitGpu::State::record_prefix() {
-  ZERO_CHECK(embed_prefix());
+Status DitGpu::State::record_prefix(Condition& c) {
+  ZERO_CHECK(embed_prefix(c));
   ZERO_CHECK(time_rows(2));
-  ZERO_CHECK(dispatch("dit_rope",rope,{text,1,1},{*text_rope,prefix_positions}));
-  ZERO_CHECK(dispatch("dit_rope",rope,{image,1,1},{*image_rope,image_positions}));
-  return run_blocks(*text_hidden,text,true);
+  ZERO_CHECK(dispatch("dit_rope",rope,{c.text,1,1},{*c.text_rope,c.prefix_positions}));
+  ZERO_CHECK(dispatch("dit_rope",rope,{image,1,1},{*c.image_rope,c.image_positions}));
+  return run_blocks(*text_hidden,c.text,c,true);
 }
 
 Status DitGpu::State::record_step() {
   const uint32_t hidden=config.hidden, channels=config.latent_channels;
-  ZERO_CHECK(small(img_in,*x,*h,image));
   ZERO_CHECK(time_rows(0));
-  ZERO_CHECK(small(norm_out,*embedded,*scale,1));
-  ZERO_CHECK(run_blocks(*h,image,false));
-  ZERO_CHECK(row_op(Rows::layer_norm,*h,*scale,*normed,image,hidden));
-  ZERO_CHECK(small(proj_out,*normed,*velocity,image));
+  ZERO_CHECK(small(norm_out,*embedded,*final_scale,1));
+  // The image goes through the blocks once for a prompt, against that prompt's keys and values.
+  const auto pass=[&](Condition& c, ZeBuffer& to)->Status {
+    ZERO_CHECK(small(img_in,*x,*h,image));
+    ZERO_CHECK(run_blocks(*h,image,c,false));
+    ZERO_CHECK(row_op(Rows::layer_norm,*h,*final_scale,*normed,image,hidden));
+    return small(proj_out,*normed,to,image);
+  };
+  if (conditions.size()==1) {
+    ZERO_CHECK(pass(conditions[0],*velocity));
+  } else {
+    ZERO_CHECK(pass(conditions[0],*guided));
+    ZERO_CHECK(pass(conditions[1],*velocity));
+    // velocity = N + scale (P - N): guided -= velocity, then velocity += scale * guided.
+    ZERO_CHECK(row_op(Rows::euler,*velocity,control,*guided,image,channels,3));
+    ZERO_CHECK(row_op(Rows::euler,*guided,control,*velocity,image,channels,4));
+  }
   ZERO_CHECK(row_op(Rows::to_planar,*velocity,*velocity,velocity_out,image,channels));
   return row_op(Rows::euler,*velocity,control,*x,image,channels,1);
 }

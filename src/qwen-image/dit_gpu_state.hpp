@@ -18,7 +18,18 @@ struct DitGpu::State {
   struct Tiled { ZeBuffer* words{}; uint32_t rows{}, columns{}; GgufType type{GgufType::Q4_K}; };
   // A small one: FP32 for dit_dense.
   struct Dense { ZeBuffer* words{}; uint32_t rows{}, columns{}; };
-  struct Block { Tiled qkv, out, up, down; ZeBuffer *norms{}, *prefix{}; };
+  struct Block { Tiled qkv, out, up, down; ZeBuffer *norms{}; };
+  // What one prompt brings: its rows, the prefix they make with the pictures, and the prefix's keys and values.
+  struct Condition {
+    uint32_t rows_in{}, text{};  // the encoder's rows, and the prefix's tokens
+    std::vector<DitImage> references;
+    DitLayout layout;
+    // Shared, written once: [tokens][3] positions of the two passes, and how many keys each token of the prefix sees.
+    ZeBuffer context_in, prefix_positions, image_positions, visible;
+    ZeBuffer *text_rope{}, *image_rope{};  // cos and sin of the positions, computed with the prefix
+    std::vector<ZeBuffer*> keys;           // for every block
+    std::optional<ZeBatch> prefix_run;
+  };
 
   ZeContext* context{};
   std::vector<Qwen4ZeKernel> loaded;
@@ -26,24 +37,22 @@ struct DitGpu::State {
   size_t device_total{};
   bool beside{};  // another model computes while this one loads
   DitConfig config;
-  uint32_t rows_in{}, text{}, height{}, width{}, image{};  // the encoder's rows; tokens of the prefix and the image
-  std::vector<DitImage> references;
-  DitLayout layout;
+  uint32_t height{}, width{}, image{};  // the latent, and its tokens
+  std::deque<Condition> conditions;     // the prompt's, then the negative prompt's when the steps are guided
+  float scale{};                        // of the guidance
   Dense img_in, time_in, time_out, modulation, norm_out, proj_out, text_in, text_out;
   ZeBuffer* text_norm{};
   std::vector<Block> blocks;
-  std::optional<ZeBatch> prefix_run, step_run, load_run, store_run;
+  std::optional<ZeBatch> step_run, load_run, store_run;
   ZeBatch* recording{};
   // Shared: what the host writes and reads.
-  ZeBuffer context_in, references_in, latent_in, latent_out, velocity_out, control;  // control: sigma, step, zero
+  // control: sigma, step, zero, then -1 and the guidance scale.
+  ZeBuffer references_in, latent_in, latent_out, velocity_out, control;
   // Activations; the image and prefix passes use the same ones, and every block the same again.
-  ZeBuffer *x{}, *h{}, *normed{}, *words{}, *mlp_words{}, *wide{}, *queries{}, *image_keys{}, *sinusoid{}, *time_hidden{}, *embedded{}, *mod{}, *scale{}, *velocity{}, *text_hidden{};
-  // Shared, written once: [tokens][3] positions of the two passes, and how many keys each token of the prefix sees.
-  ZeBuffer prefix_positions, image_positions, visible;
+  ZeBuffer *x{}, *h{}, *normed{}, *words{}, *mlp_words{}, *wide{}, *queries{}, *image_keys{}, *sinusoid{}, *time_hidden{}, *embedded{}, *mod{}, *final_scale{}, *velocity{}, *text_hidden{};
+  ZeBuffer* guided{};  // the velocity with the prompt, kept while the other is computed
   // The reference pictures' latents as rows.
   ZeBuffer* patches{};
-  // cos and sin of the positions, computed with the prefix.
-  ZeBuffer *text_rope{}, *image_rope{};
   // [8][hidden]: 1 + p of the four modulation rows, then tanh(p) of rows 1 and 3 (the gates); row 4 stays zero.
   ZeBuffer* factors{};
   // Constants for them: all ones; [8][hidden] with ones in row 5 or 7; the scalar -1.
@@ -79,11 +88,13 @@ struct DitGpu::State {
   [[nodiscard]] Status project(const Tiled&, const ZeBuffer& from, ZeBuffer& y, uint32_t m);
   // The time embedding of control[at] and the four modulation rows with their factors.
   [[nodiscard]] Status time_rows(uint32_t at);
-  // All blocks over the m rows of `stream`; the prefix pass is causal and only keeps the keys and values.
-  [[nodiscard]] Status run_blocks(ZeBuffer& stream, uint32_t m, bool prefix);
+  // All blocks over the m rows of `stream`; the prefix pass is causal and only keeps the keys and values in `c`.
+  [[nodiscard]] Status run_blocks(ZeBuffer& stream, uint32_t m, Condition& c, bool prefix);
   // The prefix's first layer input: the text's rows and the pictures' patches, each projected to its place.
-  [[nodiscard]] Status embed_prefix();
-  [[nodiscard]] Status record_prefix();
+  [[nodiscard]] Status embed_prefix(Condition&);
+  [[nodiscard]] Status record_prefix(Condition&);
   [[nodiscard]] Status record_step();
+  // Writes a prompt's rows and the reference latents, and runs its prefix pass.
+  [[nodiscard]] Status run_prefix(Condition&, std::span<const float> context, std::span<const float> latents, bool profile);
 };
 }

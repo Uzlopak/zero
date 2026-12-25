@@ -58,6 +58,11 @@ constexpr uint64_t text_memory=uint64_t(2)<<30, vision_memory=uint64_t(3)<<30;
 // A reference's latent token keeps 512 bytes of keys and values per head and block, 512 KB over 32 heads and 32
 // blocks, and some 90 KB of work rows: about 2.4 GB for a 1024x1024 picture.
 constexpr uint64_t reference_token_memory=600<<10;
+bool guided(const GenerateOptions& o) { return o.cfg_scale!=1.0f; }
+// Reference tokens whose keys are held: each prompt of a guided run keeps its own.
+uint64_t key_tokens(const GenerateOptions& o, uint64_t reference_tokens) {
+  return reference_tokens*(guided(o)?2:1);
+}
 [[nodiscard]] Result<uint64_t> diffusion_memory(const GenerateOptions& o, uint64_t reference_tokens) {
   std::error_code error;
   const auto bytes=std::filesystem::file_size(o.diffusion_model,error);
@@ -104,13 +109,28 @@ struct Diffusion {
   std::unique_ptr<DitGpu> gpu;
 };
 
+// What the DiT gets of one prompt: the text encoder's rows, and where the pictures lie among them.
+struct Conditioning {
+  std::vector<float> rows;
+  uint32_t count{};  // rows, one a token
+  std::vector<DitImage> images;
+};
+// The prompt's, and with guidance the negative prompt's.
+struct Conditionings {
+  Conditioning prompt;
+  std::optional<Conditioning> negative;
+};
+
 [[nodiscard]] Result<Diffusion> load_diffusion(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
-                                               uint32_t rows, std::span<const DitImage> images, bool beside_text) {
+                                               const Conditionings& shapes, bool beside_text) {
   ZERO_ASSIGN(file,GgufFile::open(o.diffusion_model));
   ZERO_ASSIGN(weights,load_dit(file.tensors(),{file.data(),file.mapped_size()}));
   ZERO_ASSIGN(reader,TensorReader::create(file.descriptor(),{file.data(),file.mapped_size()}));
   weights.file=&reader;
-  ZERO_ASSIGN(gpu,DitGpu::create(context,kernels,weights,rows,o.height/16,o.width/16,images,beside_text));
+  std::optional<DitNegative> negative;
+  if (shapes.negative) negative=DitNegative{shapes.negative->count,shapes.negative->images,o.cfg_scale};
+  ZERO_ASSIGN(gpu,DitGpu::create(context,kernels,weights,shapes.prompt.count,o.height/16,o.width/16,shapes.prompt.images,
+                                 beside_text,negative));
   return Diffusion{weights.config,std::move(gpu)};
 }
 
@@ -126,19 +146,12 @@ uint64_t latent_tokens(std::span<const DitImage> images) {
   return tokens;
 }
 
-// Called with the DiT's row count and pictures as soon as the prompt is tokenized.
-using Tokenized=std::function<Status(uint32_t rows, const std::vector<DitImage>&)>;
+// Called with the DiT's row counts and pictures as soon as the prompts are tokenized; no rows yet.
+using Tokenized=std::function<Status(const Conditionings&)>;
 
-// The prompt's rows, and where the pictures lie among them.
-struct Conditioning {
-  std::vector<float> rows;
-  uint32_t count{};  // rows, one a token
-  std::vector<DitImage> images;
-};
-
-[[nodiscard]] Result<Conditioning> encode(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
-                                          std::span<const Reference> references, const Progress& progress,
-                                          const Tokenized& tokenized) {
+[[nodiscard]] Result<Conditionings> encode(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
+                                           std::span<const Reference> references, const Progress& progress,
+                                           const Tokenized& tokenized) {
   if (!progress("encoding the prompt",0,0)) return failure("cancelled");
   ZERO_CHECK(fits("the text encoder",text_memory));
   StageTrace trace(o);
@@ -149,27 +162,52 @@ struct Conditioning {
   weights.file=&reader;
   std::vector<VisionGrid> grids;
   for (const auto& reference:references) grids.push_back(reference.seen.grid);
-  ZERO_ASSIGN(prompt,encode_prompt(tokenizer,o.prompt,grids));
-  std::vector<TextImage> images;
-  Conditioning out;
-  for (size_t i=0;i<references.size();++i) {
-    images.push_back(references[i].seen.image);
-    images[i].start=prompt.pictures[i];
-    // The DiT's rows begin after the dropped ones, and its pictures have 2x2 latent tokens a cell.
-    out.images.push_back({prompt.pictures[i]-prompt.drop,images[i].height*2,images[i].width*2});
+  // A prompt as the text encoder reads it, and the shape of what the DiT gets of it.
+  struct Turn {
+    zero::qwen_image::Prompt prompt;
+    std::vector<TextImage> images;
+    Conditioning out;
+  };
+  const auto turn=[&](const std::string& text)->Result<Turn> {
+    Turn t;
+    ZERO_ASSIGN(prompt,encode_prompt(tokenizer,text,grids));
+    t.prompt=std::move(prompt);
+    for (size_t i=0;i<references.size();++i) {
+      t.images.push_back(references[i].seen.image);
+      t.images[i].start=t.prompt.pictures[i];
+      // The DiT's rows begin after the dropped ones, and its pictures have 2x2 latent tokens a cell.
+      t.out.images.push_back({t.prompt.pictures[i]-t.prompt.drop,t.images[i].height*2,t.images[i].width*2});
+    }
+    t.out.count=static_cast<uint32_t>(t.prompt.tokens.size()-t.prompt.drop);
+    return t;
+  };
+  std::vector<Turn> turns;
+  ZERO_ASSIGN(first,turn(o.prompt));
+  turns.push_back(std::move(first));
+  if (guided(o)) {
+    ZERO_ASSIGN(second,turn(o.negative_prompt));
+    turns.push_back(std::move(second));
   }
-  ZERO_CHECK(tokenized(static_cast<uint32_t>(prompt.tokens.size()-prompt.drop),out.images));
-  ZERO_ASSIGN(encoder,TextGpu::create(context,kernels,weights,static_cast<uint32_t>(prompt.tokens.size())));
+  Conditionings shapes{turns.front().out,{}};
+  if (turns.size()>1) shapes.negative=turns.back().out;
+  ZERO_CHECK(tokenized(shapes));
   trace.loaded();
-  ZERO_ASSIGN(conditioning,encoder->encode(prompt.tokens,prompt.drop,images,trace.on()));
-  ZERO_CHECK(trace.finish("text_encoder",prompt.tokens.size(),"token"));
-  out.rows=std::move(conditioning);
-  out.count=static_cast<uint32_t>(prompt.tokens.size()-prompt.drop);
+  size_t tokens=0;
+  for (Turn& t:turns) {
+    if (&t!=&turns.front() && !progress("encoding the negative prompt",0,0)) return failure("cancelled");
+    ZERO_ASSIGN(encoder,TextGpu::create(context,kernels,weights,static_cast<uint32_t>(t.prompt.tokens.size())));
+    ZERO_ASSIGN(rows,encoder->encode(t.prompt.tokens,t.prompt.drop,t.images,trace.on()));
+    t.out.rows=std::move(rows);
+    tokens+=t.prompt.tokens.size();
+  }
+  ZERO_CHECK(trace.finish("text_encoder",tokens,"token"));
+  Conditionings out{std::move(turns.front().out),{}};
+  if (turns.size()>1) out.negative=std::move(turns.back().out);
   return out;
 }
 
 [[nodiscard]] Result<std::vector<float>> denoise(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
-                                                 const Conditioning& conditioning, std::span<const float> references,
+                                                 const Conditionings& conditioning, std::span<const float> references,
                                                  EarlyLoad& early, const Progress& progress) {
   if (!progress("loading the diffusion model",0,0)) return failure("cancelled");
   StageTrace trace(o);
@@ -179,9 +217,9 @@ struct Conditioning {
     if (!*early.result) return std::unexpected(early.result->error());
     model=std::move(**early.result);
   } else {
-    ZERO_ASSIGN(need,diffusion_memory(o,latent_tokens(conditioning.images)));
+    ZERO_ASSIGN(need,diffusion_memory(o,key_tokens(o,latent_tokens(conditioning.prompt.images))));
     ZERO_CHECK(fits("the diffusion model",need));
-    ZERO_ASSIGN(loaded,load_diffusion(context,kernels,o,conditioning.count,conditioning.images,false));
+    ZERO_ASSIGN(loaded,load_diffusion(context,kernels,o,conditioning,false));
     model=std::move(loaded);
   }
   const std::unique_ptr<DitGpu>& dit=model.gpu;
@@ -194,7 +232,8 @@ struct Conditioning {
     sigmas=std::move(shifted);
   }
   trace.loaded();
-  ZERO_CHECK(dit->prefix(conditioning.rows,references,trace.on()));
+  ZERO_CHECK(dit->prefix(conditioning.prompt.rows,references,trace.on()));
+  if (conditioning.negative) ZERO_CHECK(dit->negative_prefix(conditioning.negative->rows,references,trace.on()));
   ZERO_CHECK(dit->set_latent(noise));
   for (size_t i=0;i+1<sigmas.size();++i) {
     if (!progress("denoising",static_cast<uint32_t>(i+1),static_cast<uint32_t>(sigmas.size()-1))) return failure("cancelled");
@@ -225,7 +264,7 @@ struct Conditioning {
 
 Result<uint64_t> generation_memory(const GenerateOptions& o) {
   // Before they are read, a picture counts with the most tokens it can have.
-  ZERO_ASSIGN(diffusion,diffusion_memory(o,o.pictures.size()*uint64_t(picture_cells)*4));
+  ZERO_ASSIGN(diffusion,diffusion_memory(o,key_tokens(o,o.pictures.size()*uint64_t(picture_cells)*4)));
   return std::max({text_memory,o.pictures.empty()?0:vision_memory,diffusion,decoder_memory(o)});
 }
 
@@ -241,12 +280,12 @@ Result<std::vector<uint8_t>> generate(ZeContext& context, const std::string& ker
   // The diffusion model is the longest load, and the GPU is busy with the text meanwhile: it loads beside the text
   // encoder when both fit, and after it otherwise. Not while tracing, which counts each stage by itself.
   EarlyLoad early;
-  const Tokenized tokenized=[&](uint32_t rows, const std::vector<DitImage>& images) -> Status {
+  const Tokenized tokenized=[&](const Conditionings& shapes) -> Status {
     if (!o.trace_graph.empty()) return {};
-    ZERO_ASSIGN(need,diffusion_memory(o,latent_tokens(images)));
+    ZERO_ASSIGN(need,diffusion_memory(o,key_tokens(o,latent_tokens(shapes.prompt.images))));
     if (!fits("both models",text_memory+need)) return {};
-    early.thread=std::jthread([&early,&context,&kernels,&o,rows,images] {
-      early.result=load_diffusion(context,kernels,o,rows,images,true);
+    early.thread=std::jthread([&early,&context,&kernels,&o,shapes] {
+      early.result=load_diffusion(context,kernels,o,shapes,true);
     });
     return {};
   };

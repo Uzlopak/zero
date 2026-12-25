@@ -29,6 +29,7 @@
     <p id="numbers" hidden>In the prompt, call them image 1, image 2 and image 3, in this order.</p>
   </div>
   <label>Prompt<textarea id="prompt" rows="3" required></textarea></label>
+  <label id="against" hidden>Negative prompt (what guidance steers away from, may stay empty)<textarea id="negative" rows="2"></textarea></label>
   <div class="row">
     <label>Size<select id="size">
       <option id="same" value="" hidden disabled>As the picture</option>
@@ -37,6 +38,7 @@
     </select></label>
     <label>Model<select id="model"></select></label>
     <label>Steps<input id="steps" type="number" min="1" max="100"></label>
+    <label>Guidance (1: off)<input id="cfg" type="number" min="1" max="100" step="0.1" value="1"></label>
     <label>Seed (empty: random)<input id="seed" inputmode="numeric" pattern="[0-9]{0,15}"></label>
     <button id="go">Generate</button>
     <button id="stop" type="button" hidden>Stop</button>
@@ -56,6 +58,10 @@ let controller, models = [];
 const chosen = () => models.find(m => m.id === $('model').value);
 const showSteps = () => { $('steps').value = chosen().steps; $('steps').disabled = chosen().fixed_steps; };
 $('model').onchange = showSteps;
+// The negative prompt only counts with guidance, which takes about twice as long to draw.
+const showAgainst = () => { $('against').hidden = !(Number($('cfg').value) > 1); };
+$('cfg').oninput = showAgainst;
+showAgainst();
 // A server that listens beyond this computer asks for its key.
 let key = '';
 const ask = async (path, options = {}) => {
@@ -145,6 +151,8 @@ document.querySelector('form').onsubmit = async event => {
   event.preventDefault();
   const prompt = $('prompt').value, size = $('size').value, model = $('model').value, steps = Number($('steps').value);
   const seed = $('seed').value ? Number($('seed').value) : Math.floor(Math.random() * 1e9);
+  const cfg = Number($('cfg').value || 1);
+  const guidance = cfg > 1 ? { cfg_scale: cfg, negative_prompt: $('negative').value } : {};
   controller = new AbortController();
   $('go').disabled = true; $('stop').hidden = false; $('error').textContent = '';
   const started = Date.now();
@@ -154,7 +162,7 @@ document.querySelector('form').onsubmit = async event => {
   tick();
   try {
     const response = await ask('/v1/images/generations', { method: 'POST', signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, size, seed, model, steps, stream: true, ...(pictures.length && { image: pictures.map(p => p.url) }) }) });
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, size, seed, model, steps, stream: true, ...guidance, ...(pictures.length && { image: pictures.map(p => p.url) }) }) });
     if (!response.ok) throw new Error((await response.json()).error.message);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let pending = '', done = false;
@@ -171,7 +179,7 @@ document.querySelector('form').onsubmit = async event => {
         if (data.type === 'image') {
           const url = 'data:image/png;base64,' + data.b64_json;
           $('image').src = url; $('image').alt = prompt; $('save').href = url; $('save').download = `qwen-image-${seed}.png`;
-          $('caption').textContent = `${prompt} · ${size} · ${model}, ${steps} steps · seed ${seed} · ${Math.round((Date.now() - started) / 1000)} s`;
+          $('caption').textContent = `${prompt} · ${size} · ${model}, ${steps} steps${cfg > 1 ? `, guidance ${cfg}` : ''} · seed ${seed} · ${Math.round((Date.now() - started) / 1000)} s`;
           $('result').hidden = false;
           done = true;
         }

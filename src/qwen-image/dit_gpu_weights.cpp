@@ -118,14 +118,14 @@ Status DitGpu::State::upload_weights(const DitWeights& w) {
     norms.insert(norms.end(),key_norm.begin(),key_norm.end());
     b.qkv=qkv; b.out=mixed; b.up=up; b.down=narrow;
     ZERO_CHECK(constant(b.norms,norms.data(),norms.size()*4));
-    ZERO_ASSIGN(keys,device(size_t(config.heads)*((text+15)/16)*8192));
-    b.prefix=keys;
     blocks.push_back(b);
   }
   return {};
 }
 
 Status DitGpu::State::allocate() {
+  uint32_t text=0;  // the longest prefix
+  for (const Condition& c:conditions) text=std::max(text,c.text);
   const uint32_t hidden=config.hidden, most=std::max(text,image);
   const size_t m16=(size_t(most)+15)/16*16, row=size_t(most)*hidden*4;
   // Buffers start as zeros, which the positions of missing tokens in the last 16 rely on.
@@ -135,14 +135,27 @@ Status DitGpu::State::allocate() {
       {&x,size_t(image)*config.latent_channels*4},{&h,size_t(image)*hidden*4},{&text_hidden,size_t(text)*hidden*4},
       {&normed,row},{&words,m16*(hidden/32)*72},{&mlp_words,m16*(config.ffn/32)*72},
       {&wide,size_t(text)*config.context*4},{&queries,size_t(config.heads)*groups*4096},
-      {&image_keys,size_t(config.heads)*image_groups*8192},{&text_rope,text_groups*16384},{&image_rope,image_groups*16384},
-      {&factors,size_t(hidden)*8*4},
+      {&image_keys,size_t(config.heads)*image_groups*8192},{&factors,size_t(hidden)*8*4},
       {&sinusoid,size_t(time_in.columns)*4},{&time_hidden,size_t(time_in.rows)*4},{&embedded,size_t(hidden)*4},
-      {&mod,size_t(hidden)*4*4},{&scale,size_t(hidden)*4},
+      {&mod,size_t(hidden)*4*4},{&final_scale,size_t(hidden)*4},
       {&velocity,size_t(image)*config.latent_channels*4}};
   for (const auto& [to,bytes]:sizes) {
     ZERO_ASSIGN(buffer,device(bytes));
     *to=buffer;
+  }
+  if (conditions.size()>1) {
+    ZERO_ASSIGN(buffer,device(size_t(image)*config.latent_channels*4));
+    guided=buffer;
+  }
+  for (Condition& c:conditions) {
+    ZERO_ASSIGN(text_table,device((size_t(c.text)+15)/16*16384));
+    ZERO_ASSIGN(image_table,device(image_groups*16384));
+    c.text_rope=text_table;
+    c.image_rope=image_table;
+    for (size_t block=0;block<blocks.size();++block) {
+      ZERO_ASSIGN(keys,device(size_t(config.heads)*((c.text+15)/16)*8192));
+      c.keys.push_back(keys);
+    }
   }
   return {};
 }

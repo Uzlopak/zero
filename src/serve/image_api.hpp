@@ -1,7 +1,7 @@
 #pragma once
 // The HTTP API of the image server: the page, /v1/models, and OpenAI's POST /v1/images/generations. With "image" (a
 // data URL, or a list of up to three) it changes or combines those pictures; /v1/images/edits is the same with "image"
-// required.
+// required. "cfg_scale" above 1 turns guidance on, away from "negative_prompt".
 #include "serve/api.hpp"
 #include <cstdint>
 #include <functional>
@@ -21,6 +21,8 @@ struct ImageRequest {
   size_t model=0;  // index into the server's models
   uint32_t steps=0;
   std::vector<std::vector<uint8_t>> pictures{};  // the files to edit, as uploaded, in the order given
+  std::string negative_prompt{};  // guidance, as in GenerateOptions
+  float cfg_scale=1.0f;
 };
 class ImageApi {
  public:

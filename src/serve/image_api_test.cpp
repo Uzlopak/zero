@@ -56,6 +56,13 @@ int main() {
   for (const auto* bad:{R"({"prompt":"x","model":"other"})",R"({"prompt":"x","steps":20})",
                         R"({"prompt":"x","model":"qwen-image-2.1-Q8_0","steps":0})",R"({"prompt":"x","model":"qwen-image-2.1-Q8_0","steps":101})"})
     test_require(call(post(bad)).status==400,bad);
+  test_require(call(post(R"({"prompt":"a cat"})")).status==200 && seen.cfg_scale==1.0f && seen.negative_prompt.empty(),"no guidance");
+  test_require(call(post(R"({"prompt":"a cat","cfg_scale":2.5,"negative_prompt":"blurry"})")).status==200 &&
+               seen.cfg_scale==2.5f && seen.negative_prompt=="blurry","guidance");
+  test_require(call(post(R"({"prompt":"a cat","cfg_scale":3})")).status==200 && seen.cfg_scale==3.0f,"a whole number as the scale");
+  for (const auto* bad:{R"({"prompt":"x","cfg_scale":0.5})",R"({"prompt":"x","cfg_scale":"3"})",R"({"prompt":"x","cfg_scale":101})",
+                        R"({"prompt":"x","negative_prompt":"blurry"})",R"({"prompt":"x","cfg_scale":3,"negative_prompt":7})"})
+    test_require(call(post(bad)).status==400,bad);
   const auto listed=call({"GET","/v1/models","","","localhost",""});
   test_require(listed.status==200 && listed.body==R"({"object":"list","data":[{"id":"Turbo-Q4_K","object":"model","steps":8,"fixed_steps":true},)"
       R"({"id":"qwen-image-2.1-Q8_0","object":"model","steps":40,"fixed_steps":false}],"edits":true,"chat":false})","the models");

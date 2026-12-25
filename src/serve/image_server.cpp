@@ -81,6 +81,8 @@ Result<std::vector<uint8_t>> ImageService::draw(const ImageRequest& request, con
   options.height=request.height;
   options.seed=request.seed;
   options.pictures=request.pictures;
+  options.negative_prompt=request.negative_prompt;
+  options.cfg_scale=request.cfg_scale;
   const auto start=std::chrono::steady_clock::now();
   const ImageApi::Progress going=[&](std::string_view stage,uint32_t step,uint32_t steps) {
     return !stop_requested() && progress(stage,step,steps);
@@ -96,8 +98,9 @@ Result<std::vector<uint8_t>> ImageService::draw(const ImageRequest& request, con
   ZERO_ASSIGN(need,qwen_image::generation_memory(options));
   const auto done=turn_?turn_(need,going,work):work();
   const double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
-  const auto log=std::format("{} {}x{}, {}, {} steps, seed {}: {}\n",options.pictures.empty()?std::string("image"):std::format("edit of {}",options.pictures.size()),options.width,options.height,
-                             models_[request.model].name,options.steps,options.seed,
+  const auto log=std::format("{} {}x{}, {}, {} steps{}, seed {}: {}\n",options.pictures.empty()?std::string("image"):std::format("edit of {}",options.pictures.size()),options.width,options.height,
+                             models_[request.model].name,options.steps,
+                             options.cfg_scale==1.0f?std::string():std::format(", cfg {:g}",options.cfg_scale),options.seed,
                              done?std::format("{:.1f} s",seconds):done.error().message);
   std::cerr<<log;
   if (!done) return std::unexpected(done.error());

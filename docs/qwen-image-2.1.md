@@ -455,9 +455,8 @@ in the style of `qwen4_ze_check`. Benchmarks and model runs wait for a yes.
 
 ### 7. Later: CFG, editing, server
 
-- **CFG (base model).** Positive and negative conditions with separate prefix
-  caches. Both run through the same GEMMs, so M doubles, which suits the XMX
-  tiles.
+CFG, editing and the server are done; see the sections below.
+
 - **Editing.** This needs the Qwen3-VL-8B mmproj with DeepStack (Zero's vision
   tower implements the merger without DeepStack), `<imageN><|vision_start|>…`
   slots, the VAE encoder, and reference latents as prefix segments with image
@@ -468,6 +467,20 @@ in the style of `qwen4_ze_check`. Benchmarks and model runs wait for a yes.
   (`b64_json`). Qwen4 (~18 GB) and this pipeline (13.6 GB) do not both fit in
   30 GB, so that combination needs a residency policy before it is offered.
 - **Previews.** TAEQI2.1 (sd.cpp `taesd.md`) for fast step previews.
+
+### Guidance (works since 2026-12-25)
+
+`zero image --cfg-scale N --negative-prompt TEXT`, `cfg_scale` and `negative_prompt` in the server's request, and the
+guidance field on the page. Off at 1 (the default).
+
+- The text encoder reads both prompts, and the DiT runs the prefix pass for each and keeps its keys and values. A step runs the
+  image once against each, P and N, and takes `N + scale (P - N)` as the velocity; `dit_rows` combines them. This is plain
+  classifier-free guidance, without APG or FreSca.
+- When editing, both prompts see the pictures, and both prefixes hold their keys: each picture then takes twice the memory.
+- On the GPU against the CPU reference the guided velocity differs by 5e-5 to 2e-4 (small random models). Unguided pictures
+  kept their bytes.
+- One 768x768 picture each, loading included: Turbo 21 s without and 39 s with a scale of 3; the base model (25 steps) 62 s and
+  123 s with a scale of 4.
 
 ### Editing (works since 2026-12-25)
 

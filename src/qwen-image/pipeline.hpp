@@ -17,6 +17,10 @@ struct GenerateOptions {
   uint32_t width=1024, height=1024, steps=8;
   uint64_t seed=42;
   bool flux_schedule=false;  // --sigmas flux; the default is the fixed schedule of the Turbo weights
+  // Guidance, on with a scale other than 1: every step also runs against negative_prompt, and its velocity is
+  // N + cfg_scale (P - N). About twice the denoising time.
+  std::string negative_prompt{};
+  float cfg_scale=1.0f;
   // Editing: the bytes of up to max_pictures picture files, which the prompt may call image 1, 2 and 3, and the
   // vision projector of the text encoder that reads them.
   std::vector<std::vector<uint8_t>> pictures{};

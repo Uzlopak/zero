@@ -93,6 +93,9 @@ to the text's saved keys and values.
 | 6 | `dit_rope` ×2 | Rotary tables of the text and the image |
 | 7 | 32 blocks | See below, causal; each block saves its K and V |
 
+With guidance (`--cfg-scale` above 1) there is a text pass for each of the two prompts, and every step runs the image
+blocks once against each before `dit_rows` combines the two velocities.
+
 ### Then `dit_rows`, once
 
 The noise goes from planar channels to one row per image token.

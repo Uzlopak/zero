@@ -48,6 +48,16 @@ struct Parsed { ImageRequest request; bool stream=false; };
     if (model.fixed_steps && n!=model.steps) return failure(model.name+" always takes "+std::to_string(model.steps)+" steps");
     parsed.request.steps=static_cast<uint32_t>(n);
   }
+  if (auto field=object["cfg_scale"];!field.error()) {
+    double scale=0;
+    if (field.get_double().get(scale) || !(scale>=1.0 && scale<=100.0)) return failure("cfg_scale is a number from 1 (off) to 100");
+    parsed.request.cfg_scale=static_cast<float>(scale);
+  }
+  if (auto field=object["negative_prompt"];!field.error()) {
+    if (field.get_string().get(text)) return failure("negative_prompt is a string");
+    if (parsed.request.cfg_scale==1.0f && !text.empty()) return failure("negative_prompt needs a cfg_scale above 1");
+    parsed.request.negative_prompt=text;
+  }
   if (auto field=object["image"];!field.error()) {
     constexpr std::string_view shape="image is a data URL such as data:image/png;base64,..., or a list of them";
     std::vector<std::string_view> urls;

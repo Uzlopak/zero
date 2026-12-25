@@ -119,6 +119,36 @@ int main(int argc, char** argv) {
         test_require(std::ranges::equal(beside->velocity(),gpu->velocity()) &&
             test_value(beside->latent())==test_value(gpu->latent()),"the copy engine's weights give other bits");
       }
+      // Guidance: the velocity is N + scale (P - N), with P from the prompt and N from another of another length.
+      {
+        std::mt19937 own(11);
+        constexpr float scale=3.0f;
+        const uint32_t other=c.text+19;
+        auto guided=test_value(DitGpu::create(*context,argv[1],model.w,c.text,c.height,c.width,c.images,false,
+                                              DitNegative{other,c.images,scale}));
+        const auto text=qwen4_test_noise(own,size_t(c.text)*model.w.config.context,1.0f);
+        const auto against=qwen4_test_noise(own,size_t(other)*model.w.config.context,1.0f);
+        const auto latent=qwen4_test_noise(own,size_t(c.height)*c.width*16,1.5f);
+        const auto references=qwen4_test_noise(own,pictures*16,1.0f);
+        const auto with=test_value(dit_step(model.w,test_value(dit_prefix(model.w,text,c.images,references)),latent,
+                                            c.height,c.width,1.0f));
+        auto want=test_value(dit_step(model.w,test_value(dit_prefix(model.w,against,c.images,references)),latent,
+                                      c.height,c.width,1.0f));
+        for (size_t at=0;at<want.size();++at) want[at]+=scale*(with[at]-want[at]);
+        test_require(relative(with,want)>1e-2,"the guidance barely matters");
+        test_ok(guided->prefix(text,references));
+        test_require(!guided->negative_prefix(text,references),"a negative prompt of another length is rejected");
+        test_ok(guided->negative_prefix(against,references));
+        test_ok(guided->set_latent(latent));
+        test_ok(guided->step(1.0f,0.7f));
+        const double error=relative(guided->velocity(),want);
+        std::cout<<"guided: velocity relative rms "<<error<<", guidance moves it by "<<relative(with,want)<<'\n';
+        test_require(error<5e-4,"the guided velocity differs from the reference");
+        auto moved=latent;
+        for (size_t at=0;at<moved.size();++at) moved[at]+=(0.7f-1.0f)*want[at];
+        test_require(relative(test_value(guided->latent()),moved)<5e-4,"latent after a guided step");
+        test_require(!gpu->negative_prefix(text,references),"a negative prompt without guidance");
+      }
       test_require(!gpu->set_latent(std::vector<float>(3)),"a wrong latent size is rejected");
       test_require(!gpu->prefix(qwen4_test_noise(rng,size_t(c.text)*model.w.config.context,1.0f),std::vector<float>(3)),
                    "reference latents of a wrong size are rejected");
