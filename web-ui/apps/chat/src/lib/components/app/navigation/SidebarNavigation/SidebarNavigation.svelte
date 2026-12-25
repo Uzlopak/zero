@@ -2,6 +2,7 @@
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import {
 		ChartNoAxesColumn,
+		Image as ImageIcon,
 		PanelLeftClose,
 		PanelLeftOpen,
 		Search,
@@ -45,7 +46,13 @@
 	import { useKeyboardShortcuts } from '#lib/hooks/use-keyboard-shortcuts.svelte.ts';
 	import { useMarqueeSelection } from '#lib/hooks/use-marquee-selection.svelte.ts';
 	import { RouterService } from '#lib/services/router.service.ts';
-	import { chatStore, conversationsStore, deviceStore, uiStore } from '#lib/stores/index.ts';
+	import {
+		chatStore,
+		conversationsStore,
+		deviceStore,
+		serverStore,
+		uiStore
+	} from '#lib/stores/index.ts';
 	import type { SettingsTarget } from '#lib/types/index.ts';
 	import { buildConversationTree, hapticTap, remToPx } from '#lib/utils/index.ts';
 	import { goto } from '#lib/utils/navigation.ts';
@@ -744,6 +751,18 @@
 							<ChartNoAxesColumn class="size-icon-md" />
 							Statistics
 						</Button>
+						{#if serverStore.props?.image_page}
+							<Button
+								class="w-full justify-start gap-2 rounded-(--surface-row-radius) px-2.5 max-md:h-12 max-md:text-body"
+								href="./image"
+								rel="noopener"
+								target="_blank"
+								variant="ghost"
+							>
+								<ImageIcon class="size-icon-md" />
+								Images
+							</Button>
+						{/if}
 					</div>
 				{/if}
 

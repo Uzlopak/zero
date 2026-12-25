@@ -23,6 +23,11 @@ void metadata() {
                props.contains("enable_thinking") && props.contains("reasoning_effort_levels") &&
                props.contains("xhigh") && props.contains(R"("max_tokens":-1)"), "UI capabilities");
   test_require(get(api, "/v1/models").contains(R"("input_modalities":["text"])"), "text only");
+  ApiOptions pictures;
+  pictures.image_page=true;
+  ServeApi both(fake_engine(),pictures);
+  test_require(!props.contains("image_page") && get(both,"/props").contains(R"("image_page":true)"),
+               "the UI links to the picture page only where there is one");
   auto capable=fake_engine();
   capable.vision=true;
   ServeApi vision(std::move(capable),{});

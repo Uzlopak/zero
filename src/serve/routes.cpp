@@ -227,6 +227,7 @@ void ServeApi::metadata(bool props, Responder& out) const {
           p.repeat_penalty, p.repeat_last_n, p.presence_penalty, p.frequency_penalty) +
       ",\"n_predict\":" + limit + ",\"max_tokens\":" + limit + ",\"reasoning\":" + (options_.thinking ? "true" : "false") +
       "}},\"modalities\":{\"vision\":" + (engine_.vision?"true":"false") +
-      ",\"audio\":" + (transcriptions_?"true":"false") + ",\"video\":false},\"build_info\":\"zero\"}");
+      ",\"audio\":" + (transcriptions_?"true":"false") + ",\"video\":false}" + (options_.image_page?",\"image_page\":true":"") +
+      ",\"build_info\":\"zero\"}");
 }
 }

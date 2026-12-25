@@ -88,6 +88,7 @@ struct ApiOptions {
   std::vector<std::string> api_keys{};
   std::shared_ptr<SlotDirectory> slot_directory{};
   LogSink log{};
+  bool image_page = false;  // pictures are served at /image; /props says so, for the web UI's link
 };
 // Independent sequence leases; GPU work interleaves at completed prefill/decode calls.
 class ServeApi {

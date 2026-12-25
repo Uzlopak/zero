@@ -199,7 +199,8 @@ Result<Options> parse(int argc, char** argv) {
       options.api.sampling.top_p = top_p;
     } else return failure("unknown option " + std::string(flag) + "\n" + std::string(usage) + penalty_help);
   }
-  if (!options.images.diffusion.empty()) ZERO_CHECK(options.images.check());
+  options.api.image_page = !options.images.diffusion.empty();
+  if (options.api.image_page) ZERO_CHECK(options.images.check());
   else if (!options.images.llm.empty() || !options.images.vae.empty() || !options.images.mmproj.empty())
     return failure("--llm, --vae and --image-mmproj need --diffusion-model");
   if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage) + penalty_help);
