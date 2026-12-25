@@ -1,8 +1,12 @@
 #include "serve/tool_schema.hpp"
+#include "serve/grammar.hpp"
+#include "serve/json.hpp"
 #include "serve/reply.hpp"
 #include "serve/json_document.hpp"
 
 #include <simdjson.h>
+
+#include <iostream>
 
 namespace zero::serve {
 namespace {
@@ -21,6 +25,51 @@ std::string parameter_type(simdjson::dom::element root, simdjson::dom::element s
   }
   return {};
 }
+
+constexpr std::string_view any_object = R"({"type":"object"})";
+struct Call { std::string_view name; std::string parameters; };
+
+std::string envelope(std::span<const Call> calls, std::string_view answer) {
+  std::string schema = "{\"oneOf\":[";
+  for (const auto& call : calls) {
+    if (schema.back() != '[') schema += ',';
+    schema += "{\"type\":\"object\",\"properties\":{\"name\":{\"const\":" + json_quote(call.name) + "},\"parameters\":" +
+              call.parameters + "},\"required\":[\"name\",\"parameters\"],\"additionalProperties\":false}";
+  }
+  if (!answer.empty()) {
+    if (schema.back() != '[') schema += ',';
+    schema += answer;
+  }
+  return schema + "]}";
+}
+}
+
+Result<std::optional<ToolGrammar>> compile_tool_grammar(const ToolValidators& validators, std::string_view named,
+    std::string_view answer, bool thinking, bool best_effort) {
+  std::vector<Call> calls;
+  for (const auto& [name, tool] : validators) {
+    if (!named.empty() && name != named) continue;
+    auto parameters = expand_grammar_schema(tool.source);
+    if (!parameters && !best_effort) return std::unexpected(parameters.error());
+    calls.push_back({name, parameters ? std::move(*parameters) : std::string(any_object)});
+  }
+  auto schema = envelope(calls, answer);
+  auto grammar = compile_grammar(schema, thinking);
+  if (!grammar && best_effort) {
+    for (auto& call : calls)
+      if (const auto alone = compile_grammar(envelope({&call, 1}, answer), thinking); !alone) {
+        std::cerr << "--constrain-tools: tool '" << call.name << "' takes any object: " << alone.error().message << '\n';
+        call.parameters = any_object;
+      }
+    schema = envelope(calls, answer);
+    grammar = compile_grammar(schema, thinking);
+    if (!grammar) {
+      std::cerr << "--constrain-tools: these tools are served without constraints: " << grammar.error().message << '\n';
+      return std::nullopt;
+    }
+  }
+  if (!grammar) return std::unexpected(grammar.error());
+  return ToolGrammar{std::move(schema), std::move(*grammar)};
 }
 
 Status collect_tool_schemas(std::string_view tools, ToolSchemas& types, ToolValidators& validators) {

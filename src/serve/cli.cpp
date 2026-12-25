@@ -352,7 +352,7 @@ Status run(Options& options,std::span<const char* const> original) {
     std::vector<const char*> args{"zero","--model",backend.gguf.c_str()};
     for (const auto& value:backend.qwen4) args.push_back(value.c_str());
     ZERO_ASSIGN(parsed,parse_cli(int(args.size()),args.data()));
-    if (backend.context) parsed.context=backend.context;
+    parsed.context=backend.context?backend.context:default_serve_context;
     ZERO_ASSIGN(done,apply_memory_fit(parsed,backend.parallel,original));
     if (done) return {};
     if (!parsed.expert_slots_explicit)

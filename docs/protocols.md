@@ -129,8 +129,11 @@ conversation, so only that message is read.
   between turns.
   `zero connect claude-code` sets `CLAUDE_CODE_ATTRIBUTION_HEADER=0`: that
   line opens the system prompt and changes after compaction, so nothing would
-  be reused. With `--constrain-tools`, Claude Code 2.1.354's tool schemas
-  exceed the GPU grammar's string limit and requests fail; serve without it.
+  be reused. With `--constrain-tools`, two of Claude Code 2.1.358's print-mode
+  tools are outside the GPU grammar and take
+  [any object](tool-calls.md#requests): `Workflow` (a 524,288-character bound
+  and an untyped field) and `ReportFindings` (too many states). The other
+  tools are exact.
 - `/v1/responses` accepts and ignores `prompt_cache_key`, `client_metadata`,
   `reasoning.summary` and `include: ["reasoning.encrypted_content"]`.
 

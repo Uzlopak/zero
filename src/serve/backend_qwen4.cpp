@@ -36,7 +36,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   auto keep = std::make_shared<Qwen4Files>(Qwen4Files{files, std::move(engram)});
 
   ServeEngine engine;
-  engine.context = std::min(config.context, options.context ? options.context : Qwen4Ze::default_positions);
+  engine.context = serve_context(options.context, config.context);
   engine.vision=!parsed.mmproj.empty();
   Qwen4ZeOptions gpu;
   gpu.positions = engine.context;

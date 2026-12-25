@@ -14,6 +14,12 @@ tool call or a final answer per turn. The server converts the internal JSON
 envelope into ordinary OpenAI-compatible `tool_calls`; clients do not parse it.
 `function.strict: true` enables constraints for the offered tool set.
 
+Constraints the client asks for (a required or named choice, `strict`, a response format) are exact or refused.
+`--constrain-tools` alone is a best effort, since the client asked for nothing: a tool whose parameters are outside
+the [generation profile](#gpu-generation-profile) takes any JSON object, and if the offered tools as a whole are
+beyond it (more than 31, or too many states), the request is served as without the flag. The server says which on
+stderr, once per compiled tool list. Completed calls are checked against the whole schema either way.
+
 Native automatic tool selection allows multiple calls by default. Set
 `"parallel_tool_calls": false` to end generation at the first complete call.
 The same schema checks apply before delivery in streaming and ordinary replies.
@@ -60,8 +66,9 @@ The response content contains JSON. Automatic tools may be combined with a JSON
 response schema; final answers then follow that schema. Combining a JSON
 response schema with required/named tool selection is rejected. Custom stop
 strings are rejected for constrained requests. Raw `/v1/completions` does not
-support JSON Schema formatting. Unsupported schemas fail with HTTP 400 before
-streaming, including with `--ignore-unsupported`; they are not weakened.
+support JSON Schema formatting. Unsupported schemas in a requested constraint fail
+with HTTP 400 before streaming, including with `--ignore-unsupported`; they are
+not weakened.
 
 OpenCode 2.4.3 advertises its functions with `strict: false`. Use the server's
 `--constrain-tools` flag to constrain that automatic tool loop. Without the flag,
@@ -114,7 +121,8 @@ levels including the map itself. The final JSON parser rejects duplicate
 keys before a tool call is delivered.
 
 Simple string fields with a maximum length from 512 to 65,535 use a device
-counter for Unicode scalars. A split UTF-8 character or escape consumes one
+counter for Unicode scalars, and shorter bounds do too when spelling them out
+would exceed a compiler budget. A split UTF-8 character or escape consumes one
 unit across token boundaries. The counter travels with each speculative
 row and only the accepted prefix commits. Other requests use the original
 DFA kernels. This counter and the free-form map generator apply to direct
@@ -170,8 +178,8 @@ Routine tests cover the compiler, exact-number parsing, request validation,
 reply conversion, greedy/sampling masks and MTP accepted-state commits. Native
 kernels use SIMD8 and 128 registers without spills/private scratch.
 
-The [adapted llama.cpp corpus](../tests/structured/README.md) adds 128 schema
-fixtures and 4833 output expectations, including explicit unsupported/invalid
+The [adapted llama.cpp corpus](../tests/structured/README.md) and one case of
+Zero's own make 129 schema fixtures and 4838 output expectations, including explicit unsupported/invalid
 cases. Native masks use the same fixtures, all byte tokens and composite values,
 with accepted/rejected speculative prefixes, UTF-8 fragments and EOS. A scripted
 48-request matrix checks API continuation, streaming, sampling, failure recovery

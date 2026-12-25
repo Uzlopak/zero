@@ -166,9 +166,14 @@ impl Compiler {
 }
 pub fn compile(source: &[u8], thinking: bool) -> Result<Dfa, String> {
     crate::compile(source)?;
-    let mut schema = expand(&crate::value::parse(source)?)?;
+    let schema = expand(&crate::value::parse(source)?)?;
+    // Several short string bounds spelled out together can exceed the compiler's budgets. The counter then bounds
+    // them just as exactly.
+    build(schema.clone(), thinking, 512).or_else(|error| build(schema, thinking, 1).map_err(|_| error))
+}
+fn build(mut schema: Value, thinking: bool, counted_from: u64) -> Result<Dfa, String> {
     let mut slots = Vec::new();
-    crate::grammar_leaves::lower(&mut schema, &mut slots)?;
+    crate::grammar_leaves::lower(&mut schema, &mut slots, counted_from)?;
     let mut grammar = Compiler::new().entry(&schema)?;
     if grammar.start == 0 { return Err("schema has no representable value in the GPU generation profile".into()); }
     if thinking {

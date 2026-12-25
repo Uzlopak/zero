@@ -3,6 +3,7 @@
 #include "cli/connect_http.hpp"
 #include "cli/connect_json.hpp"
 #include "core/status.hpp"
+#include "serve/backend.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -32,7 +33,7 @@ constexpr std::string_view usage =
     "  --key KEY             the API key (default: none)\n"
     "  --key-env NAME        read the key from this environment variable\n"
     "  --model NAME          the model name the server reports (default: from the running server, else zero-agent)\n"
-    "  --context N           the context the server was started with (default: from the running server, else 8192)\n"
+    "  --context N           the context the server was started with (default: from the running server, else 32768)\n"
     "  --write               write the app's config file(s), after asking; an existing file is backed up first\n"
     "  --dry-run             with --write: preview what would be written or backed up without changing any file on disk\n"
     "  --if-unchanged        with --write: leave a file that already holds the rendered content alone\n"
@@ -317,7 +318,7 @@ int run_app(const Harness& app, const Args& args) {
     if (const char* value = std::getenv(args.key_env->c_str())) target.key = value;
   }
   target.model = args.model.value_or("zero-agent");
-  target.context = args.context.value_or(8192);
+  target.context = args.context.value_or(serve::default_serve_context);
 
   bool detected = false;
   std::string server_note;

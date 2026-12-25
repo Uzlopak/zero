@@ -29,12 +29,13 @@ pub fn disjoint(branches: &[Value]) -> bool {
     true
 }
 
-pub fn lower(node: &mut Value, slots: &mut Vec<Leaf>) -> Result<(), String> {
+// Strings bounded at `counted_from` characters or more use the device counter; shorter bounds are spelled out.
+pub fn lower(node: &mut Value, slots: &mut Vec<Leaf>, counted_from: u64) -> Result<(), String> {
     let Some(obj) = node.as_object_mut() else { return Ok(()) };
     if obj.len() == 1 {
         if let Some(branches) = obj.get_mut("oneOf").and_then(Value::as_array_mut) {
             if disjoint(branches) {
-                for branch in branches { lower(branch, slots)?; }
+                for branch in branches { lower(branch, slots, counted_from)?; }
             }
             return Ok(());
         }
@@ -52,13 +53,13 @@ pub fn lower(node: &mut Value, slots: &mut Vec<Leaf>) -> Result<(), String> {
                 Leaf::Map
             } else {
                 if let Some(fields) = obj.get_mut("properties").and_then(Value::as_object_mut) {
-                    for child in fields.values_mut() { lower(child, slots)?; }
+                    for child in fields.values_mut() { lower(child, slots, counted_from)?; }
                 }
                 return Ok(());
             }
         }
         Some("array") if simple(&["items","minItems","maxItems"]) => {
-            if let Some(item) = obj.get_mut("items") { lower(item, slots)?; }
+            if let Some(item) = obj.get_mut("items") { lower(item, slots, counted_from)?; }
             return Ok(());
         }
         Some("string") if simple(&["minLength","maxLength"]) => {
@@ -67,7 +68,7 @@ pub fn lower(node: &mut Value, slots: &mut Vec<Leaf>) -> Result<(), String> {
                 None => 0,
                 Some(n) => n.as_u64().ok_or("unsupported string length bound")?,
             };
-            if max < 512 || max < min { return Ok(()); }
+            if max < counted_from || max < min { return Ok(()); }
             if max > 65535 { return Err("GPU string counter exceeds 65535 characters".into()); }
             Leaf::String { min: min as u32, max: max as u32 }
         }

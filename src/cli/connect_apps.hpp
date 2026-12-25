@@ -12,7 +12,7 @@ struct ConnectTarget {
   std::string url;      // server root, without /v1
   std::string key;      // empty when the server needs no API key
   std::string model;    // the model ID the server reports
-  uint32_t context = 8192;
+  uint32_t context = 32768;  // zero serve's default
   bool vision = false;
 };
 

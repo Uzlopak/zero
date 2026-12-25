@@ -2,6 +2,7 @@
 #include "runner/grammar.hpp"
 #include "serve/schema_test_fixture.hpp"
 #include "serve/grammar.hpp"
+#include "reference/base/grammar.hpp"
 #include "cli/model_sampler.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
@@ -14,9 +15,8 @@ namespace {
 uint32_t advance(const ByteGrammar& p,uint32_t state,const GrammarToken& token) {
   if(!state||token.kind==2||(token.kind==0&&token.bytes.empty()))return 0;
   if(state==UINT32_MAX)return token.kind==1?state:0;
-  if(token.kind==1)return p.words[4+state]?UINT32_MAX:0;
-  for(const char byte:token.bytes)state=p.words[4+p.words[0]+size_t(state)*256+uint8_t(byte)];
-  return state;
+  if(token.kind==1)return p.words[4+(state&0x3fff)]?UINT32_MAX:0;
+  return grammar_advance(p,state,token.bytes);
 }
 }
 int main(int argc,char** argv) {
@@ -39,15 +39,21 @@ int main(int argc,char** argv) {
     auto logits=allocate(size_t(rows)*vocab*4),partials=allocate(size_t(rows)*tiles*8),picks=allocate(size_t(rows)*64),
         masses=allocate(size_t(rows)*chunks*kSampleBins*4),params=allocate(size_t(rows)*16),sampled=allocate(size_t(rows)*16),ids=allocate(size_t(rows)*4);
     auto gate=test_value(ZeGate::create(*context));
-    auto batch=test_value(ZeBatch::create(*context,24));
-    const auto initial=test_value(serve::compile_grammar(R"({"type":"boolean"})"));
-    test_ok(grammar->configure(&initial));
-    test_ok(grammar->record(batch,{logits,partials,picks,masses,params,sampled,ids},rows,gate));test_ok(batch.prepare());
+    // A recorded batch holds its program's kind of kernels, plain or counted.
+    const auto record=[&](std::string_view schema) {
+      auto batch=test_value(ZeBatch::create(*context,24));
+      const auto initial=test_value(serve::compile_grammar(schema));
+      test_ok(grammar->configure(&initial));
+      test_ok(grammar->record(batch,{logits,partials,picks,masses,params,sampled,ids},rows,gate));test_ok(batch.prepare());
+      return batch;
+    };
+    auto plain=record(R"({"type":"boolean"})"),counted=record(R"({"type":"string","maxLength":512})");
     std::vector<SampleParams> draws(rows,test_value(sample_params(0.7,0.9,0.25)));
     test_ok(context->copy(params.mapped(),draws.data(),params.size()));
     for(const auto& item:cases) {
       if(item.compilation!="supported")continue;
       const auto program=test_value(serve::compile_grammar(item.schema));
+      auto& batch=program.words[2]?counted:plain;
       const auto good=std::ranges::find_if(item.examples,[](const auto& x){return x.generated;});
       test_require(good!=item.examples.end(),"schema has no positive instance: "+item.name);
       const auto composite=composites.find(good->json);test_require(composite!=composites.end(),"missing composite token");

@@ -58,5 +58,14 @@ int main() {
   for (const auto* unsupported : {R"({"type":"string","format":"email"})", R"({"$ref":"https://example.invalid/x"})",
        R"({"type":"string","pattern":"^(a)\1$"})", R"({"type":"object","additionalProperties":{"type":"string"}})"})
     test_require(!compile_grammar(unsupported), "unsupported constraints must fail before streaming");
+  // Short bounds too large to spell out together use the device counter, and bound just as exactly.
+  const auto wide=test_value(compile_grammar(R"({"type":"object","properties":{"channel":{"type":"string","maxLength":256},
+    "cursor":{"type":"string","maxLength":256},"q":{"type":"string","maxLength":256}},"additionalProperties":false})"));
+  test_require(grammar_accepts(wide,"{}"),"all the bounded strings are optional");
+  for (const std::string key : {"channel","cursor","q"}) {
+    const auto text=[&](size_t length) { return "{\""+key+"\":\""+std::string(length,'x')+"\"}"; };
+    test_require(grammar_accepts(wide,text(256)),"a short bound is inclusive: "+key);
+    test_require(!grammar_accepts(wide,text(257)),"a short bound holds: "+key);
+  }
   std::cout << "grammar compiler tests passed\n";
 }

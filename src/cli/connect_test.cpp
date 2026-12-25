@@ -307,7 +307,7 @@ void test_cli_and_detection() {
   setenv("ZERO_TEST_CURL_DOWN", "1", 1);
   const auto down = capture([](Args args) { return run(args); }, {"opencode"});
   test_require(down.code == 0 && down.out.contains("No running Zero server was found") &&
-               down.out.contains("\"context\": 8192"), "no server falls back to defaults with a warning");
+               down.out.contains("\"context\": 32768"), "no server falls back to defaults with a warning");
   unsetenv("ZERO_TEST_CURL_DOWN");
   unsetenv("ZERO_TEST_CURL_LOG");
 }

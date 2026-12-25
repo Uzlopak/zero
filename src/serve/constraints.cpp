@@ -1,7 +1,6 @@
 #include "serve/constraints.hpp"
 #include "serve/grammar.hpp"
 #include "serve/json_document.hpp"
-#include "serve/json.hpp"
 #include "serve/tool_schema.hpp"
 
 #include <algorithm>
@@ -108,22 +107,22 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
   if (!request.stop.empty()) return failure("custom stop strings are not supported with constrained generation");
   if (tool_constraint) {
     const std::string answer_key=formatted ? "content" : "final_answer";
-    std::vector<std::string> branches;
-    for (const auto& [name,tool] : request.validators) {
-      if (!named.empty() && name!=named) continue;
-      ZERO_ASSIGN(parameters,expand_grammar_schema(tool.source));
-      branches.push_back("{\"type\":\"object\",\"properties\":{\"name\":{\"const\":"+json_quote(name)+
-          "},\"parameters\":"+parameters+"},\"required\":[\"name\",\"parameters\"],\"additionalProperties\":false}");
-    }
+    std::string answer;
     if (choice!="required") {
       std::string content=R"({"type":"string"})";
       if (formatted) { ZERO_ASSIGN(expanded,expand_grammar_schema(schema)); content=std::move(expanded); }
-      branches.push_back("{\"type\":\"object\",\"properties\":{\"" + answer_key + "\":"+content+
-          "},\"required\":[\"" + answer_key + "\"],\"additionalProperties\":false}");
+      answer="{\"type\":\"object\",\"properties\":{\"" + answer_key + "\":"+content+
+          "},\"required\":[\"" + answer_key + "\"],\"additionalProperties\":false}";
     }
-    schema="{\"oneOf\":[";
-    for (size_t i=0;i<branches.size();++i) { if(i)schema+=','; schema+=branches[i]; }
-    schema+="]}";
+    // --constrain-tools alone, the client having asked for nothing, does not refuse what it cannot constrain.
+    const bool best_effort=choice!="required" && !strict && !formatted;
+    ZERO_ASSIGN(compiled,compile_tool_grammar(request.validators,named,answer,request.thinking,best_effort));
+    if (!compiled) {
+      if (cache) cache->remember(request,defaults.constrain_tools);
+      return {};
+    }
+    schema=std::move(compiled->schema);
+    request.grammar=std::make_shared<const ByteGrammar>(std::move(compiled->grammar));
     request.constraint_reply=ApiRequest::ConstraintReply::tool;
     request.constraint_content_json=formatted;
     request.format_instruction="Return one JSON object for this turn. For a tool call use {\"name\":FUNCTION_NAME,\"parameters\":ARGUMENT_OBJECT}.";
@@ -154,7 +153,10 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
     request.format_instruction="Return one JSON value matching this schema: "+schema;
   }
   ZERO_ASSIGN(validator,JsonSchema::compile(schema)); request.response_schema.emplace(std::move(validator));
-  ZERO_ASSIGN(grammar,compile_grammar(schema,request.thinking)); request.grammar=std::make_shared<const ByteGrammar>(std::move(grammar));
+  if (!request.grammar) {
+    ZERO_ASSIGN(grammar,compile_grammar(schema,request.thinking));
+    request.grammar=std::make_shared<const ByteGrammar>(std::move(grammar));
+  }
   if (cache) cache->remember(request,defaults.constrain_tools);
   return {};
 }

@@ -2,6 +2,7 @@
 #include "format/gguf.hpp"
 #include "text/tokenizer_fixture.hpp"
 #include "serve/api.hpp"
+#include "serve/backend.hpp"
 #include "serve/session_trace.hpp"
 #include "serve/fake.hpp"
 #include "serve/json.hpp"
@@ -19,6 +20,9 @@
 namespace {
 using namespace zero;
 using namespace zero::serve;
+// Without -c an agent's instructions, tools and a few files fit; a smaller model and -c still rule.
+static_assert(serve_context(0,262144)==32768 && serve_context(8192,262144)==8192 && serve_context(0,4096)==4096 &&
+    serve_context(500000,262144)==262144);
 
 struct Recorder : Responder {
   int status = 0;

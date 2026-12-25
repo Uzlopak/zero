@@ -1,5 +1,7 @@
 #include "serve/constraints.hpp"
+#include "serve/reply.hpp"
 #include "serve/request.hpp"
+#include "serve/tool_schema.hpp"
 #include "reference/base/grammar.hpp"
 #include "core/test_support.hpp"
 
@@ -90,8 +92,48 @@ void invalid_requests() {
       !grammar_accepts(*forced.grammar,R"({"content":"I will do that."})") &&
       forced.format_instruction.contains("final_answer"),"distinguish final answers from running commentary");
 }
+// --constrain-tools is the server's own aid: what the GPU grammar cannot express is checked after generation instead of
+// failing the request. Constraints the client asked for stay exact or are refused.
+void outside_the_profile() {
+  const std::string read=R"({"function":{"name":"read","parameters":{"type":"object","properties":{"path":{"type":"string"}},
+    "required":["path"],"additionalProperties":false}}})";
+  const std::string workflow=R"({"function":{"name":"workflow","parameters":{"type":"object","properties":{
+    "script":{"type":"string","maxLength":524288},"args":{}},"additionalProperties":false}}})";
+  const auto mixed="\"tools\":["+read+","+workflow+"]";
+  ToolConstraintCache cache;
+  RequestDefaults policy; policy.constrain_tools=true; policy.tool_cache=&cache;
+  const auto parse=[&](const std::string& fields) {
+    return parse_chat_request(R"({"messages":[{"role":"user","content":"act"}],)"+fields+"}",policy);
+  };
+  const auto relaxed=test_value(parse(mixed));
+  test_require(relaxed.grammar && relaxed.constraint_reply==ApiRequest::ConstraintReply::tool,
+      "one tool outside the profile does not fail the request");
+  test_require(grammar_accepts(*relaxed.grammar,R"({"name":"read","parameters":{"path":"a"}})") &&
+      !grammar_accepts(*relaxed.grammar,R"({"name":"read","parameters":{"file":"a"}})"),"the other tools stay exact");
+  test_require(grammar_accepts(*relaxed.grammar,R"({"name":"workflow","parameters":{"args":{"n":1},"script":"x"}})"),
+      "a tool outside the profile takes an object");
+  test_require(!grammar_accepts(*relaxed.grammar,R"({"name":"workflow","parameters":1})") &&
+      !grammar_accepts(*relaxed.grammar,R"({"name":"other","parameters":{}})"),"its name and object shape stay constrained");
+  test_require(bool(validate_tool_call({"workflow",R"({"script":"x"})"},relaxed.validators)) &&
+      !validate_tool_call({"workflow",R"({"unknown":1})"},relaxed.validators),"the finished call meets the whole schema");
+  for (const auto& fields : {mixed+R"(,"tool_choice":"required")",
+       mixed+R"(,"tool_choice":{"type":"function","function":{"name":"workflow"}})",
+       mixed+R"(,"response_format":{"type":"json_object"})",
+       std::string(R"("tools":[{"function":{"name":"ping","strict":true}},)")+workflow+"]"})
+    test_require(!parse(fields),"a constraint the client asked for is never weakened");
+  std::string many="\"tools\":[";
+  for (int i=0;i<33;++i) many+=std::string(i?",":"")+R"({"function":{"name":"tool)"+std::to_string(i)+R"("}})";
+  many+="]";
+  for (int turn=0;turn<2;++turn) {
+    const auto native=test_value(parse(many));
+    test_require(!native.grammar && !native.response_schema && native.validators.size()==33 &&
+        native.constraint_reply==ApiRequest::ConstraintReply::native && native.format_instruction.empty() &&
+        native.followup_instruction.empty(),"a catalog beyond the grammar is served without constraints");
+  }
+  test_require(!parse(many+R"(,"tool_choice":"required")"),"a required call still needs the grammar");
+}
 }
 int main() {
-  formats(); invalid_requests(); cache_isolation();
+  formats(); invalid_requests(); cache_isolation(); outside_the_profile();
   std::cout << "request constraint tests passed\n";
 }

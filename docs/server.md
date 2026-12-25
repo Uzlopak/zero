@@ -9,6 +9,10 @@ build/zero serve -m MODEL.gguf --ple ENGRAM.gguf_file  # http://127.0.0.1:8080/v
 Options include `--host`, `--port`, `-c`, `--parallel` (`-np`), `--alias`, `--api-key`, `--temp`, `--top-p`,
 `-n`, `--think`, `--constrain-tools`, [repetition penalties](#repetition-penalties) and the Qwen4 flags of `zero --help`.
 
+Without `-c` a Qwen4 conversation has 32,768 tokens of context, or the model's context if that is smaller. With one
+slot the KV cache is allocated in full at startup, at 47 KB a token with FP32 KV: about 1.5 GB at the default and
+0.4 GB at `-c 8192`. With `--parallel` above 1 its pages are added as a conversation grows.
+
 For [still-image input](mmproj.md), start the server with `--mmproj FILE`.
 The default attention cache is FP32. Add `-ctk nvfp4 -ctv nvfp4` to use
 NVFP4 for keys and values. Add `--draft` to enable the built-in MTP block
