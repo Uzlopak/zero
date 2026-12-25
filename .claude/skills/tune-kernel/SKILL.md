@@ -39,8 +39,11 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   - Ship faster arithmetic even where `zero bench` cannot see it. Show the gain on copies of the old and new kernel without loads and stores.
 - Look at the kernels right before and after. Fusing `ple_gate` with its three norms gave far more than tuning it alone.
   Work moved into a kernel that reads its input many times is repeated as often: `hc_down_prefill` reads each token 33 times, so taking over the
-  packing of `hc_pack` made the pair no faster. With `hc_down_prefill_long` the same move looks like a gain (`studio/hc_down_prefill_long`): retest
-  such a result when the reading kernel changes.
+  packing of `hc_pack` made the pair no faster. `hc_down_prefill_long` reads each token once, and there the same move gave 19 % on the pair at 512
+  and 1,024 tokens (`studio/hc_down_prefill_long`): retest such a result when the reading kernel changes.
+  - The reader must not gather its way back to the packed order: with gathers it lost 0.2-0.4 ms per 1,024 tokens of what the pack kernel saved.
+    Choose which input a thread takes so that it can block-load contiguous source, and permute in registers. There a thread's quarter became 64
+    adjacent channels. The bits stay as long as each row of local memory, and so each tile, holds the same channels as before.
 - Look at what two kernels in a row pass each other through memory. `attn_g8` and `attn_qsa` wrote 1,032 bytes of partial sums a token, head and
   64 keys, and the merge read them back; tuning either alone gave at most 1.3x. One kernel for both, with the same order of additions and the same bits,
   gave 2.4x (`attn_full_prefill_nvfp4`) and 1.8x (`attn_qsa_prefill_nvfp4`).
@@ -269,6 +272,9 @@ Beyond the pitfalls in the docs:
     load used to be waited for at once, and 0.1-0.6 % in `attn_qsa_prefill_nvfp4`, which already loaded one row ahead. Two rows ahead gave nothing there.
   - A copy without the loads also saves sending them, so it shows more than any earlier load can gain. A small ceiling (2-3 %) is no reason to skip
     the variant: moving the message is free.
+  - When there is nothing to load ahead, put other work of the step between the `send` and its use. `hc_down_prefill_long` asks for the norm weights,
+    unpacks its matrix weights, then converts: 7-11 % of its time at 512 and 1,024 tokens. A flag and a few jumps reorder two long stretches
+    without moving their lines.
 - Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.
 - Threads that read the same line while it is not yet in L1 each fetch it from L2. Look for it wherever a group's threads share activations or keys:
   high `stall%`, little use of the matrix units and hardly any RAM traffic, whatever the kernel computes.
@@ -366,6 +372,9 @@ Beyond the pitfalls in the docs:
   are still open.
 - When old and new differ, compare old with old first, and count the wrong values for each copy. 14 wrong values in `moe_iq4xs_verify` came from an input
   buffer in the test that was half as long as needed: the kernel read into its own output, and the old one differed from itself as well.
+- A test with a tolerance that fails on new inputs may fail for the old kernel too. Run the old kernel on the same inputs before suspecting the
+  new one, and keep the limit: give the test inputs that reproduce the old numbers. `hc_tiled_test` did that for a kernel that now multiplies by
+  weights itself, with weights that are powers of two, so that the products are exact.
 - Never run a kernel with arguments that would send it out of its buffers, also not the shipped one to show its bug: that can reset the GPU. Test the
   fixed kernel alone.
 - A block message writes whole blocks, so it breaks counts that are no multiple of its size. If the shipped kernel takes such counts, test them with
@@ -425,8 +434,10 @@ Every gain in the studio ships unless something gets slower (the user's rule, 20
 but it must show no loss. A loss there means the new kernel does not fit the ones around it: find which, instead of dropping the
 gain. A gain at one shape with a loss at another ships only if the engine picks by shape.
 
-1. Keep the old `zero` with its `ze` folder for step 3. Copy the variant over `shaders/<group>/<kernel>/`, update `studio/<kernel>/<kernel>.cl`, and update grid
-   and arguments in every caller and test. Compile the `.cl` and check that it gives the assembly's bits.
+1. Keep the old `zero` with its `ze` folder for step 3. If arguments change, keep `libqwen4_ze.a` too: `repeat.cpp` records through the engine, so
+   the old side of the soak is a second program linked against the old library. Copy the variant over `shaders/<group>/<kernel>/`, update
+   `studio/<kernel>/<kernel>.cl`, and update grid and arguments in every caller and test. Compile the `.cl` and check that it gives the
+   assembly's bits.
 2. Build with `--parallel 4` and search its output for `Error while assembling`: `ocloc` returns 0 on a rejected instruction, so the build and the
    `ze_asm` tests pass, and the kernel fails only when it is loaded. Then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
 3. Soak the kernel in the model (section 4). If the engine changed, also compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--draft`,
@@ -437,6 +448,7 @@ gain. A gain at one shape with a loss at another ships only if the engine picks 
 5. A kernel the engine no longer runs leaves `shaders/`: confirm its assembly is kept as a variant, move the tests to a simpler reference,
    and `git mv` its folder to `studio/_archive/`. A replaced kernel is archived as `<kernel>_old`.
    With the same arguments it stays a variant instead, `shipped-<what>`, so that every case keeps comparing the two.
+   Then point every check program that took `build/ze` as the old side at that variant. Otherwise it compares the new kernel with itself and passes.
 
 ### Two kernels by token count
 
@@ -445,7 +457,8 @@ gain. A gain at one shape with a loss at another ships only if the engine picks 
   from <= live rows < below). `batch.follows_rows()` says this is that graph. In the other recordings `spread()` does nothing,
   so pick by `live` there. `gdn_out_q16` and `gdn_out_prefill` in `prefill_record.cpp` show it.
 - Compare old and new in the model at lengths on both sides of every threshold, and at an odd count: `gdn_out_prefill`
-  takes two tokens a thread and writes one more row then.
+  takes two tokens a thread and writes one more row then. The last piece of a long prompt crosses thresholds too: for one
+  at 128 tokens, take 1,144 and 1,152 (1,024 and then 120 or 128).
 
 ### A kernel under a new name
 
