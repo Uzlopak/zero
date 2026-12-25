@@ -16,6 +16,10 @@ class VaeGpu {
   // whole picture. That work around the strips is done more than once, so thinner strips take longer.
   [[nodiscard]] static Result<std::unique_ptr<VaeGpu>> create(ZeContext&, const std::string& kernel_directory,
       const VaeDecoder&, uint32_t latent_height, uint32_t latent_width, uint32_t strip_rows=0);
+  // The same for a decoder that is given up: its convolutions' weights are released once the device has them, before
+  // the activations are allocated.
+  [[nodiscard]] static Result<std::unique_ptr<VaeGpu>> create(ZeContext&, const std::string& kernel_directory,
+      VaeDecoder&&, uint32_t latent_height, uint32_t latent_width, uint32_t strip_rows=0);
   ~VaeGpu();
   // Decodes a normalized planar latent [channel][row][column] to interleaved RGBA bytes.
   [[nodiscard]] Result<std::vector<uint8_t>> decode(std::span<const float> latent, bool profile=false);
@@ -29,6 +33,8 @@ class VaeGpu {
   const ZeBatch& batch() const;
  private:
   struct State;
+  [[nodiscard]] static Result<std::unique_ptr<VaeGpu>> make(ZeContext&, const std::string&, const VaeDecoder&,
+      VaeDecoder* given_up, uint32_t latent_height, uint32_t latent_width, uint32_t strip_rows);
   VaeGpu();
   std::unique_ptr<State> state_;
 };

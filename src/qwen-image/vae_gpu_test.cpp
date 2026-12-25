@@ -42,6 +42,20 @@ VaeDecoder model() {
   v.head_gamma=gamma(128); v.head=conv(4,128,3);
   return v;
 }
+// The values of convolution weights and biases the decoder still has memory for.
+size_t held(const VaeDecoder& v) {
+  size_t total=0;
+  const auto count=[&](const Conv& c) { total+=c.weight.capacity()+c.bias.capacity(); };
+  const auto both=[&](const ResidualBlock& b) { count(b.first); count(b.second); count(b.shortcut); };
+  for (const Conv* c:{&v.post_quant,&v.input,&v.to_qkv,&v.projection,&v.head}) count(*c);
+  both(v.middle_first); both(v.middle_second);
+  for (const UpBlock& up:v.up) {
+    for (const ResidualBlock& b:up.residual) both(b);
+    count(up.resample);
+  }
+  return total;
+}
+
 // Both shortcuts, one with a change of width, and a last block that keeps the size.
 VaeEncoder encoder() {
   VaeEncoder v;
@@ -135,5 +149,15 @@ int main(int argc, char** argv) {
     }
     // Strips at least as tall as the picture are the whole picture.
     test_require(test_value(VaeGpu::create(*context,argv[1],v,height,width,height*4))->strips()==1,"one tall strip");
+  }
+  // A decoder given up to create() loses its convolution weights once the device has them, and gives the same bytes.
+  for (const uint32_t rows:{0u,10u}) {
+    auto kept=test_value(VaeGpu::create(*context,argv[1],v,23,18,rows));
+    VaeDecoder given=v;
+    auto gpu=test_value(VaeGpu::create(*context,argv[1],std::move(given),23,18,rows));
+    test_require(!held(given),"the given weights are released");
+    test_require(held(v),"a decoder that is only read keeps its weights");
+    const auto latent=random(size_t(32)*23*18,1.0f);
+    test_require(test_value(gpu->decode(latent))==test_value(kept->decode(latent)),"other bytes with released weights");
   }
 }

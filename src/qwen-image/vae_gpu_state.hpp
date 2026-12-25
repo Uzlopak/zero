@@ -3,7 +3,9 @@
 #include "qwen-image/scratch.hpp"
 #include "qwen-image/vae_gpu.hpp"
 #include "runner/kernel.hpp"
+#include <array>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <vector>
@@ -26,8 +28,10 @@ struct VaeRecorder {
   ZeBuffer* image{};          // its buffer, never released
 
   [[nodiscard]] Status load(ZeContext&, const std::string& kernel_directory);
-  // Calls record(), which dispatches everything, twice: to size the activations' block, then for real.
-  template<class Record> [[nodiscard]] Status record_twice(Record record, uint32_t capacity=512) {
+  // Calls record(), which dispatches everything, twice: to size the activations' block, then for real. `planned` runs
+  // between the two, when every weight has reached the device.
+  template<class Record> [[nodiscard]] Status record_twice(Record record, uint32_t capacity=512,
+                                                           const std::function<void()>& planned={}) {
     ZERO_ASSIGN(batch,ZeBatch::create(*context,capacity));
     recording.emplace(std::move(batch));
     planning=true;
@@ -35,6 +39,7 @@ struct VaeRecorder {
     ZERO_CHECK(record());
     const size_t bytes=activations->used();
     planning=false;
+    if (planned) planned();
     activations.emplace(*context);
     ZERO_CHECK(activations->reserve(bytes));
     ZERO_CHECK(record());
@@ -52,6 +57,9 @@ struct VaeRecorder {
   }
   [[nodiscard]] Status release(const ZeBuffer* buffer) { return activations->give(buffer); }
   [[nodiscard]] Result<ZeBuffer*> upload(const std::string& name, const void* source, size_t bytes);
+  // A convolution's packed weights and biases on the device, packed the first time. Later recordings and strips need
+  // only its shape, so its values may be released by then.
+  [[nodiscard]] Result<std::array<ZeBuffer*,2>> conv_weights(const std::string& name, const Conv&);
   [[nodiscard]] Status convolve(const std::string& name, const Conv&, const ZeBuffer& x, const Planes& in,
                                 ZeBuffer& y, bool add);
   // convolve() and then prepare() with norm_silu: the next convolution's FP16 input.

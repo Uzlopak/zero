@@ -29,6 +29,20 @@ size_t split_block(const VaeDecoder& v) {
   while (i<v.up.size() && !(v.up[i].residual.size() && v.up[i].residual.front().shortcut.outputs)) ++i;
   return i;
 }
+// The convolutions' values are nearly all of a decoder's memory.
+void release_weights(VaeDecoder& v) {
+  const auto drop=[](Conv& c) {
+    std::vector<float>().swap(c.weight);
+    std::vector<float>().swap(c.bias);
+  };
+  const auto both=[&](ResidualBlock& b) { drop(b.first); drop(b.second); drop(b.shortcut); };
+  for (Conv* c:{&v.post_quant,&v.input,&v.to_qkv,&v.projection,&v.head}) drop(*c);
+  both(v.middle_first); both(v.middle_second);
+  for (UpBlock& up:v.up) {
+    for (ResidualBlock& b:up.residual) both(b);
+    drop(up.resample);
+  }
+}
 }
 
 Result<ZeBuffer*> VaeGpu::State::up_block(const VaeDecoder& v, size_t i, ZeBuffer* stream, Planes& shape, bool keep) {
@@ -157,6 +171,17 @@ VaeGpu::~VaeGpu()=default;
 
 Result<std::unique_ptr<VaeGpu>> VaeGpu::create(ZeContext& context, const std::string& directory, const VaeDecoder& v,
                                                uint32_t latent_height, uint32_t latent_width, uint32_t strip_rows) {
+  return make(context,directory,v,nullptr,latent_height,latent_width,strip_rows);
+}
+
+Result<std::unique_ptr<VaeGpu>> VaeGpu::create(ZeContext& context, const std::string& directory, VaeDecoder&& v,
+                                               uint32_t latent_height, uint32_t latent_width, uint32_t strip_rows) {
+  return make(context,directory,v,&v,latent_height,latent_width,strip_rows);
+}
+
+Result<std::unique_ptr<VaeGpu>> VaeGpu::make(ZeContext& context, const std::string& directory, const VaeDecoder& v,
+                                             VaeDecoder* given_up, uint32_t latent_height, uint32_t latent_width,
+                                             uint32_t strip_rows) {
   if (!latent_height || !latent_width || latent_height>512 || latent_width>512 || v.image_channels!=4 ||
       !v.latent_channels || v.latent_channels%16 || v.mean.size()!=v.latent_channels ||
       v.deviation.size()!=v.latent_channels)
@@ -171,7 +196,8 @@ Result<std::unique_ptr<VaeGpu>> VaeGpu::create(ZeContext& context, const std::st
   // Every strip records the blocks behind the split again.
   const size_t strips=strip_rows?(size_t(latent_height)*upsampling(v,0)+strip_rows-1)/strip_rows:1;
   if (strips>256) return failure("Qwen-Image VAE: too many strips",ErrorCode::validation);
-  ZERO_CHECK(s.record_twice([&] { return s.record(v); },static_cast<uint32_t>(512*strips)));
+  ZERO_CHECK(s.record_twice([&] { return s.record(v); },static_cast<uint32_t>(512*strips),
+                            [&] { if (given_up) release_weights(*given_up); }));
   return gpu;
 }
 

@@ -43,16 +43,23 @@ Result<ZeBuffer*> VaeRecorder::upload(const std::string& name, const void* sourc
   return buffer;
 }
 
+Result<std::array<ZeBuffer*,2>> VaeRecorder::conv_weights(const std::string& name, const Conv& c) {
+  const std::string weight=name+".weight", bias=name+".bias";
+  if (const auto found=buffers.find(weight);found!=buffers.end()) return std::array{&found->second,&buffers.at(bias)};
+  ZERO_ASSIGN(packed,pack_conv(c));
+  ZERO_ASSIGN(weights,upload(weight,packed.weights.data(),packed.weights.size()*sizeof(_Float16)));
+  ZERO_ASSIGN(biases,upload(bias,packed.bias.data(),packed.bias.size()*sizeof(float)));
+  return std::array{weights,biases};
+}
+
 Status VaeRecorder::convolve(const std::string& name, const Conv& c, const ZeBuffer& x, const Planes& in,
                                ZeBuffer& y, bool add) {
   if (c.inputs!=in.channels) return failure("Qwen-Image VAE: block input width differs",ErrorCode::validation);
-  ZERO_ASSIGN(packed,pack_conv(c));
-  ZERO_ASSIGN(weights,upload(name+".weight",packed.weights.data(),packed.weights.size()*sizeof(_Float16)));
-  ZERO_ASSIGN(bias,upload(name+".bias",packed.bias.data(),packed.bias.size()*sizeof(float)));
+  ZERO_ASSIGN(packed,conv_weights(name,c));
   const uint32_t tiles=(c.outputs+15)/16;
   const ConvGrid split=conv_grid(in.height,in.width,tiles);
   return dispatch("vae_conv",conv,split.groups,
-      {x,*weights,*bias,y,ZeArg::u32(in.width),ZeArg::u32(in.height),ZeArg::u32(in.plane()),ZeArg::u32(in.groups()),
+      {x,*packed[0],*packed[1],y,ZeArg::u32(in.width),ZeArg::u32(in.height),ZeArg::u32(in.plane()),ZeArg::u32(in.groups()),
        ZeArg::u32(tiles),ZeArg::u32(c.kernel),ZeArg::u32(add),ZeArg::u32(split.chunk)},ConvGrid::threads*8);
 }
 
@@ -84,14 +91,12 @@ Result<ZeBuffer*> VaeRecorder::convolve_prepared(const std::string& name, const 
   }
   if (c.inputs!=in.channels) return failure("Qwen-Image VAE: block input width differs",ErrorCode::validation);
   if (gamma.size()!=c.outputs) return failure("Qwen-Image VAE: normalization width differs",ErrorCode::validation);
-  ZERO_ASSIGN(packed,pack_conv(c));
-  ZERO_ASSIGN(weights,upload(name+".weight",packed.weights.data(),packed.weights.size()*sizeof(_Float16)));
-  ZERO_ASSIGN(bias,upload(name+".bias",packed.bias.data(),packed.bias.size()*sizeof(float)));
+  ZERO_ASSIGN(packed,conv_weights(name,c));
   ZERO_ASSIGN(scale,upload(next+".gamma",gamma.data(),gamma.size_bytes()));
   ZERO_ASSIGN(y,acquire(out,2));
   const FusedGrid split=fused_grid(in.height,in.width,out.groups());
   ZERO_CHECK(dispatch("vae_conv_prep",conv_prep,split.groups,
-      {x,*weights,*bias,*y,*scale,ZeArg::u32(in.width),ZeArg::u32(in.height),ZeArg::u32(in.plane()),ZeArg::u32(in.groups()),
+      {x,*packed[0],*packed[1],*y,*scale,ZeArg::u32(in.width),ZeArg::u32(in.height),ZeArg::u32(in.plane()),ZeArg::u32(in.groups()),
        ZeArg::u32(out.groups()),ZeArg::u32(c.kernel),ZeArg::u32(split.blocks),ZeArg::u32(split.chunk)},ConvGrid::threads*8));
   // vae_conv_prep leaves the border as the buffer's last user left it.
   ZERO_CHECK(dispatch("vae_border",border,

@@ -14,10 +14,11 @@ weights on the matrix engine. On sd.cpp's 256x256 latent its pixels differ from
 sd.cpp's by 3e-5, and at 512x512 it differs from the FP32 reference by 3e-4
 (`qwen_image_vae_check` writes the PNG). Activations share one block
 planned from a dry run of the recording (`src/qwen-image/scratch.hpp`): device
-buffers, weights included, are 1.4 GB at 512x512 and 4.1 GB at 1024x1024; the
-plan's 1.5-2 GB estimate assumed FP16 tensors. Past 1024x1024 the block would
-exceed the driver's 4 GB allocation limit and the activations stay in separate
-allocations (8.2 GB at 1280x1280). Not done yet: the middle attention stores its
+buffers, weights included, are 1.25 GB at 512x512 and, in the strips used from
+1024x1024 up, 2.1 GB there and 6.1 GB at 2048x2048; the
+plan's 1.5-2 GB estimate assumed FP16 tensors. Where the activations need more
+than the driver's 4 GB for one allocation, one block of that size takes most of
+them and the rest get their own. Not done yet: the middle attention stores its
 whole score matrix, and nothing is timed or tuned.
 
 The DiT (`shaders/qwen-image/dit/`, `dit_gpu.cpp`) and the text encoder
@@ -485,7 +486,7 @@ guidance field on the page. Off at 1 (the default).
 ### Large pictures (works since 2026-12-25)
 
 Sides are multiples of 32 up to 2752, at most 4.3 megapixels, which takes in the model's native 2048×2048, 2752×1536
-and 2528×1696. Above 1280×1280 the VAE decoder runs in strips and gives the same bytes (`docs/image-kernels.md`).
+and 2528×1696. From 1024×1024 pixels up the VAE decoder runs in strips and gives the same bytes (`docs/image-kernels.md`).
 
 - One Turbo picture at 2752×1536 and one at 2048×2048 took 178 and 179 s each, loading included (one run). Most of it
   is denoising: the attention grows with the square of the pixel count.

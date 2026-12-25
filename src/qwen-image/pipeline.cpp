@@ -69,17 +69,10 @@ uint64_t key_tokens(const GenerateOptions& o, uint64_t reference_tokens) {
   if (error) return failure("cannot read "+o.diffusion_model,ErrorCode::io);
   return bytes+(uint64_t(2)<<30)+reference_tokens*reference_token_memory;
 }
-// The output rows a strip of the VAE decoder keeps: 0 (the whole picture) up to 1280x1280, whose memory is measured.
-// Larger pictures go in strips of about a megapixel: whole, the decoder's memory grows with the picture, and its largest
-// tensor passes the driver's 4 GB at about 3.7 megapixels.
-uint32_t decoder_strip_rows(const GenerateOptions& o) {
-  if (uint64_t(o.width)*o.height<=uint64_t(1280)*1280) return 0;
-  return (1u<<20)/o.width/64*64;
-}
-// Device buffers: 3.5 GB at 1024x1024 and 6.0 GB at 1280x1280 whole; in strips 5.0 GB at 1920x1088, 7.6 GB at
-// 2752x1536 and 8.3 GB at 2048x2048.
+// Device buffers: 3.4 GB at 1024x992, the largest whole; in strips 2.1 GB at 1024x1024, 3.8 GB at 1920x1088, 6.1 GB at
+// 2048x2048 and 7.1 GB at 2752x1536.
 uint64_t decoder_memory(const GenerateOptions& o) {
-  return (uint64_t(1)<<30)+uint64_t(o.width)*o.height*(decoder_strip_rows(o)?2400u:3700u);
+  return (uint64_t(1)<<30)+uint64_t(o.width)*o.height*(decoder_strip_rows(o.width,o.height)?1600u:2800u);
 }
 
 // Every picture through the vision tower, then every one through the VAE encoder.
@@ -264,7 +257,9 @@ using Tokenized=std::function<Status(const Conditionings&)>;
   ZERO_ASSIGN(file,SafeTensorsFile::open(o.vae));
   ZERO_ASSIGN(reader,TensorReader::open(o.vae,file.mapped()));
   ZERO_ASSIGN(weights,load_vae_decoder(file.tensors(),&reader));
-  ZERO_ASSIGN(vae,VaeGpu::create(context,kernels,weights,o.height/16,o.width/16,decoder_strip_rows(o)));
+  // The weights are given up: a second copy of them in ordinary memory is 1 GB.
+  ZERO_ASSIGN(vae,VaeGpu::create(context,kernels,std::move(weights),o.height/16,o.width/16,
+                                decoder_strip_rows(o.width,o.height)));
   trace.loaded();
   ZERO_ASSIGN(rgba,vae->decode(latent,trace.on()));
   ZERO_CHECK(trace.finish("vae_decoder",1,"image"));

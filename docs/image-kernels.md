@@ -231,8 +231,8 @@ steps 2 and 4 in one (`fuses()` in `vae_planes.cpp`): most blocks of stages 3 an
 
 ### Large pictures: strips
 
-Up to 1280×1280 the decoder runs over the whole picture. Above that it runs stages 2 to 4 and the end over horizontal
-strips of about a megapixel, one after another (`VaeGpu`'s `strip_rows`, chosen in `pipeline.cpp`). Everything before,
+Below 1024×1024 pixels the decoder runs over the whole picture. From there up it runs stages 2 to 4 and the end over
+horizontal strips of 256 rows, one after another (`decoder_strip_rows` in `pipeline.hpp`). Everything before,
 the attention included, still runs once over the whole latent.
 
 - Stage 2 is the first that narrows, so its first block only reads its input, which the strips share.
@@ -243,18 +243,23 @@ the attention included, still runs once over the whole latent.
   about 3.7 megapixels.
 - The attention's scores take their turn in the shared working memory. Where that needs more than 4 GB, the first block
   is as large as the driver allows and takes most tensors; before, each large one got a block of its own.
+- Thinner strips save little more and cost time: at 2048×2048, 128 rows took 5.7 GB and 8.9 s against 6.1 GB and 6.8 s,
+  and 64 rows took more memory again.
+- A convolution's weights are packed once, for all strips. The pipeline gives its decoder up to `create`, which releases
+  the 1 GB of weights in ordinary memory as soon as the GPU has them, before the large block is allocated.
 
-The real decoder on a random latent, one run each; the bytes in strips were those of the whole picture at the three
-sizes that can be decoded both ways:
+The real decoder on a random latent, one run each. Strips gave the bytes of the whole picture at the three sizes that
+were decoded both ways (1024×1024, 1280×1280, 1920×1088). Past about 3.7 megapixels the whole picture does not fit.
 
-| Size | Strips | Device memory | Decode |
-|---|---:|---:|---:|
-| 1024×1024 | whole | 3.5 GB | 1.0 s |
-| 1280×1280 | whole | 6.0 GB | 1.9 s |
-| 1920×1088 | 3 | 5.0 GB | 2.7 s |
-| 2048×2048 | 4 | 8.3 GB | 6.2 s |
-| 2752×1536 | 5 | 7.6 GB | 7.2 s |
-| 2528×1696 | 5 | 8.2 GB | 7.5 s |
+| Size | Whole: GPU memory, decode | Strips | In strips: GPU memory, decode |
+|---|---|---:|---|
+| 1024×992 | 3.4 GB, 1.0 s | | |
+| 1024×1024 | 3.5 GB, 1.0 s | 4 | 2.1 GB, 1.2 s |
+| 1280×1280 | 6.0 GB, 1.9 s | 5 | 2.8 GB, 2.2 s |
+| 1920×1088 | | 5 | 3.8 GB, 2.9 s |
+| 2048×2048 | | 8 | 6.1 GB, 7.0 s |
+| 2752×1536 | | 6 | 7.1 GB, 7.0 s |
+| 2528×1696 | | 7 | 7.0 GB, 7.1 s |
 
 ## Editing a picture
 

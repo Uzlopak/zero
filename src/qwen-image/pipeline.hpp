@@ -22,6 +22,11 @@ inline constexpr uint64_t max_pixels=uint64_t(2528)*1696;
   if (uint64_t(width)*height>max_pixels) return failure("width times height is at most 4.3 megapixels, such as 2752x1536");
   return {};
 }
+// The output rows a strip of the VAE decoder keeps: 0, the whole picture at once, below 1024x1024 pixels, else 256.
+// Strips give the whole picture's bytes in less memory for a little more time (docs/image-kernels.md).
+[[nodiscard]] inline uint32_t decoder_strip_rows(uint32_t width, uint32_t height) {
+  return uint64_t(width)*height<uint64_t(1024)*1024?0:256;
+}
 struct GenerateOptions {
   std::string diffusion_model, llm, vae, prompt, output="output.png";
   uint32_t width=1024, height=1024, steps=8;

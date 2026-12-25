@@ -38,6 +38,11 @@ int main() {
     test_require(parse({"-W",w,"-H",h}).has_value(),"a native size of the model");
   test_require(!parse({"-W","2784","-H","512"}),"a side that is too long");
   test_require(!parse({"-W","2752","-H","1600"}),"too many pixels");
+  // The decoder works in strips of 256 rows from 1024x1024 pixels up, and on smaller pictures all at once.
+  for (const auto& [w,h]:{std::pair{1024u,1024u},std::pair{2752u,1536u},std::pair{1536u,2752u},std::pair{2048u,512u}})
+    test_require(qwen_image::decoder_strip_rows(w,h)==256,"strips from 1024x1024 up");
+  for (const auto& [w,h]:{std::pair{512u,512u},std::pair{1024u,992u},std::pair{2752u,352u}})
+    test_require(!qwen_image::decoder_strip_rows(w,h),"a smaller picture at once");
   test_require(!parse({"--steps","4"}),"the Turbo schedule has 8 steps");
   test_require(!parse({"--sigmas","linear"}),"an unknown schedule");
   test_require(!parse({"--seed","-1"}),"a negative seed");
