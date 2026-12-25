@@ -54,6 +54,11 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   saturated and was stalled 22 % of the time.
 - Which memory the weights live in can change a kernel's time, so measure it per kernel. `text_gemm` reads `ZeMemory::host` as fast as device
   memory, which saves a copy; the DiT's kernels were about 4 % slower a step from it (same bits).
+- Time a matrix kernel at the largest token count the engine really uses, not only the usual one. Time that grows faster than the tokens means data read
+  again after it left the 8 MB L2: check that the bytes read again, at 69.5 GB/s, give the measured time. The grid's x goes by fastest, so `text_gemm` had
+  all blocks of tokens in flight and every block of output rows read all their activations again: 510 ms a layer at 3,072 tokens against 10 ms at 512.
+  A third grid dimension that takes the tokens in passes of 7 MB of activations gave 65 ms with the same bits (`studio/text_gemm/README.md`). Passes
+  that are too small read the weights again and are slower at few tokens.
 
 - Below the limit, test the *shape* of the reads too, not only where the data lies. `dense_q5k_prefill` seemed not to be held back by memory: with its
   weights in the cache it was hardly faster. The brake was the scattered read (eight rows, 1,408 bytes apart). One contiguous read of the same 256 bytes
@@ -263,6 +268,13 @@ Beyond the pitfalls in the docs:
   - A copy without the loads also saves sending them, so it shows more than any earlier load can gain. A small ceiling (2-3 %) is no reason to skip
     the variant: moving the message is free.
 - Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.
+- Threads that read the same line while it is not yet in L1 each fetch it from L2. Look for it wherever a group's threads share activations or keys:
+  high `stall%`, little use of the matrix units and hardly any RAM traffic, whatever the kernel computes.
+  - Split the lines among the threads and have each load its share once, a few steps ahead, with an ordinary gather whose result is not used.
+    `dit_attn_pack` went from 32.8 to 12.0 ms with the same bits (`studio/dit_attn/README.md`). Prefetch messages did nothing.
+  - An EU prefers its oldest thread, so threads drift apart and shared lines are evicted before the last thread reads them. A split barrier (signal,
+    wait a step or more later) took `vae_conv` from 17.0 to 13.9 ms. Where instruction issue sets the pace it only costs: `dit_gemm` got 6.6 to
+    9.6 ms with one every step, and was still slower with one every eight.
 - The end message overwrites a register (`r112` or `r127`). Keep addresses and data of the last stores out of it: a store that had not read its address yet
   wrote elsewhere, at one token count only, and the small cases stayed exact. Count the wrong values per token to find such a thing.
 - After a loop with sums in `acc0`, a scalar `addc (1|M0)` left the old float in `acc0.0` in one kernel (cause open), so the high address half was garbage.
@@ -377,7 +389,8 @@ Beyond the pitfalls in the docs:
 - One thing at a time. No build, test run or second model beside a timing, also not in a parallel tool call. If runs overlapped, discard
   the numbers and say so.
 - Other sessions share the GPU. Hold their lock for every GPU run, bit checks of untested kernels included (a hang resets the GPU for everyone),
-  and tell them first. Announce a timing window, so that they neither run nor compile in it. Checking for other users is no replacement: a check by
+  and tell them first. Announce a timing window, so that they neither run nor compile in it, and say when it is over, above all when it ends early:
+  a waiting session cannot see that. Checking for other users is no replacement: a check by
   process names missed another session's soak, and `hc_pack` read twice as slow. Two lock files are in use, `build/qwen-vl/gpu.lock` (vision and
   ASR scripts) and `build/decode-tune/gpu.lock`, and they do not exclude each other.
 - The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_batch` took
