@@ -51,6 +51,8 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
   the carry reaches neither `acc0.0` nor `acc0.2`. The address is then right until its buffer crosses a 4 GiB boundary, which depends on where the
   driver places it. `ple_gate`, `hc_norm`, `gdn`, `gdn_decode` and `gdn_replay` had this until 2026-12-24.
   `scripts/check_ze_carry.sh FILE.asm` finds both mistakes, and the `ze_asm_carry` test runs it on every shipped kernel.
+- `build/check_ze_waits FILE.asm ...` lists registers that are used up to 11 instructions after another instruction wrote them, without a wait for it.
+  The `ze_asm_waits` test runs it on every shipped kernel. It does not see across labels and jumps, nor the registers of messages and `dpas`.
 - `build/ze_studio CASE.yaml --boundary 1` runs the shipped kernels again with every buffer across a 4 GiB boundary and names the buffers that
   change the output. A lost carry lands in memory the test owns.
 - The thread-end message must not sit in a register a store is still reading: with 256 registers use `r240`, not `r127`.

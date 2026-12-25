@@ -201,7 +201,7 @@ Beyond the pitfalls in the docs:
   - A pointer counts as a register too. `add (1|M0) r[a0.4]:f ...` followed by `add a0.4 ...:uw` needs a wait: float and integer instructions run in
     different units, and the pointer can move before the write has used it. The script once dropped that wait in `attn_full_prefill_nvfp4`; one score
     landed in the wrong slot. It knows the case now, and `scripts/check_ze_pointer.sh` (ctest `ze_asm_pointer`) finds it. Run that on every variant.
-  - `find_missing_waits.py` in this folder lists register uses that no wait covers, in all kernels or the files given. It must report 0. Add the wait even
+  - `build/check_ze_waits FILE.asm ...` (ctest `ze_asm_waits`; `find_missing_waits.py` here gives the same list) lists register uses that no wait covers. It must report 0. Add the wait even
     where many instructions lie in between: with the exact distance (`I@6`, `F@3`) it is practically free. Distances over 7 cannot be written;
     `@7` then waits for more than needed. The scan stops at labels and jumps. An integer result of a float runs in the integer unit.
   - **A distance of 8 is not safe.** `dense_q5k_gdn_verify` and `dense_q5k_m8` read a register eight instructions after it was written, without a wait: 10 and
