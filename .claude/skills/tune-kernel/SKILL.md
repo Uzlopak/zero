@@ -46,6 +46,8 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 - Below the memory limit, find what sets the pace: time throwaway copies in `build/`, one without the arithmetic and one without the loads (keep
   every address valid). Read `fpu%` and `stall%` in the counters. A full-looking instruction count proves nothing: `hc_down_prefill` seemed
   saturated and was stalled 22 % of the time.
+- Which memory the weights live in can change a kernel's time, so measure it per kernel. `text_gemm` reads `ZeMemory::host` as fast as device
+  memory, which saves a copy; the DiT's kernels were about 4 % slower a step from it (same bits).
 
 - Below the limit, test the *shape* of the reads too, not only where the data lies. `dense_q5k_prefill` seemed not to be held back by memory: with its
   weights in the cache it was hardly faster. The brake was the scattered read (eight rows, 1,408 bytes apart). One contiguous read of the same 256 bytes
@@ -177,6 +179,13 @@ Beyond the pitfalls in the docs:
   - The group size, by changing `.ze_info` with it. 512 rows sharing one load of the activations were 5-10 % slower than 256.
     One group for all 512 rows of an expert in `moe_iq4xs_joint`, so that one Xe core loads each tile once, was up to 20 % slower: at the end the
     whole core waits for its last thread.
+  - Fewer threads in flight: add `slm_size` to `.ze_info`, memory the kernel never uses. Same code, same bits. A kernel that reads its input, or a
+    row it wrote, again finds it gone from the 8 MB L2 when all threads are at work. `dit_norm_pack` (three reads of a 16 KB row) went from 326 to
+    263 ms a step with `slm_size: 8192`, and `vae_prep` gained from it too, beside 256 registers.
+    - It cannot be predicted, so sweep the sizes (4096 to 65536): `dit_dense` got 3x slower, `vae_dup` up to 6x, and in the text encoder no
+      kernel gained (`text_gemm` cost 24 % of the whole encode). The best size is sharp: `dit_norm_pack` lost at 32768.
+    - It cannot help where one group already fills an Xe core (64 threads with 256 registers).
+    - Sweep all kernels of a stage in one folder, as each is timed separately, then time the winner alone.
 - Fewer instructions help only in the unit that is busy. Integer `mov`s run beside float work: dropping a tenth of all instructions gave 0-2 %.
 - Put in the lanes what is summed separately (output rows), not what is summed together (channels). Then the sum needs no moves between lanes.
 - Write SIMD8 first: it is the native width. Keep 16 lanes only when timed faster, and say so. A `(16|M0)` instruction runs as two halves, so eight
@@ -196,8 +205,9 @@ Beyond the pitfalls in the docs:
   - Keep the first and the last `{A@1}` of a stretch between labels or jumps, so that loops and jumps still find the registers finished.
   - Keep it on loads and stores, whose address was usually computed just before.
   - An instruction that needs two results waits for the later one. Taking the older one broke half of the kernels.
-  - Do it with `tighten_waits.py IN.asm OUT.asm` in this folder, not by hand. It first checks the untouched kernel, where it should flag no
-    missing wait; the few flags left there involved `acc0` or flags.
+  - `tighten_waits.py IN.asm OUT.asm` in this folder only lists what to change: write OUT to a scratch place, read its difference to IN and
+    make the changes by hand. No script writes or patches a kernel's assembly (the user's rule, 2026-12-25). It first checks the untouched kernel,
+    where it should flag no missing wait; the few flags left there involved `acc0` or flags.
   - A pointer counts as a register too. `add (1|M0) r[a0.4]:f ...` followed by `add a0.4 ...:uw` needs a wait: float and integer instructions run in
     different units, and the pointer can move before the write has used it. The script once dropped that wait in `attn_full_prefill_nvfp4`; one score
     landed in the wrong slot. It knows the case now, and `scripts/check_ze_pointer.sh` (ctest `ze_asm_pointer`) finds it. Run that on every variant.
@@ -353,6 +363,10 @@ Beyond the pitfalls in the docs:
   the numbers and say so.
 - The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_batch` took
   55-90 us there and 16 in a loop without the reset. Time short dispatches in such a loop too, as the engine's inputs were just written.
+- A kernel without a studio case can be timed in the engine's own recording: put the variant's `.bin` into a copy of `build/ze`, build the stage
+  in a small program and sum `ZeBatch::timings()` by dispatch name. It gives the engine's shapes and real weights.
+  - Keep only the one change in a folder whose step totals are compared. Two other throttled kernels left in one made a gain look like a
+    step 0.5 s slower.
 - Time the kernel with nothing to do (0 tokens) as well. That is its start; the rest is the work, to compare with the memory limit.
 - Repeat, interleave old and new, and give the range. Within the range of repeated runs is "no difference", not a gain.
   Interleaving can also mislead: a version that ran after a much slower one looked 1 ms slower than alone. Confirm a surprise with each version in
