@@ -6,16 +6,14 @@ namespace zero {
 Result<std::vector<char>> studio_reference_vae_prep(const StudioCase& spec, const StudioBytes& inputs) {
   const ImageReference r(spec,inputs);
   ZERO_ASSIGN(width,r.u32(3));
-  ZERO_ASSIGN(stride_in,r.u32(4));
-  ZERO_ASSIGN(plane_in,r.u32(5));
-  ZERO_ASSIGN(stride_out,r.u32(6));
-  ZERO_ASSIGN(plane_out,r.u32(7));
-  ZERO_ASSIGN(groups,r.u32(8));
-  ZERO_ASSIGN(mode,r.u32(9));
+  ZERO_ASSIGN(height,r.u32(4));
+  ZERO_ASSIGN(groups,r.u32(5));
+  ZERO_ASSIGN(mode,r.u32(6));
   if (mode!=0 && mode!=3) return failure("studio: the vae_prep reference covers modes 0 and 3");
-  const size_t height=spec.stages.front().launch.grid[1], shift=mode==3;
-  ZERO_ASSIGN(x,r.input<float>(0,size_t(groups)*plane_in*16));
-  ZERO_ASSIGN(y,r.output<std::float16_t>(2,size_t(groups)*plane_out*16));
+  const size_t shift=mode==3, plane_out=(width+7)/8*8+2, plane_in=((width>>shift)+7)/8*8+2;
+  const size_t stride_in=groups*plane_in, stride_out=groups*plane_out;
+  ZERO_ASSIGN(x,r.input<float>(0,((height>>shift)+2)*stride_in*16));
+  ZERO_ASSIGN(y,r.output<std::float16_t>(2,(height+2)*stride_out*16));
   for (size_t g=0;g<groups;++g)
     for (size_t row=0;row<height;++row)
       for (size_t column=0;column<width;++column)

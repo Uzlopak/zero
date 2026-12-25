@@ -1,5 +1,5 @@
 // The whole decoder against the CPU reference, on a small random model: a block that changes width, both kinds of
-// upsampling shortcut, the attention block and widths that are not multiples of the kernels' tiles.
+// upsampling shortcut, the attention block, blocks wide enough for vae_conv_prep and widths that are not multiples of the kernels' tiles.
 #include "core/test_support.hpp"
 #include "qwen-image/vae_gpu.hpp"
 #include "reference/qwen-image/vae.hpp"
@@ -38,8 +38,8 @@ VaeDecoder model() {
   v.post_quant=conv(32,32,1); v.input=conv(64,32,3);
   v.middle_first=block(64,64); v.middle_second=block(64,64);
   v.attention_gamma=gamma(64); v.to_qkv=conv(192,64,1); v.projection=conv(64,64,1);
-  v.up={{{block(64,64)},conv(64,64,3),2},{{block(64,32),block(32,32)},conv(32,32,3),1},{{block(32,32)},{},1}};
-  v.head_gamma=gamma(32); v.head=conv(4,32,3);
+  v.up={{{block(64,64)},conv(64,64,3),2},{{block(64,32),block(32,32)},conv(32,32,3),1},{{block(32,128),block(128,128)},{},1}};
+  v.head_gamma=gamma(128); v.head=conv(4,128,3);
   return v;
 }
 }

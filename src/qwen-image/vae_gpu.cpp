@@ -87,7 +87,7 @@ Result<std::unique_ptr<VaeGpu>> VaeGpu::create(ZeContext& context, const std::st
   s.context=&context;
   s.latent_height=latent_height; s.latent_width=latent_width; s.latent_channels=v.latent_channels;
   constexpr std::array<const char*,State::kernels> names{"vae_conv","vae_prep","vae_dup","vae_latent","vae_rgba",
-      "vae_attn_pack","vae_attn_scores","vae_softmax","vae_attn_values","vae_border"};
+      "vae_attn_pack","vae_attn_scores","vae_softmax","vae_attn_values","vae_border","vae_conv_prep"};
   for (const char* name:names) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     s.loaded.push_back(std::move(kernel));

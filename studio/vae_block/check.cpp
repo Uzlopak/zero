@@ -1,6 +1,9 @@
 // check STAGE OLD_KERNELS NEW_KERNELS ROUNDS: one step of the VAE decoder at the engine's shapes, the shipped kernel against the new
 // one on the same data in its own layout. Compares every output bit, then times both.
-// conv: IN, OUT channels, K 1 or 3, H, W, ADD; V: comma list of variants.
+// prep: IN channels, H, W of the input, MODE 0 copy 1 norm 2 norm and SiLU 3 twice the size; the old pair is vae_prep and vae_border.
+// prep (OLD_KERNELS: studio/_archive/vae_prep and shaders vae_border assembled); fused (OLD_KERNELS: build/ze): vae_conv and vae_prep
+// against vae_conv_prep.
+// conv (OLD_KERNELS: studio/_archive/vae_conv assembled): IN, OUT channels, K 1 or 3, H, W, ADD; V: comma list of variants.
 #include "layout.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
@@ -37,12 +40,77 @@ int main(int argc, char** argv) {
   // Values are drawn once per 1 MiB block, so that the large shapes do not take minutes.
   const auto noise=[&](size_t n, float scale) { std::vector<float> v(n); std::normal_distribution<float> d(0,scale); const size_t some=std::min<size_t>(n,(1<<20)+7); for (size_t i=0;i<some;++i) v[i]=float(_Float16(d(rng))); for (size_t i=some;i<n;++i) v[i]=v[i-some]; return v; };
   const auto upload=[&](const auto& v) { auto b=test_value(ZeBuffer::create(c,v.size()*sizeof(v[0]),ZeMemory::device)); test_ok(c.copy(b.mapped(),v.data(),v.size()*sizeof(v[0]))); return b; };
+  if (stage=="prep") {
+    const uint32_t in=number("IN",1152), h=number("H",128), w=number("W",128), mode=number("MODE",2), scale=mode==3?2:1;
+    const Planes from{in,h,w}, to{in,h*scale,w*scale};
+    std::printf("prep %u channels, %u x %u, mode %u\n",in,w,h,mode);
+    std::vector<float> x(from.values(),7.0f);  // the border must not matter
+    { const auto v=noise(size_t(in)*h*w,3.0f); size_t at=0; for (uint32_t ch=0;ch<in;++ch) for (uint32_t y=0;y<h;++y) for (uint32_t i=0;i<w;++i,++at) x[from.index(ch,y,i)]=v[at]*(1.0f+float(ch%5)*0.3f); }
+    const auto xb=upload(x), gamma=upload(noise((in+15)/16*16,1.0f));
+    const size_t halves=to.values(); const std::vector<uint16_t> before(halves+64,0x5a5a);
+    const auto want=upload(before), got=upload(before);
+    const auto prep=test_value(Qwen4ZeKernel::load(c,old_dir,"vae_prep")), border=test_value(Qwen4ZeKernel::load(c,old_dir,"vae_border"));
+    std::vector<Run> runs; const auto& o=to;
+    { Run r{"shipped",test_value(ZeBatch::create(c,2))};
+      test_ok(r.batch.add("vae_prep",prep.kernel,{(o.width+7)/8,o.height,1},{8,1,1},{xb,gamma,want,u(o.width),u(from.stride()),u(from.plane()),u(o.stride()),u(o.plane()),u(from.groups()),u(mode)}));
+      test_ok(r.batch.add("vae_border",border.kernel,{(std::max(o.width+2,o.height)+7)/8,o.groups(),1},{8,1,1},{want,u(o.width),u(o.height),u(o.stride()),u(o.plane())}));
+      test_ok(r.batch.prepare()); runs.push_back(std::move(r)); }
+    std::vector<Qwen4ZeKernel> loaded; loaded.reserve(variants.size());
+    if (getenv("V")) for (const auto& v:variants) {
+      loaded.push_back(test_value(Qwen4ZeKernel::load(c,new_dir+"/vae_prep/"+v,"vae_prep")));
+      Run r{v,test_value(ZeBatch::create(c,1))};
+      test_ok(r.batch.add("vae_prep",loaded.back().kernel,{(o.width+9)/8,o.height+2,1},{8,1,1},{xb,gamma,got,u(o.width),u(o.height),u(from.groups()),u(mode)}));
+      test_ok(r.batch.prepare()); runs.push_back(std::move(r));
+    }
+    test_ok(runs[0].batch.run()); std::vector<uint16_t> a(before.size()), b(before.size()); test_ok(c.copy(a.data(),want.mapped(),a.size()*2));
+    for (size_t i=1;i<runs.size();++i) for (int again=0;again<2;++again) {
+      test_ok(c.copy(got.mapped(),before.data(),before.size()*2)); test_ok(runs[i].batch.run()); test_ok(c.copy(b.data(),got.mapped(),b.size()*2));
+      size_t wrong=0, first=0; for (size_t j=0;j<b.size();++j) if (a[j]!=b[j] && !wrong++) first=j;
+      if (wrong) std::printf("  %s: %zu of %zu WRONG, first at row %zu group %zu column %zu channel %zu: %04x, not %04x\n",runs[i].name.c_str(),wrong,b.size(),first/16/o.stride(),first/16%o.stride()/o.plane(),first/16%o.plane(),first%16,b[first],a[first]);
+      else std::printf("  %s: same bits\n",runs[i].name.c_str());
+    }
+    time_runs(runs,rounds);
+    return 0;
+  }
+  if (stage=="fused") {
+    // vae_conv, vae_prep with SiLU and what the fused kernel writes, all in the new layout. NEW_KERNELS/PREP and NEW_KERNELS/vae_conv_prep/V.
+    const uint32_t in=number("IN",144), out=number("OUT",144), h=number("H",1024), w=number("W",1024), k=number("K",3);
+    const Planes from{in,h,w}, to{out,h,w}; const uint32_t tiles=to.groups(), pairs=(tiles+1)/2, blocks=std::min(7u,32/pairs);
+    std::printf("fused %u to %u channels, %u x %u\n",in,out,w,h);
+    Conv conv{out,in,k,noise(size_t(out)*in*k*k,0.05f),noise(out,0.5f)};
+    const PackedConv packed=test_value(pack_conv(conv)); const auto weights=upload(packed.weights), bias=upload(packed.bias), gamma=upload(noise(size_t(tiles)*16,1.0f));
+    std::vector<_Float16> x(from.values()); { const auto v=noise(size_t(in)*h*w,2.0f); size_t at=0; for (uint32_t ch=0;ch<in;++ch) for (uint32_t y=0;y<h;++y) for (uint32_t i=0;i<w;++i,++at) x[from.index(ch,y,i)]=_Float16(v[at]*(1.0f+float(i%7)*0.2f)); }
+    const auto xb=upload(x); const std::vector<uint16_t> before(to.values()+64,0);
+    const auto middle=test_value(ZeBuffer::create(c,to.values()*4,ZeMemory::device)); const auto want=upload(before), got=upload(before);
+    const auto conv_kernel=test_value(Qwen4ZeKernel::load(c,old_dir,"vae_conv")), prep=test_value(Qwen4ZeKernel::load(c,new_dir+"/vae_prep/slm-8192","vae_prep"));
+    std::vector<Run> runs; const ConvGrid split=conv_grid(h,w,tiles);
+    { Run r{"vae_conv + vae_prep",test_value(ZeBatch::create(c,2))};
+      test_ok(r.batch.add("vae_conv",conv_kernel.kernel,split.groups,{512,1,1},{xb,weights,bias,middle,u(w),u(h),u(from.plane()),u(from.groups()),u(tiles),u(k),u(0),u(split.chunk)}));
+      test_ok(r.batch.add("vae_prep",prep.kernel,{(w+9)/8,h+2,1},{8,1,1},{middle,gamma,want,u(w),u(h),u(tiles),u(2)}));
+      test_ok(r.batch.prepare()); runs.push_back(std::move(r)); }
+    std::vector<Qwen4ZeKernel> loaded; loaded.reserve(variants.size());
+    for (const auto& v:variants) {
+      loaded.push_back(test_value(Qwen4ZeKernel::load(c,new_dir+"/vae_conv_prep/"+v,"vae_conv_prep")));
+      Run r{v,test_value(ZeBatch::create(c,1))};
+      test_ok(r.batch.add("vae_conv_prep",loaded.back().kernel,{((w+63)/64*h+blocks-1)/blocks,1,1},{512,1,1},{xb,weights,bias,got,gamma,u(w),u(h),u(from.plane()),u(from.groups()),u(tiles),u(k),u(blocks),u(pairs)}));
+      test_ok(r.batch.prepare()); runs.push_back(std::move(r));
+    }
+    test_ok(runs[0].batch.run()); std::vector<uint16_t> a(before.size()), b(before.size()); test_ok(c.copy(a.data(),want.mapped(),a.size()*2));
+    for (size_t i=1;i<runs.size();++i) for (int again=0;again<3;++again) {
+      test_ok(c.copy(got.mapped(),before.data(),before.size()*2)); test_ok(runs[i].batch.run()); test_ok(c.copy(b.data(),got.mapped(),b.size()*2));
+      size_t wrong=0, first=0; for (size_t j=0;j<b.size();++j) if (a[j]!=b[j] && !wrong++) first=j;
+      if (wrong) std::printf("  %s: %zu of %zu WRONG, first at row %zu group %zu column %zu channel %zu: %04x, not %04x\n",runs[i].name.c_str(),wrong,b.size(),first/16/to.stride(),first/16%to.stride()/to.plane(),first/16%to.plane(),first%16,b[first],a[first]);
+      else std::printf("  %s: same bits\n",runs[i].name.c_str());
+    }
+    time_runs(runs,rounds);
+    return 0;
+  }
   test_require(stage=="conv","unknown stage");
   const uint32_t in=number("IN",1152), out=number("OUT",1152), k=number("K",3), h=number("H",128), w=number("W",128); const bool add=getenv("ADD");
-  const Planes from{in,h,w}, to{out,h,w}; const Rows new_from{in,h,w}, new_to{out,h,w};
+  const OldPlanes from{in,h,w}, to{out,h,w}; const Rows new_from{in,h,w}, new_to{out,h,w};
   std::printf("conv %ux%u, %u to %u channels, %u x %u%s\n",k,k,in,out,w,h,add?", added":"");
   Conv conv{out,in,k,noise(size_t(out)*in*k*k,0.05f),noise(out,0.5f)};
-  const PackedConv packed=test_value(pack_conv(conv));
+  const PackedConv packed=old_conv(conv);
   const auto old_w=upload(packed.weights), old_b=upload(packed.bias), new_w=upload(conv_weights(conv));
   conv.bias.resize((out+15)/16*16); const auto new_b=upload(conv.bias);
   std::vector<_Float16> old_x(from.values()), new_x(new_from.values());

@@ -6,7 +6,10 @@
 until 2026-12-24. `hc_up_mix_batch16/variants/` holds seven that read the activations a token a row. Their results are in `studio/dense_q5k_gdn/README.md` and `studio/dense_q5k_prefill/README.md` and
 `studio/hc_up_mix_batch16/README.md`.
 `variants/` of `dense_proj_q8`, `dense_proj_q8_m8`, `gdn_proj` (three), `gdn_rates` and `q8_xmx_a16` read Q8_0 weights row by row, also the order until
-2026-12-24. The rest:
+2026-12-24. 
+`dit_gemm`, `dit_pack`, `dit_qkv`, `text_gemm`, `vae_conv` and `vae_prep` are the image kernels until 2026-12-25, with other arguments and layouts than today's.
+Their cases, references and variants are here too: they must not run with today's kernels of the same name. Check programs: `studio/dit_block`,
+`studio/vae_block`. The rest:
 
 Assembler versions recovered on 2026-12-22 from `~/.codex/worktrees` that differed (comments and spacing ignored) from
 everything then in `shaders/` and `studio/`. Layout: `<kernel>/<first 8 hex of the code hash>/`, holding the `ocloc

@@ -49,4 +49,16 @@ ConvGrid conv_grid(uint32_t height, uint32_t width, uint32_t output_groups) {
   const uint32_t pairs=(output_groups+1)/2, chunks=(pairs+8)/9, chunk=(pairs+chunks-1)/chunks;
   return {chunk,{((width+63)/64*height*chunk+31)/32,1,chunks}};
 }
+
+FusedGrid fused_grid(uint32_t height, uint32_t width, uint32_t output_groups) {
+  FusedGrid g; g.chunk=(output_groups+1)/2;
+  g.blocks=std::min(7u,ConvGrid::threads/2/g.chunk);  // 4 KB of sums a block in 32 KB
+  g.groups={((width+63)/64*height+g.blocks-1)/g.blocks,1,1};
+  return g;
+}
+
+bool fuses(const Planes& in, uint32_t outputs) {
+  // With 576 inputs (studio/vae_conv_prep) the convolution itself sets the pace and nothing is gained.
+  return in.width%8==0 && outputs%16==0 && outputs>=112 && outputs<=288 && in.channels<=288;
+}
 }

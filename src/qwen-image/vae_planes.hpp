@@ -42,4 +42,13 @@ struct ConvGrid {
   std::array<uint32_t,3> groups{};
 };
 [[nodiscard]] ConvGrid conv_grid(uint32_t height, uint32_t width, uint32_t output_groups);
+// How vae_conv_prep splits an image: a group of threads takes `blocks` whole blocks of 64 columns of a row, with all their
+// outputs in `chunk` pairs of tiles.
+struct FusedGrid {
+  uint32_t chunk{}, blocks{};
+  std::array<uint32_t,3> groups{};
+};
+[[nodiscard]] FusedGrid fused_grid(uint32_t height, uint32_t width, uint32_t output_groups);
+// Whether vae_conv_prep takes the shape and is faster than vae_conv and vae_prep.
+[[nodiscard]] bool fuses(const Planes& in, uint32_t outputs);
 }

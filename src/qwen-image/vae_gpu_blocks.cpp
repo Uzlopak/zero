@@ -40,10 +40,34 @@ Result<ZeBuffer*> VaeGpu::State::prepare(const std::string& name, Prep mode, con
   const ZeBuffer* weights=&x;  // unused without a norm
   if (normed) { ZERO_ASSIGN(uploaded,upload(name+".gamma",gamma.data(),gamma.size_bytes())); weights=uploaded; }
   ZERO_ASSIGN(y,acquire(out,2));
-  ZERO_CHECK(dispatch("vae_prep",prep,{(out.width+7)/8,out.height,1},
-      {x,*weights,*y,ZeArg::u32(out.width),ZeArg::u32(in.stride()),ZeArg::u32(uint32_t(in.plane())),
-       ZeArg::u32(out.stride()),ZeArg::u32(uint32_t(out.plane())),ZeArg::u32(in.groups()),
+  ZERO_CHECK(dispatch("vae_prep",prep,{(out.width+9)/8,out.height+2,1},
+      {x,*weights,*y,ZeArg::u32(out.width),ZeArg::u32(out.height),ZeArg::u32(in.groups()),
        ZeArg::u32(static_cast<uint32_t>(mode))}));
+  return y;
+}
+
+Result<ZeBuffer*> VaeGpu::State::convolve_prepared(const std::string& name, const Conv& c, const ZeBuffer& x, const Planes& in,
+                                                   const std::string& next, std::span<const float> gamma) {
+  const Planes out{c.outputs,in.height,in.width};
+  if (!fuses(in,c.outputs)) {
+    ZERO_ASSIGN(middle,acquire(out,4));
+    ZERO_CHECK(convolve(name,c,x,in,*middle,false));
+    ZERO_ASSIGN(y,prepare(next,Prep::norm_silu,*middle,out,gamma));
+    ZERO_CHECK(release(middle));
+    return y;
+  }
+  if (c.inputs!=in.channels) return failure("Qwen-Image VAE: block input width differs",ErrorCode::validation);
+  if (gamma.size()!=c.outputs) return failure("Qwen-Image VAE: normalization width differs",ErrorCode::validation);
+  ZERO_ASSIGN(packed,pack_conv(c));
+  ZERO_ASSIGN(weights,upload(name+".weight",packed.weights.data(),packed.weights.size()*sizeof(_Float16)));
+  ZERO_ASSIGN(bias,upload(name+".bias",packed.bias.data(),packed.bias.size()*sizeof(float)));
+  ZERO_ASSIGN(scale,upload(next+".gamma",gamma.data(),gamma.size_bytes()));
+  ZERO_ASSIGN(y,acquire(out,2));
+  const FusedGrid split=fused_grid(in.height,in.width,out.groups());
+  ZERO_CHECK(dispatch("vae_conv_prep",conv_prep,split.groups,
+      {x,*weights,*bias,*y,*scale,ZeArg::u32(in.width),ZeArg::u32(in.height),ZeArg::u32(in.plane()),ZeArg::u32(in.groups()),
+       ZeArg::u32(out.groups()),ZeArg::u32(c.kernel),ZeArg::u32(split.blocks),ZeArg::u32(split.chunk)},ConvGrid::threads*8));
+  // vae_conv_prep leaves the border as the buffer's last user left it.
   ZERO_CHECK(dispatch("vae_border",border,
       {(std::max(out.width+2,out.height)+7)/8,out.groups(),1},
       {*y,ZeArg::u32(out.width),ZeArg::u32(out.height),ZeArg::u32(out.stride()),ZeArg::u32(uint32_t(out.plane()))}));
@@ -54,8 +78,7 @@ Result<ZeBuffer*> VaeGpu::State::residual(const std::string& name, const Residua
                                           Planes& shape, bool keep) {
   const Planes out{block.first.outputs,shape.height,shape.width};
   ZERO_ASSIGN(entry,prepare(name+".in",Prep::norm_silu,x,shape,block.gamma_in));
-  ZERO_ASSIGN(middle,acquire(out,4));
-  ZERO_CHECK(convolve(name+".first",block.first,*entry,shape,*middle,false));
+  ZERO_ASSIGN(second,convolve_prepared(name+".first",block.first,*entry,shape,name+".out",block.gamma_out));
   ZERO_CHECK(release(entry));
   ZeBuffer* stream=&x;
   if (block.shortcut.outputs) {
@@ -66,8 +89,6 @@ Result<ZeBuffer*> VaeGpu::State::residual(const std::string& name, const Residua
     if (!keep) ZERO_CHECK(release(&x));
     stream=widened;
   }
-  ZERO_ASSIGN(second,prepare(name+".out",Prep::norm_silu,*middle,out,block.gamma_out));
-  ZERO_CHECK(release(middle));
   ZERO_CHECK(convolve(name+".second",block.second,*second,out,*stream,true));
   ZERO_CHECK(release(second));
   shape=out;

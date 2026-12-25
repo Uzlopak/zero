@@ -13,7 +13,7 @@ The order for one Qwen-Image 2.1 Turbo image, as recorded by
 - Every dispatch waits for the one before it. None overlap, not even Q, K and V.
 - Kernels are in `shaders/qwen-image/{text,dit,vae}/`. `dit_rows` and `dit_attn` also
   serve the text encoder; `dit_attn` runs only there.
-- The DiT, `text_gemm` and `vae_conv` kernels are written by hand and have no `.cl`.
+- The DiT, `text_gemm`, `vae_conv`, `vae_prep` and `vae_conv_prep` kernels are written by hand and have no `.cl`.
 
 One 1024×1024 image, 8 steps, GPU time from `--trace-graph` (2026-12-24). The image
 is the same, byte for byte:
@@ -22,7 +22,7 @@ is the same, byte for byte:
 |---|---:|---:|
 | Text encoder, 39 tokens | 0.36 s | 0.19 s |
 | DiT | 239.7 s | 28.0 s |
-| VAE decoder | 10.2 s | 1.4 s |
+| VAE decoder (now: 2026-12-25) | 10.2 s | 1.0 s |
 
 Wall time of the three stages: 272.8 s before, 47.7 s now, of which about 17 s are
 loading weights.
@@ -144,9 +144,9 @@ stops after `dit_heads`, as only its keys and values are read again.
 ## Stage 3: VAE decoder, once per image
 
 One recording, from the latent to RGBA pixels. Convolution inputs are FP16 and
-outputs FP32, both blocked by 16 channels, [row][group][column][16], with a zero border. Every `vae_prep`
-that feeds a convolution is followed by `vae_border`, which clears that border;
-the tables leave it out.
+outputs FP32, both blocked by 16 channels, [row][group][column][16], with a zero border. `vae_prep`
+writes that border itself. `vae_conv_prep` does not and is followed by `vae_border`,
+which the tables leave out.
 
 ### Start
 
@@ -197,6 +197,9 @@ The residual blocks are described below. The attention, between them:
 | 3 | `vae_prep`, `vae_conv` | 1×1 shortcut, only where the channel count changes |
 | 4 | `vae_prep` | RMS norm and SiLU |
 | 5 | `vae_conv` | Second 3×3 convolution, added to the input or the shortcut |
+
+With 112 to 288 output channels, at most 288 input channels and a width that is a multiple of 8, `vae_conv_prep` does
+steps 2 and 4 in one (`fuses()` in `vae_planes.cpp`): most blocks of stages 3 and 4.
 
 ### End
 

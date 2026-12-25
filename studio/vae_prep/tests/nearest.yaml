@@ -2,12 +2,12 @@ name: vae_prep-nearest
 reference: vae_prep
 elements: 8320
 buffers:
-  x: {bytes: 30464, fill: noise}
+  x: {bytes: 16128, fill: noise}
   gamma: {bytes: 128, fill: noise}
   y: {bytes: 26112}
 stages:
   - kernel: vae_prep
-    grid: [4, 10, 1]
+    grid: [4, 12, 1]
     group: [8, 1, 1]
-    args: [x, gamma, y, 26, 34, 238, 34, 408, 2, 3]
+    args: [x, gamma, y, 26, 10, 2, 3]
 outputs: [y]

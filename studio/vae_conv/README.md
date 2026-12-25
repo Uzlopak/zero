@@ -1,7 +1,6 @@
 # vae_conv
 
-`threads-in-step` ships since 2026-12-24; the old kernel is in `studio/_archive/vae_conv`. All give its bits (`studio/vae_block/check.cpp`, which needs the old `Planes` and `pack_conv` of commit 0007466f and
-so does not build as it stands). ms, 3x3 unless noted, median of 3:
+`threads-in-step` ships since 2026-12-24; the old kernel is in `studio/_archive/vae_conv`. All give its bits (`studio/vae_block/check.cpp`, stage `conv`). ms, 3x3 unless noted, median of 3:
 
 | Shape | Old | `shared-pixels` | `threads-in-step` |
 |---|---:|---:|---:|
@@ -20,4 +19,4 @@ so does not build as it stands). ms, 3x3 unless noted, median of 3:
 
 - 1152 -> 1152 at 128^2: `shared-line-loads` 17.0. The threads drift apart, because an EU prefers its oldest one, and the shared lines are evicted. A split barrier every two steps keeps them together:
   13.9, and 13.4 with the lines loaded four steps ahead instead of six. Without loads 11.4.
-- From 512^2 with few channels memory sets the pace. Next: `vae_prep` (0.65 s an image, now as much as `vae_conv`), or fusing it with the convolution.
+- From 512^2 with few channels memory sets the pace. There `vae_conv_prep` fuses it with the norm after it.

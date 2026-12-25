@@ -9,7 +9,7 @@
 
 namespace zero::qwen_image {
 struct VaeGpu::State {
-  enum Kernel { conv, prep, dup, latent, rgba, pack, scores, softmax, values, border, kernels };
+  enum Kernel { conv, prep, dup, latent, rgba, pack, scores, softmax, values, border, conv_prep, kernels };
   ZeContext* context{};
   std::vector<Qwen4ZeKernel> loaded;
   std::map<std::string,ZeBuffer> buffers;  // ZeArg keeps their addresses, which a map does not move
@@ -37,6 +37,9 @@ struct VaeGpu::State {
   [[nodiscard]] Result<ZeBuffer*> upload(const std::string& name, const void* source, size_t bytes);
   [[nodiscard]] Status convolve(const std::string& name, const Conv&, const ZeBuffer& x, const Planes& in,
                                 ZeBuffer& y, bool add);
+  // convolve() and then prepare() with norm_silu: the next convolution's FP16 input.
+  [[nodiscard]] Result<ZeBuffer*> convolve_prepared(const std::string& name, const Conv&, const ZeBuffer& x, const Planes& in,
+                                                    const std::string& next, std::span<const float> gamma);
   enum class Prep : uint32_t { copy, norm, norm_silu, nearest };
   // FP32 `in` to the FP16 buffer of the output's shape.
   [[nodiscard]] Result<ZeBuffer*> prepare(const std::string& name, Prep, const ZeBuffer& x, const Planes& in,
