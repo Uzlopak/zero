@@ -160,7 +160,9 @@ int main(int argc,char** argv) {
       const auto times=test_value(both.timings());
       test_require(times.dispatch_ms.size()==4 && (times.dispatch_ms[2]>0)==!cached,"wrong timing of skipped work");
       test_require(times.dispatch_start_ms[1]<50,"the dispatch before the wait did not run beside the service");
-      test_require(cached || times.dispatch_start_ms[2]>=double(read_time.count()),"missed work did not wait");
+      // The sleep is timed by the host's clock and the start by the GPU's, which can read some tenths of a
+      // millisecond short of it. Work that did not wait starts within a few milliseconds.
+      test_require(cached || times.dispatch_start_ms[2]>=0.99*double(read_time.count()),"missed work did not wait");
       test_require(test_value(both.counters()).size()==4,"counters of skipped work failed");
     }
   }
