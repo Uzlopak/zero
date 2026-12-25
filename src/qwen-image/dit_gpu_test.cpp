@@ -103,6 +103,21 @@ int main(int argc, char** argv) {
         }
         test_require(relative(test_value(gpu->latent()),latent)<5e-4,"latent after two steps");
       }
+      // Loaded through the copy engine, as beside another model: the same bits.
+      {
+        std::mt19937 own(7);
+        auto beside=test_value(DitGpu::create(*context,argv[1],model.w,c.text,c.height,c.width,c.images,true));
+        const auto text=qwen4_test_noise(own,size_t(c.text)*model.w.config.context,1.0f);
+        const auto latent=qwen4_test_noise(own,size_t(c.height)*c.width*16,1.5f);
+        const auto references=qwen4_test_noise(own,pictures*16,1.0f);
+        for (DitGpu* each:{gpu.get(),beside.get()}) {
+          test_ok(each->prefix(text,references));
+          test_ok(each->set_latent(latent));
+          test_ok(each->step(1.0f,0.7f));
+        }
+        test_require(std::ranges::equal(beside->velocity(),gpu->velocity()) &&
+            test_value(beside->latent())==test_value(gpu->latent()),"the copy engine's weights give other bits");
+      }
       test_require(!gpu->set_latent(std::vector<float>(3)),"a wrong latent size is rejected");
       test_require(!gpu->prefix(qwen4_test_noise(rng,size_t(c.text)*model.w.config.context,1.0f),std::vector<float>(3)),
                    "reference latents of a wrong size are rejected");

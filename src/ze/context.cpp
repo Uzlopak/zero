@@ -88,6 +88,11 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create(bool query_metrics) {
   for (uint32_t i=0;i<groups && !found;++i)
     if (queues[i].flags&ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE) { self->compute_ordinal_=i; found=true; }
   if (!found) return failure("device has no compute queue group",ErrorCode::unsupported);
+  // A group that only copies is the copy engine; without one, the compute group copies.
+  self->copy_ordinal_=self->compute_ordinal_;
+  for (uint32_t i=0;i<groups;++i)
+    if ((queues[i].flags&ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COPY) &&
+        !(queues[i].flags&ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE)) { self->copy_ordinal_=i; break; }
 
   ze_context_desc_t description{ZE_STRUCTURE_TYPE_CONTEXT_DESC};
   ZERO_CHECK(ze_check(zeContextCreate(self->driver_,&description,&self->context_),"zeContextCreate"));
@@ -122,6 +127,32 @@ Status ZeContext::copy(void* destination, const void* source, size_t bytes) {
   return ze_check(zeCommandListAppendMemoryCopy(immediate_,destination,source,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryCopy");
 }
 
+Result<ze_command_list_handle_t> ZeContext::beside() {
+  if (beside_) return beside_;
+  ze_command_queue_desc_t queue{ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC};
+  queue.ordinal=copy_ordinal_;
+  queue.mode=ZE_COMMAND_QUEUE_MODE_SYNCHRONOUS;
+  ZERO_CHECK(ze_check(zeCommandListCreateImmediate(context_,device_,&queue,&beside_),"zeCommandListCreateImmediate"));
+  return beside_;
+}
+
+Status ZeContext::copy_beside(void* destination, const void* source, size_t bytes) {
+  if (!bytes) return {};
+  ZERO_CHECK(ze_usable());
+  const std::lock_guard lock(beside_mutex_);
+  ZERO_ASSIGN(list,beside());
+  return ze_check(zeCommandListAppendMemoryCopy(list,destination,source,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryCopy");
+}
+
+Status ZeContext::fill_zero_beside(void* destination, size_t bytes) {
+  if (!bytes) return {};
+  ZERO_CHECK(ze_usable());
+  const std::lock_guard lock(beside_mutex_);
+  ZERO_ASSIGN(list,beside());
+  const uint8_t zero=0;
+  return ze_check(zeCommandListAppendMemoryFill(list,destination,&zero,1,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryFill");
+}
+
 Status ZeContext::copy_rows(void* dst, size_t dst_pitch, const void* src, size_t src_pitch,
                             size_t row_bytes, uint32_t rows) {
   if (!row_bytes || !rows) return {};
@@ -138,6 +169,7 @@ Status ZeContext::copy_rows(void* dst, size_t dst_pitch, const void* src, size_t
 ZeContext::~ZeContext() {
   metrics_.reset();  // deactivates its group on the context
   if (immediate_) ze_release(zeCommandListDestroy,immediate_);
+  if (beside_) ze_release(zeCommandListDestroy,beside_);
   if (context_) ze_release(zeContextDestroy,context_);
 }
 }

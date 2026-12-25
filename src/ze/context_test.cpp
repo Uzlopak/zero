@@ -38,6 +38,16 @@ int main() {
   test_ok(ctx->fill_zero(device.mapped(),64));
   test_ok(ctx->copy(&back,device.mapped(),4));
   test_require(back==0,"fill_zero left data behind");
+  // The same through the copy engine.
+  test_ok(ctx->copy_beside(device.mapped(),&word,4));
+  test_ok(ctx->copy_beside(device.mapped(),&back,0));
+  test_ok(ctx->fill_zero_beside(device.mapped(),0));
+  back=0;
+  test_ok(ctx->copy_beside(&back,device.mapped(),4));
+  test_require(back==word,"a copy through the copy engine did not come back");
+  test_ok(ctx->fill_zero_beside(device.mapped(),64));
+  test_ok(ctx->copy(&back,device.mapped(),4));
+  test_require(back==0,"fill_zero_beside left data behind");
   auto rows=test_value(ZeBuffer::create(*ctx,64,ZeMemory::device));
   const uint32_t source[]={1,2,3,4,5,6};
   test_ok(ctx->copy(device.mapped(),source,sizeof(source)));

@@ -9,7 +9,7 @@ DitGpu::~DitGpu()=default;
 
 Result<std::unique_ptr<DitGpu>> DitGpu::create(ZeContext& context, const std::string& directory,
     const DitWeights& w, uint32_t text_rows, uint32_t latent_height, uint32_t latent_width,
-    std::span<const DitImage> images) {
+    std::span<const DitImage> images, bool beside_compute) {
   const DitConfig& c=w.config;
   if (c.head_dim!=128 || c.hidden%256 || c.ffn%256 || c.heads*c.head_dim!=c.hidden || !c.layers || w.blocks.size()!=c.layers ||
       c.latent_channels%8 || c.output_channels!=c.latent_channels || c.context%8 || w.time_in.columns%8)
@@ -20,6 +20,7 @@ Result<std::unique_ptr<DitGpu>> DitGpu::create(ZeContext& context, const std::st
   std::unique_ptr<DitGpu> gpu(new DitGpu);
   State& s=*gpu->state_;
   s.context=&context;
+  s.beside=beside_compute;
   s.config=c;
   s.rows_in=text_rows; s.text=layout.tokens(); s.height=latent_height; s.width=latent_width; s.image=latent_height*latent_width;
   s.references.assign(images.begin(),images.end());

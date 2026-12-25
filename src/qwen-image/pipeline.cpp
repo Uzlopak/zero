@@ -104,10 +104,10 @@ struct Diffusion {
 };
 
 [[nodiscard]] Result<Diffusion> load_diffusion(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
-                                               uint32_t rows, std::span<const DitImage> images) {
+                                               uint32_t rows, std::span<const DitImage> images, bool beside_text) {
   ZERO_ASSIGN(file,GgufFile::open(o.diffusion_model));
   ZERO_ASSIGN(weights,load_dit(file.tensors(),{file.data(),file.mapped_size()}));
-  ZERO_ASSIGN(gpu,DitGpu::create(context,kernels,weights,rows,o.height/16,o.width/16,images));
+  ZERO_ASSIGN(gpu,DitGpu::create(context,kernels,weights,rows,o.height/16,o.width/16,images,beside_text));
   return Diffusion{weights.config,std::move(gpu)};
 }
 
@@ -176,7 +176,7 @@ struct Conditioning {
   } else {
     ZERO_ASSIGN(need,diffusion_memory(o,latent_tokens(conditioning.images)));
     ZERO_CHECK(fits("the diffusion model",need));
-    ZERO_ASSIGN(loaded,load_diffusion(context,kernels,o,conditioning.count,conditioning.images));
+    ZERO_ASSIGN(loaded,load_diffusion(context,kernels,o,conditioning.count,conditioning.images,false));
     model=std::move(loaded);
   }
   const std::unique_ptr<DitGpu>& dit=model.gpu;
@@ -240,7 +240,7 @@ Result<std::vector<uint8_t>> generate(ZeContext& context, const std::string& ker
     ZERO_ASSIGN(need,diffusion_memory(o,latent_tokens(images)));
     if (!fits("both models",text_memory+need)) return {};
     early.thread=std::jthread([&early,&context,&kernels,&o,rows,images] {
-      early.result=load_diffusion(context,kernels,o,rows,images);
+      early.result=load_diffusion(context,kernels,o,rows,images,true);
     });
     return {};
   };

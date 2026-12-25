@@ -55,6 +55,10 @@ class ZeContext {
   // Device-resident memory cannot be mapped: fills and copies go through a synchronous command list.
   [[nodiscard]] Status fill_zero(void* destination, size_t bytes);
   [[nodiscard]] Status copy(void* destination, const void* source, size_t bytes);
+  // As copy and fill_zero, on the copy engine: for loading beside compute batches, which the others wait behind.
+  // Slower than them while the GPU is idle.
+  [[nodiscard]] Status copy_beside(void* destination, const void* source, size_t bytes);
+  [[nodiscard]] Status fill_zero_beside(void* destination, size_t bytes);
   // Copy a rectangle between non-overlapping allocations. Pitches are in bytes.
   [[nodiscard]] Status copy_rows(void* dst, size_t dst_pitch, const void* src, size_t src_pitch,
                                  size_t row_bytes, uint32_t rows);
@@ -66,9 +70,12 @@ class ZeContext {
   // Server-side image preparation can copy concurrently with decoder slots.
   std::mutex immediate_mutex_;
   ze_command_list_handle_t immediate_{};
+  std::mutex beside_mutex_;
+  ze_command_list_handle_t beside_{};  // the copy engine's, made on first use
+  [[nodiscard]] Result<ze_command_list_handle_t> beside();  // call with beside_mutex_ held
   ze_device_handle_t device_{};
   ze_context_handle_t context_{};
-  uint32_t compute_ordinal_{}, device_id_{}, simd_width_{}, max_workgroup_size_{}, slm_bytes_{}, timestamp_bits_{};
+  uint32_t copy_ordinal_{}, compute_ordinal_{}, device_id_{}, simd_width_{}, max_workgroup_size_{}, slm_bytes_{}, timestamp_bits_{};
   double timer_resolution_ns_{};
   DeviceThreads threads_;
   std::unique_ptr<ZeMetrics> metrics_;

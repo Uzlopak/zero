@@ -150,6 +150,8 @@ stops after `dit_heads`, as only its keys and values are read again.
 The DiT's weights are tiled once per image, one at a time, into host memory and copied
 from there to device memory. This starts as soon as the prompt is tokenized, beside the
 text encoder, when both models fit in memory (and not with `--trace-graph`).
+Its copies and zero-fills then go to the GPU's copy engine: on the compute queue each one would wait for the encoder
+layer that is running.
 
 ## Stage 3: VAE decoder, once per image
 

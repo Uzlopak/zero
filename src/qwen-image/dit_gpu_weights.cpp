@@ -17,16 +17,23 @@ namespace {
 }
 
 Result<ZeBuffer*> DitGpu::State::device(size_t bytes, ZeMemory memory) {
-  ZERO_ASSIGN(buffer,ZeBuffer::create(*context,bytes,memory));
+  // Zero-filling is work for the compute queue unless it goes to the copy engine.
+  const bool fill=beside && memory==ZeMemory::device;
+  ZERO_ASSIGN(buffer,ZeBuffer::create(*context,bytes,fill?ZeMemory::device_unfilled:memory));
+  if (fill) ZERO_CHECK(context->fill_zero_beside(buffer.mapped(),bytes));
   device_total+=bytes;
   buffers.push_back(std::move(buffer));
   return &buffers.back();
 }
 
+Status DitGpu::State::copy(void* destination, const void* source, size_t bytes) {
+  return beside?context->copy_beside(destination,source,bytes):context->copy(destination,source,bytes);
+}
+
 Result<DitGpu::State::Tiled> DitGpu::State::upload(Result<TiledShape> made, const ZeBuffer& staged) {
   if (!made) return std::unexpected(made.error());
   ZERO_ASSIGN(buffer,device(made->word_count*4,ZeMemory::device_unfilled));  // the copy writes all of it
-  ZERO_CHECK(context->copy(buffer->mapped(),staged.mapped(),buffer->size()));
+  ZERO_CHECK(copy(buffer->mapped(),staged.mapped(),buffer->size()));
   return Tiled{buffer,made->rows,made->columns,made->type};
 }
 
@@ -37,14 +44,14 @@ Result<DitGpu::State::Dense> DitGpu::State::upload_dense(const Matrix& w) {
   for (size_t r=0;r<w.rows;++r)
     for (size_t c=0;c<w.columns;++c) tiled[(r/8*w.columns+c)*8+r%8]=decoded[r*w.columns+c];
   ZERO_ASSIGN(buffer,device(tiled.size()*4));
-  ZERO_CHECK(context->copy(buffer->mapped(),tiled.data(),buffer->size()));
+  ZERO_CHECK(copy(buffer->mapped(),tiled.data(),buffer->size()));
   return Dense{buffer,w.rows,w.columns};
 }
 
 Result<ZeBuffer*> DitGpu::State::upload_vector(const Matrix& w) {
   ZERO_ASSIGN(decoded,decode(w));
   ZERO_ASSIGN(buffer,device(decoded.size()*4));
-  ZERO_CHECK(context->copy(buffer->mapped(),decoded.data(),buffer->size()));
+  ZERO_CHECK(copy(buffer->mapped(),decoded.data(),buffer->size()));
   return buffer;
 }
 
@@ -63,7 +70,7 @@ Status DitGpu::State::upload_weights(const DitWeights& w) {
   const auto constant=[&](ZeBuffer*& to, const void* from, size_t bytes)->Status {
     ZERO_ASSIGN(buffer,device(bytes));
     to=buffer;
-    return context->copy(buffer->mapped(),from,bytes);
+    return copy(buffer->mapped(),from,bytes);
   };
   for (const auto& [to,at]:{std::pair{&first_gate,5u},{&second_gate,7u}}) {
     std::ranges::fill(row,0.0f);
