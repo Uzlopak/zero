@@ -7,6 +7,8 @@
 // Each 32-row strip has four SIMD8 headers per K block, then four sets of
 // 64-channel panels, one 256-byte panel per subgroup in each set.
 // Bytes 0,2 pair adjacent low-plane indices, bytes 1,3 the corresponding high-plane indices.
+// The assembly multiplies with dpasw: threads 2n and 2n + 1 load four of a tile's eight token rows each and both
+// use all eight, with the same bits. They need EU fusion on and the same jumps.
 // The OpenCL reference covers four eight-token tiles per subgroup. The native
 // SIMD8 assembly shares both weight panels across up to eight tiles (64 entries)
 // and uses ceil(capacity / 64) along x. The other grid dimensions are unchanged.

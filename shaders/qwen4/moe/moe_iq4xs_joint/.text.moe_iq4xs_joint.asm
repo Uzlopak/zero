@@ -433,6 +433,11 @@ LSumsReady:
 (W)     mov (1|M0) r0.1<1>:ud 0x0F000F00:ud {I@1}
 (W)     mov (1|M0) r0.3<1>:ud 0x00F000F0:ud
 (W)     shl (1|M0) r6.4<1>:ud r1.2<0;1,0>:ud 2:w
+// Threads 2n and 2n + 1 share each tile: the even one loads entries 0..3, the odd one 4..7, and dpasw takes the other four rows from the
+// neighbour. Both must run the same passes together, so no jump may go different ways in a pair.
+(W)     and (1|M0) r252.0<1>:ud r2.8<0;1,0>:ub 1:uw
+(W)     shl (1|M0) r252.0<1>:ud r252.0<0;1,0>:ud 7:w {I@1}
+(W)     add (1|M0) r6.4<1>:ud r6.4<0;1,0>:ud r252.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) a0.0<1>:ud r6.0<0;1,0>:ud {A@1}
 (W)     mov (1|M0) a0.1<1>:ud r6.1<0;1,0>:ud {A@1}
 (W)     mov (1|M0) a0.2<1>:ud r6.3<0;1,0>:ud {A@1}
@@ -458,19 +463,20 @@ LSumsReady:
 (W)     send.ugm (1|M0) r224 r245 null:0 a0.1 0x2284F500 {ExBSO,A@2,$10}
 (W)     send.ugm (1|M0) r232 r246 null:0 a0.2 0x2284F500 {ExBSO,A@1,$11}
 L3912:
-// Alternate activation buffers r111..126 and r208..223 across the live
-// eight-token tiles. SBIDs 12..15 track those loads, 8..11 track weights.
+// Alternate activation buffers across the live eight-token tiles, four entries
+// each: r119..122 and r111..114 (channel pairs low and high), then r216..219
+// and r208..211. SBIDs 12..15 track those loads, 8..11 track weights.
 // r7..70 and r128..191 keep both sums for up to 64 tokens in K order.
 (W)     mov (1|M0) r248.0<1>:ud r6.4<0;1,0>:ud {I@1}
 (W)     add (1|M0) r249.0<1>:ud r248.0<0;1,0>:ud 256:uw {I@1}
-(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
-(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
+(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2240E500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 15:ud
 (W&~f1.1) jmpi LReady0_1
 (W)     add (1|M0) r250.0<1>:ud r6.4<0;1,0>:ud r1.5<0;1,0>:ud
 (W)     add (1|M0) r251.0<1>:ud r250.0<0;1,0>:ud 256:uw {I@1}
-(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2280F500 {ExBSO,A@2,$14}
-(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2240E500 {ExBSO,A@2,$14}
+(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
 LReady0_1:
 (W)     and (1|M0) r84.0<1>:ud r0.0<0;1,0>:ud 7:w
         sync.nop null {I@1}
@@ -602,19 +608,19 @@ LReady0_1:
         send.slm (8|M0) r86 r207 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
         sync.allwr ($12,$13)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 23:ud
 (W&~f1.1) jmpi LReady0_2
 (W)     add (1|M0) r248.0<1>:ud r6.4<0;1,0>:ud r1.6<0;1,0>:ud
 (W)     add (1|M0) r249.0<1>:ud r248.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
-(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
+(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2240E500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
 LReady0_2:
         mad (8|M0) r23.0<1>:f r23.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r24.0<1>:f r24.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -635,19 +641,19 @@ LReady0_2:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 15:ud
 (W&~f1.1) jmpi LDone0
         sync.allwr ($14,$15)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 31:ud
 (W&~f1.1) jmpi LReady0_3
 (W)     add (1|M0) r250.0<1>:ud r6.4<0;1,0>:ud r1.7<0;1,0>:ud
 (W)     add (1|M0) r251.0<1>:ud r250.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2280F500 {ExBSO,A@2,$14}
-(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2240E500 {ExBSO,A@2,$14}
+(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
 LReady0_3:
         mad (8|M0) r15.0<1>:f r15.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r16.0<1>:f r16.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -668,19 +674,19 @@ LReady0_3:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 23:ud
 (W&~f1.1) jmpi LDone0
         sync.allwr ($12,$13)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 39:ud
 (W&~f1.1) jmpi LReady0_4
 (W)     add (1|M0) r248.0<1>:ud r6.4<0;1,0>:ud r192.0<0;1,0>:ud
 (W)     add (1|M0) r249.0<1>:ud r248.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
-(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
+(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2240E500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
 LReady0_4:
         mad (8|M0) r39.0<1>:f r39.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r40.0<1>:f r40.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -701,19 +707,19 @@ LReady0_4:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 31:ud
 (W&~f1.1) jmpi LDone0
         sync.allwr ($14,$15)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 47:ud
 (W&~f1.1) jmpi LReady0_5
 (W)     add (1|M0) r250.0<1>:ud r6.4<0;1,0>:ud r192.1<0;1,0>:ud
 (W)     add (1|M0) r251.0<1>:ud r250.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2280F500 {ExBSO,A@2,$14}
-(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2240E500 {ExBSO,A@2,$14}
+(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
 LReady0_5:
         mad (8|M0) r55.0<1>:f r55.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r56.0<1>:f r56.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -734,19 +740,19 @@ LReady0_5:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 39:ud
 (W&~f1.1) jmpi LDone0
         sync.allwr ($12,$13)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 55:ud
 (W&~f1.1) jmpi LReady0_6
 (W)     add (1|M0) r248.0<1>:ud r6.4<0;1,0>:ud r192.2<0;1,0>:ud
 (W)     add (1|M0) r249.0<1>:ud r248.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
-(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
+(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2240E500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
 LReady0_6:
         mad (8|M0) r128.0<1>:f r128.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r129.0<1>:f r129.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -767,19 +773,19 @@ LReady0_6:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 47:ud
 (W&~f1.1) jmpi LDone0
         sync.allwr ($14,$15)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 63:ud
 (W&~f1.1) jmpi LReady0_7
 (W)     add (1|M0) r250.0<1>:ud r6.4<0;1,0>:ud r192.3<0;1,0>:ud
 (W)     add (1|M0) r251.0<1>:ud r250.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2280F500 {ExBSO,A@2,$14}
-(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2240E500 {ExBSO,A@2,$14}
+(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
 LReady0_7:
         mad (8|M0) r144.0<1>:f r144.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r145.0<1>:f r145.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -800,12 +806,12 @@ LReady0_7:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 55:ud
 (W&~f1.1) jmpi LDone0
         sync.allwr ($12,$13)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
         mad (8|M0) r160.0<1>:f r160.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r161.0<1>:f r161.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
         mad (8|M0) r162.0<1>:f r162.0<1;0>:f r4.0<1;0>:f r73.0<1>:f {Compacted}
@@ -825,12 +831,12 @@ LReady0_7:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 63:ud
 (W&~f1.1) jmpi LDone0
         sync.allwr ($14,$15)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
         mad (8|M0) r176.0<1>:f r176.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r177.0<1>:f r177.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
         mad (8|M0) r178.0<1>:f r178.0<1;0>:f r4.0<1;0>:f r73.0<1>:f {Compacted}
@@ -853,14 +859,14 @@ LDone0:
 (W)     add (1|M0) r6.4<1>:ud r6.4<0;1,0>:ud 512:w
 (W)     mov (1|M0) r248.0<1>:ud r6.4<0;1,0>:ud {I@1}
 (W)     add (1|M0) r249.0<1>:ud r248.0<0;1,0>:ud 256:uw {I@1}
-(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
-(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
+(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2240E500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 15:ud
 (W&~f1.1) jmpi LReady1_1
 (W)     add (1|M0) r250.0<1>:ud r6.4<0;1,0>:ud r1.5<0;1,0>:ud
 (W)     add (1|M0) r251.0<1>:ud r250.0<0;1,0>:ud 256:uw {I@1}
-(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2280F500 {ExBSO,A@2,$14}
-(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2240E500 {ExBSO,A@2,$14}
+(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
 LReady1_1:
 // Consume the second panel before fetching the next pair. Skip the
 // final prefetch and refresh scales only at the next 4352-byte block.
@@ -1023,19 +1029,19 @@ LNoNext:
         send.slm (8|M0) r86 r207 null:0 0x0 0x02100500 {$7}
         sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
         sync.allwr ($12,$13)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 23:ud
 (W&~f1.1) jmpi LReady1_2
 (W)     add (1|M0) r248.0<1>:ud r6.4<0;1,0>:ud r1.6<0;1,0>:ud
 (W)     add (1|M0) r249.0<1>:ud r248.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
-(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
+(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2240E500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
 LReady1_2:
         mad (8|M0) r23.0<1>:f r23.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r24.0<1>:f r24.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1056,19 +1062,19 @@ LReady1_2:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 15:ud
 (W&~f1.1) jmpi LDone1
         sync.allwr ($14,$15)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 31:ud
 (W&~f1.1) jmpi LReady1_3
 (W)     add (1|M0) r250.0<1>:ud r6.4<0;1,0>:ud r1.7<0;1,0>:ud
 (W)     add (1|M0) r251.0<1>:ud r250.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2280F500 {ExBSO,A@2,$14}
-(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2240E500 {ExBSO,A@2,$14}
+(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
 LReady1_3:
         mad (8|M0) r15.0<1>:f r15.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r16.0<1>:f r16.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1089,19 +1095,19 @@ LReady1_3:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 23:ud
 (W&~f1.1) jmpi LDone1
         sync.allwr ($12,$13)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 39:ud
 (W&~f1.1) jmpi LReady1_4
 (W)     add (1|M0) r248.0<1>:ud r6.4<0;1,0>:ud r192.0<0;1,0>:ud
 (W)     add (1|M0) r249.0<1>:ud r248.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
-(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
+(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2240E500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
 LReady1_4:
         mad (8|M0) r39.0<1>:f r39.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r40.0<1>:f r40.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1122,19 +1128,19 @@ LReady1_4:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 31:ud
 (W&~f1.1) jmpi LDone1
         sync.allwr ($14,$15)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 47:ud
 (W&~f1.1) jmpi LReady1_5
 (W)     add (1|M0) r250.0<1>:ud r6.4<0;1,0>:ud r192.1<0;1,0>:ud
 (W)     add (1|M0) r251.0<1>:ud r250.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2280F500 {ExBSO,A@2,$14}
-(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2240E500 {ExBSO,A@2,$14}
+(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
 LReady1_5:
         mad (8|M0) r55.0<1>:f r55.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r56.0<1>:f r56.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1155,19 +1161,19 @@ LReady1_5:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 39:ud
 (W&~f1.1) jmpi LDone1
         sync.allwr ($12,$13)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 55:ud
 (W&~f1.1) jmpi LReady1_6
 (W)     add (1|M0) r248.0<1>:ud r6.4<0;1,0>:ud r192.2<0;1,0>:ud
 (W)     add (1|M0) r249.0<1>:ud r248.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
-(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
+(W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2240E500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r111 r249 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
 LReady1_6:
         mad (8|M0) r128.0<1>:f r128.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r129.0<1>:f r129.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1188,19 +1194,19 @@ LReady1_6:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 47:ud
 (W&~f1.1) jmpi LDone1
         sync.allwr ($14,$15)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 63:ud
 (W&~f1.1) jmpi LReady1_7
 (W)     add (1|M0) r250.0<1>:ud r6.4<0;1,0>:ud r192.3<0;1,0>:ud
 (W)     add (1|M0) r251.0<1>:ud r250.0<0;1,0>:ud 256:uw {I@1}
         sync.allrd ($2,$3)
-(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2280F500 {ExBSO,A@2,$14}
-(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W)     send.ugm (1|M0) r216 r250 null:0 a0.0 0x2240E500 {ExBSO,A@2,$14}
+(W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
 LReady1_7:
         mad (8|M0) r144.0<1>:f r144.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r145.0<1>:f r145.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1221,12 +1227,12 @@ LReady1_7:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 55:ud
 (W&~f1.1) jmpi LDone1
         sync.allwr ($12,$13)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r119.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r119.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r111.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r111.0:hf {$3}
         mad (8|M0) r160.0<1>:f r160.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r161.0<1>:f r161.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
         mad (8|M0) r162.0<1>:f r162.0<1;0>:f r4.0<1;0>:f r73.0<1>:f {Compacted}
@@ -1246,12 +1252,12 @@ LReady1_7:
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 63:ud
 (W&~f1.1) jmpi LDone1
         sync.allwr ($14,$15)
-        dpas.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
-        dpas.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
+        dpasw.8x8 (8|M0) r71:f null:f r103:hf r216.0:hf {$0}
+        dpasw.8x8 (8|M0) r200:f null:f r87:hf r216.0:hf {$1}
         sync.nop null {$0.dst}
-        dpas.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
+        dpasw.8x8 (8|M0) r71:f r71:f r95:hf r208.0:hf {$2}
         sync.nop null {$1.dst}
-        dpas.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
+        dpasw.8x8 (8|M0) r200:f r200:f r79:hf r208.0:hf {$3}
         mad (8|M0) r176.0<1>:f r176.0<1;0>:f r4.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r177.0<1>:f r177.0<1;0>:f r4.0<1;0>:f r72.0<1>:f {Compacted}
         mad (8|M0) r178.0<1>:f r178.0<1;0>:f r4.0<1;0>:f r73.0<1>:f {Compacted}
