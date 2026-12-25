@@ -1,0 +1,18 @@
+# moe_iq4xs_row, small, for ctest: one token routed to three of four experts, out of order. The out buffer runs past the
+# last slot, and that tail must stay zero. iq4xs_row_bench covers all 64 scales in each position.
+name: moe_iq4xs_row-test
+reference: moe_iq4xs_row
+elements: 1536
+buffers:
+  x: {bytes: 4096, fill: fp16}
+  gate: {bytes: 2228224, fill: fp16}
+  routes: {bytes: 12, words: [3, 0, 2]}
+  up: {bytes: 2228224, fill: fp16}
+  out: {bytes: 4096}
+stages:
+  - kernel: moe_iq4xs_row
+    grid: [1, 16, 3]
+    group: [64, 1, 1]
+    args: [x, gate, routes, up, out]
+    variants: {}
+outputs: [out]

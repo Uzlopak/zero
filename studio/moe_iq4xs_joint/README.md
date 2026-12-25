@@ -59,3 +59,15 @@ One group of threads for more rows of an expert (shipped: 32 rows) gained nothin
 | 256 | 0.997 | 0.985 | 0.970 |
 | 1,024 | 0.996 | 0.935 | 0.859 |
 | 2,048 | 0.999 | 0.908 | 0.804 |
+
+## Scales built as floats (2026-12-25): no gain
+
+A scale is six bits `s`, meaning `s - 32`. Two variants build the float from its bits, without the integer subtraction and the conversion:
+
+- `float-bias-scales`: `s` goes into the mantissa of 2^23, then 2^23 + 32 is subtracted. Exact for all 64 values.
+- `float-bias-rotated-scales`: `s` goes to mantissa bits 17-22 of 64.0, then 96 is subtracted. One rotation and one shift bring the two
+  bit fields into place, which also saves the shifts and masks of the shipped code.
+
+Same bits as the shipped kernel. Timed on a quiet machine beside an unchanged copy, five studio runs of `m1024` and `timing/threads_in_pairs.cpp` at 64 to 2,048 tokens.
+Studio: 0.998-1.002x for both, 0.999-1.003x for the copy. The memory limit sets the pace (67.6 GB/s), and the scales are a small part of the
+instructions of a step.

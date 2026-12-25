@@ -14,3 +14,22 @@ their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs
 | 1,024 | 9,535 | 7,065 | 1.35 |
 
 Pairs are safe: every jump depends on values of the whole group. A new jump on something that differs between the two threads of a pair would need the setting back. It runs in the first layer only.
+
+## Scales built as floats (2026-12-25): up to 0.5 % faster, not shipped
+
+A scale is six bits `s`, meaning `s - 32`. Two variants build the float from its bits, without the integer subtraction and the conversion:
+
+- `float-bias-scales`: `s` goes into the mantissa of 2^23, then 2^23 + 32 is subtracted. Exact for all 64 values.
+- `float-bias-rotated-scales`: `s` goes to mantissa bits 17-22 of 64.0, then 96 is subtracted. One rotation and one shift bring the two
+  bit fields into place, which also saves the shifts and masks of the shipped code.
+
+Same bits as the shipped kernel. Timed on a quiet machine beside an unchanged copy, five studio runs and `threads_in_pairs.cpp` at 64, 512 and 1,024 tokens.
+
+| | studio | 512 tokens | 1,024 tokens |
+|---|---:|---:|---:|
+| `float-bias-scales` | 1.002-1.003 | 1.002-1.003 | 1.003 |
+| `float-bias-rotated-scales` | 1.004 | 1.000-1.005 | 1.003-1.007 |
+| unchanged copy | 1.000 | 0.999-1.001 | 1.000 |
+
+Runs that jumped between two speeds are left out. The kernel runs in the first layer only: about 35 us of a prompt of 1,024 tokens.
+Not tested in the model.

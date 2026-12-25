@@ -1,0 +1,17 @@
+# moe_iq4xs_row as the engine runs it: one token, eight experts, 8.9 MB of weights.
+name: moe_iq4xs_row-token
+reference: moe_iq4xs_row
+elements: 4096
+buffers:
+  x: {bytes: 4096, fill: fp16}
+  gate: {bytes: 4456448, fill: fp16}
+  routes: {bytes: 32, words: [7, 1, 5, 0, 6, 2, 4, 3]}
+  up: {bytes: 4456448, fill: fp16}
+  out: {bytes: 8192}
+stages:
+  - kernel: moe_iq4xs_row
+    grid: [1, 16, 8]
+    group: [64, 1, 1]
+    args: [x, gate, routes, up, out]
+    variants: {}
+outputs: [out]

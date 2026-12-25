@@ -1,7 +1,8 @@
 # moe_iq4xs_row
 
-Gate and up projection of the routed experts for one token (IQ4_XS), on the matrix units. No studio case yet; `iq4xs_row_bench OLD_ZE NEW_ZE` compares
-bits and time of two kernel folders.
+Gate and up projection of the routed experts for one token (IQ4_XS), on the matrix units. Cases: `tests/moe_iq4xs_row.yaml` checks against
+the CPU reference, `bench/token.yaml` is the engine's shape (one token, eight experts), and `bench/m256.yaml` reads 285 MB so that nothing comes
+from the cache. `iq4xs_row_bench OLD_ZE NEW_ZE` compares two kernel folders and visits all 64 scales in every position.
 
 ## One row a product (2026-12-24): `eight-row-products` replaced
 
@@ -26,3 +27,23 @@ their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs
 | 1 | 133.0 | 131.7 | 1.01 |
 
 Pairs are safe: the thread number decides one jump, but it splits after thread 3, between two pairs. A new jump on something that differs between the two threads of a pair would need the setting back.
+
+## Scales built as floats (2026-12-25): no gain
+
+A scale is six bits `s`, meaning `s - 32`. Two variants build the float from its bits, without the integer subtraction and the conversion:
+
+- `float-bias-scales`: `s` goes into the mantissa of 2^23, then 2^23 + 32 is subtracted. Exact for all 64 values.
+- `float-bias-rotated-scales`: `s` goes to mantissa bits 17-22 of 64.0, then 96 is subtracted. One rotation and one shift bring the two
+  bit fields into place, which also saves the shifts and masks of the shipped code.
+
+Both match the CPU reference exactly, and `iq4xs_row_bench` finds the bits of the shipped kernel for all 64 scales in every position.
+Speed beside an unchanged copy, five studio runs a case and three of `threads_in_pairs.cpp`:
+
+| | `token` | `m256` | `threads_in_pairs` |
+|---|---:|---:|---:|
+| `float-bias-scales` | 1.001-1.004 | 1.000-1.006 | 1.000-1.002 |
+| `float-bias-rotated-scales` | 0.996-1.005 | 1.000-1.001 | 0.999-1.003 |
+| unchanged copy | 0.999-1.009 | 0.999-1.001 | 1.000-1.002 |
+
+`m256` reads 69.4 GB/s, the memory limit, so fewer instructions gain nothing. The times of `token` moved between 0.136 and 0.176 ms from run to
+run, for all kernels alike.
