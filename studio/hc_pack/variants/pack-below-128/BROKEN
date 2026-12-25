@@ -1,0 +1,1 @@
+Writes the packed rows only below 128 tokens, so every case from 128 on fails on purpose. The launch must come with hc_down_prefill_long's residual-input. Check: hc_pack/below-128/check.cpp.

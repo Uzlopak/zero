@@ -59,3 +59,12 @@ Gates of 0 and 2 (inputs below -105 and above 60) match exactly.
 Mistakes put in the shipped kernel's place, each `WRONG` in at least one case: gate factor 2.000002, exp without the low part of ln 2, 1.442694 instead of
 1.442695, the gate of another stream, one channel taken twice, one part of the norm taken twice, no epsilon, and the norm's scale off by one millionth.
 Only `hc_pack-norms` finds the last two. A gate error below about 4e-07 is left to the "same as shipped" mark.
+
+## Packed rows only below 128 tokens (2026-12-25): bits proven, not shipped
+
+`pack-below-128` takes the shipped kernel's arguments and skips the two packed stores from 128 tokens, decided by the group count. From there
+`hc_down_prefill_long` has to read the residual (`studio/hc_down_prefill_long`, with the timings).
+
+`below-128/check.cpp`, m = 1, 7, 8, 32, 64, 127, 128, 129, 200 and 1,024, with and without combine, launched directly and with the group count read
+from memory: residual and norms have the shipped bits; packed has them below 128 tokens and stays untouched from there on. The same for
+`moe_hc_pack/variants/pack-below-128`.
