@@ -23,7 +23,17 @@ raises one 64-bit value to `key << 32 | ~row` with an atomic maximum, and `head_
 
 The heads themselves take the same time within the noise. Three runs with the first version of the blocks and three with the hand-written ones, which had a compiler
 running beside them; one 384 us outlier at 8 tokens is left out. A token takes about 40 ms and an MTP round about 87 ms, so this is about 0.05 % and 0.2-0.3 %.
-Speed in the model is not measured yet (`zero bench`).
+
+`zero bench` (2026-12-25, NVFP4, old and new in turn, four processes each with five repetitions) shows no gain. Tokens a second, mean and range of the four processes:
+
+| | before | now | mean |
+|---|---:|---:|---:|
+| pp512 | 800.9 (779-818) | 796.1 (787-800) | -0.6 % |
+| tg128 | 23.05 (22.62-23.43) | 22.91 (22.87-22.94) | -0.6 % |
+| MTP, code | 29.35 (28.72-29.79) | 28.92 (28.76-29.03) | -1.5 % |
+| MTP, prose | 25.32 (24.98-25.92) | 25.27 (25.02-25.81) | -0.2 % |
+
+The old build jumped between two speeds, and the sign changes from pair to pair. So a gain is not shown, and a loss of about 1 % is not ruled out.
 
 In the model (`soak.cpp`, 2026-12-25, 32 tokens a run): plain, sampled, penalised, speculative and two-sequence greedy decoding gave the same tokens, none wrong, in
 80 rounds with an NVFP4 cache and 24 with FP32 (both with MTP), and 40 with DFlash 2. The hash of the tokens equals the old kernels'. Each plain greedy token was
