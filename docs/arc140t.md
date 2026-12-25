@@ -97,6 +97,20 @@ probably because only two such groups fit on a Xe core at once.
 By this rule the prompt kernels `hc_down_prefill`, `attn_full_prefill_nvfp4`,
 `attn_qsa_prefill_nvfp4` and `dense_q5k_prefill` have 64 KiB of L1 (estimate).
 
+### Loading ahead
+
+Measured with `studio/hc_down_prefill` (2026-12-24 and 25):
+
+* A load without a destination register (LSC prefetch) reads nothing here. The
+  counters showed 3.7–3.8 MB read instead of 34, for surfaces and 64-bit
+  addresses and every cache setting tried.
+* What works instead is a small real load: 8 lanes of 4 bytes, one per cache
+  line (`0x22140500`), brings eight lines into L2 for one register and one wait id.
+* RAM loads delay local-memory loads sent after them. With the data already
+  cached, waiting for local memory fell from 173,000 to 21,000 clocks a thread.
+  Four loads of 256 bytes spread over the arithmetic instead of 1 KB at once made
+  that kernel 1.3–1.4x faster.
+
 ## Compute rates
 
 | Path | Peak at 2.3–2.35 GHz | Best known result | Mark |

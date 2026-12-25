@@ -1,0 +1,38 @@
+# hc_down_prefill at 256 tokens, as a short prompt or the tail of a long one dispatches it.
+name: hc_down_prefill-m256
+reference: hc_down_prefill
+elements: 66560
+tolerance: 4e-7
+loose: SiLU rounds differently (3.6e-07 at most over a billion values); the sums are exact, see the gate case
+buffers:
+  packed: {bytes: 8388608, fill: noise}
+  norms: {bytes: 4096, fill: noise}
+  words: {bytes: 2129920, fill: bits}
+  scales: {bytes: 133120, fill: fp16}
+  y: {bytes: 266240}
+stages:
+  - kernel: hc_down_prefill
+    grid: [33, 8, 1]
+    group: [128, 1, 1]
+    args: [packed, norms, words, scales, y, 256, y, 0]
+    variants:
+      chains8:                 {grid: [33, 8, 1], group: [128, 1, 1]}
+      rows-in-lanes:           {grid: [33, 8, 1], group: [128, 1, 1]}
+      shipped-channels-in-lanes:   {grid: [33, 8, 1], group: [128, 1, 1]}
+      rows-in-lanes-shifted-compacted:   {grid: [33, 8, 1], group: [128, 1, 1]}
+      uncompacted:             {grid: [33, 8, 1], group: [128, 1, 1]}
+      dpasw:                   {grid: [1, 8, 1], group: [256, 1, 1]}
+      dpasw-loads-in-quarters: {grid: [1, 8, 1], group: [256, 1, 1]}
+      dpasw-quarters-ahead:    {grid: [1, 8, 1], group: [256, 1, 1]}
+      dpasw-quarters-staggered: {grid: [1, 8, 1], group: [256, 1, 1]}
+      dpasw-quarters-staggered-past-l1: {grid: [1, 8, 1], group: [256, 1, 1]}
+      dpasw-partial-sums:      {grid: [1, 8, 1], group: [256, 1, 1]}
+      dpasw-quarters-past-l1:  {grid: [1, 8, 1], group: [256, 1, 1]}
+      dpasw-prefetch-three-ahead: {grid: [1, 8, 1], group: [256, 1, 1]}
+      dpasw-spread-prefetch:   {grid: [1, 8, 1], group: [256, 1, 1]}
+      rows-in-lanes-64-tokens-shifted: {grid: [33, 4, 1], group: [128, 1, 1]}
+      shifted-weights:         {grid: [33, 8, 1], group: [128, 1, 1]}
+      unpack-full-waits:       {grid: [33, 8, 1], group: [128, 1, 1]}
+      unpack-two-rows:         {grid: [33, 8, 1], group: [128, 1, 1]}
+      reduce-in-acc:           {grid: [33, 8, 1], group: [128, 1, 1]}
+outputs: [y]

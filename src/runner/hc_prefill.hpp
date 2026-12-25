@@ -11,6 +11,8 @@ namespace zero {
 // RMS scaling follows the dot.
 struct HcPrefill {
   static constexpr uint32_t hidden=2048, streams=4, rank=256, rows=rank+streams;
+  // From this many tokens on the matrix unit is faster. It rounds the last digits differently.
+  static constexpr uint32_t long_from=128;
 
   ZeBatch& batch;
   std::map<std::string,Qwen4ZeKernel>& kernels;
@@ -26,13 +28,22 @@ struct HcPrefill {
   }
 
   // With `tiles`, the rank rows go to that buffer in tiles of eight tokens, for hc_up_mix_batch16 and hc_up_mix_gdn.
-  // `low` always gets the gates, and without `tiles` the rank rows too.
+  // `low` always gets the gates, and without `tiles` the rank rows too. With `tiles` its rank rows are left undefined.
   [[nodiscard]] Status down(const ZeBuffer& weight,const Qwen4ZeQ8& q8,bool packed,const ZeBuffer* tiles) const {
     if (!packed) ZERO_CHECK(pack(weight,false));
-    batch.spread({.axis=1,.per=32});
-    return batch.add("hc_down_prefill",kernels.at("hc_down_prefill").kernel,{(rows+7)/8,(tokens+31)/32,1},{128,1,1},
-        {buffer("key_normed"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),ZeArg::u32(tokens),
-         tiles?*tiles:buffer("low"),ZeArg::u32(tiles!=nullptr)});
+    const auto add=[&](const char* name,uint32_t row_groups,uint32_t group) {
+      return batch.add(name,kernels.at(name).kernel,{row_groups,(tokens+31)/32,1},{group,1,1},
+          {buffer("key_normed"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),ZeArg::u32(tokens),
+           tiles?*tiles:buffer("low"),ZeArg::u32(tiles!=nullptr)});
+    };
+    // A recording that serves any length holds both kernels, and the live tokens start one of them.
+    if (tokens<long_from || batch.follows_rows()) {
+      batch.spread({.axis=1,.per=32,.below=long_from});
+      ZERO_CHECK(add("hc_down_prefill",(rows+7)/8,128));
+    }
+    if (tokens<long_from) return {};
+    batch.spread({.axis=1,.per=32,.from=long_from});
+    return add("hc_down_prefill_long",1,256);
   }
 
   [[nodiscard]] Status combine(Qwen4ZeWeights& weights,const std::string& next) const {

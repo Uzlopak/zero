@@ -19,7 +19,7 @@ int main(int argc,char** argv) {
         std::string(name)+" uses scratch");
     return loaded;
   };
-  const auto pack=load("hc_pack"),down=load("hc_down_prefill");
+  const auto pack=load("hc_pack"),down=load("hc_down_prefill"),wide_down=load("hc_down_prefill_long");
   const auto& pi=pack.kernel.info();
   const auto& di=down.kernel.info();
   test_require(pi.registers==128 && pi.subgroup_size==8 && pi.local_bytes==64,"unexpected HC pack resources");
@@ -137,6 +137,42 @@ int main(int argc,char** argv) {
         (r<rank?want_tiles[t/8*8*rank+r*8+t%8]:want_gates[t*n+r])=expected[t*n+r];
     test_require(read(tiles)==want_tiles,"tiled down projection or guard changed"+at);
     test_require(read(gate_rows)==want_gates,"gates beside the tiles changed"+at);
+  }
+  // The matrix unit adds in another order: the values may differ in the last digits, but not with the output order or the size of the recording.
+  const auto& li=wide_down.kernel.info();
+  test_require(li.registers==256 && li.subgroup_size==8 && li.local_bytes==65536,"unexpected long HC down resources");
+  for (uint32_t m:{1u,8u,12u,40u,72u,128u}) {
+    const auto products=upload(qwen4_test_noise(rng,size_t(capacity)*wide,1.f)),norms=upload(qwen4_test_noise(rng,size_t(capacity)*streams,1.f));
+    const auto want=filled(capacity*n),low=filled(capacity*n),again=filled(capacity*n),tiles=filled(capacity*rank),recorded=filled(capacity*n),gate_only=filled(capacity*n);
+    auto batch=test_value(ZeBatch::create(*context,5));
+    const auto add_long=[&](const ZeBuffer& y,uint32_t tokens,uint32_t groups,const ZeBuffer& ranks,uint32_t tiled) {
+      test_ok(batch.add("long",wide_down.kernel,{1,groups,1},{256,1,1},{products,norms,weights,scales,y,u(tokens),ranks,u(tiled)}));
+    };
+    // The short kernel takes only whole tiles: with one token its thread pairs part and the GPU hangs.
+    test_ok(batch.add("short",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},{products,norms,weights,scales,want,u((m+7)/8*8),want,u(0)}));
+    add_long(low,m,(m+31)/32,low,0);
+    add_long(again,m,4,again,0);  // surplus groups do nothing
+    add_long(gate_only,m,(m+31)/32,tiles,1);
+    add_long(recorded,128,(m+31)/32,recorded,0);  // the engine records 1,024 tokens and starts fewer groups
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    const auto at=" for "+std::to_string(m)+" tokens";
+    const auto expected=read(want),got=read(low),side=read(gate_only),tile=read(tiles),more=read(recorded);
+    test_require(got==read(again),"surplus groups changed the long HC down"+at);
+    double squares=0;
+    for (uint32_t i=0;i<m*n;++i) squares+=std::pow(double(std::bit_cast<float>(expected[i])),2);
+    const double limit=4e-6*std::sqrt(squares/(m*n));
+    for (uint32_t t=0;t<m;++t)
+      for (uint32_t r=0;r<n;++r) {
+        const uint32_t bits=got[t*n+r];
+        const double error=std::fabs(double(std::bit_cast<float>(bits))-std::bit_cast<float>(expected[t*n+r]));
+        test_require(error<=limit,"long HC down is off"+at);
+        test_require((r<rank?tile[t/8*8*rank+r*8+t%8]:side[t*n+r])==bits,"tiled long HC down changed"+at);
+        // Partial sums start only in groups of whole tiles, so another live count may round differently.
+        if (m%8==0) test_require(more[t*n+r]==bits,"long HC down depends on the recorded size"+at);
+      }
+    for (uint32_t i=m*n;i<capacity*n;++i) test_require(got[i]==sentinel && side[i]==sentinel,"long HC down wrote past the end"+at);
+    for (uint32_t i=(m+7)/8*8*rank;i<capacity*rank;++i) test_require(tile[i]==sentinel,"long HC down wrote past the tiles"+at);
   }
   // Groups past the last token, and a call without tokens, must return without a write.
   const auto products=upload(qwen4_test_noise(rng,size_t(capacity)*wide,1.f)),norms=upload(qwen4_test_noise(rng,size_t(capacity)*streams,1.f));

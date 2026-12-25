@@ -19,6 +19,16 @@ stages:
       rows-in-lanes:           {grid: [33, 1, 1], group: [128, 1, 1]}
       shipped-channels-in-lanes:   {grid: [33, 1, 1], group: [128, 1, 1]}
       rows-in-lanes-shifted-compacted:   {grid: [33, 1, 1], group: [128, 1, 1]}
+      uncompacted:             {grid: [33, 1, 1], group: [128, 1, 1]}
+      dpasw:                   {grid: [1, 1, 1], group: [256, 1, 1]}
+      dpasw-loads-in-quarters: {grid: [1, 1, 1], group: [256, 1, 1]}
+      dpasw-quarters-ahead:    {grid: [1, 1, 1], group: [256, 1, 1]}
+      dpasw-quarters-staggered: {grid: [1, 1, 1], group: [256, 1, 1]}
+      dpasw-quarters-staggered-past-l1: {grid: [1, 1, 1], group: [256, 1, 1]}
+      dpasw-partial-sums:      {grid: [1, 1, 1], group: [256, 1, 1]}
+      dpasw-quarters-past-l1:  {grid: [1, 1, 1], group: [256, 1, 1]}
+      dpasw-prefetch-three-ahead: {grid: [1, 1, 1], group: [256, 1, 1]}
+      dpasw-spread-prefetch:   {grid: [1, 1, 1], group: [256, 1, 1]}
       rows-in-lanes-64-tokens-shifted: {grid: [33, 1, 1], group: [128, 1, 1]}
       shifted-weights:         {grid: [33, 1, 1], group: [128, 1, 1]}
       unpack-full-waits:       {grid: [33, 1, 1], group: [128, 1, 1]}

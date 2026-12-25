@@ -75,7 +75,8 @@ struct ZeGate {
   uint32_t used = 0, slots = kSlots;
   bool on_gpu = false;
   // A dispatch whose group count along `axis` follows the rows of a run: ceil(rows * times / per), of the rows from `at` on, at most `rows`.
-  struct Spread { uint32_t axis=0, per=1, times=1, at=0, rows=UINT32_MAX; };
+  // It runs only with `from` <= rows of the run < `below`, so that two kernels can share a job by length.
+  struct Spread { uint32_t axis=0, per=1, times=1, at=0, rows=UINT32_MAX, from=0, below=UINT32_MAX; };
   struct Follower { uint32_t slot; Spread spread; std::array<uint32_t,3> grid; };
   std::vector<Follower> followers;
   // Between submissions: sets the grids for a run of `rows` rows. open() then applies them.
@@ -123,6 +124,7 @@ class ZeBatch {
   void set_base(ZeGate* gate) { base_ = gate; }
   // The next dispatch follows the rows. Ignored without a base gate.
   void spread(ZeGate::Spread next) { if (base_) spread_ = next; }
+  bool follows_rows() const { return base_!=nullptr; }
   // The part of the model the following dispatches belong to, for --trace-graph.
   void set_section(std::string section) { section_ = std::move(section); }
   [[nodiscard]] Status prepare();

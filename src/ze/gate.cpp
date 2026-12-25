@@ -20,7 +20,7 @@ void ZeGate::resize(uint32_t rows) const {
     const uint64_t here=std::min(rows>spread.at?rows-spread.at:0u,spread.rows);
     std::array<uint32_t,3> now=grid;
     now[spread.axis]=uint32_t((here*spread.times+spread.per-1)/spread.per);
-    if (!now[spread.axis]) now={};
+    if (!now[spread.axis] || rows<spread.from || rows>=spread.below) now={};
     std::memcpy(static_cast<char*>(grids.mapped())+size_t(slot)*kStrideBytes,now.data(),sizeof now);
   }
 }

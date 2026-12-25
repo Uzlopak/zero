@@ -99,3 +99,73 @@ Measured together with the new `hc_up_mix` kernels: +0.9 % on a 2,048-token prom
 With `tiled` = 1 the 256 rank rows go to `tiles` in tiles of eight tokens, and only the gates go to `y`. The engine does this before DeltaNet, where
 `hc_up_mix_gdn` reads them. It costs this kernel nothing from 64 tokens up and 1-3 us at 32: see `studio/hc_up_mix_gdn/README.md`.
 The studio cases run `tiled` = 0; `src/layers/hc_tiled_test.cpp` checks that both orders hold the same bits.
+
+## Compacted code ships (2026-12-24)
+
+The kernel in `shaders/` is now the compacted one. The one before is the variant `uncompacted`. Same bits; worth about 0.15 % of a prompt by estimate.
+
+## `dpasw`: about twice as fast, but other rounding (2026-12-25)
+
+`dpasw-partial-sums` is in `shaders/` as `hc_down_prefill_long`, a byte copy apart from the name. `src/runner/hc_prefill.hpp` uses it from 128 tokens on and keeps
+`hc_down_prefill` below. The recording for any length holds both, and the live token count starts one. Not yet measured in the model: KL, `zero bench`, soak.
+Because of the other rounding, prompts of 128 tokens and more no longer give the bits of generating with an NVFP4 cache.
+
+These versions do the products in the matrix unit. 32 threads (256 registers, 64 KiB of local memory) take 32 tokens and all 260 rows, so each token is
+read from RAM once and then shared through local memory. Shipped, 33 row groups each read all tokens. Its grid is
+`{1, (m + 31) / 32, 1}` with groups of 256.
+
+| tokens | shipped | `dpasw` | `-loads-in-quarters` | `-quarters-staggered` | `-quarters-staggered-past-l1` |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 0.060 | 0.204 | 0.140 | 0.143 | not timed |
+| 32 | 0.102 | 0.277 | 0.209 | 0.210 | not timed |
+| 64 | 0.140 | 0.267 | 0.199 | 0.197 | not timed |
+| 128 | 0.226-0.240 | 0.294 | 0.212-0.214 | **0.197-0.198** | 0.208-0.212 |
+| 256 | 0.404-0.418 | 0.364 | 0.273-0.276 | 0.254-0.258 | **0.241-0.245** |
+| 1,024 | 1.46-1.52 | 0.938 | **0.665-0.670** | 0.699-0.706 | 0.670-0.694 |
+
+Medians in ms. Ranges: 2-13 processes each. Another program used the GPU for part of that time; runs with p90 above 1.25 x p10 are left out, and so is
+one of 2.07 ms. The others are one process of 15 rounds. Below about 128 tokens the shipped kernel stays faster.
+
+- `dpasw`: each thread asks for its next 1 KB at once.
+- `dpasw-loads-in-quarters`: the same 1 KB as four loads, spread over the arithmetic. The largest single gain.
+- `dpasw-quarters-ahead`: asks a whole chunk earlier. No faster than the quarters.
+- `dpasw-quarters-staggered`: as before, and thread pairs take turns. 9-11 % better than `-ahead` at 128 and 256 tokens.
+- `-past-l1`: the RAM loads skip L1 (cache setting 2), as the data goes to local memory anyway. Helps from 256 tokens, costs 5 % at 128.
+- `dpasw-spread-prefetch`, `dpasw-prefetch-three-ahead`: loads without a destination register. They read nothing on this GPU, see `docs/arc140t.md`.
+
+### What limits it at 1,024 tokens
+
+- Copies of `quarters-ahead`: loads alone 0.53-0.57 ms, activations cached 0.41, weights cached 0.58-0.64, both cached 0.45.
+- Clock counts inside the kernel (gate rows cut out): 27-31 % of a thread's time is waiting for activations in local memory, 23-27 % the matrix steps, 13-14 %
+  fence and barrier, 30-32 % the rest. Direct waits for RAM are under 1 %. With activations and weights cached, the local-memory wait falls from 173,000 to
+  21,000 clocks: the RAM loads hold up the local-memory loads behind them.
+- Weights as one contiguous block instead of eight rows: slower at 1,024 tokens (0.76-0.78 ms), 15 % faster at 64. Not worth a new weight order.
+- Weights past L1 or streamed: no difference.
+
+### Rounding
+
+All `dpasw` versions give the same bits as each other (8 to 1,024 tokens, up to 20 runs each). They differ from the shipped kernel, because the matrix unit takes FP16
+activations scaled per token and adds in another order. `compare/exact.cpp` compares with the exact result in double, rms relative to the typical value:
+
+| | shipped | `dpasw` |
+|---|---:|---:|
+| rank rows | 1.2-1.4e-07 | 2.9-3.9e-07 |
+| gate rows | 1.0-1.35e-07 | 1.1-1.7e-07 |
+
+The rank rows are worse because 256 FP32 additions follow one another. `dpasw-partial-sums` fixes most of that.
+
+**`dpasw-partial-sums`** is `-quarters-staggered-past-l1`, but starts a new sum every four chunks (32 blocks). The total so far waits in the group's own part of `y`,
+which gets its real values only behind the last barrier. Rank rows: 1.47-1.61e-07 (worst value 1.1-1.7e-06 at 8, 40 and 256 tokens, shipped 0.7-1.1e-06). What is left comes
+from the additions inside a block and from SiLU; starting anew every two chunks would gain little by calculation.
+
+- Same time as before the change at 256 tokens (0.243-0.245 ms), 2-3 % slower at 64 and 128, 1-4 % at 1,024 (0.675-0.736 against 0.668-0.699, two speeds).
+- The area must start on a cache line. Unaligned, three of four runs at 1,024 tokens took 0.73-0.74.
+- A group whose token count is no multiple of 8 skips the partial sums (the area could reach past the end) and keeps 3.3e-07.
+- With `tiled` = 1 the rank rows of `y` now hold partial sums, where the short kernel leaves them alone. Nothing reads them there.
+- With an odd token count the two threads of a pair used to jump differently; the second one now repeats its partner's token.
+- `compare/exact.cpp` refuses to run the short kernel with other than multiples of 8 tokens: one token hangs the GPU.
+
+Until 2026-12-25 all `dpasw` versions rounded the number of tiles down, so tokens past the last multiple of 8 were wrong. Fixed in all of them; `dpasw-partial-sums` was
+checked at 1, 3, 7, 8, 12, 31, 36, 40, 100, 256, 1,001, 1,016 and 1,024 tokens, 30 runs each.
+The studio prints `WRONG 4.6e-03` at 1,024 tokens: its inputs give sums up to 60,000 that partly cancel, and the error is divided by max(1, |value|). By that measure the shipped
+kernel is 3.4e-03 off the exact result.
