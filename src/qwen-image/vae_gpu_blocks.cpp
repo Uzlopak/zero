@@ -134,7 +134,8 @@ Status VaeRecorder::attend(std::span<const float> gamma, const Conv& to_qkv, con
   ZERO_ASSIGN(q,device("q",size_t(tiles)*groups*128*2));
   ZERO_ASSIGN(k,device("k",size_t(tiles)*groups*64*4));
   ZERO_ASSIGN(value,device("v",size_t(key_groups)*groups*256*2));
-  ZERO_ASSIGN(score,device("scores",size_t(tokens)*tokens*4));
+  // Every score is written before it is read, so it takes its turn in the shared memory.
+  ZERO_ASSIGN(score,activations->take(size_t(tokens)*tokens*4));
   ZERO_ASSIGN(p,device("p",size_t(tiles)*key_groups*128*2));
   ZERO_CHECK(dispatch("vae_attn_pack",pack,{tiles,groups,1},
       {*qkv,*q,*k,*value,ZeArg::u32(wide),ZeArg::u32(qkv_shape.stride()),ZeArg::u32(qkv_shape.plane()),
@@ -143,6 +144,7 @@ Status VaeRecorder::attend(std::span<const float> gamma, const Conv& to_qkv, con
       {*q,*k,*score,ZeArg::u32(tiles),ZeArg::u32(groups),ZeArg::f32(1.0f/std::sqrt(float(shape.channels)))}));
   ZERO_CHECK(dispatch("vae_softmax",softmax,{tokens,1,1},
       {*score,*p,ZeArg::u32(tokens),ZeArg::u32(wide),ZeArg::u32(shape.width)}));
+  ZERO_CHECK(release(score));
   ZERO_ASSIGN(mixed,acquire(shape,2));
   ZERO_CHECK(dispatch("vae_attn_values",values,{tiles,groups,1},
       {*p,*value,*mixed,ZeArg::u32(key_groups),ZeArg::u32(groups),ZeArg::u32(wide),ZeArg::u32(shape.width),

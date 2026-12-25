@@ -13,7 +13,7 @@ std::string_view image_help() {
          "  --negative-prompt TEXT  what guidance steers away from (default empty)\n"
          "  --image FILE            change this picture as the prompt says; up to 3, image 1, 2 and 3 in the prompt\n"
          "  --mmproj FILE           Qwen3-VL-8B vision projector (GGUF, F16), for --image\n"
-         "  -W, --width N, -H, --height N   multiples of 32 up to 2048 (default 1024)\n"
+         "  -W, --width N, -H, --height N   multiples of 32 up to 2752, at most 4.3 megapixels (default 1024)\n"
          "  -s, --seed N            (default 42)\n"
          "  -o, --output FILE       RGBA PNG (default output.png)\n"
          "  --sigmas NAME           qwen-image-2.1-turbo (default, 8 steps) or flux\n"
@@ -50,8 +50,7 @@ Result<ImageOptions> parse_image(std::span<const std::string_view> args) {
     return failure("--diffusion-model, --llm and --vae are required");
   if (o.images.size()>qwen_image::max_pictures) return failure("--image can be given at most 3 times");
   if (!o.images.empty() && o.mmproj.empty()) return failure("--image needs --mmproj");
-  for (const uint32_t side:{o.width,o.height})
-    if (!side || side%32 || side>2048) return failure("width and height are multiples of 32 up to 2048");
+  ZERO_CHECK(qwen_image::check_size(o.width,o.height));
   if (!o.flux_schedule && o.steps!=8) return failure("the Turbo schedule has 8 steps; other counts need --sigmas flux");
   if (!o.steps || o.steps>1000) return failure("steps are 1 to 1000");
   if (!(o.cfg_scale>=1.0f && o.cfg_scale<=100.0f)) return failure("the cfg scale is 1 (off) to 100");

@@ -12,6 +12,16 @@ namespace zero { class ZeContext; }
 namespace zero::qwen_image {
 // The DiT takes 16,384 prefix tokens, and each 1024x1024 reference picture brings 4,096 of them.
 inline constexpr size_t max_pictures=3;
+// Sides are multiples of 32 up to max_side and together at most max_pixels, which takes in the model's native sizes up to
+// 2752x1536 and 2528x1696.
+inline constexpr uint32_t max_side=2752;
+inline constexpr uint64_t max_pixels=uint64_t(2528)*1696;
+[[nodiscard]] inline Status check_size(uint32_t width, uint32_t height) {
+  for (const uint32_t side:{width,height})
+    if (!side || side%32 || side>max_side) return failure("width and height are multiples of 32 up to 2752");
+  if (uint64_t(width)*height>max_pixels) return failure("width times height is at most 4.3 megapixels, such as 2752x1536");
+  return {};
+}
 struct GenerateOptions {
   std::string diffusion_model, llm, vae, prompt, output="output.png";
   uint32_t width=1024, height=1024, steps=8;

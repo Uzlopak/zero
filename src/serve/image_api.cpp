@@ -89,8 +89,7 @@ struct Parsed { ImageRequest request; bool stream=false; };
     parsed.request.width=width;
     parsed.request.height=height;
   }
-  for (const uint32_t side:{parsed.request.width,parsed.request.height})
-    if (!side || side%32 || side>2048) return failure("width and height are multiples of 32 up to 2048");
+  ZERO_CHECK(qwen_image::check_size(parsed.request.width,parsed.request.height));
   return parsed;
 }
 

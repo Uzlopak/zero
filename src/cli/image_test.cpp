@@ -1,5 +1,6 @@
 #include "cli/image.hpp"
 #include "core/test_support.hpp"
+#include <utility>
 #include <vector>
 
 using namespace zero;
@@ -33,6 +34,10 @@ int main() {
   test_require(!parse({"-W","500"}),"a width that is not a multiple of 32");
   test_require(!parse({"-H","0"}),"a zero height");
   test_require(!parse({"-W","4096"}),"too large");
+  for (const auto& [w,h]:{std::pair{"2752","1536"},std::pair{"1696","2528"},std::pair{"2048","2048"}})
+    test_require(parse({"-W",w,"-H",h}).has_value(),"a native size of the model");
+  test_require(!parse({"-W","2784","-H","512"}),"a side that is too long");
+  test_require(!parse({"-W","2752","-H","1600"}),"too many pixels");
   test_require(!parse({"--steps","4"}),"the Turbo schedule has 8 steps");
   test_require(!parse({"--sigmas","linear"}),"an unknown schedule");
   test_require(!parse({"--seed","-1"}),"a negative seed");

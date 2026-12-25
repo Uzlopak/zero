@@ -229,6 +229,33 @@ steps 2 and 4 in one (`fuses()` in `vae_planes.cpp`): most blocks of stages 3 an
 | 2 | `vae_conv` | 3×3 convolution to 4 channels |
 | 3 | `vae_rgba` | RGBA8 pixels |
 
+### Large pictures: strips
+
+Up to 1280×1280 the decoder runs over the whole picture. Above that it runs stages 2 to 4 and the end over horizontal
+strips of about a megapixel, one after another (`VaeGpu`'s `strip_rows`, chosen in `pipeline.cpp`). Everything before,
+the attention included, still runs once over the whole latent.
+
+- Stage 2 is the first that narrows, so its first block only reads its input, which the strips share.
+- Each strip takes 12 more rows of that input on either side (48 output rows), which is as far as the convolutions behind
+  it reach. Convolution inputs have a zero border, so a strip's edge rows come out wrong, and those are the extra ones:
+  the bytes are those of the whole picture. The test fails with one row less.
+- Whole, the memory grows with the picture, and the largest tensor passes the driver's 4 GB limit for one allocation at
+  about 3.7 megapixels.
+- The attention's scores take their turn in the shared working memory. Where that needs more than 4 GB, the first block
+  is as large as the driver allows and takes most tensors; before, each large one got a block of its own.
+
+The real decoder on a random latent, one run each; the bytes in strips were those of the whole picture at the three
+sizes that can be decoded both ways:
+
+| Size | Strips | Device memory | Decode |
+|---|---:|---:|---:|
+| 1024×1024 | whole | 3.5 GB | 1.0 s |
+| 1280×1280 | whole | 6.0 GB | 1.9 s |
+| 1920×1088 | 3 | 5.0 GB | 2.7 s |
+| 2048×2048 | 4 | 8.3 GB | 6.2 s |
+| 2752×1536 | 5 | 7.6 GB | 7.2 s |
+| 2528×1696 | 5 | 8.2 GB | 7.5 s |
+
 ## Editing a picture
 
 With one to three pictures, two things run before the stages above, and stages 1 and 2 do more

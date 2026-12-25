@@ -3,6 +3,7 @@
 #include "qwen-image/scratch.hpp"
 #include "qwen-image/vae_gpu.hpp"
 #include "runner/kernel.hpp"
+#include <deque>
 #include <map>
 #include <optional>
 #include <vector>
@@ -26,8 +27,8 @@ struct VaeRecorder {
 
   [[nodiscard]] Status load(ZeContext&, const std::string& kernel_directory);
   // Calls record(), which dispatches everything, twice: to size the activations' block, then for real.
-  template<class Record> [[nodiscard]] Status record_twice(Record record) {
-    ZERO_ASSIGN(batch,ZeBatch::create(*context,512));
+  template<class Record> [[nodiscard]] Status record_twice(Record record, uint32_t capacity=512) {
+    ZERO_ASSIGN(batch,ZeBatch::create(*context,capacity));
     recording.emplace(std::move(batch));
     planning=true;
     activations.emplace(*context,Scratch::Mode::plan);
@@ -70,6 +71,16 @@ struct VaeRecorder {
 struct VaeGpu::State : VaeRecorder {
   uint32_t latent_height{}, latent_width{}, latent_channels{};
   ZeBuffer noise, pixels;     // shared: what the host writes and reads
+  Planes full;                // the picture's
+  uint32_t strip_rows{}, strip_count{1};
+  std::deque<ZeBuffer> views;  // the strips' ranges of larger buffers, at addresses that stay
   [[nodiscard]] Status record(const VaeDecoder&);
+  // An up block: the FP32 stream behind it. `keep` leaves the incoming stream in place for another strip.
+  [[nodiscard]] Result<ZeBuffer*> up_block(const VaeDecoder&, size_t block, ZeBuffer* stream, Planes& shape, bool keep);
+  // The up blocks from `from`, the head and the bytes of its rows [skip, skip + rows), which are the picture's from `row`.
+  [[nodiscard]] Status finish(const VaeDecoder&, size_t from, ZeBuffer* stream, Planes shape, bool keep, uint32_t skip,
+                              uint32_t rows, uint32_t row);
+  // A range of a buffer, held as long as the recording.
+  [[nodiscard]] Result<ZeBuffer*> view(const ZeBuffer&, size_t offset, size_t bytes);
 };
 }

@@ -22,9 +22,11 @@ Status Scratch::add_block(size_t bytes) {
 
 Status Scratch::reserve(size_t bytes) {
   if (!bytes || bytes>size_t(1)<<40) return failure("Qwen-Image: bad scratch size");
-  // The driver refuses single allocations past 4 GB; take() then adds smaller blocks as they are needed.
-  if (bytes>(size_t(1)<<32)-page) return {};
-  return add_block(bytes);
+  // The driver refuses single allocations past 4 GB. Past that, one block of the largest size takes most of the
+  // tensors, and take() adds smaller blocks as they are needed: without it each large tensor got a block of its own.
+  constexpr size_t largest=(size_t(1)<<32)-page;
+  if (bytes<=largest) return add_block(bytes);
+  return blocks_.empty()?add_block(largest):Status{};
 }
 
 Result<ZeBuffer*> Scratch::take(size_t bytes) {

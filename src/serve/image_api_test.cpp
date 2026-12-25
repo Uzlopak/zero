@@ -63,6 +63,10 @@ int main() {
   for (const auto* bad:{R"({"prompt":"x","cfg_scale":0.5})",R"({"prompt":"x","cfg_scale":"3"})",R"({"prompt":"x","cfg_scale":101})",
                         R"({"prompt":"x","negative_prompt":"blurry"})",R"({"prompt":"x","cfg_scale":3,"negative_prompt":7})"})
     test_require(call(post(bad)).status==400,bad);
+  test_require(call(post(R"({"prompt":"x","size":"2752x1536"})")).status==200 && seen.width==2752 && seen.height==1536,
+               "a native size of the model");
+  for (const auto* bad:{R"({"prompt":"x","size":"2784x512"})",R"({"prompt":"x","size":"2752x1600"})"})
+    test_require(call(post(bad)).status==400,bad);
   const auto listed=call({"GET","/v1/models","","","localhost",""});
   test_require(listed.status==200 && listed.body==R"({"object":"list","data":[{"id":"Turbo-Q4_K","object":"model","steps":8,"fixed_steps":true},)"
       R"({"id":"qwen-image-2.1-Q8_0","object":"model","steps":40,"fixed_steps":false}],"edits":true,"chat":false})","the models");

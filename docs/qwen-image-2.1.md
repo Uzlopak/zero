@@ -482,6 +482,15 @@ guidance field on the page. Off at 1 (the default).
 - One 768x768 picture each, loading included: Turbo 21 s without and 39 s with a scale of 3; the base model (25 steps) 62 s and
   123 s with a scale of 4.
 
+### Large pictures (works since 2026-12-25)
+
+Sides are multiples of 32 up to 2752, at most 4.3 megapixels, which takes in the model's native 2048×2048, 2752×1536
+and 2528×1696. Above 1280×1280 the VAE decoder runs in strips and gives the same bytes (`docs/image-kernels.md`).
+
+- One Turbo picture at 2752×1536 and one at 2048×2048 took 178 and 179 s each, loading included (one run). Most of it
+  is denoising: the attention grows with the square of the pixel count.
+- Editing at these sizes and the base model at these sizes are untested.
+
 ### Editing (works since 2026-12-25)
 
 `zero image --image FILE --mmproj FILE`, `"image"` in `POST /v1/images/generations` or `/v1/images/edits`, and the upload on the

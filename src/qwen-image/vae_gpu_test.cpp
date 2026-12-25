@@ -112,5 +112,28 @@ int main(int argc, char** argv) {
       test_require(bytes==pixels,"bytes differ from the values");
     }
     test_require(!gpu->decode(std::vector<float>(3)),"a wrong latent size is rejected");
+    test_require(gpu->strips()==1,"the whole picture at once");
+  }
+  // In strips of rows: the bytes of the whole picture, down to strips far thinner than the context they need.
+  for (const auto& [height,width]:{std::pair{23u,18u},std::pair{12u,34u}}) {
+    auto whole=test_value(VaeGpu::create(*context,argv[1],v,height,width));
+    for (const uint32_t rows:{2u,10u,32u}) {
+      auto split=test_value(VaeGpu::create(*context,argv[1],v,height,width,rows));
+      test_require(split->strips()==(height*4+rows-1)/rows,"strip count");
+      test_require(split->height()==height*4 && split->width()==width*4,"output size in strips");
+      // Two latents through one recording.
+      for (int pass=0;pass<2;++pass) {
+        const auto latent=random(size_t(32)*height*width,1.0f);
+        const auto want=test_value(whole->decode(latent));
+        const auto got=test_value(split->decode(latent));
+        size_t differ=0;
+        for (size_t i=0;i<want.size();++i) differ+=got[i]!=want[i];
+        std::cout<<height<<'x'<<width<<" in strips of "<<rows<<" rows: "<<differ<<" bytes differ\n";
+        test_require(got==want,"strips give other bytes than the whole picture");
+      }
+      test_require(!split->values(),"a picture in strips has no values to return");
+    }
+    // Strips at least as tall as the picture are the whole picture.
+    test_require(test_value(VaeGpu::create(*context,argv[1],v,height,width,height*4))->strips()==1,"one tall strip");
   }
 }
