@@ -19,7 +19,6 @@ stages:
     group: [64, 1, 1]
     args: [key, residual, value, gated, normed, norm_key, norm_query, norm_conv, 2176, 0.000001, 2]
     variants:
-      t8-g256: {grid: [2, 3, 1], group: [64, 1, 1]}
+      grf256: {grid: [2, 3, 1], group: [64, 1, 1]}
       t4-g256: {grid: [2, 3, 1], group: [32, 1, 1]}
-      t8-nowait: {grid: [2, 3, 1], group: [64, 1, 1]}
 outputs: [gated, normed]

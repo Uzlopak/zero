@@ -14,8 +14,12 @@ int main(int argc, char** argv) {
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
   const auto gate=load("ple_gate"), conv=load("ple_conv_decode");
   const auto conv_m=load("ple_conv_batch"), accept=load("ple_accept");
+  // The gate of long prompt pieces: the same bits with four threads a row (groups of 32) and 256 registers.
+  const auto gate_long=load("ple_gate_prefill");
   test_require(gate.kernel.info().subgroup_size==8 && gate.kernel.info().registers==128 && !gate.kernel.info().spill_bytes,
       "PLE gate must run eight lanes in 128 registers and have no spills");
+  test_require(gate_long.kernel.info().subgroup_size==8 && gate_long.kernel.info().registers==256 &&
+      !gate_long.kernel.info().spill_bytes,"PLE prompt gate must run eight lanes in 256 registers and have no spills");
   constexpr uint32_t streams=4, taps=4, dilation=3, rows=(taps-1)*dilation, guard=32;
   constexpr float epsilon=1e-6f, sentinel=99.25f;
   enum Field { gated,normed,residual,history,fields };
@@ -71,6 +75,12 @@ int main(int argc, char** argv) {
     auto aliased=test_value(ZeBatch::create(*context,1));
     test_ok(add_gate(aliased,shared,before,value,spare,shared,m));
     test_ok(aliased.prepare());
+    // The prompt gate, its normed rows over their own key as well.
+    auto shared_long=upload(std::vector<float>(size_t(m)*wide)), spare_long=upload(std::vector<float>(size_t(m)*wide));
+    auto prompt=test_value(ZeBatch::create(*context,1));
+    test_ok(prompt.add("ple_gate_prefill",gate_long.kernel,{streams,m,1},{32,1,1},
+        {shared_long,before,value,spare_long,shared_long,nk,nq,nc,u(hidden),ZeArg::f32(epsilon),u(streams)}));
+    test_ok(prompt.prepare());
     // Replay with changed inputs and the preceding chunk's nonzero history.
     for (uint32_t round=0;round<2;++round) {
       auto keys=noise(size_t(m)*wide), values=noise(size_t(m)*hidden), input=noise(size_t(m)*wide);
@@ -87,6 +97,11 @@ int main(int argc, char** argv) {
       test_require(!std::memcmp(shared.mapped(),batched[normed].data<float>()+guard,shared.size()) &&
                    !std::memcmp(spare.mapped(),batched[gated].data<float>()+guard,spare.size()),
                    "normed rows over their own key changed bits");
+      std::memcpy(shared_long.mapped(),keys.data(),keys.size()*4);
+      test_ok(prompt.run());
+      test_require(!std::memcmp(shared_long.mapped(),shared.mapped(),shared.size()) &&
+                   !std::memcmp(spare_long.mapped(),spare.mapped(),spare.size()),
+                   "ple_gate_prefill changed bits at width "+std::to_string(m));
       for (uint32_t f=0;f<fields;++f) {
         const auto* a=scalar[f].data<float>();
         const auto* b=batched[f].data<float>();

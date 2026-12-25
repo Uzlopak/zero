@@ -1,0 +1,2 @@
+Predates the address-carry fix (scripts/check_ze_carry.sh fails). Its change (no wait before the width branch) measured
+0.977-1.036 across two days: no difference. Last ran: 2026-12-25.

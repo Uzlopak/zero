@@ -1,3 +1,4 @@
+// ze-options: -cl-intel-greater-than-4GB-buffer-required -DQSA_REPLICATE -DQSA_PARALLEL_RANK
 // QSA cell lists for each token of a run (src/reference/qsa.hpp, qwen4_qsa_cells). One workgroup of 128 per token
 // (grid x): steps holds the run's per-token entries {position, ...}, 16 bytes each; scores[token] the token's
 // block scores (qsa_score, `stride` floats a row); cells[token] a row of `width` dwords: the count, then the
@@ -39,8 +40,8 @@ kernel void qsa_select(global const float* scores, global uint* cells, global co
     if (lane == 0) cells[0] = position + 1;
     return;
   }
-  // Only the isolated selector benchmark defines the trial switches. The
-  // installed assembly retains one histogram per pass and a serial search.
+  // The installed assembly is built with both switches (the ze-options line above): four histogram copies and the
+  // rank's digit found by one scan. One-token decode runs the hand-written qsa_select_decode instead.
 #ifdef QSA_REPLICATE
 #define COPIES 4
 #else

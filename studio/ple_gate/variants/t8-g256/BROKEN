@@ -1,0 +1,2 @@
+Predates the address-carry fix: its addc sums go to .2-.6, so an address is wrong when a buffer crosses 4 GiB
+(scripts/check_ze_carry.sh fails). The setting it tried lives on in variants/grf256. Last ran: 2026-12-25.

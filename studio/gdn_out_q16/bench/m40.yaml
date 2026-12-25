@@ -1,0 +1,20 @@
+# gdn_out_q16 for 1024 live tokens of 32 heads, as a prompt chunk runs it.
+name: gdn_out_q16-m40
+reference: gdn_out_q16
+elements: 163840
+buffers:
+  x: {bytes: 655360, fill: noise}
+  w: {bytes: 512, fill: noise}
+  z: {bytes: 655360, fill: noise}
+  words: {bytes: 348160, as: i8}
+  step: {bytes: 16, words: [0, 40, 897988541, 0]}
+stages:
+  - kernel: gdn_out_q16
+    grid: [2, 40, 1]
+    group: [128, 1, 1]
+    args: [x, w, z, words, step, 32]
+    variants:
+      rows2: {grid: [2, 20, 1], group: [128, 1, 1]}
+      rows2-early: {grid: [2, 20, 1], group: [128, 1, 1]}
+      rows2-grf256: {grid: [2, 20, 1], group: [128, 1, 1]}
+outputs: [words]

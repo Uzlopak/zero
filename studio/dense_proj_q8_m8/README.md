@@ -49,3 +49,12 @@ whole tiles of eight, so a pair never splits today.
 
 MTP rounds have 2 to 4 tokens, where `short-addresses` loses about what it gains; it would suit rounds of 8. Its loss at 2 tokens comes from the block of
 token 1 (with the compiler's block there it is gone); why is open. Load order, compaction and the wait before the jump do not matter.
+
+## Four rows a thread (2026-12-25): `simd8-four-rows` ships as `shared_down_verify`
+
+Only for the shared expert's down projection when drafts are checked (512 channels, 2,048 rows): on wider inputs it is as low
+as 0.73x. `check.cpp`, 40 layers with their own weights, same bits:
+
+| tokens | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| speed | 1.00 | 1.02 | 1.07 | 1.08 | 1.14 | 1.11 | 1.13 | 1.16 |

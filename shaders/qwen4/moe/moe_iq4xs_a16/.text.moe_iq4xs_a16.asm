@@ -307,6 +307,11 @@ L2840:
         sync.nop null {A@1}
 (W)     mov (1|M0) r6.2<1>:ud r5.0<0;1,0>:ud
 (W)     mov (1|M0) r6.4<1>:ud r5.5<0;1,0>:ud
+(W)     mov (1|M0) r6.6<1>:ud 0x600000:ud
+(W)     mov (1|M0) r1.0<1>:ud 0x1E0000:ud
+(W)     mov (1|M0) r127.7<1>:ud 0x42800000:ud
+// The six scale bits s go to mantissa bits 17..22 of 64.0: the float is exactly 64 + s. Panel h has its low
+// bits at 4h, rotated left by 17 - 4h, and its high bits at 2h, shifted left by 21 - 2h.
         sync.nop null {A@1}
 L3912:
         sync.nop null {A@1}
@@ -320,8 +325,8 @@ L3912:
 (W)     shl (1|M0) r95.1<1>:ud r95.1<0;1,0>:ud 7:w {I@3}
 (W)     mul (1|M0) r95.2<1>:ud r95.2<0;1,0>:ud 3:uw {I@3}
 (W)     add3 (1|M0) r95.0<1>:d r95.0<0;0>:d r95.1<0;0>:d r95.2<0>:d {I@1}
-(W)     shl (1|M0) r127.5<1>:ud r94.0<0;1,0>:ud 2:uw
-(W)     shl (1|M0) r127.6<1>:ud r94.0<0;1,0>:ud 1:uw
+(W)     mad (1|M0) r127.5<1>:d 17:w r94.0<0;0>:d -4:w
+(W)     mad (1|M0) r127.6<1>:d 21:w r94.0<0;0>:d -2:w
 (W)     add (1|M0) r95.0<1>:ud r95.0<0;1,0>:ud 256:uw {I@3}
 (W)     add (1|M0) r99.0<1>:ud r1.6<0;1,0>:ud r95.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r100.0<1>:ud r1.7<0;1,0>:ud r95.0<0;1,0>:ud {I@2}
@@ -342,29 +347,21 @@ L3912:
 (f1.1) add (1|M0) r1.7<1>:ud r1.7<0;1,0>:ud 4352:uw
         sync.nop null {$2.dst}
         sync.nop null {A@1}
-        shr (8|M0) r119.0<1>:ud r96.0<1;1,0>:ud r127.5<0;1,0>:ud
-        mov (8|M0) r120.0<1>:ud r95.8<1;1,0>:uw
-        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 15:uw {I@2}
-        shr (8|M0) r120.0<1>:ud r120.0<1;1,0>:ud r127.6<0;1,0>:ud {I@2}
+        rol (8|M0) r119.0<1>:ud r96.0<1;1,0>:ud r127.5<0;1,0>:ud
+        shl (8|M0) r120.0<1>:ud r95.8<1;1,0>:uw r127.6<0;1,0>:ud
         mov (8|M0) r3.0<1>:f r95.0<1;1,0>:hf
-        shl (8|M0) r120.0<1>:ud r120.0<1;1,0>:ud 4:uw {I@1}
-        and (8|M0) r120.0<1>:ud r120.0<1;1,0>:ud 48:uw {I@1}
-        or (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
-        add (8|M0) r119.0<1>:d r119.0<1;1,0>:d -32:w {I@1}
-        mov (8|M0) r120.0<1>:f r119.0<1;1,0>:d {I@1}
+        bfn.0xF8 (8|M0) r120.0<1>:ud r120.0<1;0>:ud r6.6<0;0>:ud r127.7<0>:ud {I@1}
+        bfn.0xF8 (8|M0) r119.0<1>:ud r119.0<1;0>:ud r1.0<0;0>:ud r120.0<1>:ud {I@1}
+        add (8|M0) r120.0<1>:f r119.0<1;1,0>:f -96.0:f {I@1}
         mul (8|M0) r3.0<1>:f r3.0<1;1,0>:f r120.0<1;1,0>:f {F@1}
         sync.nop null {$3.dst}
         sync.nop null {A@1}
-        shr (8|M0) r119.0<1>:ud r98.0<1;1,0>:ud r127.5<0;1,0>:ud
-        mov (8|M0) r120.0<1>:ud r97.8<1;1,0>:uw
-        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 15:uw {I@2}
-        shr (8|M0) r120.0<1>:ud r120.0<1;1,0>:ud r127.6<0;1,0>:ud {I@2}
+        rol (8|M0) r119.0<1>:ud r98.0<1;1,0>:ud r127.5<0;1,0>:ud
+        shl (8|M0) r120.0<1>:ud r97.8<1;1,0>:uw r127.6<0;1,0>:ud
         mov (8|M0) r4.0<1>:f r97.0<1;1,0>:hf
-        shl (8|M0) r120.0<1>:ud r120.0<1;1,0>:ud 4:uw {I@1}
-        and (8|M0) r120.0<1>:ud r120.0<1;1,0>:ud 48:uw {I@1}
-        or (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
-        add (8|M0) r119.0<1>:d r119.0<1;1,0>:d -32:w {I@1}
-        mov (8|M0) r120.0<1>:f r119.0<1;1,0>:d {I@1}
+        bfn.0xF8 (8|M0) r120.0<1>:ud r120.0<1;0>:ud r6.6<0;0>:ud r127.7<0>:ud {I@1}
+        bfn.0xF8 (8|M0) r119.0<1>:ud r119.0<1;0>:ud r1.0<0;0>:ud r120.0<1>:ud {I@1}
+        add (8|M0) r120.0<1>:f r119.0<1;1,0>:f -96.0:f {I@1}
         mul (8|M0) r4.0<1>:f r4.0<1;1,0>:f r120.0<1;1,0>:f {F@1}
 (W)     sync.allrd null
         sync.nop null {A@1}

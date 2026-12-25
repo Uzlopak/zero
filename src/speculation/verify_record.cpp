@@ -195,7 +195,12 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     constexpr uint32_t iq_rows=32;
     ZERO_CHECK(batch.add("moe_iq4xs_m8",kernels_.at("moe_iq4xs_m8").kernel,{width_/iq_rows,m*used,1},{iq_rows,1,1},
         {buffer("mixed"),*gate,*up,routes,buffer("e_act"),u(hidden),u(width_),u(used),u(m)},false));
-    ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
+    // The model's 512-wide down matrix has a projection of its own, with the same bits and four rows sharing each load
+    // of the activations. On wider inputs it is slower than dense_proj_q8_m8.
+    if (shared==512 && hidden==2048)
+      ZERO_CHECK(batch.add("shared_down",kernels_.at("shared_down_verify").kernel,{hidden/32,1,1},{64,1,1},
+          {buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),u(shared),u(hidden),u(m)},true));
+    else ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
     ZERO_CHECK(add("moe_q4k_m8",{(hidden+127)/128,m*used,1},{buffer("e_act"),*down,routes,buffer("outputs"),
         u(width_),u(hidden),u(width_),u(used),u(m)}));
     return add("moe_sum",{(hidden+127)/128,m,1},{buffer("shared"),buffer("gate_sum"),buffer("outputs"),routes,

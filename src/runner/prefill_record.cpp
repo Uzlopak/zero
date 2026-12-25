@@ -86,9 +86,21 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_CHECK(project(buffer("embedding"),*key,buffer("key"),wide,false));
     ZERO_CHECK(project(buffer("embedding"),*value,buffer("value"),hidden));
     // ple_normed shares the raw key's memory: a thread writes only the places it alone read.
-    spread({.axis=1});
-    ZERO_CHECK(add("ple_gate",{streams,m,1},64,{buffer("key"),buffer("residual"),buffer("value"),buffer("ple_gated"),
-        buffer("ple_normed"),*nk,*nq,*nc,u(hidden),f(c_.epsilon),u(streams)}));
+    // From 32 tokens the gate with four threads a row is faster, with the same bits. A recording that serves any
+    // length holds both kernels, and the live tokens start one of them.
+    constexpr uint32_t long_gate_from=32;
+    const auto gate=[&](const char* kernel, uint32_t group) {
+      return add(kernel,{streams,m,1},group,{buffer("key"),buffer("residual"),buffer("value"),buffer("ple_gated"),
+          buffer("ple_normed"),*nk,*nq,*nc,u(hidden),f(c_.epsilon),u(streams)});
+    };
+    if (live<long_gate_from || batch.follows_rows()) {
+      spread({.axis=1,.below=long_gate_from});
+      ZERO_CHECK(gate("ple_gate",64));
+    }
+    if (live>=long_gate_from) {
+      spread({.axis=1,.from=long_gate_from});
+      ZERO_CHECK(gate("ple_gate_prefill",32));
+    }
     if (pair_.peer) {
       ZERO_ASSIGN(other,pair_.peer->state(p+"ple_history",history->size()));
       for (uint32_t slot:{0u,1u}) {
@@ -148,15 +160,28 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
         ZERO_CHECK(add("hc_up_mix_row",{1,hidden/16,1},64,
             {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(live),u(hidden),u(lows)}));
     } else ZERO_CHECK(hc.down(*norm,down,prepared,ranks));
-    // Each SIMD8 lane mixes one channel for up to 32 tokens, two streams at a time.
-    if (ranks) spread({.axis=0,.per=32});
-    if (fused)
+    // Each SIMD8 lane mixes one channel for up to 32 tokens, two streams at a time. Below 49 tokens
+    // hc_up_mix_short, 16 tokens a group, computes fewer padded rows and is faster, with the same bits.
+    constexpr uint32_t short_mix_below=49;
+    const auto mix=[&](const char* kernel, uint32_t tokens, uint32_t channels, uint32_t group) {
+      return add(kernel,{(m+tokens-1)/tokens,hidden/channels,1},group,
+          {*ranks,*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(rank)});
+    };
+    if (fused) {
+      spread({.axis=0,.per=32});
       ZERO_CHECK(add("hc_up_mix_gdn",{m/32,hidden/64,1},64,
           {buffer("mixed"),*up,buffer("residual"),*norm,buffer("norms"),buffer("x16"),buffer("x16lo"),
            u(m),u(hidden),u(rank)}));
-    else if (ranks) ZERO_CHECK(add("hc_up_mix_batch16",{(m+31)/32,hidden/64,1},64,
-        {*ranks,*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(rank)}));
-    else if (live>1) ZERO_CHECK(add("hc_up_mix_batch",{1,hidden/32,1},128,
+    } else if (ranks) {
+      if (live<short_mix_below || batch.follows_rows()) {
+        spread({.axis=0,.per=16,.below=short_mix_below});
+        ZERO_CHECK(mix("hc_up_mix_short",16,32,128));
+      }
+      if (live>=short_mix_below) {
+        spread({.axis=0,.per=32,.from=short_mix_below});
+        ZERO_CHECK(mix("hc_up_mix_batch16",32,64,64));
+      }
+    } else if (live>1) ZERO_CHECK(add("hc_up_mix_batch",{1,hidden/32,1},128,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(lows)}));
     if (attention_block) {
       if (joint) ZERO_CHECK(pending->joint_taps(batch,i));
@@ -227,7 +252,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     if (kernels_.contains("gdn_rates")) {
       // Reuse the Q5_K input and its FP16 rounding error for both recurrent gates.
       spread({.axis=1,.per=8});
-      ZERO_CHECK(add("gdn_rates",{4,m/8,1},64,
+      // The same gates from either: one live token is faster with EU fusion off, prompts with it on.
+      const char* gates=live==1 && kernels_.contains("gdn_rates_decode")?"gdn_rates_decode":"gdn_rates";
+      ZERO_CHECK(add(gates,{4,m/8,1},64,
           {buffer("x16"),buffer("x16lo"),*rates.words,*rates.scales,buffer("beta"),*alpha}));
     } else {
       ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
@@ -261,9 +288,19 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
             buffer("beta"),chunk,u(vh),u(c_.key_heads)}));
       }
     }
-    spread({.axis=1});
-    ZERO_CHECK(add("gdn_out_q16",{(vh+15)/16,live,1},128,
-        {buffer("delta"),*norm,z,tiles,tile_step,u(vh)}));
+    // From 40 tokens two tokens a thread fill whole cache lines; below that one token a thread is faster. A recording
+    // that serves any length holds both kernels, and the live tokens start one of them.
+    constexpr uint32_t paired_from=40;
+    if (live<paired_from || batch.follows_rows()) {
+      spread({.axis=1,.below=paired_from});
+      ZERO_CHECK(add("gdn_out_q16",{(vh+15)/16,live,1},128,
+          {buffer("delta"),*norm,z,tiles,tile_step,u(vh)}));
+    }
+    if (live>=paired_from) {
+      spread({.axis=1,.per=2,.from=paired_from});
+      ZERO_CHECK(add("gdn_out_prefill",{(vh+15)/16,(live+1)/2,1},128,
+          {buffer("delta"),*norm,z,tiles,tile_step,u(vh)}));
+    }
     return xmx(*out.words,*out.scales,buffer("block"),inner,hidden);
   };
 
@@ -352,7 +389,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     auto& list=fused_sparse?(half?half->list:list_gate_):sparse;
     batch.set_gate(&*list);
     spread({.axis=0});
-    ZERO_CHECK(add("qsa_select",{live,1,1},128,{buffer("scores"),buffer("cells"),ZeArg(step,16),u(blocks),u(stride_),
+    // The same cell lists from either: one token has its own kernel, which keeps the keys in registers.
+    const char* select=live==1 && kernels_.contains("qsa_select_decode")?"qsa_select_decode":"qsa_select";
+    ZERO_CHECK(add(select,{live,1,1},128,{buffer("scores"),buffer("cells"),ZeArg(step,16),u(blocks),u(stride_),
         u(cells)}));
     // The segments' partial sums live only until attn_merge joins them: a slice of the chunk's tokens at a time,
     // so the buffer holds one slice.

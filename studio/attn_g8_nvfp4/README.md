@@ -41,3 +41,8 @@ the old kernel for other counts.
 
 A float instruction that writes to `.0` read a source at `.4` or `.2` from `.0` (scores came out as 4 times lanes 0 + 1). Move the upper half down with
 an integer `mov` first, as the compiler does.
+
+## Short pieces (2026-12-25): `tokens8-slm` not shipped
+
+It is 1.83x at 8 tokens, 2.0x at 16 and 1.66x at 24. In the engine `attn_qsa_prefill_nvfp4` takes pieces of 8 and 16 tokens
+and `attn_full_prefill_nvfp4` those from 32 on, so only a piece of 24 tokens early in a prompt would reach it.

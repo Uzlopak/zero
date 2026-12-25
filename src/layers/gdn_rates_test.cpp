@@ -12,9 +12,12 @@ int main(int argc,char** argv) {
   auto context=test_value(ZeContext::create());
   const auto pack=test_value(Qwen4ZeKernel::load(*context,argv[1],"f16_pack_tiled"));
   const auto rates=test_value(Qwen4ZeKernel::load(*context,argv[1],"gdn_rates"));
-  const auto info=rates.kernel.info();
-  test_require(info.subgroup_size==8 && info.registers==128 && info.local_bytes==4096 &&
-      !info.spill_bytes && !info.private_bytes,"unexpected GDN rates resources");
+  const auto decode=test_value(Qwen4ZeKernel::load(*context,argv[1],"gdn_rates_decode"));
+  for (const auto* kernel:{&rates,&decode}) {
+    const auto info=kernel->kernel.info();
+    test_require(info.subgroup_size==8 && info.registers==128 && info.local_bytes==4096 &&
+        !info.spill_bytes && !info.private_bytes,"unexpected GDN rates resources");
+  }
   std::mt19937 rng(1803);
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   constexpr uint32_t heads=32,k=2048;
@@ -60,6 +63,16 @@ int main(int argc,char** argv) {
       test_ok(one.run());
       test_require(!std::memcmp(b.mapped(),beta.mapped(),heads*4) && !std::memcmp(a.mapped(),alpha.mapped(),heads*4),
           "single-row packing changed the recurrent gates");
+      // Plain decoding runs gdn_rates_decode on the same tiles: every row, the same bits.
+      auto wantb=qwen4_test_upload(*context,filled),wanta=qwen4_test_upload(*context,filled);
+      auto gotb=qwen4_test_upload(*context,filled),gota=qwen4_test_upload(*context,filled);
+      auto both=test_value(ZeBatch::create(*context,2));
+      test_ok(both.add("rates",rates.kernel,{4,1,1},{64,1,1},{high,low,weights,scales,wantb,wanta}));
+      test_ok(both.add("rates decode",decode.kernel,{4,1,1},{64,1,1},{high,low,weights,scales,gotb,gota}));
+      test_ok(both.prepare());
+      test_ok(both.run());
+      test_require(!std::memcmp(gotb.mapped(),wantb.mapped(),filled.size()*4) &&
+          !std::memcmp(gota.mapped(),wanta.mapped(),filled.size()*4),"gdn_rates_decode differs from gdn_rates");
     }
     test_require(beta.data<float>()[0]==0x1p-12f && alpha.data<float>()[heads-1]==0x1p-12f,
         "lost the low activation plane");

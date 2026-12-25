@@ -66,7 +66,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   }
   if (width==1) {
     for (const char* name:{"hc_down_decode","hc_up_mix_row","hc_up_mix_gdn_decode","q8_xmx_row","dense_q5k_row","moe_router_decode",
-         "moe_route_decode","moe_router_block","f16_pack","moe_iq4xs_row","moe_q4k_row","moe_combine_decode","pack_decode"}) {
+         "moe_route_decode","moe_router_block","f16_pack","moe_iq4xs_row","moe_q4k_row","moe_combine_decode","pack_decode",
+         "qsa_select_decode"}) {
       ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
       p->kernels_.emplace(name,std::move(kernel));
     }
@@ -74,6 +75,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   if (config.hidden==2048 && config.value_heads==32) {
     ZERO_ASSIGN(rates,Qwen4ZeKernel::load(context,directory,"gdn_rates"));
     p->kernels_.emplace("gdn_rates",std::move(rates));
+    if (width==1) {
+      ZERO_ASSIGN(one,Qwen4ZeKernel::load(context,directory,"gdn_rates_decode"));
+      p->kernels_.emplace("gdn_rates_decode",std::move(one));
+    }
     if (width%32==0 && !pair.peer && !taps && !vision) {
       ZERO_ASSIGN(pack,Qwen4ZeKernel::load(context,directory,"hc_up_mix_gdn"));
       p->kernels_.emplace("hc_up_mix_gdn",std::move(pack));
@@ -84,10 +89,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     ZERO_ASSIGN(recurrence,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(recurrence));
   }
-  for (const char* name:{"embed_q5k","hc_pack","hc_down_prefill","hc_down_prefill_long","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","dense_q5k_prefill",
-       "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
+  for (const char* name:{"embed_q5k","hc_pack","hc_down_prefill","hc_down_prefill_long","hc_up_mix_batch","hc_up_mix_batch16","hc_up_mix_short","hc_combine","dense_q5k_prefill",
+       "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","gdn_out_prefill","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
-       "f16_pack_tiled","moe_sum",p->ple_decoder_,"dense_bf16_prefill","ple_gate","ple_conv_batch","ple_accept",
+       "f16_pack_tiled","moe_sum",p->ple_decoder_,"dense_bf16_prefill","ple_gate","ple_gate_prefill","ple_conv_batch","ple_accept",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const std::string_view op=name;
     auto binary=qwen4_kv_kernel(op,nvfp4);

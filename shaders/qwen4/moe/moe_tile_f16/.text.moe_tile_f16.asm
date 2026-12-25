@@ -5,6 +5,236 @@ L0:
 (W)     send.dc0 (8|M0)          r2       r127    null:0  0x0            0x022843FD           {A@1,$0} // wr:1h+0, rd:2; oword aligned block read x4
 (W)     mov (8|M0)               r92.0<1>:ud   r0.0<1;1,0>:ud                  
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
+        sync.nop null {$0.dst}
+// The path the engine takes is written by hand; the compiled kernel after Lcompiled serves what it leaves out: the gate (swiglu), a
+// divisor that is no power of two, k from 16,384 and a capacity from 65,536 rows. Every thread of the kernel goes the same way.
+(W)     add (1|M0) r4.2<1>:ud r2.6<0;1,0>:ud -1:w {A@1}
+(W)     and (1|M0) r4.2<1>:ud r4.2<0;1,0>:ud r2.6<0;1,0>:ud {A@1}
+(W)     shr (1|M0) r4.3<1>:ud r2.4<0;1,0>:ud 14:w
+(W)     shr (1|M0) r4.4<1>:ud r2.5<0;1,0>:ud 16:w
+(W)     or (1|M0) r4.2<1>:ud r4.2<0;1,0>:ud r4.3<0;1,0>:ud {A@1}
+(W)     or (1|M0) r4.2<1>:ud r4.2<0;1,0>:ud r4.4<0;1,0>:ud {A@1}
+(W)     or (1|M0) (ne)f0.0 r4.2<1>:ud r4.2<0;1,0>:ud r2.7<0;1,0>:ud {A@1}
+        sync.nop null {A@1}
+(W&f0.0) jmpi Lcompiled
+// r4.0: expert * 4. r4.1: the tile's first entry. A tile past the end of the list ends here.
+(W)     mov (1|M0) a0.3<1>:ud r3.3<0;1,0>:ud {A@1}
+(W)     shl (1|M0) r4.0<1>:ud r0.1<0;1,0>:ud 2:w
+(W)     shl (1|M0) r4.1<1>:ud r0.6<0;1,0>:ud 3:w
+(W)     send.ugm (1|M0) r8 r4 null:0 a0.3 0x22108500 {ExBSO,A@1,$1}
+(W)     cmp (8|M0) (ge)f0.1 null<1>:ud r4.1<0;1,0>:ud r8.0<0;1,0>:ud {$1.dst}
+        sync.nop null {A@1}
+(W&f0.1) jmpi Lhand_done
+// r5.0: entries in this tile (8 at most). r5.1: the last of them.
+(W)     add (1|M0) r5.0<1>:d r8.0<0;1,0>:d -r4.1<0;1,0>:d {A@1}
+(W)     sel (1|M0) (lt)f1.0 r5.0<1>:ud r5.0<0;1,0>:ud 0x8:uw {A@1}
+(W)     add (1|M0) r5.1<1>:ud r5.0<0;1,0>:ud -1:w {A@1}
+(W)     mov (1|M0) a0.0<1>:ud r3.1<0;1,0>:ud
+(W)     mov (1|M0) a0.1<1>:ud r3.6<0;1,0>:ud
+(W)     mov (1|M0) a0.2<1>:ud r3.4<0;1,0>:ud
+(W)     mov (1|M0) a0.4<1>:ud r3.5<0;1,0>:ud
+(W)     send.ugm (1|M0) r9 r4 null:0 a0.4 0x22108500 {ExBSO,A@1,$3}
+// r12: list[min(lane, last)], the eight entries of the tile.
+(W)     mov (8|M0) r10.0<1>:uw 0x76543210:v
+(W)     mov (8|M0) r11.0<1>:ud r10.0<1;1,0>:uw {A@1}
+(W)     sel (8|M0) (lt)f1.0 r11.0<1>:ud r11.0<1;1,0>:ud r5.1<0;1,0>:ud {A@1}
+(W)     mul (1|M0) r5.2<1>:ud r0.1<0;1,0>:ud r2.10<0;1,0>:uw {A@1}
+(W)     add (1|M0) r5.2<1>:ud r5.2<0;1,0>:ud r4.1<0;1,0>:ud {A@1}
+(W)     shl (1|M0) r5.2<1>:ud r5.2<0;1,0>:ud 2:w {A@1}
+(W)     add (1|M0) r5.2<1>:ud r5.2<0;1,0>:ud r3.0<0;1,0>:ud {A@1}
+(W)     shl (8|M0) r11.0<1>:ud r11.0<1;1,0>:ud 2:w {A@1}
+(W)     add (8|M0) r11.0<1>:ud r11.0<1;1,0>:ud r5.2<0;1,0>:ud {A@1}
+(W)     send.ugm (8|M0) r12 r11 null:0 a0.2 0x22100500 {ExBSO,A@1,$2}
+// r6.0: log2 of the divisor (0 for 0 and 1). r5.4: k * 4. r5.5: k * 2. r38: this thread's slice g and k / 32. r39.0: loop rounds.
+(W)     sel (1|M0) (ge)f1.0 r5.3<1>:ud r2.6<0;1,0>:ud 0x1:uw {A@1}
+(W)     fbl (1|M0) r6.0<1>:ud r5.3<0;1,0>:ud {A@1}
+(W)     shl (1|M0) r5.4<1>:ud r2.4<0;1,0>:ud 2:w
+(W)     shl (1|M0) r5.5<1>:ud r2.4<0;1,0>:ud 1:w
+(W)     shr (1|M0) r38.1<1>:ud r2.4<0;1,0>:ud 5:w
+(W)     mov (1|M0) r38.0<1>:ud r0.8<0;1,0>:ub
+(W)     add (1|M0) r39.0<1>:ud r38.1<0;1,0>:ud 15:uw {A@1}
+(W)     shr (1|M0) r39.0<1>:ud r39.0<0;1,0>:ud 4:w {A@1}
+        sync.nop null {$2.dst}
+(W)     shr (8|M0) r13.0<1>:ud r12.0<1;1,0>:ud r6.0<0;1,0>:ud {A@1}
+(W)     mul (8|M0) r13.0<1>:ud r13.0<1;1,0>:ud r5.8<0;1,0>:uw {A@1}
+(W)     shl (1|M0) r5.6<1>:ud r0.8<0;1,0>:ub 7:w
+(W)     add (8|M0) r14.0<1>:ud r13.0<1;1,0>:ud r5.6<0;1,0>:ud {A@1}
+// r20..27 and r28..35: the eight row addresses of the two banks, one slice and eight slices ahead.
+(W)     mov (1|M0) r20.0<1>:ud r14.0<0;1,0>:ud {A@1}
+(W)     mov (1|M0) r21.0<1>:ud r14.1<0;1,0>:ud
+(W)     mov (1|M0) r22.0<1>:ud r14.2<0;1,0>:ud
+(W)     mov (1|M0) r23.0<1>:ud r14.3<0;1,0>:ud
+(W)     mov (1|M0) r24.0<1>:ud r14.4<0;1,0>:ud
+(W)     mov (1|M0) r25.0<1>:ud r14.5<0;1,0>:ud
+(W)     mov (1|M0) r26.0<1>:ud r14.6<0;1,0>:ud
+(W)     mov (1|M0) r27.0<1>:ud r14.7<0;1,0>:ud
+(W)     add (8|M0) r14.0<1>:ud r14.0<1;1,0>:ud 1024:uw {A@1}
+(W)     mov (1|M0) r28.0<1>:ud r14.0<0;1,0>:ud {A@1}
+(W)     mov (1|M0) r29.0<1>:ud r14.1<0;1,0>:ud
+(W)     mov (1|M0) r30.0<1>:ud r14.2<0;1,0>:ud
+(W)     mov (1|M0) r31.0<1>:ud r14.3<0;1,0>:ud
+(W)     mov (1|M0) r32.0<1>:ud r14.4<0;1,0>:ud
+(W)     mov (1|M0) r33.0<1>:ud r14.5<0;1,0>:ud
+(W)     mov (1|M0) r34.0<1>:ud r14.6<0;1,0>:ud
+(W)     mov (1|M0) r35.0<1>:ud r14.7<0;1,0>:ud
+// r36, r37: where this slice's two halves go. (starts + first entry) * 2k bytes, then 512 bytes a slice.
+        sync.nop null {$3.dst}
+(W)     add (1|M0) r36.0<1>:ud r9.0<0;1,0>:ud r4.1<0;1,0>:ud {A@1}
+(W)     mul (1|M0) r36.0<1>:ud r36.0<0;1,0>:ud r5.10<0;1,0>:uw {A@1}
+(W)     shl (1|M0) r5.7<1>:ud r0.8<0;1,0>:ub 9:w
+(W)     add (1|M0) r36.0<1>:ud r36.0<0;1,0>:ud r5.7<0;1,0>:ud {A@1}
+(W)     add (1|M0) r37.0<1>:ud r36.0<0;1,0>:ud 256:uw {A@1}
+// Bank A, r40..71: eight rows of 32 FP32 for slice g. Bank B, r72..103: for slice g + 8.
+(W)     cmp (8|M0) (lt)f1.1 null<1>:ud r38.0<0;1,0>:ud r38.1<0;1,0>:ud {A@1}
+        sync.nop null {A@1}
+(W&f1.1) send.ugm (1|M0) r40 r20 null:0 a0.0 0x2240E500 {ExBSO,A@1,$0}
+(W&f1.1) send.ugm (1|M0) r44 r21 null:0 a0.0 0x2240E500 {ExBSO,A@1,$1}
+(W&f1.1) send.ugm (1|M0) r48 r22 null:0 a0.0 0x2240E500 {ExBSO,A@1,$2}
+(W&f1.1) send.ugm (1|M0) r52 r23 null:0 a0.0 0x2240E500 {ExBSO,A@1,$3}
+(W&f1.1) send.ugm (1|M0) r56 r24 null:0 a0.0 0x2240E500 {ExBSO,A@1,$4}
+(W&f1.1) send.ugm (1|M0) r60 r25 null:0 a0.0 0x2240E500 {ExBSO,A@1,$5}
+(W&f1.1) send.ugm (1|M0) r64 r26 null:0 a0.0 0x2240E500 {ExBSO,A@1,$6}
+(W&f1.1) send.ugm (1|M0) r68 r27 null:0 a0.0 0x2240E500 {ExBSO,A@1,$7}
+(W)     add (1|M0) r39.1<1>:ud r38.0<0;1,0>:ud 8:uw {A@1}
+(W)     cmp (8|M0) (lt)f1.1 null<1>:ud r39.1<0;1,0>:ud r38.1<0;1,0>:ud {A@1}
+        sync.nop null {A@1}
+(W&f1.1) send.ugm (1|M0) r72 r28 null:0 a0.0 0x2240E500 {ExBSO,A@1,$8}
+(W&f1.1) send.ugm (1|M0) r76 r29 null:0 a0.0 0x2240E500 {ExBSO,A@1,$9}
+(W&f1.1) send.ugm (1|M0) r80 r30 null:0 a0.0 0x2240E500 {ExBSO,A@1,$10}
+(W&f1.1) send.ugm (1|M0) r84 r31 null:0 a0.0 0x2240E500 {ExBSO,A@1,$11}
+(W&f1.1) send.ugm (1|M0) r88 r32 null:0 a0.0 0x2240E500 {ExBSO,A@1,$12}
+(W&f1.1) send.ugm (1|M0) r92 r33 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
+(W&f1.1) send.ugm (1|M0) r96 r34 null:0 a0.0 0x2240E500 {ExBSO,A@1,$14}
+(W&f1.1) send.ugm (1|M0) r100 r35 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
+// Output: row i of the slice's first 16 channels in r104+i, of the other 16 in r112+i, as FP16.
+Lloop:
+        sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
+        sync.allrd ($8,$9)
+(W)     cmp (8|M0) (lt)f1.0 null<1>:ud r38.0<0;1,0>:ud r38.1<0;1,0>:ud {A@1}
+(W)     mov (8|M0) r104.0<1>:hf r40.0<1;1,0>:f
+(W)     mov (8|M0) r104.8<1>:hf r41.0<1;1,0>:f
+(W)     mov (8|M0) r112.0<1>:hf r42.0<1;1,0>:f
+(W)     mov (8|M0) r112.8<1>:hf r43.0<1;1,0>:f
+(W)     mov (8|M0) r105.0<1>:hf r44.0<1;1,0>:f
+(W)     mov (8|M0) r105.8<1>:hf r45.0<1;1,0>:f
+(W)     mov (8|M0) r113.0<1>:hf r46.0<1;1,0>:f
+(W)     mov (8|M0) r113.8<1>:hf r47.0<1;1,0>:f
+(W)     mov (8|M0) r106.0<1>:hf r48.0<1;1,0>:f
+(W)     mov (8|M0) r106.8<1>:hf r49.0<1;1,0>:f
+(W)     mov (8|M0) r114.0<1>:hf r50.0<1;1,0>:f
+(W)     mov (8|M0) r114.8<1>:hf r51.0<1;1,0>:f
+(W)     mov (8|M0) r107.0<1>:hf r52.0<1;1,0>:f
+(W)     mov (8|M0) r107.8<1>:hf r53.0<1;1,0>:f
+(W)     mov (8|M0) r115.0<1>:hf r54.0<1;1,0>:f
+(W)     mov (8|M0) r115.8<1>:hf r55.0<1;1,0>:f
+(W)     mov (8|M0) r108.0<1>:hf r56.0<1;1,0>:f
+(W)     mov (8|M0) r108.8<1>:hf r57.0<1;1,0>:f
+(W)     mov (8|M0) r116.0<1>:hf r58.0<1;1,0>:f
+(W)     mov (8|M0) r116.8<1>:hf r59.0<1;1,0>:f
+(W)     mov (8|M0) r109.0<1>:hf r60.0<1;1,0>:f
+(W)     mov (8|M0) r109.8<1>:hf r61.0<1;1,0>:f
+(W)     mov (8|M0) r117.0<1>:hf r62.0<1;1,0>:f
+(W)     mov (8|M0) r117.8<1>:hf r63.0<1;1,0>:f
+(W)     mov (8|M0) r110.0<1>:hf r64.0<1;1,0>:f
+(W)     mov (8|M0) r110.8<1>:hf r65.0<1;1,0>:f
+(W)     mov (8|M0) r118.0<1>:hf r66.0<1;1,0>:f
+(W)     mov (8|M0) r118.8<1>:hf r67.0<1;1,0>:f
+(W)     mov (8|M0) r111.0<1>:hf r68.0<1;1,0>:f
+(W)     mov (8|M0) r111.8<1>:hf r69.0<1;1,0>:f
+(W)     mov (8|M0) r119.0<1>:hf r70.0<1;1,0>:f
+(W)     mov (8|M0) r119.8<1>:hf r71.0<1;1,0>:f
+(W&f1.0) send.ugm (1|M0) null r36 r104:8 a0.1 0x220CF504 {ExBSO,A@1,$0}
+(W&f1.0) send.ugm (1|M0) null r37 r112:8 a0.1 0x220CF504 {ExBSO,A@1,$1}
+(W)     add (1|M0) r39.1<1>:ud r38.0<0;1,0>:ud 16:uw {A@1}
+(W)     cmp (8|M0) (lt)f1.1 null<1>:ud r39.1<0;1,0>:ud r38.1<0;1,0>:ud {A@1}
+(W)     add (1|M0) r20.0<1>:ud r20.0<0;1,0>:ud 2048:uw {A@1}
+(W)     add (1|M0) r21.0<1>:ud r21.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r22.0<1>:ud r22.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r23.0<1>:ud r23.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r24.0<1>:ud r24.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r25.0<1>:ud r25.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r26.0<1>:ud r26.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r27.0<1>:ud r27.0<0;1,0>:ud 2048:uw
+        sync.nop null {A@1}
+(W&f1.1) send.ugm (1|M0) r40 r20 null:0 a0.0 0x2240E500 {ExBSO,A@1,$0}
+(W&f1.1) send.ugm (1|M0) r44 r21 null:0 a0.0 0x2240E500 {ExBSO,A@1,$1}
+(W&f1.1) send.ugm (1|M0) r48 r22 null:0 a0.0 0x2240E500 {ExBSO,A@1,$2}
+(W&f1.1) send.ugm (1|M0) r52 r23 null:0 a0.0 0x2240E500 {ExBSO,A@1,$3}
+(W&f1.1) send.ugm (1|M0) r56 r24 null:0 a0.0 0x2240E500 {ExBSO,A@1,$4}
+(W&f1.1) send.ugm (1|M0) r60 r25 null:0 a0.0 0x2240E500 {ExBSO,A@1,$5}
+(W&f1.1) send.ugm (1|M0) r64 r26 null:0 a0.0 0x2240E500 {ExBSO,A@1,$6}
+(W&f1.1) send.ugm (1|M0) r68 r27 null:0 a0.0 0x2240E500 {ExBSO,A@1,$7}
+        sync.allrd ($0,$1)
+(W)     add (1|M0) r36.0<1>:ud r36.0<0;1,0>:ud 4096:uw {A@1}
+(W)     add (1|M0) r37.0<1>:ud r37.0<0;1,0>:ud 4096:uw
+(W)     add (1|M0) r38.0<1>:ud r38.0<0;1,0>:ud 8:uw
+        sync.allwr ($8,$9,$10,$11,$12,$13,$14,$15)
+(W)     cmp (8|M0) (lt)f1.0 null<1>:ud r38.0<0;1,0>:ud r38.1<0;1,0>:ud {A@1}
+(W)     mov (8|M0) r104.0<1>:hf r72.0<1;1,0>:f
+(W)     mov (8|M0) r104.8<1>:hf r73.0<1;1,0>:f
+(W)     mov (8|M0) r112.0<1>:hf r74.0<1;1,0>:f
+(W)     mov (8|M0) r112.8<1>:hf r75.0<1;1,0>:f
+(W)     mov (8|M0) r105.0<1>:hf r76.0<1;1,0>:f
+(W)     mov (8|M0) r105.8<1>:hf r77.0<1;1,0>:f
+(W)     mov (8|M0) r113.0<1>:hf r78.0<1;1,0>:f
+(W)     mov (8|M0) r113.8<1>:hf r79.0<1;1,0>:f
+(W)     mov (8|M0) r106.0<1>:hf r80.0<1;1,0>:f
+(W)     mov (8|M0) r106.8<1>:hf r81.0<1;1,0>:f
+(W)     mov (8|M0) r114.0<1>:hf r82.0<1;1,0>:f
+(W)     mov (8|M0) r114.8<1>:hf r83.0<1;1,0>:f
+(W)     mov (8|M0) r107.0<1>:hf r84.0<1;1,0>:f
+(W)     mov (8|M0) r107.8<1>:hf r85.0<1;1,0>:f
+(W)     mov (8|M0) r115.0<1>:hf r86.0<1;1,0>:f
+(W)     mov (8|M0) r115.8<1>:hf r87.0<1;1,0>:f
+(W)     mov (8|M0) r108.0<1>:hf r88.0<1;1,0>:f
+(W)     mov (8|M0) r108.8<1>:hf r89.0<1;1,0>:f
+(W)     mov (8|M0) r116.0<1>:hf r90.0<1;1,0>:f
+(W)     mov (8|M0) r116.8<1>:hf r91.0<1;1,0>:f
+(W)     mov (8|M0) r109.0<1>:hf r92.0<1;1,0>:f
+(W)     mov (8|M0) r109.8<1>:hf r93.0<1;1,0>:f
+(W)     mov (8|M0) r117.0<1>:hf r94.0<1;1,0>:f
+(W)     mov (8|M0) r117.8<1>:hf r95.0<1;1,0>:f
+(W)     mov (8|M0) r110.0<1>:hf r96.0<1;1,0>:f
+(W)     mov (8|M0) r110.8<1>:hf r97.0<1;1,0>:f
+(W)     mov (8|M0) r118.0<1>:hf r98.0<1;1,0>:f
+(W)     mov (8|M0) r118.8<1>:hf r99.0<1;1,0>:f
+(W)     mov (8|M0) r111.0<1>:hf r100.0<1;1,0>:f
+(W)     mov (8|M0) r111.8<1>:hf r101.0<1;1,0>:f
+(W)     mov (8|M0) r119.0<1>:hf r102.0<1;1,0>:f
+(W)     mov (8|M0) r119.8<1>:hf r103.0<1;1,0>:f
+(W&f1.0) send.ugm (1|M0) null r36 r104:8 a0.1 0x220CF504 {ExBSO,A@1,$8}
+(W&f1.0) send.ugm (1|M0) null r37 r112:8 a0.1 0x220CF504 {ExBSO,A@1,$9}
+(W)     add (1|M0) r39.1<1>:ud r38.0<0;1,0>:ud 16:uw {A@1}
+(W)     cmp (8|M0) (lt)f1.1 null<1>:ud r39.1<0;1,0>:ud r38.1<0;1,0>:ud {A@1}
+(W)     add (1|M0) r28.0<1>:ud r28.0<0;1,0>:ud 2048:uw {A@1}
+(W)     add (1|M0) r29.0<1>:ud r29.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r30.0<1>:ud r30.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r31.0<1>:ud r31.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r32.0<1>:ud r32.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r33.0<1>:ud r33.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r34.0<1>:ud r34.0<0;1,0>:ud 2048:uw
+(W)     add (1|M0) r35.0<1>:ud r35.0<0;1,0>:ud 2048:uw
+        sync.nop null {A@1}
+(W&f1.1) send.ugm (1|M0) r72 r28 null:0 a0.0 0x2240E500 {ExBSO,A@1,$8}
+(W&f1.1) send.ugm (1|M0) r76 r29 null:0 a0.0 0x2240E500 {ExBSO,A@1,$9}
+(W&f1.1) send.ugm (1|M0) r80 r30 null:0 a0.0 0x2240E500 {ExBSO,A@1,$10}
+(W&f1.1) send.ugm (1|M0) r84 r31 null:0 a0.0 0x2240E500 {ExBSO,A@1,$11}
+(W&f1.1) send.ugm (1|M0) r88 r32 null:0 a0.0 0x2240E500 {ExBSO,A@1,$12}
+(W&f1.1) send.ugm (1|M0) r92 r33 null:0 a0.0 0x2240E500 {ExBSO,A@1,$13}
+(W&f1.1) send.ugm (1|M0) r96 r34 null:0 a0.0 0x2240E500 {ExBSO,A@1,$14}
+(W&f1.1) send.ugm (1|M0) r100 r35 null:0 a0.0 0x2240E500 {ExBSO,A@1,$15}
+        sync.allrd ($8,$9)
+(W)     add (1|M0) r36.0<1>:ud r36.0<0;1,0>:ud 4096:uw {A@1}
+(W)     add (1|M0) r37.0<1>:ud r37.0<0;1,0>:ud 4096:uw
+(W)     add (1|M0) r38.0<1>:ud r38.0<0;1,0>:ud 8:uw
+(W)     add (1|M0) r39.0<1>:d r39.0<0;1,0>:d -1:w
+(W)     cmp (8|M0) (gt)f0.1 null<1>:d r39.0<0;1,0>:d 0:w {A@1}
+        sync.nop null {A@1}
+(W&f0.1) jmpi Lloop
+Lhand_done:
+(W)     mov (8|M0) r127.0<1>:f r0.0<1;1,0>:f {A@1}
+(W)     send.gtwy (1|M0) null r127 null:0 0x0 0x02000010 {EOT,A@1}
+Lcompiled:
 (W)     mov (1|M0)               r93.0<1>:d    r92.1<0;1,0>:d                   {A@1}
         sync.nop                             null                             {Compacted,$0.dst}
 (W)     mov (1|M0)               a0.0<1>:ud    r3.3<0;1,0>:d                    {A@1}

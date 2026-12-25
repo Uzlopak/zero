@@ -320,6 +320,11 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
   const auto& projection=proj_m.kernel.info();
   test_require(projection.subgroup_size==16 && projection.registers==128 && !projection.spill_bytes &&
                !projection.private_bytes,"Q8 verification register usage");
+  // The verify trunk's projection of the shared expert's down matrix (512 channels): 32 rows a group of 64.
+  const auto proj_down=test_value(Qwen4ZeKernel::load(context,directory,"shared_down_verify"));
+  const auto& down=proj_down.kernel.info();
+  test_require(down.subgroup_size==8 && down.registers==256 && !down.spill_bytes && !down.private_bytes,
+               "shared down register usage");
   const auto block=test_value(Qwen4ZeKernel::load(context,directory,"moe_router_block"));
   const auto router=test_value(Qwen4ZeKernel::load(context,directory,"moe_router_batch"));
   const auto router_m=test_value(Qwen4ZeKernel::load(context,directory,"moe_router_m8"));
@@ -380,6 +385,13 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
           },
           [&](ZeBatch& b, const ZeBuffer& x, const ZeBuffer& y) {
             test_ok(b.add("dense_proj_q8_m8",proj_m.kernel,{(n+7)/8,1,1},{128,1,1},{x,q8,q8_scales,y,u(k),u(n),u(m)}));
+          });
+      if (k==512 && n%32==0) same(context,"shared_down_verify"+at,k,n,m,rng,
+          [&](ZeBatch& b, const ZeArg& x, const ZeArg& y) {
+            test_ok(b.add("dense_proj_q8",proj.kernel,{(n+15)/16,1,1},{128,1,1},{x,q8,q8_scales,y,u(k),u(n)}));
+          },
+          [&](ZeBatch& b, const ZeBuffer& x, const ZeBuffer& y) {
+            test_ok(b.add("shared_down_verify",proj_down.kernel,{n/32,1,1},{64,1,1},{x,q8,q8_scales,y,u(k),u(n),u(m)}));
           });
       same(context,"moe_router_batch"+at,k,n,m,rng,
           [&](ZeBatch& b, const ZeArg& x, const ZeArg& y) {

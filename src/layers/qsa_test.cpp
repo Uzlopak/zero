@@ -99,15 +99,13 @@ std::vector<float> merged(const float* partials) {
   }
   return out;
 }
-}
 
-int main(int argc, char** argv) {
-  test_require(argc==2,"usage: qwen4_ze_qsa_test KERNEL_DIR");
-  const std::string directory=argv[1];
-  auto context=test_value(ZeContext::create());
+// Every selection and attention check with one selector: prompts run qsa_select, one-token decode qsa_select_decode.
+void check(ZeContext& ctx, const std::string& directory, const char* selector) {
+  ZeContext* const context=&ctx;
   auto keys_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"qsa_keys"));
   auto score_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"qsa_score"));
-  auto select_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"qsa_select"));
+  auto select_kernel=test_value(Qwen4ZeKernel::load(*context,directory,selector));
   rank_boundaries(*context,select_kernel.kernel);
   auto attend_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"attn_qsa"));
   auto plain_kernel=test_value(Qwen4ZeKernel::load(*context,directory,"attn_g8"));
@@ -270,4 +268,11 @@ int main(int argc, char** argv) {
   const uint32_t* runs_got=runs_cells.data<uint32_t>();
   test_require(runs_got[0]==runs_expected.size() &&
       std::equal(runs_expected.begin(),runs_expected.end(),runs_got+1),"radix runs preserve ordered cells");
+}
+}
+
+int main(int argc, char** argv) {
+  test_require(argc==2,"usage: qwen4_ze_qsa_test KERNEL_DIR");
+  auto context=test_value(ZeContext::create());
+  for (const char* selector:{"qsa_select","qsa_select_decode"}) check(*context,argv[1],selector);
 }

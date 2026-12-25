@@ -33,7 +33,9 @@ their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs
 Pairs are safe: the only jump is the loop. A new jump on something that differs between the two threads of a pair would need the setting back.
 Eight tokens lose 1 us a layer, 0.03 ms a pass.
 
-## Decode sweep (2026-12-25): nothing shipped
+## Decode sweep (2026-12-25): `scattered-sums` ships as `gdn_rates_decode`
+
+The engine picks it at one live token; prompts keep `gdn_rates`, where `scattered-sums` is 0.946x.
 
 Case `bench/decode.yaml` (8 rows of activations, 16 us a call). Same bits. Speed against shipped, two runs of 25 rounds, alone on the GPU. The case calls the
 kernel with the same weights every time, so they are cached; the engine reads new ones in every layer.

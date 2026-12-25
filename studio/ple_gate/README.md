@@ -48,3 +48,15 @@ value, worst when it is almost closed; the FP32 reference is itself up to 9.3e-7
 
 The first variants moved the carry of the 64-bit address from `acc0.0` to `r5.4`. It arrives only in the same lane (`.0`); the wrong lane held leftovers, mostly
 0, so the kernels failed only now and then, after the GPU had been idle, with parts of the sums missing. Extra waits did not help.
+
+## The prompt gate (2026-12-25): `t4-g256` ships as `ple_gate_prefill`
+
+`t4-g256` and `t8-nowait` predated the address-carry fix; `t4-g256` now has it (`t8-nowait` is BROKEN). Same bits, also across a
+4 GiB boundary. Speed against `ple_gate` by token count:
+
+| tokens | 1 | 8 | 16 | 32 | 64 | 128 | 256 | 1,024 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `t4-g256` | 0.84 | 0.97 | 1.00 | 1.055 | 1.015 | 1.038 | 1.057 | 1.054 |
+
+So prompt pieces from 32 tokens take `ple_gate_prefill`; decode, draft checks and shorter pieces keep `ple_gate`. `grf256`
+(`ple_gate` with 256 registers) is 1.01-1.02x on long prompts only, which the new kernel covers, so `ple_gate` is unchanged.

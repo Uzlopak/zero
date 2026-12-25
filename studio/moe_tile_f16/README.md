@@ -34,3 +34,9 @@ and a capacity from 65,536 rows. Its gain is about 0.05 % of a prompt.
 `dead.yaml` takes 46 us: the 32,768 groups that only start and end (5 % of a call). Of 32,768 groups only about 1,000 to 1,300 have entries. A grid over
 the tiles that exist would avoid the rest; it needs the engine to size the grid and the kernel to find a tile's expert from `starts`. Not built: at most
 0.15 % of a prompt.
+
+## Stores L1 streaming (2026-12-25): `stores-l1-streaming` ships
+
+`hand-rows` with its tile stores L1 streaming and L3 write-back, same bits as the compiled kernel (kept as
+`variants/shipped-compiled`): 1.038x on `1g` and 1.017x on `engine`. On `dead` alone (every list empty, about 1 us) it is
+0.973x; no call of the engine is only that.

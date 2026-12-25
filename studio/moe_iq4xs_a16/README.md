@@ -33,3 +33,8 @@ Same bits as the shipped kernel. Timed on a quiet machine beside an unchanged co
 
 Runs that jumped between two speeds are left out. The kernel runs in the first layer only: about 35 us of a prompt of 1,024 tokens.
 Not tested in the model.
+
+## Float bias, rotated scales (2026-12-25): `float-bias-rotated-scales` ships
+
+Same bits, 1.004x (`float-bias-scales` 1.002x; 256 registers and unpaired threads are slower). The old kernel is
+`variants/shipped-int-scales`.

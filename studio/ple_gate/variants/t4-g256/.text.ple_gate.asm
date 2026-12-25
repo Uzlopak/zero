@@ -25,25 +25,31 @@ L0:
 (W)     addc (1|M0) r6.0<1>:ud r4.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r18.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r6.1<1>:ud r18.0<0;0>:ud r5.0<0;0>:ud r1.1<0>:ud {I@1}
-(W)     addc (1|M0) r6.2<1>:ud r4.0<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r18.0<1>:ud r4.0<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r6.2<1>:ud r18.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r18.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r6.3<1>:ud r18.0<0;0>:ud r5.0<0;0>:ud r1.3<0>:ud {I@1}
-(W)     addc (1|M0) r6.4<1>:ud r4.1<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r18.0<1>:ud r4.1<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r6.4<1>:ud r18.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r18.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r6.5<1>:ud r18.0<0;0>:ud r5.1<0;0>:ud r1.5<0>:ud {I@1}
-(W)     addc (1|M0) r6.6<1>:ud r4.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r18.0<1>:ud r4.0<0;1,0>:ud r1.6<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r6.6<1>:ud r18.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r18.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r6.7<1>:ud r18.0<0;0>:ud r5.0<0;0>:ud r1.7<0>:ud {I@1}
 (W)     addc (1|M0) r7.0<1>:ud r4.0<0;1,0>:ud r2.0<0;1,0>:ud {AccWrEn}
 (W)     mov (1|M0) r18.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r7.1<1>:ud r18.0<0;0>:ud r5.0<0;0>:ud r2.1<0>:ud {I@1}
-(W)     addc (1|M0) r7.2<1>:ud r4.2<0;1,0>:ud r2.2<0;1,0>:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r18.0<1>:ud r4.2<0;1,0>:ud r2.2<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r7.2<1>:ud r18.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r18.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r7.3<1>:ud r18.0<0;0>:ud r5.2<0;0>:ud r2.3<0>:ud {I@1}
-(W)     addc (1|M0) r7.4<1>:ud r4.2<0;1,0>:ud r2.4<0;1,0>:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r18.0<1>:ud r4.2<0;1,0>:ud r2.4<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r7.4<1>:ud r18.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r18.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r7.5<1>:ud r18.0<0;0>:ud r5.2<0;0>:ud r2.5<0>:ud {I@1}
-(W)     addc (1|M0) r7.6<1>:ud r4.2<0;1,0>:ud r2.6<0;1,0>:ud {AccWrEn,I@1}
+(W)     addc (1|M0) r18.0<1>:ud r4.2<0;1,0>:ud r2.6<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r7.6<1>:ud r18.0<0;1,0>:ud {I@1}
 (W)     mov (1|M0) r18.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add3 (1|M0) r7.7<1>:ud r18.0<0;0>:ud r5.2<0;0>:ud r2.7<0>:ud {I@1}
 (W)     mov (1|M0) r8.0<1>:f r3.0<0;1,0>:ud

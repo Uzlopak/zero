@@ -2,7 +2,18 @@
 
 Normalizes, gates and packs the delta-net output as INT16, in the 30 recurrent layers of every prompt chunk and MTP verify pass.
 
-## Whole cache lines (2026-12-23): `rows2` built, not shipped
+## Two tokens a thread from 40 tokens (2026-12-25): `rows2` ships as `gdn_out_prefill`
+
+With fresh weights a layer, `rows2` against the shipped kernel, same bits:
+
+| tokens | 1 | 8 | 16 | 24 | 32 | 40 | 64 | 256 | 1,024 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| speed | 0.81 | 0.895 | 0.91 | 0.90 | 0.945 | 1.077 | 1.136 | 1.173 | 1.184 |
+
+So the engine records `gdn_out_q16` below 40 tokens and `gdn_out_prefill` from 40 on (`prefill_record.cpp`; a gate on the
+live rows picks in the flexible recording).
+
+## Whole cache lines (2026-12-23): `rows2` built, not shipped then
 
 The shipped kernel stores 32 bytes a thread, half a cache line, so the line is first read from memory. It runs at the memory limit
 (72 GB/s), so those reads cost time. `rows2` packs two tokens a thread. Same bits. Speed against the shipped kernel, two runs:

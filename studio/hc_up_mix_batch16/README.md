@@ -115,3 +115,16 @@ shipped kernel alike: they differ from the CPU reference by the same amount. Whe
 
 `stores-uncached` is now the kernel in `shaders/`; the one it replaced is `variants/shipped-stores-l1`. In the model the logits
 equal the old kernel's at prompts of 200, 1,000, 1,048 and 2,040 tokens with NVFP4 (200 and 1,048 with f32 too).
+
+## Short prompt pieces (2026-12-25): the `.cl` build ships as `hc_up_mix_short`
+
+This kernel does 32 tokens a group, so a short piece computes up to twice its rows. The `.cl` baseline does 16 tokens and
+32 channels. `check.cpp`, 40 layers with their own weights, us a layer, same bits:
+
+| tokens | 16 | 24 | 32 | 40 | 48 | 56 | 64 | 128 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| this kernel | 82 | 83 | 83 | 132 | 132 | 130 | 136 | 213 |
+| `.cl` build | 60 | 84 | 78 | 116 | 118 | 137 | 148 | 244 |
+| speed | 1.38 | 0.99 | 1.07 | 1.13 | 1.12 | 0.95 | 0.92 | 0.88 |
+
+So the prompt path records `hc_up_mix_short` below 49 tokens and this kernel from 49 on.

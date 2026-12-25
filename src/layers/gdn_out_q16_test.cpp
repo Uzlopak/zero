@@ -12,10 +12,12 @@ int main(int argc,char** argv) {
   test_require(argc==2,"usage: gdn_out_q16_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const auto load=[&](const char* name){return test_value(Qwen4ZeKernel::load(*context,argv[1],name));};
-  const auto gate=load("gdn_out_sigmoid"),pack=load("q16_pack"),fused=load("gdn_out_q16");
-  const auto info=fused.kernel.info();
-  test_require(info.registers==128 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,
-      "unexpected DeltaNet + Q16 kernel resources");
+  const auto gate=load("gdn_out_sigmoid"),pack=load("q16_pack"),fused=load("gdn_out_q16"),paired=load("gdn_out_prefill");
+  for (const auto* kernel:{&fused,&paired}) {
+    const auto info=kernel->kernel.info();
+    test_require(info.registers==128 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,
+        "unexpected DeltaNet + Q16 kernel resources");
+  }
   const auto u=[](uint32_t x){return ZeArg::u32(x);};
   const auto dev=[&](size_t bytes){return test_value(ZeBuffer::create(*context,bytes,ZeMemory::device));};
   std::mt19937 rng(2263);
@@ -47,5 +49,14 @@ int main(int argc,char** argv) {
     test_ok(context->copy(ref.data(),want.mapped(),size));
     test_ok(context->copy(result.data(),got.mapped(),size));
     test_require(ref==result,"DeltaNet Q16 scales or activation bytes differ");
+    // Prompts of 40 tokens and more take two tokens a thread: the same bytes.
+    const std::vector<uint8_t> clear(size,0xcd);
+    test_ok(context->copy(got.mapped(),clear.data(),size));
+    auto c=test_value(ZeBatch::create(*context,1));
+    test_ok(c.add("gdn_out_prefill",paired.kernel,{(heads+15)/16,m/2,1},{128,1,1},{x,w,ZeArg(joined,offset),got,step,u(heads)}));
+    test_ok(c.prepare());
+    test_ok(c.run());
+    test_ok(context->copy(result.data(),got.mapped(),size));
+    test_require(ref==result,"two tokens a thread: DeltaNet Q16 scales or activation bytes differ");
   }
 }

@@ -21,7 +21,14 @@ Cases: `tests/qsa_select.yaml`, `_single`, `_decode`, `_noise`, `_wide` (stride 
 register window), `_ties` (all scores equal), `_few` (7 blocks, rows narrower than 32). Bench: `bench/decode.yaml`,
 `decode-long.yaml`, `1g.yaml`.
 
-## Results
+## Results (2026-12-25)
 
-No variant of 2026-12-25 (block-search, register-select) has run on the GPU: both assemble and pass the static
-checks; bits and time are unmeasured.
+Speed against the old compiled kernel (`variants/shipped-serial-search`), same bits in all seven test cases:
+
+| variant | one token (`decode`) | one token, long (`decode-long`) | prompt | prompt, long |
+|---|---:|---:|---:|---:|
+| `register-select` | 4.10x | 1.98x | 1.88x | 1.16x |
+| `both` | 3.25x | 1.46x | 2.70x | 1.52x |
+
+So two kernels ship: `both` as `qsa_select` (prompts; the `.cl` with its two switches in `ze-options`) and `register-select`
+as `qsa_select_decode` (one token). `block-search` gives other bits and does not ship.
