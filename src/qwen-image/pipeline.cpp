@@ -15,6 +15,7 @@
 #include <cmath>
 #include <filesystem>
 #include <optional>
+#include <thread>
 
 namespace zero::qwen_image {
 namespace {
@@ -96,14 +97,45 @@ uint64_t decoder_memory(const GenerateOptions& o) { return (uint64_t(1)<<30)+uin
   return out;
 }
 
+// The diffusion model on the device.
+struct Diffusion {
+  DitConfig config;
+  std::unique_ptr<DitGpu> gpu;
+};
+
+[[nodiscard]] Result<Diffusion> load_diffusion(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
+                                               uint32_t rows, std::span<const DitImage> images) {
+  ZERO_ASSIGN(file,GgufFile::open(o.diffusion_model));
+  ZERO_ASSIGN(weights,load_dit(file.tensors(),{file.data(),file.mapped_size()}));
+  ZERO_ASSIGN(gpu,DitGpu::create(context,kernels,weights,rows,o.height/16,o.width/16,images));
+  return Diffusion{weights.config,std::move(gpu)};
+}
+
+// The diffusion model loading beside the text encoder.
+struct EarlyLoad {
+  std::optional<Result<Diffusion>> result;
+  std::jthread thread;  // last: it ends before `result` goes away
+};
+
+uint64_t latent_tokens(std::span<const DitImage> images) {
+  uint64_t tokens=0;
+  for (const auto& image:images) tokens+=uint64_t(image.height)*image.width;
+  return tokens;
+}
+
+// Called with the DiT's row count and pictures as soon as the prompt is tokenized.
+using Tokenized=std::function<Status(uint32_t rows, const std::vector<DitImage>&)>;
+
 // The prompt's rows, and where the pictures lie among them.
 struct Conditioning {
   std::vector<float> rows;
+  uint32_t count{};  // rows, one a token
   std::vector<DitImage> images;
 };
 
 [[nodiscard]] Result<Conditioning> encode(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
-                                          std::span<const Reference> references, const Progress& progress) {
+                                          std::span<const Reference> references, const Progress& progress,
+                                          const Tokenized& tokenized) {
   if (!progress("encoding the prompt",0,0)) return failure("cancelled");
   ZERO_CHECK(fits("the text encoder",text_memory));
   StageTrace trace(o);
@@ -121,35 +153,41 @@ struct Conditioning {
     // The DiT's rows begin after the dropped ones, and its pictures have 2x2 latent tokens a cell.
     out.images.push_back({prompt.pictures[i]-prompt.drop,images[i].height*2,images[i].width*2});
   }
+  ZERO_CHECK(tokenized(static_cast<uint32_t>(prompt.tokens.size()-prompt.drop),out.images));
   ZERO_ASSIGN(encoder,TextGpu::create(context,kernels,weights,static_cast<uint32_t>(prompt.tokens.size())));
   trace.loaded();
   ZERO_ASSIGN(conditioning,encoder->encode(prompt.tokens,prompt.drop,images,trace.on()));
   ZERO_CHECK(trace.finish("text_encoder",prompt.tokens.size(),"token"));
   out.rows=std::move(conditioning);
+  out.count=static_cast<uint32_t>(prompt.tokens.size()-prompt.drop);
   return out;
 }
 
 [[nodiscard]] Result<std::vector<float>> denoise(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
                                                  const Conditioning& conditioning, std::span<const float> references,
-                                                 const Progress& progress) {
+                                                 EarlyLoad& early, const Progress& progress) {
   if (!progress("loading the diffusion model",0,0)) return failure("cancelled");
-  uint64_t reference_tokens=0;
-  for (const auto& image:conditioning.images) reference_tokens+=uint64_t(image.height)*image.width;
-  ZERO_ASSIGN(need,diffusion_memory(o,reference_tokens));
-  ZERO_CHECK(fits("the diffusion model",need));
   StageTrace trace(o);
-  ZERO_ASSIGN(file,GgufFile::open(o.diffusion_model));
-  ZERO_ASSIGN(weights,load_dit(file.tensors(),{file.data(),file.mapped_size()}));
+  Diffusion model;
+  if (early.thread.joinable()) early.thread.join();
+  if (early.result) {
+    if (!*early.result) return std::unexpected(early.result->error());
+    model=std::move(**early.result);
+  } else {
+    ZERO_ASSIGN(need,diffusion_memory(o,latent_tokens(conditioning.images)));
+    ZERO_CHECK(fits("the diffusion model",need));
+    ZERO_ASSIGN(loaded,load_diffusion(context,kernels,o,conditioning.count,conditioning.images));
+    model=std::move(loaded);
+  }
+  const std::unique_ptr<DitGpu>& dit=model.gpu;
   const uint32_t height=o.height/16, width=o.width/16;
-  std::vector<float> noise(size_t(weights.config.latent_channels)*height*width);
+  std::vector<float> noise(size_t(model.config.latent_channels)*height*width);
   philox_normal(o.seed,noise);
   std::vector<float> sigmas=turbo_sigmas();
   if (o.flux_schedule) {
     ZERO_ASSIGN(shifted,shifted_sigmas(o.steps,height*width));
     sigmas=std::move(shifted);
   }
-  ZERO_ASSIGN(dit,DitGpu::create(context,kernels,weights,
-      static_cast<uint32_t>(conditioning.rows.size()/weights.config.context),height,width,conditioning.images));
   trace.loaded();
   ZERO_CHECK(dit->prefix(conditioning.rows,references,trace.on()));
   ZERO_CHECK(dit->set_latent(noise));
@@ -194,11 +232,23 @@ Result<std::vector<uint8_t>> generate(ZeContext& context, const std::string& ker
     ZERO_ASSIGN(seen,look(context,kernels,o,progress));
     references=std::move(seen);
   }
-  ZERO_ASSIGN(conditioning,encode(context,kernels,o,references,progress));
+  // The diffusion model is the longest load, and the GPU is busy with the text meanwhile: it loads beside the text
+  // encoder when both fit, and after it otherwise. Not while tracing, which counts each stage by itself.
+  EarlyLoad early;
+  const Tokenized tokenized=[&](uint32_t rows, const std::vector<DitImage>& images) -> Status {
+    if (!o.trace_graph.empty()) return {};
+    ZERO_ASSIGN(need,diffusion_memory(o,latent_tokens(images)));
+    if (!fits("both models",text_memory+need)) return {};
+    early.thread=std::jthread([&early,&context,&kernels,&o,rows,images] {
+      early.result=load_diffusion(context,kernels,o,rows,images);
+    });
+    return {};
+  };
+  ZERO_ASSIGN(conditioning,encode(context,kernels,o,references,progress,tokenized));
   // The DiT takes their latents one after another, in the pictures' order.
   std::vector<float> latents;
   for (const auto& reference:references) latents.insert(latents.end(),reference.latent.begin(),reference.latent.end());
-  ZERO_ASSIGN(latent,denoise(context,kernels,o,conditioning,latents,progress));
+  ZERO_ASSIGN(latent,denoise(context,kernels,o,conditioning,latents,early,progress));
   return decode(context,kernels,o,latent,progress);
 }
 }

@@ -1,5 +1,6 @@
 #include "core/test_support.hpp"
 #include "reference/qwen-image/vae.hpp"
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <list>
@@ -116,6 +117,19 @@ void decoder() {
   test_require(!load_vae_decoder(model.tensors),"a missing tensor is rejected");
 }
 
+// BF16 weights, wide enough to be widened in several pieces: every value in its place.
+void bf16() {
+  Model model;
+  std::vector<uint16_t> bits(4*40001);
+  for (size_t i=0;i<bits.size();++i) bits[i]=static_cast<uint16_t>((i*2654435761u)>>13);
+  for (auto& t:model.tensors)
+    if (t.name=="conv2.weight") t={t.name,"BF16",{4,40001,1,1,1},{reinterpret_cast<const uint8_t*>(bits.data()),bits.size()*2}};
+  const auto vae=test_value(load_vae_decoder(model.tensors));
+  test_require(vae.post_quant.weight.size()==bits.size(),"count");
+  for (size_t i=0;i<bits.size();++i)
+    test_require(std::bit_cast<uint32_t>(vae.post_quant.weight[i])==uint32_t(bits[i])<<16,"BF16 value "+std::to_string(i));
+}
+
 void encoder() {
   Model model=Model::encoder();
   for (size_t i=0;i<4;++i) {
@@ -158,4 +172,5 @@ int main() {
   encoder();
   shift_and_pad();
   decoder();
+  bf16();
 }

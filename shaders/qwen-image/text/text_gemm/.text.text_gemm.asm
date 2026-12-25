@@ -3,6 +3,8 @@
 // rows 0-7 before 8-15. Activations: per 8 tokens and 32 columns the high then the low bytes of tokens 0-3, then of tokens 4-7.
 // Threads 2n and 2n + 1 share the activations: the even one loads tokens 0-3, the odd one 4-7, and dpasw takes the other four
 // from the neighbour. No jump may go different ways in a pair: all depend on m, k and the token block only.
+// Grid (p, n / 32, passes) for p token blocks a pass (argument r2.1): token block = z p + x. A group re-reads all activations of its
+// token block, so a pass takes only as many blocks as keep theirs in the L2 while every output block goes by.
 // r6..37 products, r38..53 weights, r54..55 their scales, r56..63 the tokens' scales, r64..127 activations (8 registers a
 // tile of 8 tokens), r128..255 sums (token t: r128+t for rows 0-7, r192+t for rows 8-15).
 // $0..7 activations, $8 token scales, $9 weight scales, $10 weights, $11..14 products, $15 prefetch.
@@ -20,18 +22,23 @@ L0:
 (W)     shl (1|M0) r3.1<1>:ud r0.6<0;1,0>:ud 1:w
 (W)     add (1|M0) r3.1<1>:ud r3.1<0;1,0>:ud r3.0<0;1,0>:ud {A@1}
 (W)     shr (1|M0) r3.2<1>:ud r1.7<0;1,0>:ud 5:w
-(W)     shl (1|M0) r3.3<1>:ud r0.1<0;1,0>:ud 6:w
+(W)     mul (1|M0) r3.3<1>:ud r0.7<0;1,0>:ud r2.2<0;1,0>:uw
+(W)     add (1|M0) r3.3<1>:ud r3.3<0;1,0>:ud r0.1<0;1,0>:ud {A@1}
+(W)     shl (1|M0) r3.3<1>:ud r3.3<0;1,0>:ud 6:w {A@1}
+// the last pass may have fewer blocks than the grid: nothing to do past the tokens
+(W)     cmp (1|M0) (ge)f0.0 null<1>:ud r3.3<0;1,0>:ud r1.6<0;1,0>:ud {A@1}
+(W&f0.0) jmpi LEnd
 (W)     add (1|M0) r3.4<1>:ud r1.6<0;1,0>:ud 15:uw
 (W)     and (1|M0) r3.4<1>:ud r3.4<0;1,0>:ud 0xFFFFFFF0:ud {A@1}
-(W)     mov (1|M0) a0.0<1>:ud r2.2<0;1,0>:ud {A@1}
-(W)     mov (1|M0) a0.1<1>:ud r2.3<0;1,0>:ud {A@1}
-(W)     mov (1|M0) a0.2<1>:ud r2.4<0;1,0>:ud {A@1}
+(W)     mov (1|M0) a0.0<1>:ud r2.3<0;1,0>:ud {A@1}
+(W)     mov (1|M0) a0.1<1>:ud r2.4<0;1,0>:ud {A@1}
+(W)     mov (1|M0) a0.2<1>:ud r2.5<0;1,0>:ud {A@1}
 // r4.1 the first output's offset, r4.2 bytes a token, r4.3 live tokens
 (W)     mul (1|M0) r4.1<1>:ud r3.3<0;1,0>:ud r2.0<0;1,0>:uw {A@1}
 (W)     shl (1|M0) r4.4<1>:ud r3.1<0;1,0>:ud 4:w {A@1}
 (W)     add (1|M0) r4.1<1>:ud r4.1<0;1,0>:ud r4.4<0;1,0>:ud {A@1}
 (W)     shl (1|M0) r4.1<1>:ud r4.1<0;1,0>:ud 2:w {A@1}
-(W)     add (1|M0) r4.1<1>:ud r4.1<0;1,0>:ud r2.1<0;1,0>:ud {A@1}
+(W)     add (1|M0) r4.1<1>:ud r4.1<0;1,0>:ud r2.2<0;1,0>:ud {A@1}
 (W)     shl (1|M0) r4.2<1>:ud r2.0<0;1,0>:ud 2:w {A@1}
 (W)     add (1|M0) r4.3<1>:d r1.6<0;1,0>:d -r3.3<0;1,0>:d {A@1}
 (W)     sel (1|M0) (lt)f0.0 r4.3<1>:ud r4.3<0;1,0>:ud 64:uw {A@1}

@@ -1,6 +1,7 @@
 // Weights and activation buffers on the device.
 #include "format/qwen4_decode.hpp"
 #include "qwen-image/dit_gpu_state.hpp"
+#include <algorithm>
 #include <bit>
 
 namespace zero::qwen_image {
@@ -15,20 +16,18 @@ namespace {
 }
 }
 
-Result<ZeBuffer*> DitGpu::State::device(size_t bytes) {
-  ZERO_ASSIGN(buffer,ZeBuffer::create(*context,bytes,ZeMemory::device));
+Result<ZeBuffer*> DitGpu::State::device(size_t bytes, ZeMemory memory) {
+  ZERO_ASSIGN(buffer,ZeBuffer::create(*context,bytes,memory));
   device_total+=bytes;
   buffers.push_back(std::move(buffer));
   return &buffers.back();
 }
 
-Result<DitGpu::State::Tiled> DitGpu::State::upload(Result<TiledWeight> made) {
+Result<DitGpu::State::Tiled> DitGpu::State::upload(Result<TiledShape> made, const ZeBuffer& staged) {
   if (!made) return std::unexpected(made.error());
-  TiledWeight& tiled=*made;
-  ZERO_ASSIGN(buffer,device(tiled.words.size()*4));
-  ZERO_CHECK(context->copy(buffer->mapped(),tiled.words.data(),buffer->size()));
-  staging=std::move(tiled.words);
-  return Tiled{buffer,tiled.rows,tiled.columns,tiled.type};
+  ZERO_ASSIGN(buffer,device(made->word_count*4,ZeMemory::device_unfilled));  // the copy writes all of it
+  ZERO_CHECK(context->copy(buffer->mapped(),staged.mapped(),buffer->size()));
+  return Tiled{buffer,made->rows,made->columns,made->type};
 }
 
 Result<DitGpu::State::Dense> DitGpu::State::upload_dense(const Matrix& w) {
@@ -74,15 +73,21 @@ Status DitGpu::State::upload_weights(const DitWeights& w) {
   std::ranges::fill(row,1.0f);
   ZERO_CHECK(constant(ones,row.data(),row.size()*4));
   ZERO_CHECK(constant(minus_one,&minus,4));
+  // Each weight is tiled into host memory, which the GPU copies from 4.5 times faster than from ordinary memory.
+  size_t largest=1;
+  for (const DitBlock& from:w.blocks)
+    largest=std::max({largest,tiled_words(from.to_q,3),tiled_words(from.to_out),tiled_words(from.gate_up),tiled_words(from.out)});
+  ZERO_ASSIGN(staged,ZeBuffer::create(*context,largest*4,ZeMemory::host));
+  const std::span<uint32_t> tiles{staged.data<uint32_t>(),largest};
   for (const DitBlock& from:w.blocks) {
     Block b;
     if (from.gate_up.type!=GgufType::Q4_K && from.gate_up.type!=GgufType::Q8_0)
       return failure("Qwen-Image DiT: gate and up have to be Q4_K or Q8_0",ErrorCode::unsupported);
     const Matrix *const heads[]={&from.to_q,&from.to_k,&from.to_v}, *const out[]={&from.to_out}, *const down[]={&from.out};
-    ZERO_ASSIGN(qkv,upload(tile_weight(heads,std::move(staging))));
-    ZERO_ASSIGN(mixed,upload(tile_weight(out,std::move(staging))));
-    ZERO_ASSIGN(up,upload(tile_gate_up(from.gate_up,std::move(staging))));
-    ZERO_ASSIGN(narrow,upload(tile_weight(down,std::move(staging))));
+    ZERO_ASSIGN(qkv,upload(tile_weight(heads,tiles),staged));
+    ZERO_ASSIGN(mixed,upload(tile_weight(out,tiles),staged));
+    ZERO_ASSIGN(up,upload(tile_gate_up(from.gate_up,tiles),staged));
+    ZERO_ASSIGN(narrow,upload(tile_weight(down,tiles),staged));
     ZERO_ASSIGN(norms,decode(from.norm_q));
     ZERO_ASSIGN(key_norm,decode(from.norm_k));
     norms.insert(norms.end(),key_norm.begin(),key_norm.end());
@@ -92,7 +97,6 @@ Status DitGpu::State::upload_weights(const DitWeights& w) {
     b.prefix=keys;
     blocks.push_back(b);
   }
-  staging={};
   return {};
 }
 

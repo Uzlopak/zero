@@ -2,6 +2,7 @@
 // What TextGpu's weight loading and recording share.
 #include "qwen-image/text_gpu.hpp"
 #include "runner/kernel.hpp"
+#include <array>
 #include <deque>
 #include <optional>
 #include <vector>
@@ -13,21 +14,26 @@ struct TextGpu::State {
   const TextWeights* weights{};
   std::vector<Qwen4ZeKernel> loaded;
   std::deque<ZeBuffer> buffers;  // ZeArg keeps their addresses, which a deque does not move
-  std::vector<uint32_t> staging;  // tiled weights on their way to the device
   size_t device_total{};
   uint32_t tokens{};
-  std::optional<ZeBatch> embed_run, layer_run;
+  size_t pass_bytes{};  // TextGpu::kPassBytes
+  std::optional<ZeBatch> embed_run;
   ZeBuffer ids;        // shared
   ZeBuffer positions;  // shared, [tokens][8][8]: block i has the position of pair 8l + i of a head in place l
-  // One layer's weights.
-  ZeBuffer *wq{}, *wk{}, *wv{}, *wo{}, *wup{}, *wdown{}, *attn_norm{}, *q_norm{}, *k_norm{}, *ffn_norm{}, *table{};
+  // One layer's weights, in host memory. There are two sets: the host fills one while the GPU reads the other.
+  struct Weights { ZeBuffer *q{}, *k{}, *v{}, *o{}, *up{}, *down{}, *attn_norm{}, *q_norm{}, *k_norm{}, *ffn_norm{}; };
+  std::array<Weights,2> sets;
+  std::array<std::optional<ZeBatch>,2> layer_run;  // one recording for each set
+  ZeBuffer* table{};  // the embedding
   // Activations.
   ZeBuffer *x{}, *normed{}, *words{}, *wide{}, *keys{}, *values{}, *mixed{}, *operand_q{}, *operand_k{}, *operand_v{};
 
   [[nodiscard]] Result<ZeBuffer*> device(size_t bytes);
   [[nodiscard]] Status allocate();
-  [[nodiscard]] Status load_layer(const TextBlock&);
+  // Writes host memory only, so it may run beside a batch on the GPU.
+  [[nodiscard]] static Status load_layer(const TextBlock&, const Weights&);
   [[nodiscard]] Status record();
+  [[nodiscard]] Status record_layer(size_t set);
   [[nodiscard]] Status place(std::span<const TextImage>);
   // x += the pictures' DeepStack rows after this layer.
   [[nodiscard]] Status add_deep(std::span<const TextImage>, size_t layer);

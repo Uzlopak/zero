@@ -1,7 +1,37 @@
 # text_gemm
 
 The text encoder's projections (Q8_0 weights, INT16 activations): six a layer, 217 MB of weights, 36 layers.
-It takes 0.24 s of a 276 s image at 1024 x 1024 (`zero image --trace-graph`, 2026-12-24), so tuning it hardly changes the time of an image.
+For a picture from text alone it takes 0.24 s of a 276 s image at 1024 x 1024 (`zero image --trace-graph`, 2026-12-24). With
+input pictures the prompt has thousands of tokens and it was 18.6 s of an edit with three (`token-passes` below).
+
+## `token-passes` (2026-12-25)
+
+A prompt with pictures has about 1,100 tokens a 1024x1024 picture, and `loads-ahead` then slowed down far more than the token
+count grew: 510 ms a layer at 3,072 tokens. The grid's x is the block of 64 tokens and goes by fastest, so all token blocks
+were in flight together, and every block of 32 output rows read all their activations again: 26 MB at 3,072 tokens, against
+an L2 cache of 8 MB. Gate and up alone read 768 times that, 19.7 GB, which at 69.5 GB/s is the 280 ms measured.
+
+`token-passes/kernel` is `loads-ahead` with a third grid dimension: the token blocks are taken in passes, all output rows for
+the blocks of one pass, then the next. The pass size is a new argument, so the folder is not under `variants/`. It gives the
+bits of `loads-ahead`. A layer in ms, `timing/layer.cpp` with `mb=X` (X MB of activations a pass), median of 7:
+
+| Tokens | `loads-ahead` | 2 MB | 4 MB | 7 MB |
+|---:|---:|---:|---:|---:|
+| 512 | 10.4 | 12.8 | 13.2 | 10.1 |
+| 1,024 | 40.2 | 25.3 | 23.1 | 22.2 |
+| 3,072 | 510.7 | 78.5 | 66.0 | 65.0 |
+
+A second run for the pass size, in ms:
+
+| Tokens | `loads-ahead` | 4 MB | 6 MB | 7 MB |
+|---:|---:|---:|---:|---:|
+| 768 | 21.9 | 18.4 | 20.0 | 18.0 |
+| 896 | 30.0 | 20.0 | 19.7 | 20.9 |
+| 1,536 | 145.7 | 34.5 | 32.8 | 33.0 |
+
+7 MB ships (`TextGpu::kPassBytes`); passes were never slower than `loads-ahead` from 512 tokens on.
+Passes that are too small read the weights once more each, hence the loss with 2 and 4 MB at 512 tokens. The DiT's `dit_proj_*`
+and `dit_swiglu` already take their tokens in passes of 512.
 
 ## State (2026-12-24)
 

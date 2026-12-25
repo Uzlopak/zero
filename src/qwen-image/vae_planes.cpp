@@ -1,4 +1,6 @@
+#include "core/parallel.hpp"
 #include "qwen-image/vae_planes.hpp"
+#include <algorithm>
 
 namespace zero::qwen_image {
 Result<std::vector<float>> to_planes(const Planes& p, std::span<const float> planar) {
@@ -30,9 +32,12 @@ Result<PackedConv> pack_conv(const Conv& c) {
     return failure("Qwen-Image VAE: convolution shapes differ",ErrorCode::validation);
   const size_t tiles=(c.outputs+15)/16, groups=c.inputs/16;
   PackedConv out{std::vector<_Float16>(tiles*taps*groups*2*64*2),std::vector<float>(tiles*16,0.0f)};
-  size_t at=0;
-  for (size_t tile=0;tile<tiles;++tile)
-    for (size_t tap=0;tap<taps;++tap)
+  // Each tile and tap fills a stretch of its own.
+  const size_t stretch=groups*256;
+  ZERO_CHECK(parallel_ranges(tiles*taps,std::max(size_t(1),(size_t(1)<<16)/stretch),[&](size_t first,size_t last)->Status {
+    for (size_t piece=first;piece<last;++piece) {
+      const size_t tile=piece/taps, tap=piece%taps;
+      size_t at=piece*stretch;
       for (size_t g=0;g<groups;++g)
         for (size_t upper=0;upper<2;++upper)
           for (size_t i=0;i<8;++i)
@@ -41,6 +46,9 @@ Result<PackedConv> pack_conv(const Conv& c) {
                 const size_t o=tile*16+upper*8+lane, in=g*16+2*i+half;
                 out.weights[at++]=o<c.outputs?static_cast<_Float16>(c.weight[(o*c.inputs+in)*taps+tap]):_Float16(0);
               }
+    }
+    return {};
+  }));
   for (size_t o=0;o<c.outputs;++o) out.bias[o]=c.bias[o];
   return out;
 }

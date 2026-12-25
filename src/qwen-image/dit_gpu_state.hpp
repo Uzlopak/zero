@@ -23,7 +23,6 @@ struct DitGpu::State {
   ZeContext* context{};
   std::vector<Qwen4ZeKernel> loaded;
   std::deque<ZeBuffer> buffers;  // ZeArg keeps their addresses, which a deque does not move
-  std::vector<uint32_t> staging;  // tiled weights on their way to the device
   size_t device_total{};
   DitConfig config;
   uint32_t rows_in{}, text{}, height{}, width{}, image{};  // the encoder's rows; tokens of the prefix and the image
@@ -49,8 +48,9 @@ struct DitGpu::State {
   // Constants for them: all ones; [8][hidden] with ones in row 5 or 7; the scalar -1.
   ZeBuffer *ones{}, *first_gate{}, *second_gate{}, *minus_one{};
 
-  [[nodiscard]] Result<ZeBuffer*> device(size_t bytes);
-  [[nodiscard]] Result<Tiled> upload(Result<TiledWeight>);
+  [[nodiscard]] Result<ZeBuffer*> device(size_t bytes, ZeMemory memory=ZeMemory::device);
+  // Copies the weight tiled at the front of `staged` into device memory of its own.
+  [[nodiscard]] Result<Tiled> upload(Result<TiledShape>, const ZeBuffer& staged);
   [[nodiscard]] Result<Dense> upload_dense(const Matrix&);
   [[nodiscard]] Result<ZeBuffer*> upload_vector(const Matrix&);
   [[nodiscard]] Status upload_weights(const DitWeights&);

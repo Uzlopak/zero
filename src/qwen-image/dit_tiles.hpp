@@ -18,12 +18,23 @@ struct TiledWeight {
   GgufType type{GgufType::Q4_K};
   std::vector<uint32_t> words;
 };
-// `reuse` is an old result's memory: fresh pages for every matrix cost more than the tiling.
-// The matrices one below the other: q, k and v for dit_heads. Same type and width, rows a multiple of 64.
-[[nodiscard]] Result<TiledWeight> tile_weight(std::span<const Matrix* const>, std::vector<uint32_t> reuse={});
+// What was written into the caller's memory.
+struct TiledShape {
+  uint32_t rows{}, columns{};
+  GgufType type{GgufType::Q4_K};
+  size_t word_count{};
+};
+// Words the tiles of `parts` matrices of this one's shape take; 0 for a type the kernels do not take.
+[[nodiscard]] size_t tiled_words(const Matrix&, size_t parts=1);
+// The matrices one below the other: q, k and v for dit_heads. Same type and width, rows a multiple of 64. Written to the
+// front of `out`, which may be host memory the GPU copies from.
+[[nodiscard]] Result<TiledShape> tile_weight(std::span<const Matrix* const>, std::span<uint32_t> out);
+[[nodiscard]] Result<TiledWeight> tile_weight(std::span<const Matrix* const>);
 // Each 64 rows are 32 gate rows and the 32 up rows of the same channels, for dit_swiglu. The matrix holds all gates first.
-[[nodiscard]] Result<TiledWeight> tile_gate_up(const Matrix&, std::vector<uint32_t> reuse={});
+[[nodiscard]] Result<TiledShape> tile_gate_up(const Matrix&, std::span<uint32_t> out);
+[[nodiscard]] Result<TiledWeight> tile_gate_up(const Matrix&);
 // Q8_0 rows for text_gemm: per 16 rows and 32 columns the rows' scales as floats, then for rows 0-7 and then 8-15 dword
-// d * 8 + l = columns 4d..4d+3 of row l.
-[[nodiscard]] Result<std::vector<uint32_t>> tile_q8(const Matrix&, std::vector<uint32_t> reuse={});
+// d * 8 + l = columns 4d..4d+3 of row l. Written to the front of `out`, which may be host memory the GPU copies from; returns
+// the words written.
+[[nodiscard]] Result<size_t> tile_q8(const Matrix&, std::span<uint32_t> out);
 }

@@ -64,24 +64,23 @@ Layout layout(GgufType type) {
   return type==GgufType::Q8_0?Layout{34,32,576}:type==GgufType::Q5_K?Layout{176,256,448}:Layout{144,256,384};
 }
 
-template<class Row> Result<TiledWeight> tile(GgufType type, uint32_t rows, uint32_t columns, std::vector<uint32_t> reuse, Row row) {
+template<class Row> Result<TiledShape> tile(GgufType type, uint32_t rows, uint32_t columns, std::span<uint32_t> out, Row row) {
   const auto [bytes,block,size]=layout(type);
-  const size_t blocks=columns/block, pieces=columns/32;
-  TiledWeight out{rows,columns,type,std::move(reuse)};
-  out.words.resize(size_t(rows/64)*pieces*size);
+  const size_t blocks=columns/block, pieces=columns/32, words=size_t(rows/64)*pieces*size;
+  if (words>out.size()) return failure("Qwen-Image: the tiled weight does not fit",ErrorCode::validation);
   ZERO_CHECK(parallel_ranges(rows/64,1,[&](size_t first,size_t last)->Status {
     for (size_t r=first;r<last;++r)
       for (size_t i=0;i<64;++i) {
         const uint8_t* from=row(r,i);
         for (size_t b=0;b<blocks;++b) {
-          uint32_t* to=out.words.data()+(r*pieces+b*(block/32))*size;
+          uint32_t* to=out.data()+(r*pieces+b*(block/32))*size;
           if (type==GgufType::Q8_0) tile_q8_block(from+b*bytes,i/8,i%8,to);
           else tile_block(from+b*bytes,type==GgufType::Q5_K,i/8,i%8,to,size);
         }
       }
     return {};
   }));
-  return out;
+  return TiledShape{rows,columns,type,words};
 }
 
 Status check(const Matrix& w) {
@@ -94,7 +93,13 @@ Status check(const Matrix& w) {
 }
 }
 
-Result<TiledWeight> tile_weight(std::span<const Matrix* const> parts, std::vector<uint32_t> reuse) {
+size_t tiled_words(const Matrix& w, size_t parts) {
+  if (w.type!=GgufType::Q4_K && w.type!=GgufType::Q5_K && w.type!=GgufType::Q8_0) return 0;
+  return w.rows*parts/64*(w.columns/32)*layout(w.type).size;
+}
+
+namespace {
+Status check_parts(std::span<const Matrix* const> parts) {
   if (parts.empty()) return failure("Qwen-Image: no weight to tile",ErrorCode::validation);
   const Matrix& w=*parts[0];
   for (const Matrix* part:parts) {
@@ -102,27 +107,57 @@ Result<TiledWeight> tile_weight(std::span<const Matrix* const> parts, std::vecto
     if (part->type!=w.type || part->rows!=w.rows || part->columns!=w.columns)
       return failure("Qwen-Image: q, k and v differ in type or shape",ErrorCode::unsupported);
   }
+  return {};
+}
+
+Status check_gate_up(const Matrix& w) {
+  ZERO_CHECK(check(w));
+  if (w.rows%128) return failure("Qwen-Image: the MLP's width is not a multiple of 64",ErrorCode::unsupported);
+  return {};
+}
+
+// A fresh vector for the tiles, filled by `into`.
+template<class Into> Result<TiledWeight> owned(size_t words, Into into) {
+  std::vector<uint32_t> out(words);
+  ZERO_ASSIGN(shape,into(std::span<uint32_t>(out)));
+  return TiledWeight{shape.rows,shape.columns,shape.type,std::move(out)};
+}
+}
+
+Result<TiledShape> tile_weight(std::span<const Matrix* const> parts, std::span<uint32_t> out) {
+  ZERO_CHECK(check_parts(parts));
+  const Matrix& w=*parts[0];
   const size_t row_bytes=w.raw.size()/w.rows, tiles=w.rows/64;
-  return tile(w.type,static_cast<uint32_t>(w.rows*parts.size()),w.columns,std::move(reuse),[&](size_t r,size_t i) {
+  return tile(w.type,static_cast<uint32_t>(w.rows*parts.size()),w.columns,out,[&](size_t r,size_t i) {
     return parts[r/tiles]->raw.data()+(r%tiles*64+i)*row_bytes;
   });
 }
 
-Result<TiledWeight> tile_gate_up(const Matrix& w, std::vector<uint32_t> reuse) {
-  ZERO_CHECK(check(w));
-  if (w.rows%128) return failure("Qwen-Image: the MLP's width is not a multiple of 64",ErrorCode::unsupported);
+Result<TiledWeight> tile_weight(std::span<const Matrix* const> parts) {
+  ZERO_CHECK(check_parts(parts));
+  return owned(tiled_words(*parts[0],parts.size()),[&](std::span<uint32_t> out) { return tile_weight(parts,out); });
+}
+
+Result<TiledShape> tile_gate_up(const Matrix& w, std::span<uint32_t> out) {
+  ZERO_CHECK(check_gate_up(w));
   const size_t row_bytes=w.raw.size()/w.rows;
-  return tile(w.type,w.rows,w.columns,std::move(reuse),[&](size_t r,size_t i) {
+  return tile(w.type,w.rows,w.columns,out,[&](size_t r,size_t i) {
     return w.raw.data()+((i<32?0:w.rows/2)+r*32+i%32)*row_bytes;
   });
 }
 
-Result<std::vector<uint32_t>> tile_q8(const Matrix& w, std::vector<uint32_t> out) {
+Result<TiledWeight> tile_gate_up(const Matrix& w) {
+  ZERO_CHECK(check_gate_up(w));
+  return owned(tiled_words(w),[&](std::span<uint32_t> out) { return tile_gate_up(w,out); });
+}
+
+Result<size_t> tile_q8(const Matrix& w, std::span<uint32_t> out) {
   const size_t blocks=w.columns/32;
   if (w.type!=GgufType::Q8_0) return failure("Qwen-Image: the text encoder kernels take Q8_0 weights",ErrorCode::unsupported);
   if (!w.rows || w.rows%16 || !blocks || w.columns%32 || w.raw.size()!=size_t(w.rows)*blocks*34)
     return failure("Qwen-Image: bad weight shape for tiling",ErrorCode::validation);
-  out.resize(size_t(w.rows/16)*blocks*144);
+  const size_t words=size_t(w.rows/16)*blocks*144;
+  if (words>out.size()) return failure("Qwen-Image: the tiled weight does not fit",ErrorCode::validation);
   ZERO_CHECK(parallel_ranges(w.rows/16,2,[&](size_t first,size_t last)->Status {
     for (size_t r=first;r<last;++r)
       for (size_t b=0;b<blocks;++b) {
@@ -136,6 +171,6 @@ Result<std::vector<uint32_t>> tile_q8(const Matrix& w, std::vector<uint32_t> out
       }
     return {};
   }));
-  return out;
+  return words;
 }
 }

@@ -33,8 +33,10 @@ The tables are for a picture from text alone; [Editing a picture](#editing-a-pic
 ## Stage 1: text encoder, once per image
 
 The prompt's tokens go through Qwen3-VL-8B (36 layers, Q8_0 weights). One
-layer's dispatches are recorded once and run 36 times, with the CPU copying that
-layer's weights into the same buffers before each run.
+layer's dispatches are recorded once for each of two sets of weight buffers and
+run 36 times, the sets taking turns: while the GPU runs a layer, the CPU tiles the
+next layer's weights into the other set. The buffers are host memory, which the
+kernels read as fast as device memory, so nothing is copied.
 
 ### Start
 
@@ -145,6 +147,10 @@ stops after `dit_heads`, as only its keys and values are read again.
 - Positions: `dit_rope` writes a table of cos and sin once per image, for the text
   and for the image.
 
+The DiT's weights are tiled once per image, one at a time, into host memory and copied
+from there to device memory. This starts as soon as the prompt is tokenized, beside the
+text encoder, when both models fit in memory (and not with `--trace-graph`).
+
 ## Stage 3: VAE decoder, once per image
 
 One recording, from the latent to RGBA pixels. Convolution inputs are FP16 and
@@ -252,6 +258,9 @@ The last stage does not halve: a 1×1 `vae_conv` adds its shortcut.
 
 The picture's rows replace the prompt's placeholder tokens, and rotary positions count rows and columns there.
 After each of the first three layers, one `dit_rows` adds the picture's extra features to its tokens.
+
+A 1024×1024 picture adds about a thousand tokens. `text_gemm` then takes the tokens in passes whose activations
+fit the L2 cache, all output rows for one pass before the next (`TextGpu::kPassBytes`).
 
 ### DiT
 

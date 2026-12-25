@@ -50,6 +50,12 @@ int main(int argc, char** argv) {
 
     const Matrix* parts[]={&w};
     const auto up_tiled=test_value(tile_gate_up(gate_up)), tiled=test_value(tile_weight(parts));
+    // Into the caller's memory: the same words, every one written, and memory that is too short is rejected.
+    std::vector<uint32_t> into(tiled_words(w),7u);
+    test_require(test_value(tile_weight(parts,std::span(into))).word_count==into.size() && into==tiled.words,"tiles in place");
+    test_require(!tile_weight(parts,std::span(into).first(into.size()-1)),"a weight that does not fit is rejected");
+    into.assign(tiled_words(gate_up),7u);
+    test_require(test_value(tile_gate_up(gate_up,std::span(into))).word_count==into.size() && into==up_tiled.words,"gate and up in place");
     const size_t m16=(size_t(c.m)+15)/16*16;
     const auto x=qwen4_test_upload(*context,start), more=qwen4_test_upload(*context,added), p=qwen4_test_upload(*context,factors);
     const auto up_words=qwen4_test_upload(*context,up_tiled.words), weights=qwen4_test_upload(*context,tiled.words);

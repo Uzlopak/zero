@@ -1,6 +1,8 @@
-// layer ROUNDS NAME=DIR:ROWS:LOCAL[:halves]...: GPU time of text_gemm's six projections of a text layer, each on weights of
+// layer ROUNDS NAME=DIR:ROWS:LOCAL[:halves][:mb=X]...: GPU time of text_gemm's six projections of a text layer, each on weights of
 // its own (L layers, about 217 MB each), and a bit compare of every output with the first version named.
-// ROWS: output rows a group; LOCAL: its size in x; halves: weights and activations in the order of loads-ahead/. T="32 128": the token counts. Run from the repository root.
+// ROWS: output rows a group; LOCAL: its size in x; halves: weights and activations in the order of loads-ahead/.
+// mb=X: the kernel with a grid of token passes and the extra argument (shipped since 2026-12-25, token-passes/), with X MB of
+// activations a pass; without it, a kernel without that argument (loads-ahead/). T="32 128": the token counts. Run from the repository root.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -12,7 +14,7 @@
 #include <string>
 using namespace zero;
 namespace {
-struct Version { std::string name; Qwen4ZeKernel kernel; uint32_t rows, local; bool halves; };
+struct Version { std::string name; Qwen4ZeKernel kernel; uint32_t rows, local; bool halves; double mb; };
 struct Projection { const char* name; uint32_t k, n; };
 constexpr Projection layer[]={{"query",4096,4096},{"key",4096,1024},{"value",4096,1024},{"output",4096,4096},{"gate+up",4096,24576},{"down",12288,4096}};
 size_t weight_bytes(const Projection& p) { return size_t(p.n)/8*(p.k/32)*288; }
@@ -46,7 +48,8 @@ int main(int argc,char** argv) {
   for (int i=2;i<argc;++i) {
     const std::string s=argv[i]; const auto a=s.find('='), b=s.find(':',a), d=s.find(':',b+1);
     test_require(a!=s.npos && b!=s.npos && d!=s.npos,"NAME=DIR:ROWS:LOCAL");
-    versions.push_back({s.substr(0,a),test_value(Qwen4ZeKernel::load(c,s.substr(a+1,b-a-1),"text_gemm")),uint32_t(atoi(s.c_str()+b+1)),uint32_t(atoi(s.c_str()+d+1)),s.find(":halves")!=s.npos});
+    versions.push_back({s.substr(0,a),test_value(Qwen4ZeKernel::load(c,s.substr(a+1,b-a-1),"text_gemm")),uint32_t(atoi(s.c_str()+b+1)),uint32_t(atoi(s.c_str()+d+1)),s.find(":halves")!=s.npos,
+        s.find(":mb=")==s.npos?0.0:atof(s.c_str()+s.find(":mb=")+4)});
   }
   std::vector<uint32_t> Ts; { std::istringstream in(getenv("T")?getenv("T"):"32 128"); uint32_t t; while (in>>t) Ts.push_back(t); }
   const uint32_t L=getenv("L")?atoi(getenv("L")):4, most=*std::ranges::max_element(Ts);
@@ -76,9 +79,15 @@ int main(int argc,char** argv) {
       size_t at=0;
       for (const auto& p:layer) {
         runs[q].push_back(test_value(ZeBatch::create(c,L)));
-        for (uint32_t l=0;l<L;++l)
-          test_ok(runs[q].back().add("k",versions[q].kernel.kernel,{(T+63)/64,p.n/versions[q].rows,1},{versions[q].local,1,1},
-              {versions[q].halves?wordsh:words,ZeArg(versions[q].halves?wh:w,l*one+at),y,ZeArg::u32(T),ZeArg::u32(p.k),ZeArg::u32(p.n)}));
+        const Version& v=versions[q];
+        const uint32_t blocks=(T+63)/64, pass=v.mb?std::max(1u,std::min(blocks,uint32_t(v.mb*1e6/(128.0*p.k)))):blocks;
+        for (uint32_t l=0;l<L;++l) {
+          const ZeArg x(v.halves?wordsh:words), weights(v.halves?wh:w,l*one+at);
+          if (v.mb) test_ok(runs[q].back().add("k",v.kernel.kernel,{pass,p.n/v.rows,(blocks+pass-1)/pass},{v.local,1,1},
+              {x,weights,y,ZeArg::u32(T),ZeArg::u32(p.k),ZeArg::u32(p.n),ZeArg::u32(pass)}));
+          else test_ok(runs[q].back().add("k",v.kernel.kernel,{blocks,p.n/v.rows,1},{v.local,1,1},
+              {x,weights,y,ZeArg::u32(T),ZeArg::u32(p.k),ZeArg::u32(p.n)}));
+        }
         test_ok(runs[q].back().prepare()); at+=weight_bytes(p);
       }
     }

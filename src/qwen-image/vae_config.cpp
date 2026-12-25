@@ -1,3 +1,4 @@
+#include "core/parallel.hpp"
 #include "format/qwen4_decode.hpp"
 #include "qwen-image/vae_config.hpp"
 #include <algorithm>
@@ -42,9 +43,11 @@ class Source {
       return failure("Qwen-Image VAE: bad size of "+name,ErrorCode::validation);
     std::vector<float> out(count);
     const size_t each=f32?4:2;
-    for (size_t i=0;i<count;++i)
-      ZERO_CHECK(qwen4_decode_row(f32?GgufType::F32:GgufType::BF16,t->bytes.subspan(i*each,each),
-                                  std::span(out).subspan(i,1)));
+    // A run of values a thread: a call for every value took 1.6 s for the decoder.
+    ZERO_CHECK(parallel_ranges(count,size_t(1)<<16,[&](size_t first,size_t last)->Status {
+      return qwen4_decode_row(f32?GgufType::F32:GgufType::BF16,t->bytes.subspan(first*each,(last-first)*each),
+                              std::span(out).subspan(first,last-first));
+    }));
     return out;
   }
   // [out, in, k, k], with an optional singleton temporal dimension before the spatial ones.

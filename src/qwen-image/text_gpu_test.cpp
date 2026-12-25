@@ -1,6 +1,7 @@
 // The text encoder on the GPU against the CPU reference, on a small random two-layer Q8_0 model with grouped
 // key heads. Also tile_q8 and text_embed, through it.
 #include "core/test_support.hpp"
+#include "qwen-image/dit_tiles.hpp"
 #include "qwen-image/text_gpu.hpp"
 #include "reference/qwen-image/text.hpp"
 #include "runner/test_support.hpp"
@@ -25,9 +26,9 @@ struct Model {
     bytes.push_back(qwen4_test_blocks(rng,size_t(rows)*columns/32,34,{0},scale));
     return {GgufType::Q8_0,bytes.back(),rows,columns};
   }
-  Model() {
+  explicit Model(uint32_t layers=2) {
     TextConfig& c=w.config;
-    c={2,256,4,2,128,256,64};
+    c={layers,256,4,2,128,256,64};
     w.embedding=q8(c.vocabulary,c.hidden,0.008f);
     for (uint32_t i=0;i<c.layers;++i) {
       TextBlock b;
@@ -54,6 +55,8 @@ int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen_image_text_gpu_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const Model model;
+  std::vector<uint32_t> short_of(8);
+  test_require(!tile_q8(model.w.blocks[0].q,short_of),"tiles that do not fit are rejected");
   for (const uint32_t length:{3u,21u,75u}) {
     auto gpu=test_value(TextGpu::create(*context,argv[1],model.w,length));
     for (int pass=0;pass<2;++pass) {
@@ -91,4 +94,22 @@ int main(int argc, char** argv) {
     }
     test_require(!gpu->encode(std::vector<uint32_t>(length+1),0),"a wrong prompt length is rejected");
   }
+  // text_gemm takes long prompts in passes of 64-token blocks. Passes must not change a bit: 200 tokens are four blocks,
+  // the last of them 8 tokens, taken at once, one by one and (with the narrower down projection) two by two.
+  std::vector<uint32_t> tokens(200);
+  for (auto& t:tokens) t=uint32_t(rng()%model.w.config.vocabulary);
+  auto whole=test_value(TextGpu::create(*context,argv[1],model.w,200));
+  auto passes=test_value(TextGpu::create(*context,argv[1],model.w,200,size_t(64)*model.w.config.hidden*2));
+  test_require(test_value(passes->encode(tokens,1))==test_value(whole->encode(tokens,1)),"passes change the hidden states");
+  // Two sets of weight buffers take turns, one tiled while the other is read: five layers use each set again, and a
+  // second prompt starts over.
+  const Model deep(5);
+  auto longer=test_value(TextGpu::create(*context,argv[1],deep.w,21));
+  tokens.resize(21);
+  const auto want=test_value(encode_text(deep.w,tokens,1));
+  const auto got=test_value(longer->encode(tokens,1));
+  const double error=relative(got,want);
+  std::cout<<"five layers: relative rms "<<error<<'\n';
+  test_require(error<2e-3,"hidden states of five layers differ from the reference");
+  test_require(test_value(longer->encode(tokens,1))==got,"a second prompt differs");
 }
