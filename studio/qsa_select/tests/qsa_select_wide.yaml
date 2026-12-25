@@ -1,0 +1,15 @@
+# qsa_select past one key window a thread (more than 4096 visible blocks: register-select reloads every pass),
+# at a long context's row of 16384 blocks. Three tokens: a part row, one with a tail of three and the full row.
+name: qsa_select-wide-test
+reference: qsa_select
+elements: 3
+buffers:
+  scores: {bytes: 196608, fill: edges}
+  steps: {bytes: 48, words: [40000,0,0,0, 17002,0,0,0, 65535,0,0,0]}
+  cells: {bytes: 24704}
+stages:
+  - kernel: qsa_select
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [scores, cells, steps, 512, 16384, 2052]
+outputs: [cells]

@@ -43,3 +43,44 @@ Without `require_disable_eufusion: true` the bits are the same, but it is slower
 Why: a copy without loads was 1.43x faster in pairs at 2,048 rows and 1.69x at 8,192, so the arithmetic gains, but it is only 9 of 66 us and
 27 of 248 us. The copy with only the loads was 1-2 % slower in pairs from 1,024 rows on, as in the whole kernel. With alternating loads pairs win only at
 2,048 x 512 (1.03x) and lose 0.6-3 % elsewhere.
+
+## 64-bit pointers and inline arguments (2026-12-25): `a64-compact-wl1` wins, not yet shipped
+
+Harness: `build/decode-tune/A/proj` (engine grids, 16 dispatches a batch with barriers, fresh weights each, 30 rounds), three runs, all alone. Speed over
+the shipped kernel; every variant has the same bits at the four shapes and in the three test cases.
+
+| Channels x rows (calls a token) | 2,048 x 512 (100) | 512 x 2,048 (40) | 4,096 x 2,048 (40) | 2,048 x 8,192 (10) |
+|---|---:|---:|---:|---:|
+| Shipped, us | 18.7-19.5 | 18.0-20.1 | 126.8-127.2 | 246.3-247.9 |
+| `a64-compact-wl1` | 1.059-1.066x | 1.069-1.085x | 1.006x | 1.001-1.004x |
+| `a64-compact` | 1.055-1.067x | 1.061-1.079x | 1.005-1.007x | 1.001-1.004x |
+| `a64-inline` | 1.058-1.067x | 1.073-1.077x | 1.005-1.007x | 1.002x |
+| `inline-args` (surfaces) | 1.023-1.031x | 1.014-1.018x | 1.002-1.003x | 1.000-1.001x |
+| `weights-l1-uncached` (surfaces) | 1.001-1.008x | 1.003-1.009x | 1.000-1.002x | 1.000-1.001x |
+| `store-stream` (surfaces) | 0.998-1.003x | 0.985-0.990x | 1.000-1.001x | 1.000-1.001x |
+| `shared-rows-dpasw` | 0.991-0.998x | 0.968-0.972x | 0.996-0.997x | 0.990-0.991x |
+
+- Winner: about 0.19 ms a token of 10.5. The two large shapes read 70-72 GB/s with their scales: memory sets the pace.
+- A dispatch costs a fixed part: 256 x 512 (one panel) takes 5.82 us shipped, 4.58 us with pointers (one run, 20 rounds). `inline-args` shows that about
+  half of the difference is the cross-thread load, the rest the surfaces.
+- Winner also exact with its buffers across a 4 GiB boundary (`--boundary 1` runs only `--kernels`, so it was run as the kernel itself). No GPU reset.
+- `{Compacted}` (`a64-compact`, 10,192 to 9,184 bytes): no measurable change.
+- `shared-rows-dpasw`: `dpasw` needs the shared operand repeated, so the activations become the repeated operand and the weights the per-lane one (one
+  gather a panel); EU fusion on. A thread loads four of the eight 32-channel activation blocks, but they lie 512 bytes apart: eight 32-byte loads a panel
+  instead of two gathers. The activations are 4 KB a token and hit L1, so halving them saves nothing. The 512 x 2,048 path multiplies one 32-byte row an
+  operand (`dpas.8x1`): there are no eight rows to split, and `dpasw` is verified on this GPU at 8x8 only.
+- To ship: copy `a64-compact-wl1`'s `.text` and `.ze_info` (stateless arguments, the pointers to words, weights and scales plus k and n inline). Arguments
+  and grids are unchanged; no host change.
+- Not tried: a general path with a row a lane (as the 512 x 2,048 path), fusing `q16_pack` or the gate and up projections, loading the next dispatch's
+  weights ahead.
+
+## Shipped (2026-12-25)
+
+`a64-compact-wl1` is now the kernel in `shaders/`; the surface version it replaced is `variants/shipped-surfaces`.
+In the model (NVFP4, 64 generated tokens, three alternating profiled pairs) its time relative to the unchanged `dense_q5k_row` and
+`dense_q6k_head` fell by 3.5 %, about 0.37 ms a token. `zero bench` (12 processes each, tg128) went from 22.78 to 22.96 t/s with
+`moe_iq4xs_row`'s change in the same build: +0.8 %, about 1.8 standard errors, after leaving out one run that a compile overlapped
+(+0.2 % with it). Data: `build/decode-tune/ab/` (not in Git). Full `ctest`: the only failures were another session's unfinished serve tests.
+
+Soak (2026-12-25): 80 rounds of 64 one-token steps after a 64-token prompt, NVFP4, and 20 rounds with f32: no round differs, and
+the logits hash equals the old kernels' (`build/decode-tune/ab/soak.cpp`).

@@ -1,17 +1,17 @@
-# One work-group of 32 rows: nearly all of the time is the start of a dispatch.
+# 64 rows (two work-groups of 32, eight threads): nearly all of the time is the start of a dispatch.
 name: dense_q5k_row-n32
 reference: dense_q5k_row
-elements: 32
+elements: 64
 buffers:
   x16: {bytes: 32768, fill: fp16}
   x16lo: {bytes: 32768, fill: fp16_low}
-  weights: {bytes: 45056, fill: fp16}
-  y: {bytes: 128}
+  weights: {bytes: 90112, fill: fp16}
+  y: {bytes: 256}
 stages:
   - kernel: dense_q5k_row
-    grid: [1, 1, 1]
+    grid: [2, 1, 1]
     group: [32, 1, 1]
     args: [x16, x16lo, weights, y]
     variants:
-      group-of-eight-threads: {grid: [1, 1, 1], group: [32, 1, 1]}
+      group-of-eight-threads: {grid: [1, 1, 1], group: [64, 1, 1]}
 outputs: [y]

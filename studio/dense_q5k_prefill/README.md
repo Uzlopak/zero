@@ -64,6 +64,11 @@ This predicts about 0.2 % for prompts. Not measured in the model.
 - `early-activation-loads` (2026-12-24): the second pair of activation loads of a tile starts as soon as the products have read the old values, 16 sums
   earlier. 0.99-1.01x at 512 tokens, 8,192 rows, 0.98-1.01x at 4,096 rows, 0.98-1.00x at 64 tokens; three runs each.
   Separate wait ids for the value and the error products cannot help: all of them read the same `r92`-`r107`, which the wait protects.
+- `dpasw-activations` (2026-12-25, **faster, not shipped yet**): the loop's 64 `dpas` are `dpasw`, so threads 2n and 2n + 1 share each activation tile.
+  A thread loads four of its eight token rows (128 B from shared local memory instead of 256, at `r6.7` = `r3.5` + 128 for the odd thread). Same bits,
+  also in the test case (70 tokens, 384 rows, half a row group). Speed against the shipped kernel, 40 rounds a run, alone on the GPU:
+  1.017-1.040x at 512 tokens, 8,192 rows (five runs), 1.017-1.032x at 4,096 rows (four runs, one more 0.98x with the clock unsteady), 1.008x at
+  64 tokens. It is 11.4 % of prompt GPU time (profile of 2026-12-25), so about 0.2 % of a prompt. Not measured with `zero bench`.
 
 So the time of the writes does not depend on when they happen. Nor on where: a contiguous 4 KB block a thread or 64 KB a group instead of lines 32 KB apart gave
 1-2 %, with 1 % for an unchanged copy, and would need another reader. Decoding is not the brake either: a copy without it was no faster.
@@ -179,3 +184,8 @@ modes (nvfp4 and f32: greedy, MTP, DFlash 2; nvfp4 sampled; f32 n-gram with MTP)
 | f32, 64 generated | 23.9 | 24.0 | 0.0 to +0.5 %, 3 rounds |
 | MTP nvfp4, code / prose | 33.8 / 22.8 | 34.0 / 22.9 | +0.2 to +1.1 %, 3 rounds each |
 | MTP f32, code / prose | 36.5 / 24.4 | 36.6 / 24.4 | -0.3 to +0.4 %, 3 rounds each |
+
+## Shipped (2026-12-25)
+
+`dpasw-activations` is now the kernel in `shaders/`; the one it replaced is `variants/shipped-dpas`. In the model the logits equal
+the old kernel's at prompts of 200, 1,000, 1,048 and 2,040 tokens with NVFP4 (200 and 1,048 with f32 too).

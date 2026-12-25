@@ -65,7 +65,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     }
   }
   if (width==1) {
-    for (const char* name:{"hc_down_decode","hc_up_mix_row","q8_xmx_row","dense_q5k_row","moe_router_decode","moe_router_block","f16_pack","moe_iq4xs_row","moe_q4k_row"}) {
+    for (const char* name:{"hc_down_decode","hc_up_mix_row","hc_up_mix_gdn_decode","q8_xmx_row","dense_q5k_row","moe_router_decode",
+         "moe_route_decode","moe_router_block","f16_pack","moe_iq4xs_row","moe_q4k_row","moe_combine_decode","pack_decode"}) {
       ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
       p->kernels_.emplace(name,std::move(kernel));
     }
@@ -184,6 +185,14 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       p->normalized_view_=std::move(view);
       p->buffers_[scratch.name]=&p->normalized_view_;
     } else p->buffers_[scratch.name]=p->buffers_.at(sizes[scratch.owner].name);
+  }
+  // moe_route_decode adds 256 to this count in every dispatch and takes each 256th arrival as the last, so it starts
+  // at zero and is never reset. A dispatch that stops halfway fails the sequence for good.
+  if (width==1) {
+    ZERO_ASSIGN(count,ZeBuffer::create(context,64,ZeMemory::device));
+    ZERO_CHECK(context.fill_zero(count.data<char>(),count.size()));
+    p->router_count_=std::move(count);
+    p->buffers_["router_count"]=&p->router_count_;
   }
 
   if (adjacent) {

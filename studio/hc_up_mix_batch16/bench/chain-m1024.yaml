@@ -1,0 +1,32 @@
+# hc_up_mix_batch16 and a reader of all its output behind it: what a store setting saves must not be paid by the next
+# kernel. f16_pack_tiled stands for that reader.
+name: hc_up_mix_batch16-chain-m1024
+reference: hc_up_mix_batch16
+elements: 2097152
+buffers:
+  x: {bytes: 1064960, fill: small}
+  weights: {bytes: 1736704, fill: fp16}
+  residual: {bytes: 33554432, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  norms: {bytes: 16384, fill: noise}
+  mixed: {bytes: 8388608}
+  words: {bytes: 4194304}
+  low: {bytes: 4194304}
+stages:
+  - kernel: hc_up_mix_batch16
+    grid: [32, 32, 1]
+    group: [64, 1, 1]
+    args: [x, weights, residual, w, norms, mixed, 1024, 2048, 256]
+  - kernel: f16_pack_tiled
+    grid: [2048, 1, 1]
+    group: [128, 1, 1]
+    args: [mixed, words, low, 1024, 2048]
+    variants:
+      rows1: {grid: [8192, 1, 1], group: [128, 1, 1]}
+      tile8: {grid: [1024, 1, 1], group: [128, 1, 1]}
+      tile8-grf256: {grid: [1024, 1, 1], group: [128, 1, 1]}
+      lines: {grid: [4, 128, 1], group: [128, 1, 1]}
+      lines-grf256: {grid: [4, 128, 1], group: [128, 1, 1]}
+      rows2: {grid: [2048, 1, 1], group: [128, 1, 1]}
+      rows4: {grid: [1024, 1, 1], group: [128, 1, 1]}
+outputs: [mixed]

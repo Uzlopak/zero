@@ -1,0 +1,15 @@
+# qsa_select keeping 7 of the blocks (an odd small k), noise scores: the exact-threshold stop and the output
+# offsets at a k the engine does not use. cells rows are qwen4_qsa_row(7) = 32 dwords.
+name: qsa_select-few-test
+reference: qsa_select
+elements: 5
+buffers:
+  scores: {bytes: 40960, fill: noise}
+  steps: {bytes: 80, words: [31,0,0,0, 100,0,0,0, 1000,0,0,0, 8191,0,0,0, 29,0,0,0]}
+  cells: {bytes: 768}
+stages:
+  - kernel: qsa_select
+    grid: [5, 1, 1]
+    group: [128, 1, 1]
+    args: [scores, cells, steps, 7, 2048, 32]
+outputs: [cells]

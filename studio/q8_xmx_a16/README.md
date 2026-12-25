@@ -103,3 +103,43 @@ shipped version, same bits, four shapes at 64, 256, 512 and 1,024 tokens:
 
 - Second activation pair moved between the weight loads, behind the first, second or fourth of them: 0.86-1.01x, 0.84-1.01x and 0.81-1.00x. The later, the slower.
 - Cache settings of the activation loads: 2 gave 0.69-0.98x, 3 (past L1) 0.64-1.04x, 7 0.89-0.99x, 4 no difference.
+
+## dpasw, 128-byte activation loads, weights a panel earlier (2026-12-25)
+
+A pair of threads covers the same tokens, so `dpasw.8x8` lets it share each activation tile: the even thread gives rows
+0..3 (tokens 0..3), the odd thread rows 4..7. The odd thread's activation address is moved 128 bytes on (subgroup id
+bit 0), and each thread then needs only 128 of a tile plane's 256 bytes. Weights, float work and `.ze_info` are unchanged.
+EU fusion must stay on and the group must have an even number of threads.
+
+New/old GPU time ratio as speed (above 1 is faster than the shipped kernel), `threads_in_pairs` 20 rounds, geometric mean
+of 16 shapes (K x N 4096x2048, 2048x8192, 2048x512, 512x2048, each at 64, 256, 512, 1024 tokens). All variants are exact on
+`q8_xmx_a16.yaml` and `-live.yaml`, and have no wrong word at the 16 shapes.
+
+| variant | what differs from shipped | speed |
+| --- | --- | --- |
+| `pair-tiles-dpasw` | `dpasw`, activation loads still 256 bytes | 0.994 |
+| `pair-tiles-dpasw-128` | and the mid-block activation loads 128 bytes | **1.048, 1.049** (1.047 with the GPU shared) |
+| `pair-tiles-dpasw-128-all` | and the first and loop-end loads 128 bytes; block 0 asks for its own token scales | 1.041 (1.040 shared) |
+| `pair-tiles-dpasw-128-wl1` | `-128` and weights L1-uncached | 0.933 |
+| `weights-l1-uncached` | weights L1-uncached only | 0.902 |
+| `two-panel-weights` | `-128-all` and the next panel's weights requested a panel earlier into a second set | 0.985 |
+
+`pair-tiles-dpasw-128` by shape, mean of its two runs with the GPU to itself:
+
+| K x N | 64 | 256 | 512 | 1024 tokens |
+| --- | --- | --- | --- | --- |
+| 4096x2048 | 1.000 | 1.078 | 1.084 | 1.102 |
+| 2048x8192 | 1.012 | 1.042 | 1.021 | 1.045 |
+| 2048x512 | 1.038 | 1.094 | 1.072 | 1.099 |
+| 512x2048 | 1.003 | 1.040 | 1.029 | 1.027 |
+
+It is also exact with its buffers across a 4 GiB boundary. Not checked in `zero bench`.
+
+- `two-panel-weights` shows the weight loads are not what the kernel waits for: a panel's time hides them already.
+- This GPU has 16 send tokens: IGA rejects `$16`. The two weight sets share `$4..$7` (one set is in flight at a time),
+  and the four extra loads fit only after the token scales moved to the top of block 0.
+
+## Shipped (2026-12-25)
+
+`pair-tiles-dpasw-128` is now the kernel in `shaders/`; the one it replaced is `variants/shipped-dpas`. The model gives the old
+logits bit for bit at prompts of 1,048 and 2,040 tokens, NVFP4 and f32. It needs EU fusion on and an even number of threads a group.

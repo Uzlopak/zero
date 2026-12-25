@@ -59,8 +59,8 @@ L408:
 (W)     mov (8|M0) acc3.0<1>:f 0.0:f
 (W)     send.ugm (1|M0) r8 r3 null:0 a0.2 0x2280F500 {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.2]
 (W)     send.ugm (1|M0) r16 r6 null:0 a0.2 0x2280F500 {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.2]
-(W)     send.ugm (1|M0) r64 r4 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
-(W)     send.ugm (1|M0) r96 r5 null:0 a0.0 0x2280F500 {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0) r64 r4 null:0 a0.0 0x2284F500 {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0) r96 r5 null:0 a0.0 0x2284F500 {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
 (W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud 512:uw {$1.src}
 (W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 512:uw {$2.src}
 (W)     add (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud 256:uw {$3.src}
@@ -70,8 +70,8 @@ Lhigh:
 (W)     cmp (16|M0) (lt)f0.0 null<1>:ud r25.2<0;1,0>:ud r1.6<0;1,0>:ud {I@1}
 (W&f0.0) send.ugm (1|M0) r26 r3 null:0 a0.2 0x2280F500 {ExBSO,A@1,$5} // load.ugm.d32x64t.a32.bss[a0.2]
 (W&f0.0) send.ugm (1|M0) r34 r6 null:0 a0.2 0x2280F500 {ExBSO,A@1,$6} // load.ugm.d32x64t.a32.bss[a0.2]
-(W&f0.0) send.ugm (1|M0) r48 r4 null:0 a0.0 0x2280F500 {ExBSO,A@1,$7} // load.ugm.d32x64t.a32.bss[a0.0]
-(W&f0.0) send.ugm (1|M0) r56 r5 null:0 a0.0 0x2280F500 {ExBSO,A@1,$8} // load.ugm.d32x64t.a32.bss[a0.0]
+(W&f0.0) send.ugm (1|M0) r48 r4 null:0 a0.0 0x2284F500 {ExBSO,A@1,$7} // load.ugm.d32x64t.a32.bss[a0.0]
+(W&f0.0) send.ugm (1|M0) r56 r5 null:0 a0.0 0x2284F500 {ExBSO,A@1,$8} // load.ugm.d32x64t.a32.bss[a0.0]
 (W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud 512:uw {$5.src}
 (W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 512:uw {$6.src}
 (W)     add (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud 256:uw {$7.src}
@@ -115,8 +115,8 @@ Lhigh:
 (W)     cmp (16|M0) (lt)f0.0 null<1>:ud r25.2<0;1,0>:ud r1.6<0;1,0>:ud {I@1}
 (W&f0.0) send.ugm (1|M0) r8 r3 null:0 a0.2 0x2280F500 {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.2]
 (W&f0.0) send.ugm (1|M0) r16 r6 null:0 a0.2 0x2280F500 {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.2]
-(W&f0.0) send.ugm (1|M0) r64 r4 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
-(W&f0.0) send.ugm (1|M0) r96 r5 null:0 a0.0 0x2280F500 {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
+(W&f0.0) send.ugm (1|M0) r64 r4 null:0 a0.0 0x2284F500 {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W&f0.0) send.ugm (1|M0) r96 r5 null:0 a0.0 0x2284F500 {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
 (W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud 512:uw {$1.src}
 (W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 512:uw {$2.src}
 (W)     add (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud 256:uw {$3.src}

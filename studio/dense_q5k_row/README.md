@@ -30,3 +30,26 @@ their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs
 | 1 | 260 | 250 | 1.04 |
 
 Pairs are safe: the only jump is the loop. A new jump on something that differs between the two threads of a pair would need the setting back.
+
+## Decode sweep (2026-12-25): nothing beats the shipped kernel
+
+All variants give the same bits. Speed against shipped (above 1 is faster), two runs of 25 rounds each, alone on the GPU. `n32` holds 64 rows despite its name.
+
+| Variant | what it changes | 12,288 rows | 64 rows |
+|---|---|---|---|
+| shipped | | 0.255-0.256 ms, 68.1 GB/s | 34-35 us |
+| `weight-loads-stream-l1-l3` | weight loads cache 6 | 0.999-1.000 | 1.00 |
+| `weight-loads-default-cache` | cache 0 | 0.987-0.992 | 1.00 |
+| `weight-loads-cached` | cache 4 | 0.983-0.990 | 1.00 |
+| `activation-loads-cached` | cache 6 for activations | 0.994-0.998 | 1.00 |
+| `store-streaming` | store cache 6 | 0.996-0.998 | 1.00 |
+| `compacted` | `{Compacted}` sync.nop and mad (binary 23,480 to 22,472 B) | 0.995-0.998 | 0.92-0.93 |
+| `inline-surfaces` | surface handles as the only arguments, in the inline data: no `send.dc0` at the start (`.ze_info` changed) | 0.975-0.976 | 0.80 |
+
+- 68.1 GB/s is 98 % of the streaming limit of 69.5 GB/s. What is left is about 6 us a call, 0.2 ms of a token.
+- `inline-surfaces` is slower, most at the small shape. The reason is not known. The same change on `gdn_rates` gives 0.98x.
+- `dpasw` cannot apply: there is one activation row, so a thread pair has nothing to split. Taking the FP16 value and its error as the two rows would
+  change the order of the float additions, and so the bits.
+- `dpas.8x1` and threads in pairs were shipped before; a group of eight threads gives nothing.
+- Not built: 64-bit pointers (`inline-surfaces` suggests the start is not where the time goes), and reading the FP32 rows directly so that
+  `f16_pack_tiled` can be left out (see `studio/f16_pack_tiled/README.md`).

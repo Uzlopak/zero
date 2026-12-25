@@ -3071,7 +3071,7 @@ Ltoken:
         add (8|M0) r7.0<1>:f r7.0<1;1,0>:f r81.0<1;1,0>:f {F@1}
         cmp (8|M0) (lt)f0.1 null<1>:ud r20.0<1;1,0>:ud r16.7<0;1,0>:ud {I@1}
         mul (8|M0) r7.0<1>:f r7.0<1;1,0>:f 0.25:f {F@1}
-(W)     send.ugm (1|M0)          null     r41      r7:1    a0.0        0x2200B704           {ExBSO,A@1,$12} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
+(W)     send.ugm (1|M0)          null     r41      r7:1    a0.0        0x2202B704           {ExBSO,A@1,$12} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
 (W)     add (4|M0) r43.0<1>:uw r43.0<1;1,0>:uw 32:uw
         sync.nop null {$12.src}
 (W)     add (1|M0) r41.0<1>:d r41.0<0;1,0>:d r42.0<0;1,0>:d

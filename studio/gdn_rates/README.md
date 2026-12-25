@@ -32,3 +32,22 @@ their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs
 
 Pairs are safe: the only jump is the loop. A new jump on something that differs between the two threads of a pair would need the setting back.
 Eight tokens lose 1 us a layer, 0.03 ms a pass.
+
+## Decode sweep (2026-12-25): nothing shipped
+
+Case `bench/decode.yaml` (8 rows of activations, 16 us a call). Same bits. Speed against shipped, two runs of 25 rounds, alone on the GPU. The case calls the
+kernel with the same weights every time, so they are cached; the engine reads new ones in every layer.
+
+| Variant | what it changes | speed |
+|---|---|---|
+| `prefetch-weights` | the 8 steps' weights and scales asked for before the loop | 1.04-1.05 |
+| `inline-surfaces` | surface handles in the inline data, no `send.dc0` (`.ze_info` changed) | 0.975-0.98 |
+| `scattered-sums` (old kernel, EU fusion off) | | 1.11 |
+| `unpaired-threads` | EU fusion off | 1.07-1.09 |
+
+- At one live token the engine records this kernel right behind `dense_q5k_row` with no barrier between them (`prefill_record.cpp`), so it runs in that
+  kernel's tail: these differences are not expected to reach the token time. Not checked with `zero bench`.
+- `dpasw`: not built. A group's threads read different channels, and one thread already uses each activation tile for both of its row tiles, so a pair that
+  shares tiles moves the same bytes. Saving loads needs groups of 32 rows (grid `{2, m/8}`): each thread then does twice the steps, and decode has half the
+  threads. For prompts it would halve the activation reads from L3; not tried.
+- Not built: a one-token kernel with `dpas.8x1` (at decode the engine packs one row and this kernel computes eight): it would not reach the token time either.

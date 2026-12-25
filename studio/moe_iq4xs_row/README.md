@@ -53,7 +53,41 @@ run, for all kernels alike.
 `a64-pointers` uses the 64-bit pointers instead of the surfaces, with the same arguments, `.ze_info` and prologue. It keeps the pointers in r40-r41, as r1 and r5
 are reused.
 
-## dpasw does not apply
+## `dpasw.8x1` (2026-12-25)
 
-There is one token, so each `dpas.8x1` takes one activation row, and every thread needs all of it. `dpasw` shares the eight activation rows of `dpas.8x8`
-between two threads; with one row there is nothing to share.
+There is one token, so each `dpas.8x1` takes one activation row, and every thread needs all of it. There are no rows to split between two threads, as the
+eight rows of `moe_iq4xs_joint` are. What is left to try: whether `dpasw.8x1` reads the activation register of one thread of a fused pair for both. The
+other thread then need not load the activations (512 bytes a step, from the caches, not from memory).
+
+**Not run.** Only `dpasw.8x8` is proven on this GPU; `dpasw.8x1` needs the user's yes and then one run in a tiny kernel of its own
+(`build/decode-tune/C/probe/`). The folders `dpasw-both-load`, `dpasw-poisoned` and `dpasw-one-loads` are marked `BROKEN` and are not built.
+
+Gain if it works: the loads saved come from the caches, and the kernel already streams its weights at the memory limit, so about 0 %, and at most the
+few percent left below 69.5 GB/s. The probe is assembled and passes the static checks.
+
+## Pointers, message cache settings, compaction (2026-12-25)
+
+Engine shape, 30 layers with their own weights, machine alone. The shipped kernel runs at 131.5-131.7 us a call (`timing/threads_in_pairs.cpp`) and
+135 us in the studio (`bench/token.yaml`). Speed against it, all bits the same:
+
+| Variant | speed | runs |
+|---|---:|---:|
+| `a64-pointers` (also exact across a 4 GiB boundary) | 1.005 | 3 |
+| weights L1 uncached, L3 by surface | 1.000-1.001 | 1 |
+| weights L1 streaming, L3 uncached | 1.000-1.001 | 1 |
+| weights L1 uncached, L3 cached | 1.000-1.002 | 1 |
+| store L1 streaming | no faster (the runs spread) | 1 |
+| compacted instructions (IGA automatic, 9,648 to 8,256 bytes) | 0.994-1.008 | 1 |
+
+`a64-pointers` is small and steady: 130.9-131.0 us, in the studio 1.005 (0.968-1.020), in `bench/m256.yaml` 1.000. It would be about 0.03 ms a token.
+Shipping it is a copy of its `.asm`: same arguments and `.ze_info`, no engine change. The last five rows are the shipped binary with other descriptors or
+instruction bytes, not variant folders.
+
+## Shipped (2026-12-25)
+
+`a64-pointers` is now the kernel in `shaders/`; the surface version is `variants/shipped-surfaces`. In the model its profiled time,
+relative to two unchanged kernels, fell by 2-4 %, but the old and new runs overlap, so take the gain as unproven there. `zero bench`
+measured it together with `q8_xmx_row`: see that kernel's README.
+
+Soak (2026-12-25): 80 rounds of 64 one-token steps after a 64-token prompt, NVFP4, and 20 rounds with f32: no round differs, and
+the logits hash equals the old kernels' (`build/decode-tune/ab/soak.cpp`).

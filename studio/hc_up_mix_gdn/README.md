@@ -54,6 +54,9 @@ Timed with the activations a token a row. The seven variants of that order no lo
 
 - `mix-loads-ahead`: fetches the next token's residual while the current one is mixed. 0.99x; other threads already fill the wait.
 - `quarter-pairs-looped`: the four unrolled quarters as two passes of two, 25 KB instead of 36. 0.99x at 1,024 tokens, 1.02x at 64.
+- `stores-uncached` (2026-12-25): the stores of `x16`/`x16lo` past L1 and L3 (`0x2202B504`). 0.92-0.96x at 1,024 tokens, 1.00x at 256. The same change
+  helps `hc_up_mix_batch16` (see its notes).
+- `stores-streamed` (`0x220CB504`): 1.00x at 256 and 1,024 tokens.
 
 ## Bits
 

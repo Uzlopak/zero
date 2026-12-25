@@ -69,6 +69,11 @@ struct HcPrefill {
            buffer("gate_sum"),buffer("outputs"),routes,ZeArg::f32(epsilon)});
     }
     batch.spread({.axis=1});
+    // One token: one launch sums the experts and adds the four streams, for Qwen4's width and eight experts.
+    if (live==1 && hidden==2048 && streams==4 && used==8 && kernels.contains("moe_combine_decode"))
+      return batch.add("moe_combine_decode",kernels.at("moe_combine_decode").kernel,{hidden/128,live,1},{128,1,1},
+          {buffer("shared"),buffer("gate_sum"),buffer("outputs"),routes,buffer("block"),
+           ZeArg(buffer("low"),rank*sizeof(float)),buffer("residual"),ZeArg::u32(rows)});
     ZERO_CHECK(batch.add("moe_sum",kernels.at("moe_sum").kernel,{hidden/128,live,1},{128,1,1},
         {buffer("shared"),buffer("gate_sum"),buffer("outputs"),routes,buffer("block"),
          ZeArg::u32(hidden),ZeArg::u32(used)}));

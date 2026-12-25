@@ -1,0 +1,2 @@
+Not to be run: dpasw.8x1 has never run on this GPU, and an unproven instruction can reset it for the whole desktop.
+Needs the user's yes and a tiny test kernel of its own first (2026-12-25).

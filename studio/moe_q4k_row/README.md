@@ -38,7 +38,36 @@ Pairs are safe: the only jump is the loop. A new jump on something that differs 
 `a64-pointers` uses the 64-bit pointers that arrive inline in r1 instead of the surfaces: every message is a flat A64 one, and the addresses carry into the
 high half. The arguments, `.ze_info` and the prologue (which the loader patches) stay. Idea: surface states cost a few us a dispatch, and this kernel is short.
 
-## dpasw does not apply
+## `dpasw.8x1` (2026-12-25)
 
-There is one token, so each `dpas.8x1` takes one activation row, and every thread needs all of it. `dpasw` shares the eight activation rows of `dpas.8x8`
-between two threads; with one row there is nothing to share.
+There is one token, so each `dpas.8x1` takes one activation row, and every thread needs all of it. There are no rows to split between two threads, as the
+eight rows of `moe_iq4xs_joint` are. What is left to try: whether `dpasw.8x1` reads the activation register of one thread of a fused pair for both. The
+other thread then need not load the activations (1 KB a thread, from the caches, not from memory).
+
+**Not run.** Only `dpasw.8x8` is proven on this GPU; `dpasw.8x1` needs the user's yes and then one run in a tiny kernel of its own
+(`build/decode-tune/C/probe/`). The folders `dpasw-both-load`, `dpasw-poisoned` and `dpasw-one-loads` are marked `BROKEN` and are not built.
+
+Gain if it works: the loads saved come from the caches, and the kernel already streams its weights at the memory limit, so about 0 %, and at most the
+few percent left below 69.5 GB/s. The probe is assembled and passes the static checks.
+
+## Pointers, message cache settings, compaction (2026-12-25): no gain
+
+Engine shape, 30 layers with their own weights, machine alone. The shipped kernel runs at 73.5-73.6 us a call (`timing/threads_in_pairs.cpp`) and
+74 us in the studio (`bench/1g.yaml`). Speed against it, all bits the same:
+
+| Variant | speed | runs |
+|---|---:|---:|
+| `a64-pointers` (also exact across a 4 GiB boundary; 0.985 in the studio) | 0.995-0.996 | 3 |
+| weights L1 uncached, L3 by surface | 1.003-1.006 | 1 |
+| weights L1 streaming, L3 uncached | 1.000-1.001 | 1 |
+| weights L1 uncached, L3 cached | 0.986-0.993 | 1 |
+| store L1 streaming | 0.999-1.001 | 1 |
+| compacted instructions (IGA automatic, 14,944 to 13,136 bytes) | 0.995-1.000 | 1 |
+
+The last five are the shipped binary with other descriptors or instruction bytes, not variant folders.
+
+## Not built: one kernel with `moe_iq4xs_row`
+
+The two kernels of a layer read 13.6 MB of weights: 195 us at 69.5 GB/s, against about 205 us measured (74 + 131) plus the gap between the dispatches.
+One dispatch could remove one gap and one start, at most about 10 us a layer (0.4 ms a token, under 1 % of a token), less what the threads of a route
+lose waiting for each other between the two projections. It needs a new kernel for both and new engine arguments.

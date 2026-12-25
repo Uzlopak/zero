@@ -24,6 +24,23 @@ Both also return at once for width 0 (not run). Not measured in the model. What 
 - Without the weight unpack, 240 instructions (wrong results): 1.01-1.07x. That is the most any faster unpack could give.
 - A throwaway copy without the token loads hung the GPU, cause not found.
 
+## Output past the caches (2026-12-25, batch16): `stores-uncached` is faster, not shipped yet
+
+A thread stores 32 bytes of `mixed` a token, half a cache line. With the store's descriptor `0x2200B704` changed to `0x2202B704` (not cached, in L1 nor
+L3) the kernel is faster and the bits are the same. Speed against shipped, two runs each, alone on the GPU:
+
+| Tokens | 64 | 256 | 1,024 |
+|---|---:|---:|---:|
+| `stores-uncached` | 1.037 | 1.048-1.051 | 1.014-1.022 |
+| `stores-streamed` (`0x220CB704`) | | 0.999-1.000 | 1.002-1.004 |
+| `stores-past-l1` (`0x2204B704`) | 1.000-1.003 | 0.999-1.001 | 1.002-1.003 |
+
+The reader pays nothing for it: in `bench/chain-m256.yaml` and `chain-m1024.yaml`, which run `f16_pack_tiled` over all of `mixed` behind it, the reader
+takes 63 us and 235-241 us either way (`--kernels` with each build, three runs each). Not measured with `zero bench`.
+
+On `hc_up_mix_gdn`, whose stores are 16 bytes into `x16` and `x16lo`, the same change is slower (0.92-0.96x at 1,024 tokens, 1.00x at 256), and
+`stores-streamed` gives nothing.
+
 ## Activations in tiles (2026-12-24, batch16)
 
 `hc_up_mix_batch16` read the 256 activations of a token as rows, eight tokens per message from eight separate places. It now reads
@@ -93,3 +110,8 @@ Not measured in the model. The same change was tried on 17 other kernels, see th
 
 All variants give the shipped bits in the test case (10 runs) and at 64, 256 and 1,024 tokens. `WRONG` stands beside every variant and the
 shipped kernel alike: they differ from the CPU reference by the same amount. Where that comes from is not investigated.
+
+## Shipped (2026-12-25)
+
+`stores-uncached` is now the kernel in `shaders/`; the one it replaced is `variants/shipped-stores-l1`. In the model the logits
+equal the old kernel's at prompts of 200, 1,000, 1,048 and 2,040 tokens with NVFP4 (200 and 1,048 with f32 too).

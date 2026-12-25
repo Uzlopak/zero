@@ -39,3 +39,6 @@ With pairs, memory sets the pace: copies without the FP32 updates, the ones prod
 about 10 % at 1,024 tokens and 17 % at 2,048 (limit 69.5 GB/s).
 
 The `1g` case (two entries an expert, 3,584 channels) matches no engine shape. Use `timing/layers.cpp`.
+
+2026-12-25: `q8_xmx_a16` got 1.05x from `dpasw` once its activation loads were halved too (`pair-tiles-dpasw-128`). The `dpasw` variant here already halves
+all of them (eight messages of 128 bytes, no 256-byte activation load left), so that result does not carry over. Not timed again.

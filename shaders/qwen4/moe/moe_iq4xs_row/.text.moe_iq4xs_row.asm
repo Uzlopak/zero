@@ -9,11 +9,17 @@ LLean:
 (W)     mov (8|M0)               r2.0<1>:ud    r0.0<1;1,0>:ud
         sync.nop                             null                             {Compacted,$2.dst}
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
+// 64-bit pointers: x r40.0, gate r40.2, routes r40.4, up r40.6, out r41.0. r1 and r5 are reused below.
+(W)     mov (8|M0) r40.0<1>:ud r1.0<1;1,0>:ud
+(W)     mov (1|M0) r41.0<1>:ud r5.0<0;1,0>:ud
+(W)     mov (1|M0) r41.1<1>:ud r5.1<0;1,0>:ud
 (W)     mov (1|M0)               r4.0<1>:d     r2.7<0;1,0>:d                    {A@1}
-(W)     mov (1|M0)               a0.0<1>:ud    r6.2<0;1,0>:d                    {A@1}
 (W)     shl (1|M0)               r6.7<1>:d     r4.0<0;1,0>:d     2:w               {Compacted,I@1}
 (W)     mov (1|M0)               r7.0<1>:ud    r6.7<0;1,0>:d                    {I@1}
-(W)     send.ugm (1|M0)          r96     r7      null:0  a0.0        0x22108500           {ExBSO,A@1,$4} // wr:1+0, rd:1; load.ugm.d32x1t.a32.bss[a0.0]
+(W)     addc (1|M0) r47.0<1>:ud r40.4<0;1,0>:ud r7.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r47.1<1>:ud r44.0<0;1,0>:ud r40.5<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0)          r96     r47     null:0  0x0         0x02108580           {A@1,$4}
 (W)     mov (1|M0) r3.0<1>:ud r2.8<0;1,0>:ub
 (W)     cmp (8|M0) (ge)f1.0 null<1>:ud r3.0<0;1,0>:ud 4:ud {A@1}
         sync.nop null {A@1}
@@ -64,13 +70,13 @@ Ltable:
 (W)     mov (8|M0)               null<1>:ud    r88.0<1;1,0>:ud                  {$9.dst}
 (W)     send.gtwy (1|M0)         null     r87     null:0  0x0            0x02000004           {A@2,$10} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null
-(W)     mov (1|M0) a0.0<1>:ud r6.0<0;1,0>:ud
-(W)     mov (1|M0) a0.1<1>:ud r6.1<0;1,0>:ud
-(W&f1.0) mov (1|M0) a0.1<1>:ud r6.3<0;1,0>:ud {A@1}
-(W&f1.0) mov (1|M0) r5.7<1>:ud r5.6<0;1,0>:ud
-(W)     mov (1|M0) a0.3<1>:ud r6.4<0;1,0>:ud
+// r42: this subgroup's weights, gate or up.
+(W)     mov (1|M0) r42.0<1>:ud r40.2<0;1,0>:ud
+(W)     mov (1|M0) r42.1<1>:ud r40.3<0;1,0>:ud
+(W&f1.0) mov (1|M0) r42.0<1>:ud r40.6<0;1,0>:ud {A@1}
+(W&f1.0) mov (1|M0) r42.1<1>:ud r40.7<0;1,0>:ud {A@1}
 // Four 64-byte headers precede each block's four 1024-byte panels.
-// Each strip has eight blocks. Add the two arena offsets independently.
+// Each strip has eight blocks.
 (W)     shl (1|M0) r3.0<1>:ud r96.0<0;1,0>:ud 4:w {$4.dst}
 (W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud r2.6<0;1,0>:ud {A@1}
 (W)     mul (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud 34816:uw {A@1}
@@ -78,7 +84,6 @@ Ltable:
 (W)     and (1|M0) r1.0<1>:ud r1.0<0;1,0>:ud 3:ud {A@1}
 (W)     shl (1|M0) r0.0<1>:ud r1.0<0;1,0>:ud 6:w {A@1}
 (W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud r0.0<0;1,0>:ud {A@1}
-(W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud r5.7<0;1,0>:ud {A@1}
 (W)     mul (1|M0) r2.3<1>:ud r1.0<0;1,0>:ud 192:uw
 // A route occupies 512 consecutive FP16 channels. Subgroup g stores
 // eight channels, with channel / 2 the word and channel & 1 the half.
@@ -90,23 +95,38 @@ Ltable:
 (W)     mov (1|M0) r2.5<1>:ud 15:ud
 (W)     mov (1|M0) r0.0<1>:ud 0:ud
         mov (8|M0) r8.0<1>:f 0.0:f
-(W)     send.ugm (1|M0) r10 r3 null:0 a0.1 0x2220D500 {ExBSO,A@1,$8}
+(W)     addc (1|M0) r43.0<1>:ud r3.0<0;1,0>:ud r42.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r43.1<1>:ud r44.0<0;1,0>:ud r42.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) r10 r43 null:0 0x0 0x0220D580 {A@1,$8}
 (W)     add3 (1|M0) r5.0<1>:d r3.0<0;0>:d r2.3<0;0>:d 256:w
+(W)     addc (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r42.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r5.1<1>:ud r44.0<0;1,0>:ud r42.1<0;1,0>:ud {I@1}
         sync.nop null {A@1}
-(W)     send.ugm (1|M0) r32 r5 null:0 a0.1 0x2280F500 {ExBSO,$10}
+(W)     send.ugm (1|M0) r32 r5 null:0 0x0 0x0280F580 {$10}
         sync.allrd ($10)
 Lblock:
 // Two block loads cover all 256 FP16 inputs. Each DPAS
 // takes one activation row, so successive inputs are one GRF apart.
 (W)     add (1|M0) r1.0<1>:ud r0.0<0;1,0>:ud 256:w {A@1}
-(W)     send.ugm (1|M0) r80 r0 null:0 a0.0 0x2280F500 {ExBSO,A@1,$14}
-(W)     send.ugm (1|M0) r88 r1 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W)     addc (1|M0) r45.0<1>:ud r0.0<0;1,0>:ud r40.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r45.1<1>:ud r44.0<0;1,0>:ud r40.1<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r46.0<1>:ud r1.0<0;1,0>:ud r40.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r46.1<1>:ud r44.0<0;1,0>:ud r40.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) r80 r45 null:0 0x0 0x0280F580 {A@1,$14}
+(W)     send.ugm (1|M0) r88 r46 null:0 0x0 0x0280F580 {A@1,$15}
         sync.allrd ($14,$15)
 (W)     add (1|M0) r0.0<1>:ud r0.0<0;1,0>:ud 512:w
 // Channels 0..31
 (W)     add3 (1|M0) r5.0<1>:d r3.0<0;0>:d r2.3<0;0>:d 1280:w
+(W)     addc (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r42.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r5.1<1>:ud r44.0<0;1,0>:ud r42.1<0;1,0>:ud {I@1}
         sync.nop null {A@1}
-(W)     send.ugm (1|M0) r48 r5 null:0 a0.1 0x2280F500 {ExBSO,$12}
+(W)     send.ugm (1|M0) r48 r5 null:0 0x0 0x0280F580 {$12}
         sync.allrd ($12)
         sync.allwr ($8)
 // Two high bits and one low nibble give the signed scale after subtracting 32.
@@ -235,8 +255,11 @@ Lblock:
         sync.nop null {A@1}
 // Channels 64..95
 (W)     add3 (1|M0) r5.0<1>:d r3.0<0;0>:d r2.3<0;0>:d 2304:w
+(W)     addc (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r42.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r5.1<1>:ud r44.0<0;1,0>:ud r42.1<0;1,0>:ud {I@1}
         sync.nop null {A@1}
-(W)     send.ugm (1|M0) r32 r5 null:0 a0.1 0x2280F500 {ExBSO,$10}
+(W)     send.ugm (1|M0) r32 r5 null:0 0x0 0x0280F580 {$10}
         sync.allrd ($10)
         shr (8|M0) r28.0<1>:ud r29.0<1;1,0>:ud 8:ud
         shr (8|M0) r26.0<1>:ud r31.0<1;1,0>:ud 4:ud
@@ -356,8 +379,11 @@ Lblock:
         sync.nop null {A@1}
 // Channels 128..159
 (W)     add3 (1|M0) r5.0<1>:d r3.0<0;0>:d r2.3<0;0>:d 3328:w
+(W)     addc (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r42.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r5.1<1>:ud r44.0<0;1,0>:ud r42.1<0;1,0>:ud {I@1}
         sync.nop null {A@1}
-(W)     send.ugm (1|M0) r48 r5 null:0 a0.1 0x2280F500 {ExBSO,$12}
+(W)     send.ugm (1|M0) r48 r5 null:0 0x0 0x0280F580 {$12}
         sync.allrd ($12)
         shr (8|M0) r28.0<1>:ud r29.0<1;1,0>:ud 16:ud
         shr (8|M0) r26.0<1>:ud r31.0<1;1,0>:ud 8:ud
@@ -493,10 +519,16 @@ Lblock:
 (W)     cmp (8|M0) (gt)f0.1 null<1>:d r2.4<0;1,0>:d 0:w {A@1}
         sync.nop null {A@1}
 (W&~f0.1) jmpi Ltail
-(W)     send.ugm (1|M0) r10 r3 null:0 a0.1 0x2220D500 {ExBSO,A@1,$8}
+(W)     addc (1|M0) r43.0<1>:ud r3.0<0;1,0>:ud r42.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r43.1<1>:ud r44.0<0;1,0>:ud r42.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) r10 r43 null:0 0x0 0x0220D580 {A@1,$8}
 (W)     add3 (1|M0) r5.0<1>:d r3.0<0;0>:d r2.3<0;0>:d 256:w
+(W)     addc (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r42.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r5.1<1>:ud r44.0<0;1,0>:ud r42.1<0;1,0>:ud {I@1}
         sync.nop null {A@1}
-(W)     send.ugm (1|M0) r32 r5 null:0 a0.1 0x2280F500 {ExBSO,$10}
+(W)     send.ugm (1|M0) r32 r5 null:0 0x0 0x0280F580 {$10}
         sync.allrd ($10)
 Ltail:
         shl (8|M0) r112.0<1>:d r48.0<4;1,0>:ub 2:w
@@ -633,7 +665,10 @@ Ljoin:
         sync.nop null {$2.dst}
         mul (8|M0) r10.0<1>:f r10.0<1;1,0>:f r9.0<1;1,0>:f {A@1}
         mov (8|M0) r11.0<1>:hf r10.0<1;1,0>:f {A@1}
-(W)     send.ugm (1|M0) null r7 r11:1 a0.3 0x2200B504 {ExBSO,A@1,$0}
+(W)     addc (1|M0) r43.0<1>:ud r7.0<0;1,0>:ud r41.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r44.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r43.1<1>:ud r44.0<0;1,0>:ud r41.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) null r43 r11:1 0x0 0x0200B584 {A@1,$0}
 Lend:
 (W)     mov (8|M0) r127.0<1>:f r2.0<1;1,0>:f
 (W)     send.gtwy (1|M0) null r127 null:0 0x0 0x02000010 {EOT,A@1}

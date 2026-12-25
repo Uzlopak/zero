@@ -14,3 +14,17 @@ Runs in the prompt path. Its two jumps never differ within a pair of threads, so
 | grf256-stateless | 2.59-2.63 ms | 0.98 |
 
 The studio marks every version WRONG against the CPU reference, the shipped one included (error 5.6e-06 in the test, 1.5e-05 at 1,024 tokens).
+
+## At the memory limit (2026-12-25): store cache settings, nothing shipped
+
+At 1,024 tokens (`bench/m1024.yaml`) a call reads 109.5 MB and writes 67.2 MB in 2.51 ms: 70 GB/s, the limit. Only moving less data can help. It reads
+the eight expert outputs, the shared expert's output and the residual once, and writes the residual and the packed copy once.
+
+| variant | speed |
+|---|---|
+| `fused` | 0.994 |
+| `grf256`, `grf256-stateless` | 0.969, 0.977 |
+| `stores-l1-streaming` (residual and packed stores L1 streaming, L3 write-back) | 0.999 |
+| `stores-l3-uncached` (the same stores past both caches) | 0.779: the bytes written double, to 134 MB |
+
+The same bits as the shipped kernel in all of them. The store settings were not tried on `hc_pack`, which has the same stores and is at the same limit.

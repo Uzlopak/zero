@@ -1,0 +1,15 @@
+# qsa_select with every score equal (all zero): the k-th key is tied across all threads, so only the block-order
+# rule picks. Three tokens: one block more than kept, a mid row and the full row.
+name: qsa_select-ties-test
+reference: qsa_select
+elements: 3
+buffers:
+  scores: {bytes: 24576, words: [0]}
+  steps: {bytes: 48, words: [2051,0,0,0, 6001,0,0,0, 8191,0,0,0]}
+  cells: {bytes: 24704}
+stages:
+  - kernel: qsa_select
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [scores, cells, steps, 512, 2048, 2052]
+outputs: [cells]

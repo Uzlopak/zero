@@ -174,6 +174,7 @@ class Qwen4ZePrefill {
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
   ZeBuffer normalized_view_;
+  ZeBuffer router_count_;  // moe_route_decode's arrival count; only the width 1 graph has it
   std::unique_ptr<AdjacentPrefill> adjacent_;
   std::vector<ZeBatch> batches_;
   uint32_t midpoint_=0;
