@@ -141,6 +141,13 @@ int main() {
   test_require(status == 200 && body.starts_with("data: {") && body.ends_with("data: [DONE]\n\n"), "stream framing");
   std::tie(status, body) = exchange(server->port(), post("{"));
   test_require(status == 400, "error status");
+  // Uploaded pictures make picture requests larger than any other: only those routes take more than 8 MiB.
+  const std::string large(9u << 20, ' ');
+  auto upload = post(large);
+  upload.replace(upload.find("/v1/chat/completions"), 20, "/v1/images/generations");
+  test_require(exchange(server->port(), upload).first != 413, "three pictures fit in one request");
+  auto oversize = post(std::string((8u << 20) + 1, ' '));
+  test_require(exchange(server->port(), oversize).first == 413, "other requests stay at 8 MiB");
   // Half a body is not a request, even when the half parses.
   const std::string half = R"({"messages":[{"role":"user","content":"hi"}]})";
   auto longer = post(half);

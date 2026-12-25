@@ -25,7 +25,10 @@ int main() {
   const auto flux=test_value(parse({"--sigmas","flux","--steps","20"}));
   test_require(flux.flux_schedule && flux.steps==20,"flux schedule");
   const auto edit=test_value(parse({"--image","in.png","--mmproj","m.gguf"}));
-  test_require(edit.image=="in.png" && edit.mmproj=="m.gguf" && defaults.image.empty(),"a picture to edit");
+  test_require(edit.images==std::vector<std::string>{"in.png"} && edit.mmproj=="m.gguf" && defaults.images.empty(),"a picture to edit");
+  test_require(test_value(parse({"--image","a.png","--image","b.png","--mmproj","m.gguf"})).images==
+               std::vector<std::string>{"a.png","b.png"},"several pictures, in order");
+  test_require(!parse({"--image","a","--image","b","--image","c","--image","d","--mmproj","m.gguf"}),"at most three");
   test_require(!parse({"--image","in.png"}),"a picture without the projector");
   test_require(!parse({"-W","500"}),"a width that is not a multiple of 32");
   test_require(!parse({"-H","0"}),"a zero height");

@@ -47,42 +47,52 @@ class StageTrace {
 
 constexpr uint32_t picture_cells=1024;  // 1024x1024 pixels in cells of 32x32
 
-// The picture to edit, as the text encoder and as the DiT see it.
+// A picture to edit, as the text encoder and as the DiT see it.
 struct Reference {
   SeenPicture seen;
   std::vector<float> latent;
 };
 
 constexpr uint64_t text_memory=uint64_t(2)<<30, vision_memory=uint64_t(3)<<30;
-[[nodiscard]] Result<uint64_t> diffusion_memory(const GenerateOptions& o) {
+// A reference's latent token keeps 512 bytes of keys and values per head and block, 512 KB over 32 heads and 32
+// blocks, and some 90 KB of work rows: about 2.4 GB for a 1024x1024 picture.
+constexpr uint64_t reference_token_memory=600<<10;
+[[nodiscard]] Result<uint64_t> diffusion_memory(const GenerateOptions& o, uint64_t reference_tokens) {
   std::error_code error;
   const auto bytes=std::filesystem::file_size(o.diffusion_model,error);
   if (error) return failure("cannot read "+o.diffusion_model,ErrorCode::io);
-  return bytes+(uint64_t(2)<<30);
+  return bytes+(uint64_t(2)<<30)+reference_tokens*reference_token_memory;
 }
 // Device buffers: 1.4 GB at 512x512, 4.1 GB at 1024x1024, 8.2 GB at 1280x1280.
 uint64_t decoder_memory(const GenerateOptions& o) { return (uint64_t(1)<<30)+uint64_t(o.width)*o.height*5200; }
 
-[[nodiscard]] Result<Reference> look(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
-                                     const Progress& progress) {
-  if (!progress("looking at the picture",0,0)) return failure("cancelled");
+// Every picture through the vision tower, then every one through the VAE encoder.
+[[nodiscard]] Result<std::vector<Reference>> look(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
+                                                  const Progress& progress) {
+  const auto count=static_cast<uint32_t>(o.pictures.size());
+  std::vector<Reference> out(count);
   ZERO_CHECK(fits("the vision tower",vision_memory));
-  Reference out;
   {
     ZERO_ASSIGN(file,GgufFile::open(o.mmproj));
     ZERO_ASSIGN(vision,VisionGpu::create(context,kernels,file));
-    ZERO_ASSIGN(seen,vision->encode(o.picture,picture_cells));
-    out.seen=std::move(seen);
+    for (uint32_t i=0;i<count;++i) {
+      if (!progress(count>1?"looking at the pictures":"looking at the picture",count>1?i+1:0,count>1?count:0))
+        return failure("cancelled");
+      ZERO_ASSIGN(seen,vision->encode(o.pictures[i],picture_cells));
+      out[i].seen=std::move(seen);
+    }
   }
-  const uint32_t height=out.seen.grid.height*32, width=out.seen.grid.width*32;
-  ZERO_CHECK(fits("the VAE encoder",(uint64_t(1)<<30)+uint64_t(width)*height*1700));
   ZERO_ASSIGN(file,SafeTensorsFile::open(o.vae));
   ZERO_ASSIGN(weights,load_vae_encoder(file.tensors()));
-  ZERO_ASSIGN(vae,VaeEncoderGpu::create(context,kernels,weights,height,width));
-  ZERO_ASSIGN(latent,vae->encode(out.seen.rgba));
-  for (const float x:latent)
-    if (!std::isfinite(x)) return failure("the VAE encoder produced a non-finite latent");
-  out.latent=std::move(latent);
+  for (auto& reference:out) {
+    const uint32_t height=reference.seen.grid.height*32, width=reference.seen.grid.width*32;
+    ZERO_CHECK(fits("the VAE encoder",(uint64_t(1)<<30)+uint64_t(width)*height*1700));
+    ZERO_ASSIGN(vae,VaeEncoderGpu::create(context,kernels,weights,height,width));
+    ZERO_ASSIGN(latent,vae->encode(reference.seen.rgba));
+    for (const float x:latent)
+      if (!std::isfinite(x)) return failure("the VAE encoder produced a non-finite latent");
+    reference.latent=std::move(latent);
+  }
   return out;
 }
 
@@ -93,7 +103,7 @@ struct Conditioning {
 };
 
 [[nodiscard]] Result<Conditioning> encode(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
-                                          const Reference* reference, const Progress& progress) {
+                                          std::span<const Reference> references, const Progress& progress) {
   if (!progress("encoding the prompt",0,0)) return failure("cancelled");
   ZERO_CHECK(fits("the text encoder",text_memory));
   StageTrace trace(o);
@@ -101,15 +111,15 @@ struct Conditioning {
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(weights,load_text(file.tensors(),{file.data(),file.mapped_size()}));
   std::vector<VisionGrid> grids;
-  if (reference) grids.push_back(reference->seen.grid);
+  for (const auto& reference:references) grids.push_back(reference.seen.grid);
   ZERO_ASSIGN(prompt,encode_prompt(tokenizer,o.prompt,grids));
   std::vector<TextImage> images;
   Conditioning out;
-  if (reference) {
-    images.push_back(reference->seen.image);
-    images[0].start=prompt.pictures[0];
+  for (size_t i=0;i<references.size();++i) {
+    images.push_back(references[i].seen.image);
+    images[i].start=prompt.pictures[i];
     // The DiT's rows begin after the dropped ones, and its pictures have 2x2 latent tokens a cell.
-    out.images.push_back({prompt.pictures[0]-prompt.drop,images[0].height*2,images[0].width*2});
+    out.images.push_back({prompt.pictures[i]-prompt.drop,images[i].height*2,images[i].width*2});
   }
   ZERO_ASSIGN(encoder,TextGpu::create(context,kernels,weights,static_cast<uint32_t>(prompt.tokens.size())));
   trace.loaded();
@@ -123,7 +133,9 @@ struct Conditioning {
                                                  const Conditioning& conditioning, std::span<const float> references,
                                                  const Progress& progress) {
   if (!progress("loading the diffusion model",0,0)) return failure("cancelled");
-  ZERO_ASSIGN(need,diffusion_memory(o));
+  uint64_t reference_tokens=0;
+  for (const auto& image:conditioning.images) reference_tokens+=uint64_t(image.height)*image.width;
+  ZERO_ASSIGN(need,diffusion_memory(o,reference_tokens));
   ZERO_CHECK(fits("the diffusion model",need));
   StageTrace trace(o);
   ZERO_ASSIGN(file,GgufFile::open(o.diffusion_model));
@@ -168,21 +180,25 @@ struct Conditioning {
 }
 
 Result<uint64_t> generation_memory(const GenerateOptions& o) {
-  ZERO_ASSIGN(diffusion,diffusion_memory(o));
-  return std::max({text_memory,o.picture.empty()?0:vision_memory,diffusion,decoder_memory(o)});
+  // Before they are read, a picture counts with the most tokens it can have.
+  ZERO_ASSIGN(diffusion,diffusion_memory(o,o.pictures.size()*uint64_t(picture_cells)*4));
+  return std::max({text_memory,o.pictures.empty()?0:vision_memory,diffusion,decoder_memory(o)});
 }
 
 Result<std::vector<uint8_t>> generate(ZeContext& context, const std::string& kernels, const GenerateOptions& o,
                                       const Progress& progress) {
-  std::optional<Reference> reference;
-  if (!o.picture.empty()) {
+  if (o.pictures.size()>max_pictures) return failure("at most 3 pictures can be edited at once",ErrorCode::validation);
+  std::vector<Reference> references;
+  if (!o.pictures.empty()) {
     if (o.mmproj.empty()) return failure("editing a picture needs the vision projector (--mmproj)",ErrorCode::validation);
     ZERO_ASSIGN(seen,look(context,kernels,o,progress));
-    reference.emplace(std::move(seen));
+    references=std::move(seen);
   }
-  ZERO_ASSIGN(conditioning,encode(context,kernels,o,reference?&*reference:nullptr,progress));
-  const std::span<const float> references=reference?std::span<const float>(reference->latent):std::span<const float>{};
-  ZERO_ASSIGN(latent,denoise(context,kernels,o,conditioning,references,progress));
+  ZERO_ASSIGN(conditioning,encode(context,kernels,o,references,progress));
+  // The DiT takes their latents one after another, in the pictures' order.
+  std::vector<float> latents;
+  for (const auto& reference:references) latents.insert(latents.end(),reference.latent.begin(),reference.latent.end());
+  ZERO_ASSIGN(latent,denoise(context,kernels,o,conditioning,latents,progress));
   return decode(context,kernels,o,latent,progress);
 }
 }

@@ -8,7 +8,7 @@ std::string_view image_help() {
          "  --llm FILE              Qwen3-VL-8B text encoder (GGUF, Q8_0)\n"
          "  --vae FILE              Qwen-Image 2.1 VAE (safetensors)\n"
          "  -p, --prompt TEXT\n"
-         "  --image FILE            change this picture as the prompt says\n"
+         "  --image FILE            change this picture as the prompt says; up to 3, image 1, 2 and 3 in the prompt\n"
          "  --mmproj FILE           Qwen3-VL-8B vision projector (GGUF, F16), for --image\n"
          "  -W, --width N, -H, --height N   multiples of 32 up to 2048 (default 1024)\n"
          "  -s, --seed N            (default 42)\n"
@@ -29,7 +29,7 @@ Result<ImageOptions> parse_image(std::span<const std::string_view> args) {
     else if (flag=="--vae") o.vae=value;
     else if (flag=="-p" || flag=="--prompt") o.prompt=value;
     else if (flag=="-o" || flag=="--output") o.output=value;
-    else if (flag=="--image") o.image=value;
+    else if (flag=="--image") o.images.emplace_back(value);
     else if (flag=="--mmproj") o.mmproj=value;
     else if (flag=="--trace-graph") o.trace_graph=value;
     else if (flag=="-W" || flag=="--width") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"width")); o.width=n; }
@@ -43,7 +43,8 @@ Result<ImageOptions> parse_image(std::span<const std::string_view> args) {
   }
   if (o.diffusion_model.empty() || o.llm.empty() || o.vae.empty())
     return failure("--diffusion-model, --llm and --vae are required");
-  if (!o.image.empty() && o.mmproj.empty()) return failure("--image needs --mmproj");
+  if (o.images.size()>qwen_image::max_pictures) return failure("--image can be given at most 3 times");
+  if (!o.images.empty() && o.mmproj.empty()) return failure("--image needs --mmproj");
   for (const uint32_t side:{o.width,o.height})
     if (!side || side%32 || side>2048) return failure("width and height are multiples of 32 up to 2048");
   if (!o.flux_schedule && o.steps!=8) return failure("the Turbo schedule has 8 steps; other counts need --sigmas flux");

@@ -70,10 +70,11 @@ int handle(mg_connection* connection, const HttpServer::Handler& api, const Asse
     out.send(403, "application/json", R"({"error":{"message":"cross-origin request denied"}})");
     return out.status();
   }
+  const size_t limit = call.path.starts_with("/v1/images/") ? image_body_limit : http_body_limit;
   char block[16384];
   int n = 0;
   while ((n = mg_read(connection, block, sizeof block)) > 0) {
-    if (call.body.size() + size_t(n) > http_body_limit) {
+    if (call.body.size() + size_t(n) > limit) {
       out.send(413, "application/json", R"({"error":{"message":"request too large","type":"invalid_request_error"}})");
       return out.status();
     }

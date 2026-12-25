@@ -1,4 +1,5 @@
 #include "serve/image_api.hpp"
+#include "qwen-image/pipeline.hpp"
 #include "serve/json.hpp"
 #include "serve/request.hpp"
 #include <algorithm>
@@ -48,10 +49,22 @@ struct Parsed { ImageRequest request; bool stream=false; };
     parsed.request.steps=static_cast<uint32_t>(n);
   }
   if (auto field=object["image"];!field.error()) {
-    if (field.get_string().get(text)) return failure("image is a data URL such as data:image/png;base64,...");
+    constexpr std::string_view shape="image is a data URL such as data:image/png;base64,..., or a list of them";
+    std::vector<std::string_view> urls;
+    simdjson::dom::array list;
+    if (!field.get_string().get(text)) urls.push_back(text);
+    else if (field.get_array().get(list)) return failure(std::string(shape));
+    else for (const auto item:list) {
+      if (item.get_string().get(text)) return failure(std::string(shape));
+      urls.push_back(text);
+    }
+    if (urls.empty()) return failure(std::string(shape));
+    if (urls.size()>qwen_image::max_pictures) return failure("at most 3 pictures can be edited at once");
     if (!edits) return failure("this server was started without --mmproj, so it cannot change pictures");
-    ZERO_ASSIGN(picture,image_data_url(text));
-    parsed.request.picture=std::move(picture);
+    for (const auto url:urls) {
+      ZERO_ASSIGN(picture,image_data_url(url));
+      parsed.request.pictures.push_back(std::move(picture));
+    }
   } else if (need_picture) return failure("image is required");
   if (auto field=object["n"];!field.error() && (field.get_uint64().get(n) || n!=1)) return failure("only n=1 is supported");
   if (auto field=object["seed"];!field.error() && field.get_uint64().get(parsed.request.seed))

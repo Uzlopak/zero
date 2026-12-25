@@ -14,16 +14,19 @@
   #error { color: #d33; }
   #drop { border: 2px dashed #8888; border-radius: .4rem; padding: .75rem; margin: .75rem 0; }
   #drop.over { border-color: #48f; }
-  #source { max-height: 14rem; width: auto; }
+  #sources { display: flex; flex-wrap: wrap; gap: .75rem; }
+  #sources figure { margin: .75rem 0 0; }
+  #sources img { max-height: 12rem; width: auto; margin: 0 0 .25rem; }
+  #numbers { margin: .5rem 0 0; font-size: .85rem; }
   img { max-width: 100%; height: auto; display: block; margin: 1rem 0 .5rem; border-radius: .4rem; }
 </style>
 <h1>Qwen-Image</h1>
 <p id="chat" hidden><a href="/">Chat</a> · Pictures and chat take turns: a reply waits until the picture is done.</p>
 <form>
   <div id="drop" hidden>
-    <label>Picture to change (optional; drop or paste one here)<input id="file" type="file" accept="image/*"></label>
-    <img id="source" alt="Picture to change" hidden>
-    <button id="clear" type="button" hidden>Remove picture</button>
+    <label>Pictures to change or combine (optional, up to 3; drop or paste them here)<input id="file" type="file" accept="image/*" multiple></label>
+    <div id="sources"></div>
+    <p id="numbers" hidden>In the prompt, call them image 1, image 2 and image 3, in this order.</p>
   </div>
   <label>Prompt<textarea id="prompt" rows="3" required></textarea></label>
   <div class="row">
@@ -61,53 +64,79 @@ const ask = async (path, options = {}) => {
   if (response.status === 401 && (key = window.prompt('API key') || '')) response = await send();
   return response;
 };
-ask('/v1/images/models').then(r => r.json()).then(list => {
+ask('/v1/images/models').then(async r => {
+  const list = await r.json();
+  if (!r.ok) throw new Error(list.error.message);
   $('chat').hidden = !list.chat;
   models = list.data;
   $('drop').hidden = $('again').hidden = !list.edits;
   $('model').replaceChildren(...models.map(m => new Option(m.id)));
   showSteps();
-}).catch(() => { $('error').textContent = 'Could not read the list of models. Reload the page.'; });
-// The picture is shrunk here to what the model takes: about a megapixel, sides in steps of 32.
-let picture = null;
-const setPicture = async blob => {
+}).catch(error => { $('error').textContent = `Could not read the list of models (${error.message}). Reload the page.`; });
+// Each picture is shrunk here to what the model takes: about a megapixel, sides in steps of 32.
+const most = 3;
+let pictures = [];
+const shrink = async blob => {
+  const bitmap = await createImageBitmap(blob);
+  const scale = Math.min(1, 1024 / Math.sqrt(bitmap.width * bitmap.height), 2048 / Math.max(bitmap.width, bitmap.height));
+  const side = n => Math.max(32, Math.floor(n * scale / 32) * 32);
+  const canvas = Object.assign(document.createElement('canvas'), { width: side(bitmap.width), height: side(bitmap.height) });
+  const paint = canvas.getContext('2d');
+  paint.imageSmoothingQuality = 'high';
+  paint.fillStyle = '#fff';
+  paint.fillRect(0, 0, canvas.width, canvas.height);
+  paint.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return { url: canvas.toDataURL('image/png'), size: `${canvas.width}x${canvas.height}` };
+};
+// The previews, and what follows from the pictures chosen: the size of the first one, and what to ask for.
+const show = () => {
+  const several = pictures.length > 1;
+  $('sources').replaceChildren(...pictures.map((picture, i) => {
+    const figure = document.createElement('figure');
+    const preview = Object.assign(document.createElement('img'), { src: picture.url, alt: `image ${i + 1}` });
+    const remove = Object.assign(document.createElement('button'),
+      { type: 'button', textContent: several ? `Remove image ${i + 1}` : 'Remove picture' });
+    remove.onclick = () => { pictures.splice(i, 1); $('error').textContent = ''; show(); };
+    figure.append(preview, remove);
+    return figure;
+  }));
+  const [first] = pictures;
+  if (first) {
+    $('same').value = first.size;
+    $('same').textContent = `As ${several ? 'image 1' : 'the picture'} (${first.size})`;
+  } else if ($('same').selected) $('size').value = '1024x1024';
+  $('same').hidden = $('same').disabled = !first;
+  $('numbers').hidden = !several;
+  $('prompt').placeholder = !first ? '' : several ? 'What should become of image 1 and image 2?' : 'What should change?';
+};
+const addPictures = async blobs => {
   $('error').textContent = '';
-  try {
-    const bitmap = await createImageBitmap(blob);
-    const scale = Math.min(1, 1024 / Math.sqrt(bitmap.width * bitmap.height), 2048 / Math.max(bitmap.width, bitmap.height));
-    const side = n => Math.max(32, Math.floor(n * scale / 32) * 32);
-    const canvas = Object.assign(document.createElement('canvas'), { width: side(bitmap.width), height: side(bitmap.height) });
-    const paint = canvas.getContext('2d');
-    paint.imageSmoothingQuality = 'high';
-    paint.fillStyle = '#fff';
-    paint.fillRect(0, 0, canvas.width, canvas.height);
-    paint.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    picture = canvas.toDataURL('image/png');
-    $('source').src = picture; $('source').hidden = $('clear').hidden = false;
-    $('same').value = `${canvas.width}x${canvas.height}`;
-    $('same').textContent = `As the picture (${$('same').value})`;
-    $('same').hidden = $('same').disabled = false; $('same').selected = true;
-    $('prompt').placeholder = 'What should change?';
-  } catch { $('error').textContent = 'The browser cannot read this file as a picture.'; }
+  for (const blob of blobs) {
+    try {
+      const picture = await shrink(blob);
+      if (pictures.length === most) { $('error').textContent = `At most ${most} pictures.`; break; }
+      pictures.push(picture);
+      show();
+      if (pictures.length === 1) $('same').selected = true;
+    } catch { $('error').textContent = 'The browser cannot read this file as a picture.'; }
+  }
 };
-$('clear').onclick = () => {
-  picture = null; $('file').value = ''; $('source').hidden = $('clear').hidden = true; $('prompt').placeholder = '';
-  if ($('same').selected) $('size').value = '1024x1024';
-  $('same').hidden = $('same').disabled = true;
-};
-$('file').onchange = () => { if ($('file').files[0]) setPicture($('file').files[0]); };
+$('file').onchange = () => { addPictures([...$('file').files]); $('file').value = ''; };
 document.ondragover = event => { event.preventDefault(); $('drop').classList.add('over'); };
 document.ondragleave = () => $('drop').classList.remove('over');
 document.ondrop = event => {
   event.preventDefault(); $('drop').classList.remove('over');
-  if (!$('drop').hidden && event.dataTransfer.files[0]) setPicture(event.dataTransfer.files[0]);
+  if (!$('drop').hidden) addPictures([...event.dataTransfer.files]);
 };
 document.onpaste = event => {
-  const file = [...event.clipboardData.files].find(f => f.type.startsWith('image/'));
-  if (file && !$('drop').hidden) { event.preventDefault(); setPicture(file); }
+  const files = [...event.clipboardData.files].filter(f => f.type.startsWith('image/'));
+  if (files.length && !$('drop').hidden) { event.preventDefault(); addPictures(files); }
 };
 $('again').onclick = async () => {
-  await setPicture(await (await fetch($('image').src)).blob());
+  const result = await (await fetch($('image').src)).blob();
+  pictures = [];
+  show();
+  await addPictures([result]);
   $('prompt').value = ''; $('prompt').focus(); $('drop').scrollIntoView();
 };
 $('stop').onclick = () => controller.abort();
@@ -125,7 +154,7 @@ document.querySelector('form').onsubmit = async event => {
   tick();
   try {
     const response = await ask('/v1/images/generations', { method: 'POST', signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, size, seed, model, steps, stream: true, ...(picture && { image: picture }) }) });
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, size, seed, model, steps, stream: true, ...(pictures.length && { image: pictures.map(p => p.url) }) }) });
     if (!response.ok) throw new Error((await response.json()).error.message);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let pending = '', done = false;

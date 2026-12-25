@@ -1,6 +1,7 @@
 #pragma once
-// The HTTP API of the image server: the page, /v1/models, and OpenAI's POST /v1/images/generations. With a picture in
-// "image" (a data URL) it changes that picture; /v1/images/edits is the same with "image" required.
+// The HTTP API of the image server: the page, /v1/models, and OpenAI's POST /v1/images/generations. With "image" (a
+// data URL, or a list of up to three) it changes or combines those pictures; /v1/images/edits is the same with "image"
+// required.
 #include "serve/api.hpp"
 #include <cstdint>
 #include <functional>
@@ -19,7 +20,7 @@ struct ImageRequest {
   uint64_t seed=0;
   size_t model=0;  // index into the server's models
   uint32_t steps=0;
-  std::vector<uint8_t> picture{};  // the file to edit, as uploaded
+  std::vector<std::vector<uint8_t>> pictures{};  // the files to edit, as uploaded, in the order given
 };
 class ImageApi {
  public:

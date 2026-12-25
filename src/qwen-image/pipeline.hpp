@@ -10,13 +10,16 @@
 namespace zero { class ZeContext; }
 
 namespace zero::qwen_image {
+// The DiT takes 16,384 prefix tokens, and each 1024x1024 reference picture brings 4,096 of them.
+inline constexpr size_t max_pictures=3;
 struct GenerateOptions {
   std::string diffusion_model, llm, vae, prompt, output="output.png";
   uint32_t width=1024, height=1024, steps=8;
   uint64_t seed=42;
   bool flux_schedule=false;  // --sigmas flux; the default is the fixed schedule of the Turbo weights
-  // Editing: a picture file's bytes, and the vision projector of the text encoder that reads it.
-  std::vector<uint8_t> picture{};
+  // Editing: the bytes of up to max_pictures picture files, which the prompt may call image 1, 2 and 3, and the
+  // vision projector of the text encoder that reads them.
+  std::vector<std::vector<uint8_t>> pictures{};
   std::string mmproj{};
   std::string trace_graph{};  // --trace-graph DIR: GPU time per kernel and a Mermaid flowchart per stage
 };

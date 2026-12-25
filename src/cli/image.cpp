@@ -13,10 +13,10 @@ Result<int> run_image(std::span<const std::string_view> args) {
     return 0;
   }
   ZERO_ASSIGN(options,parse_image(args));
-  if (!options.image.empty()) {
-    std::ifstream in(options.image,std::ios::binary);
-    options.picture.assign(std::istreambuf_iterator<char>(in),{});
-    if (options.picture.empty()) return failure("cannot read "+options.image,ErrorCode::io);
+  for (const auto& file:options.images) {
+    std::ifstream in(file,std::ios::binary);
+    auto& picture=options.pictures.emplace_back(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());
+    if (picture.empty()) return failure("cannot read "+file,ErrorCode::io);
   }
   ZERO_ASSIGN(context,ZeContext::create());
   const auto progress=[](std::string_view stage,uint32_t step,uint32_t steps) {

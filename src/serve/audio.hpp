@@ -5,6 +5,7 @@
 namespace zero::serve {
 inline constexpr std::string_view transcription_path = "/v1/audio/transcriptions";
 inline constexpr size_t http_body_limit = 8u << 20;
+inline constexpr size_t image_body_limit = 32u << 20;  // /v1/images/: several uploaded pictures
 
 // Views borrow the current HTTP body or decoded chat part through synchronous inference.
 struct AudioUpload {

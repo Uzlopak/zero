@@ -472,7 +472,12 @@ in the style of `qwen4_ze_check`. Benchmarks and model runs wait for a yes.
 ### Editing (works since 2026-12-25)
 
 `zero image --image FILE --mmproj FILE`, `"image"` in `POST /v1/images/generations` or `/v1/images/edits`, and the upload on the
-page. One picture an edit, fitted to at most 1024x1024.
+page. Up to three pictures (`--image` repeated, `"image"` as a list), which the prompt calls image 1, 2 and 3; each is fitted to
+at most 1024x1024.
+
+- Three is the limit of the DiT's 16,384 prefix tokens: a 1024x1024 picture brings 4,096. Each also takes about 2.4 GB while
+  denoising (its keys and values in all 32 blocks), which the memory check counts.
+- The page shrinks each picture before uploading; the request limit is 32 MiB for `/v1/images/` and stays 8 MiB elsewhere.
 
 - The picture goes two ways: through the vision tower (`vision_gpu.cpp`, the tower of `src/qwen-vl` with 4,096-wide mergers and
   DeepStack after blocks 8, 16 and 24) into the text encoder, and through the VAE encoder into the DiT's prefix.

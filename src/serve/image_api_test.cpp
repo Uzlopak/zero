@@ -61,8 +61,16 @@ int main() {
       R"({"id":"qwen-image-2.1-Q8_0","object":"model","steps":40,"fixed_steps":false}],"edits":true,"chat":false})","the models");
 
   const std::string picture=R"({"prompt":"make it red","image":"data:image/png;base64,iVBORw0KGgo="})";
-  test_require(call(post(picture)).status==200 && seen.picture==std::vector<uint8_t>{0x89,'P','N','G','\r','\n',0x1a,'\n'},"a picture to edit");
-  test_require(call(post(R"({"prompt":"a cat"})")).status==200 && seen.picture.empty(),"and none without it");
+  const std::vector<uint8_t> png{0x89,'P','N','G','\r','\n',0x1a,'\n'};
+  test_require(call(post(picture)).status==200 && seen.pictures.size()==1 && seen.pictures[0]==png,"a picture to edit");
+  test_require(call(post(R"({"prompt":"a cat"})")).status==200 && seen.pictures.empty(),"and none without it");
+  const std::string first=R"("data:image/png;base64,iVBORw0KGgo=")", second=R"("data:image/png;base64,iVBORw0KGgoAAAA=")";
+  const auto several=[](const std::string& list) { return R"({"prompt":"x","image":[)"+list+"]}"; };
+  test_require(call(post(several(first+","+second))).status==200 && seen.pictures.size()==2 && seen.pictures[0]==png &&
+               seen.pictures[1].size()==11,"several pictures, in order");
+  test_require(call(post(several(first+","+first+","+first))).status==200 && seen.pictures.size()==3,"up to three");
+  for (const auto& list:{std::string(),std::string("7"),first+R"(,"")",first+","+first+","+first+","+first})
+    test_require(call(post(several(list))).status==400,"refused pictures: "+list.substr(0,8));
   const auto edit=[&](std::string body) { auto request=post(std::move(body)); request.path="/v1/images/edits"; return call(request).status; };
   test_require(edit(picture)==200 && edit(R"({"prompt":"x"})")==400,"edits need a picture");
   for (const auto* bad:{R"({"prompt":"x","image":7})",R"({"prompt":"x","image":""})",R"({"prompt":"x","image":"http://example.org/a.png"})"})

@@ -6,7 +6,7 @@
 
 namespace zero::cli {
 struct ImageOptions : qwen_image::GenerateOptions {
-  std::string image{};  // --image: the file to edit, read by run_image
+  std::vector<std::string> images{};  // --image: the files to edit, read by run_image
 };
 // The arguments after `image`. Sizes are multiples of 32.
 [[nodiscard]] Result<ImageOptions> parse_image(std::span<const std::string_view>);
