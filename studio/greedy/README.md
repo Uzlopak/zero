@@ -41,3 +41,11 @@ The heads keep their best score themselves (`studio/head_choice/`), so plain dec
 logits that change after the head (penalties, grammar, filters) and for head shapes that `dense_q6k_head` does not take.
 
 Not tried: one dispatch for both passes, which could save up to about 5 us at one row.
+
+## A review's claims (2026-12-25): no change
+
+- "Three lines use the number of tiles where the row is meant" (`mul r5.4 ... r2.2 ...`): false. Subregister numbers count in the operand's type:
+  `r2.2:ud` is the tiles, but `r2.2:uw` is word 2, the low half of the dword `r2.1`, which is the row. The suggested edit squares the row in two lines
+  and reads the upper half of `r2.0` in the third. With it, `tests/greedy-rows.yaml` (three rows) shows `WRONG`.
+- `sync.allwr` before the end message: not needed. A store writes no register, the barrier between dispatches makes it visible, and Intel's compiler
+  adds none for `greedy.cl`.

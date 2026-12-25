@@ -34,3 +34,10 @@ denormals, negated scores, 1 to 248,320 rows, 1 to 8 tokens, every gate. 60 and 
 
 - The atomic needs two registers of addresses and two of data, even with one lane. Two versions with less reset the GPU.
 - Write `not` and `or` straight into every second word (`r46.0<2>`, `r46.1<2>`). The message data is then ready without moves.
+
+## A review's claims (2026-12-25): no change
+
+- `sync.allwr ($1)` before the end message, so that the clear is written before the head raises the best score: not needed. It waits for registers, and
+  a store writes none. The clear is recorded without a barrier of its own, and a later barrier covers it in all three recorders.
+- "About 12 us, the launch floor": measured 3.9-4.3 us, see above.
+- The row shift overflows only from 67 million rows on: true, and no concern.
