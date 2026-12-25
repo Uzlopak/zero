@@ -1,0 +1,13 @@
+# A width of 12: whole tiles are written, so columns 12 to 15 take what lies after x's row.
+name: vae_down-narrow-test
+reference: vae_down
+elements: 1152
+buffers:
+  x: {bytes: 26624, fill: noise}
+  y: {bytes: 11520}
+stages:
+  - kernel: vae_down
+    grid: [2, 3, 2]
+    group: [8, 1, 1]
+    args: [x, y, 52, 26, 36, 18, 1, 0]
+outputs: [y]

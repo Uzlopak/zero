@@ -1,0 +1,13 @@
+# 32 channels of 32 x 6 to 16 x 3: the mean of each 2x2 square.
+name: vae_down-mean-test
+reference: vae_down
+elements: 1536
+buffers:
+  x: {bytes: 34816, fill: noise}
+  y: {bytes: 11520}
+stages:
+  - kernel: vae_down
+    grid: [2, 3, 2]
+    group: [8, 1, 1]
+    args: [x, y, 68, 34, 36, 18, 1, 0]
+outputs: [y]

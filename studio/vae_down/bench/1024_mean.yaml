@@ -1,0 +1,13 @@
+# 96 channels, 1024x1024 to 512x512, the encoder's first halving: step 0.
+name: vae_down-1024-mean
+reference: vae_down
+elements: 25165824
+buffers:
+  x: {bytes: 404227584, fill: noise}
+  y: {bytes: 101451264}
+stages:
+  - kernel: vae_down
+    grid: [64, 512, 6]
+    group: [8, 1, 1]
+    args: [x, y, 6156, 1026, 3084, 514, 1, 0]
+outputs: [y]

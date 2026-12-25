@@ -58,6 +58,7 @@ int main(int argc,char** argv) {
   const auto old_kernel=[&](const char* name) { return test_value(Qwen4ZeKernel::load(c,old_dir,name)); };
   // Random Q4_K or Q5_K rows: scales of about 1e-3.
   const bool five=getenv("Q5"); const size_t words8=five?22:18;
+  const std::string proj=five?"dit_proj_q5k":"dit_proj_q4k", head=five?"dit_heads_q5k":"dit_heads_q4k";
   const auto q4k=[&](uint32_t rows,uint32_t columns) {
     std::vector<uint64_t> raw(size_t(rows)*columns/256*words8); for (auto& x:raw) x=rng();
     for (size_t at=0;at<raw.size();at+=words8) { const _Float16 f[2]={_Float16(1e-4f*float(1+rng()%30)),_Float16(1e-4f*float(1+rng()%30))}; std::memcpy(raw.data()+at,f,4); }
@@ -72,10 +73,10 @@ int main(int argc,char** argv) {
     const uint32_t n=2*ffn; const auto raw=q4k(n,hidden); const Matrix w=matrix(raw,n,hidden);
     const auto x=upload(noise(size_t(m)*hidden));
     const auto words=device(size_t(m16)*hidden/32*72), wide=device(size_t(m)*n*4), want=device(size_t(m16)*ffn/32*72);
-    const auto old_w=upload(test_value(tile_weight(w)).words);
+    const auto old_w=upload(rows8(w));
     { auto b=test_value(ZeBatch::create(c,1)); test_ok(b.add("pack",pack.kernel,{m16,hidden/32,1},{8,1,1},{x,words,u(m),u(hidden),u(hidden),u(0)})); test_ok(b.prepare()); test_ok(b.run()); }
     const auto words2=upload(convert_words<true>(read(c,words,words.size()/4),m,hidden));
-    const auto order=[&](size_t r,size_t i) { return (i<32?0:ffn)+r*32+i%32; }; const auto new_w=upload(tiles64(w,order)), direct_w=upload(tiles64(w,order,Nibbles::direct));
+    const auto order=[&](size_t r,size_t i) { return (i<32?0:ffn)+r*32+i%32; }; const auto new_w=upload(tiles64(w,order)), direct_w=upload(tiles64(w,order,Nibbles::direct)); const auto halves_w=upload(tiles64(w,order,Nibbles::halves));
     const auto got=device(want.size()+256);
     { Run r{"shipped",test_value(ZeBatch::create(c,2))};
       test_ok(r.batch.add("gemm",gemm.kernel,{(m+63)/64,n/16,1},{8,1,1},{words,old_w,wide,u(m),u(hidden),u(n),u(0)}));
@@ -86,7 +87,7 @@ int main(int argc,char** argv) {
       loaded.push_back(test_value(Qwen4ZeKernel::load(c,new_dir+"/dit_swiglu/"+v,"dit_swiglu")));
       Run r{v,test_value(ZeBatch::create(c,1))}; const bool flat=getenv("FLAT");
       const std::array<uint32_t,3> grid=flat?std::array<uint32_t,3>{(m+63)/64,(ffn+511)/512,1}:std::array<uint32_t,3>{std::min(8u,(m+63)/64),(ffn+511)/512,(m+511)/512};
-      test_ok(r.batch.add("swiglu",loaded.back().kernel,grid,{512,1,1},{words2,v.starts_with("u4")?direct_w:new_w,got,u(m),u(hidden),u(n)}));
+      test_ok(r.batch.add("swiglu",loaded.back().kernel,grid,{512,1,1},{words2,v.starts_with("u4")?direct_w:v.starts_with("wide-unpack")?halves_w:new_w,got,u(m),u(hidden),u(n)}));
       test_ok(r.batch.prepare()); runs.push_back(std::move(r));
     }
     test_ok(runs[0].batch.run()); const auto truth=read(c,want,want.size()/4);
@@ -101,7 +102,7 @@ int main(int argc,char** argv) {
     const uint32_t n=getenv("N")?atoi(getenv("N")):4096; const auto raw=q4k(n,hidden); const Matrix w=matrix(raw,n,hidden);
     const auto x=upload(noise(size_t(m)*hidden));
     const auto words=device(size_t(m16)*hidden/32*72), want=device(size_t(m)*n*4), got=device(want.size()+256);
-    const auto old_w=upload(test_value(tile_weight(w)).words), new_w=upload(tiles64(w,[](size_t r,size_t i) { return r*64+i; })), direct_w=upload(tiles64(w,[](size_t r,size_t i) { return r*64+i; },Nibbles::direct)), halves_w=upload(tiles64(w,[](size_t r,size_t i) { return r*64+i; },Nibbles::halves)), byte_w=five?ZeBuffer{}:upload(tiles64_bytes(w,[](size_t r,size_t i) { return r*64+i; }));
+    const auto old_w=upload(rows8(w)), new_w=upload(tiles64(w,[](size_t r,size_t i) { return r*64+i; })), direct_w=upload(tiles64(w,[](size_t r,size_t i) { return r*64+i; },Nibbles::direct)), halves_w=upload(tiles64(w,[](size_t r,size_t i) { return r*64+i; },Nibbles::halves)), byte_w=five?ZeBuffer{}:upload(tiles64_bytes(w,[](size_t r,size_t i) { return r*64+i; }));
     { auto b=test_value(ZeBatch::create(c,1)); test_ok(b.add("pack",pack.kernel,{m16,hidden/32,1},{8,1,1},{x,words,u(m),u(hidden),u(hidden),u(0)})); test_ok(b.prepare()); test_ok(b.run()); }
     const auto words2=upload(convert_words<true>(read(c,words,words.size()/4),m,hidden));
     { Run r{"shipped",test_value(ZeBatch::create(c,1))};
@@ -109,7 +110,7 @@ int main(int argc,char** argv) {
       test_ok(r.batch.prepare()); runs.push_back(std::move(r)); }
     std::vector<Qwen4ZeKernel> loaded; loaded.reserve(variants.size());
     for (const auto& v:variants) {
-      loaded.push_back(test_value(Qwen4ZeKernel::load(c,new_dir+"/dit_gemm/"+v,"dit_gemm")));
+      loaded.push_back(test_value(Qwen4ZeKernel::load(c,new_dir+"/"+proj+"/"+v,proj.c_str())));
       Run r{v,test_value(ZeBatch::create(c,1))};
       const uint32_t row_groups=v.contains("all-rows")?1:(n+1023)/1024;
       const std::array<uint32_t,3> grid=row_groups==1&&v.contains("all-rows")?std::array<uint32_t,3>{std::min(8u,(m+63)/64),(m+511)/512,1}:std::array<uint32_t,3>{std::min(8u,(m+63)/64),row_groups,(m+511)/512};
@@ -142,7 +143,9 @@ int main(int argc,char** argv) {
     if (!causal) heads_of(m,q,image_k,image_v,image_groups,true);
     const auto all=[&](const ZeBuffer& b) { return read(c,b,b.size()/4); };
     const auto q2=upload(even_queries(all(q),heads,query_tiles)), prefix=upload(key_stream(all(prefix_k),all(prefix_v),heads,prefix_groups));
-    const auto image_kv=image?upload(key_stream(all(image_k),all(image_v),heads,image_groups)):zeros(4096);
+    // The prefix pass takes, in place of the image keys, how many keys each query may see.
+    std::vector<uint32_t> visible(size_t(m+15)/16*16,1); for (uint32_t t=0;t<m;++t) visible[t]=t+1;
+    const auto image_kv=causal?upload(visible):image?upload(key_stream(all(image_k),all(image_v),heads,image_groups)):zeros(4096);
     const auto mixed=device(size_t(m)*hidden*4), want=device(size_t(m16)*hidden/32*72), got=device(want.size()+256);
     { Run r{"shipped",test_value(ZeBatch::create(c,2))};
       test_ok(r.batch.add("attn",attention.kernel,{query_tiles,heads,1},{8,1,1},{q,prefix_k,prefix_v,image_k,image_v,mixed,u(hidden),u(m),u(query_tiles),u(text),u(prefix_groups*2),u(image),u(image_groups*2),u(causal),u(1)}));
@@ -150,7 +153,7 @@ int main(int argc,char** argv) {
       test_ok(r.batch.prepare()); runs.push_back(std::move(r)); }
     std::vector<Qwen4ZeKernel> loaded; loaded.reserve(variants.size());
     for (const auto& v:variants) {
-      loaded.push_back(test_value(Qwen4ZeKernel::load(c,new_dir+"/dit_attn/"+v,"dit_attn")));
+      loaded.push_back(test_value(Qwen4ZeKernel::load(c,new_dir+"/dit_attn_pack/"+v,"dit_attn_pack")));
       Run r{v,test_value(ZeBatch::create(c,1))};
       test_ok(r.batch.add("attn",loaded.back().kernel,{(query_tiles+63)/64,heads,1},{512,1,1},{q2,prefix,image_kv,got,u(m),u(text),u(image),u(heads),u(causal)}));
       test_ok(r.batch.prepare()); runs.push_back(std::move(r));
@@ -212,7 +215,7 @@ int main(int argc,char** argv) {
     std::vector<std::vector<uint64_t>> raw; std::vector<ZeBuffer> old_w, wide; std::vector<uint32_t> tiled, direct;
     for (int i=0;i<3;++i) {
       raw.push_back(q4k(hidden,hidden)); const Matrix w=matrix(raw.back(),hidden,hidden);
-      old_w.push_back(upload(test_value(tile_weight(w)).words)); wide.push_back(device(size_t(m)*hidden*4));
+      old_w.push_back(upload(rows8(w))); wide.push_back(device(size_t(m)*hidden*4));
       const auto order=[](size_t r,size_t l) { return r*64+l; };
       const auto t=tiles64(w,order), d=tiles64(w,order,five?Nibbles::halves:Nibbles::direct); tiled.insert(tiled.end(),t.begin(),t.end()); direct.insert(direct.end(),d.begin(),d.end());
     }
@@ -224,11 +227,18 @@ int main(int argc,char** argv) {
       for (int i=0;i<3;++i) test_ok(r.batch.add("gemm",gemm.kernel,{(m+63)/64,hidden/16,1},{8,1,1},{words,old_w[i],wide[i],u(m),u(hidden),u(hidden),u(five)}));
       test_ok(r.batch.add("qkv",qkv.kernel,{m,heads,1},{8,1,1},{wide[0],wide[1],wide[2],norm_q,norm_k,q,k,v,u(hidden),u(query_tiles),u(groups*2),u(of_image),u(text),u(height),u(columns)}));
       test_ok(r.batch.prepare()); runs.push_back(std::move(r)); }
-    { auto b=test_value(ZeBatch::create(c,1)); test_ok(b.add("rope",rope.kernel,{m,1,1},{8,1,1},{table,u(of_image),u(text),u(height),u(columns)})); test_ok(b.prepare()); test_ok(b.run(true));
+    // (sequence, row, column) a token, as dit_layout.cpp gives them: text counts up, a picture is centred after the text.
+    std::vector<float> places(size_t(m)*3);
+    for (uint32_t t=0;t<m;++t) {
+      const float at[3]={float(of_image?text:t),of_image?float(t/columns)-float(height-height/2):float(t),of_image?float(t%columns)-float(columns-columns/2):float(t)};
+      std::memcpy(places.data()+size_t(t)*3,at,12);
+    }
+    const auto positions=upload(places);
+    { auto b=test_value(ZeBatch::create(c,1)); test_ok(b.add("rope",rope.kernel,{m,1,1},{8,1,1},{table,positions})); test_ok(b.prepare()); test_ok(b.run(true));
       std::printf("  table: %.2f ms, once a picture size\n",test_value(b.timings()).total_ms); }
     std::vector<Qwen4ZeKernel> loaded; loaded.reserve(variants.size());
     for (const auto& name:variants) {
-      loaded.push_back(test_value(Qwen4ZeKernel::load(c,new_dir+"/dit_heads/"+name,"dit_heads")));
+      loaded.push_back(test_value(Qwen4ZeKernel::load(c,new_dir+"/"+head+"/"+name,head.c_str())));
       const uint32_t parts=getenv("SPLIT")?3:1; const bool packed=name.starts_with("u4")||name.starts_with("wide-unpack"); const auto& source=packed?direct:tiled; Run r{name,test_value(ZeBatch::create(c,parts))};
       for (uint32_t i=0;i<parts;++i) {
         const uint32_t n=rows/parts;

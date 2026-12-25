@@ -1,9 +1,19 @@
 # dit_block
 
 `check.cpp` compares the DiT's fused kernels with the kernels they replaced, stage by stage (swiglu, project, norm, heads, attention), and times them. `layout.hpp`
-converts between the old and new orders. The old kernels are in `studio/_archive/` (`dit_pack`, `dit_gemm`, `dit_qkv`); assemble them into one folder with
-`dit_attn` and `dit_rows` and pass it as OLD.
-`tile_weight` in the engine now writes the new order. The check needs the old one, which is in commit 0007466f (`src/qwen-image/dit_tiles.cpp`), so it does not build as it stands.
+converts between the old and new orders, and holds the old weight order (`rows8`, the engine's until commit 0007466f).
+
+To run it:
+
+- Build it with `g++ -std=c++23 -fno-exceptions -I src -I studio/dit_block` against `libqwen4_ze`, `libzero_ze`, `libzero_core`, `librapidyaml`,
+  `libsimdjson` and `ze_loader`.
+- OLD holds `dit_pack`, `dit_gemm` and `dit_qkv`, assembled from `studio/_archive/`, plus `dit_attn` and `dit_rows` from `build/ze`.
+- NEW holds `<kernel>/<variant>/<kernel>.bin` under the shipped names. `V` names the variants, and the name picks the weight order: `u4*` for Q4_K,
+  `wide-unpack*` for Q5_K (`Q5=1`). `CAUSAL=1 T=18` is the prefix pass.
+- `dit_swiglu` takes Q4_K only; the engine refuses Q5_K gate and up weights.
+
+On 2026-12-25 every stage gave the old kernels' bits against the shipped ones: `swiglu` (Q4_K), `project` and `heads` (Q4_K and Q5_K), `norm`, and `attention`
+in both passes. Times swing with the GPU clock (`heads` 19 to 64 ms in one run of 12); the fast ones match the table.
 
 | Step (ms, 4,096 tokens) | Old | New | Ships as |
 |---|---:|---:|---|

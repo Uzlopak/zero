@@ -1,0 +1,13 @@
+# 32 channels of 32 x 6 to 64 channels of 16 x 3: the means in the odd channels.
+name: vae_down-frame-test
+reference: vae_down
+elements: 3072
+buffers:
+  x: {bytes: 34816, fill: noise}
+  y: {bytes: 23040}
+stages:
+  - kernel: vae_down
+    grid: [2, 3, 4]
+    group: [8, 1, 1]
+    args: [x, y, 68, 34, 72, 18, 2, 0]
+outputs: [y]

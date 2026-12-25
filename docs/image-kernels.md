@@ -27,6 +27,8 @@ is the same, byte for byte:
 Wall time of the three stages: 272.8 s before, 47.7 s now, of which about 17 s are
 loading weights.
 
+The tables are for a picture from text alone; [Editing a picture](#editing-a-picture) adds to them.
+
 ## Stage 1: text encoder, once per image
 
 The prompt's tokens go through Qwen3-VL-8B (36 layers, Q8_0 weights). One
@@ -209,6 +211,59 @@ steps 2 and 4 in one (`fuses()` in `vae_planes.cpp`): most blocks of stages 3 an
 | 1 | `vae_prep` | RMS norm and SiLU |
 | 2 | `vae_conv` | 3×3 convolution to 4 channels |
 | 3 | `vae_rgba` | RGBA8 pixels |
+
+## Editing a picture
+
+With one to three pictures, two things run before the stages above, and stages 1 and 2 do more
+(`look()` in `pipeline.cpp`). Each picture is first resized to whole cells of 32×32 pixels.
+
+### Vision tower, once per picture
+
+Qwen3-VL's vision tower turns the picture into one row for the text encoder per cell, and three sets of
+extra features. Its kernels are the engine's `vl_*` ones, listed in `vision_gpu.cpp`. It is loaded once for
+all pictures.
+
+### VAE encoder, once per picture
+
+From pixels to the reference latent ([vae_encoder_gpu.cpp](../src/qwen-image/vae_encoder_gpu.cpp)). It takes
+about 0.62 s for a 1024×1024 picture.
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `vae_conv` | Input convolution, to 96 channels |
+| 2 | five downsampling stages | 96, 192, 384, 768 and 768 channels |
+| 3 | residual block, attention, residual block | As in the decoder |
+| 4 | `vae_prep`, `vae_conv` | RMS norm and SiLU; 3×3 convolution |
+| 5 | `vae_prep`, `vae_conv` | 1×1 convolution with the latent's normalization in its weights; only the means |
+
+Each downsampling stage:
+
+| # | Kernel | Purpose |
+|---:|---|---|
+| 1 | `vae_down`, mean | Shortcut: the mean of each 2×2 square. The last stage copies with `vae_prep` instead |
+| 2 | 2 residual blocks | As in the decoder |
+| 3 | `vae_prep`, `vae_conv` | 3×3 convolution at full size |
+| 4 | `vae_down`, add | Add its odd rows and columns to the shortcut. The other three quarters are not used |
+
+The last stage does not halve: a 1×1 `vae_conv` adds its shortcut.
+
+### Text encoder
+
+The picture's rows replace the prompt's placeholder tokens, and rotary positions count rows and columns there.
+After each of the first three layers, one `dit_rows` adds the picture's extra features to its tokens.
+
+### DiT
+
+The reference latents join the text in the first pass, so their keys and values are computed once per image.
+Step 4 of the text pass above, the second text projection, becomes:
+
+| Kernel | Purpose |
+|---|---|
+| `dit_dense` | Second text projection, for each run of text between pictures |
+| `dit_rows`, `dit_dense` | Each picture: planar latent to rows, then the image input projection |
+
+In its 32 blocks `dit_attn_pack` takes a list of how many keys each token may see: text tokens up to
+themselves, a picture's tokens up to the end of their picture.
 
 ## Profiling and variants
 

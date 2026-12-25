@@ -1,0 +1,13 @@
+# 32 channels of 32 x 6, the odd pixels added to 32 channels of 16 x 3.
+name: vae_down-add-test
+reference: vae_down
+elements: 1536
+buffers:
+  x: {bytes: 34816, fill: noise}
+  y: {bytes: 11520, fill: noise}
+stages:
+  - kernel: vae_down
+    grid: [2, 3, 2]
+    group: [8, 1, 1]
+    args: [x, y, 68, 34, 36, 18, 1, 1]
+outputs: [y]

@@ -95,6 +95,24 @@ template<class Order> std::vector<uint32_t> tiles64_bytes(const qwen_image::Matr
   }));
   return out;
 }
+// The engine's Q4_K and Q5_K order until commit 0007466f, which the old dit_gemm and dit_qkv read: per 8 rows and 256
+// columns a register for each dword of the block, a dword a row.
+inline std::vector<uint32_t> rows8(const qwen_image::Matrix& w) {
+  const size_t block=w.type==GgufType::Q5_K?176:144, blocks=w.columns/256, dwords=block/4;
+  std::vector<uint32_t> out(w.raw.size()/4);
+  test_ok(parallel_ranges(w.rows/8,4,[&](size_t first,size_t last)->Status {
+    for (size_t tile=first;tile<last;++tile)
+      for (size_t b=0;b<blocks;++b) {
+        uint32_t* to=out.data()+(tile*blocks+b)*dwords*8;
+        for (size_t lane=0;lane<8;++lane) {
+          const uint8_t* from=w.raw.data()+((tile*8+lane)*blocks+b)*block;
+          for (size_t d=0;d<dwords;++d) std::memcpy(to+d*8+lane,from+d*4,4);
+        }
+      }
+    return {};
+  }));
+  return out;
+}
 // Zero what belongs to tokens m and later in dit_pack's words, which nothing reads.
 inline void clear_tail(std::vector<uint32_t>& words, size_t m, size_t k) {
   const size_t m16=(m+15)/16*16, blocks=k/32;
