@@ -60,14 +60,15 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create(bool query_metrics) {
   ZERO_CHECK(ze_check(zeInit(ZE_INIT_FLAG_GPU_ONLY),"zeInit"));
   ZERO_CHECK(find_device(self->driver_,self->device_));
 
-  ze_device_properties_t properties{ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES};
+  ze_device_properties_t properties{ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES_1_2};
   ZERO_CHECK(ze_check(zeDeviceGetProperties(self->device_,&properties),"zeDeviceGetProperties"));
   self->name_=properties.name;
   self->device_id_=properties.deviceId;
   self->simd_width_=properties.physicalEUSimdWidth;
-  // With this structure type the driver reports the timer resolution in nanoseconds.
-  self->timer_resolution_ns_=double(properties.timerResolution);
+  // With this structure type the driver reports the timer's cycles a second; the older type gives whole
+  // nanoseconds a tick, which shortens every time by 0.16 % here (52 for 52.083).
   if (!properties.timerResolution) return failure("device reports no timer resolution",ErrorCode::unsupported);
+  self->timer_resolution_ns_=1e9/double(properties.timerResolution);
   self->timestamp_bits_=properties.kernelTimestampValidBits;
   self->threads_.cores=properties.numSlices*properties.numSubslicesPerSlice;
   self->threads_.threads_per_core=properties.numEUsPerSubslice*properties.numThreadsPerEU;

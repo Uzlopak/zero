@@ -3,6 +3,10 @@
 #include "ze/context.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <string>
+#include <thread>
 
 int main() {
   using namespace zero;
@@ -15,6 +19,28 @@ int main() {
   test_require(std::ranges::find(sizes,8u)!=sizes.end(),"subgroup size 8 is missing");
   test_require(ctx->max_workgroup_size()>=512 && ctx->shared_local_memory_bytes()>=32768,"device limits are implausible");
   test_require(ctx->timer_resolution_ns()>0.0 && ctx->timestamp_valid_bits()>=32,"timestamp parameters are missing");
+
+  // Profiled times are device ticks times that resolution, so it must agree with the host's clock. A device
+  // sample is placed midway between two host reads; of eight, the one with the closest reads is kept.
+  struct Sample { double host_ns; uint64_t ticks; };
+  const auto sample=[&] {
+    Sample best{}; double width=1e18;
+    for (int i=0;i<8;++i) {
+      uint64_t host=0, ticks=0;
+      const auto before=std::chrono::steady_clock::now();
+      test_require(zeDeviceGetGlobalTimestamps(ctx->device(),&host,&ticks)==ZE_RESULT_SUCCESS,"no global timestamps");
+      const auto after=std::chrono::steady_clock::now();
+      const double took=std::chrono::duration<double,std::nano>(after-before).count();
+      if (took<width) { width=took; best={std::chrono::duration<double,std::nano>(before.time_since_epoch()).count()+took/2,ticks}; }
+    }
+    return best;
+  };
+  const Sample start=sample();
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  const Sample end=sample();
+  const double tick_ns=(end.host_ns-start.host_ns)/double((end.ticks-start.ticks)&0xffffffffu);
+  test_require(std::abs(ctx->timer_resolution_ns()/tick_ns-1.0)<0.0005,"timer resolution "
+      +std::to_string(ctx->timer_resolution_ns())+" ns, the device clock ticks every "+std::to_string(tick_ns)+" ns");
 
   auto buffer=test_value(ZeBuffer::create(*ctx,4096));
   test_require(buffer.size()==4096 && buffer.mapped()!=nullptr,"buffer is not mapped");
