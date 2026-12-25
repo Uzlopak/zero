@@ -81,6 +81,8 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
 - Variants are assembly (`ocloc disasm` dumps, edited by hand). Only a winner moves to `shaders/`.
 - Per variant: median ms, GB/s, instructions, sends, spills, GRF, and a bit-exact output check.
 - Variants run interleaved (A B A B), because the GPU clock swings 770-2298 MHz.
+- A dispatch's time includes writing the GPU's dirty cache lines back: its timing event signals at host scope. That is
+  about 30 µs for 2 MB of output and matters for kernels that write much (`studio/dense_q5k_parts/flush_probe.cpp` measures it).
 - Kernel shapes and dispatch order match the model. The data set (about 1 GB) is larger than
   any cache, and structured inputs (routes, expert lists, KV segments) follow model distributions.
 - Each variant declares its input and output layouts. A converter (pack, tile, merge) is a

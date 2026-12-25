@@ -2,7 +2,11 @@
 // r8..55 and r128..207 hold alternating FP32 row tiles for each token.
 // r56..67 and r208..219 cache the headers and fifth bits. The two sets of
 // eight decoded rows occupy r76..91 and r228..243. Their products land in
-// r116..123 and r244..251. r68..75 and r220..227 hold FP16 errors.
+// r116..123 and r244..251. r68..71 and r220..223 hold FP16 errors.
+// Shared local memory: three buffers of 8704 bytes (4 KB values, 4 KB errors, the token sums). Step k reads
+// buffer k % 3, which was written during step k - 1, and writes step k + 1's tiles to buffer (k + 1) % 3 right
+// after the barrier, so that the next barrier has a whole step of time. r116..123 and r244..251 carry the next
+// step's activations from its load, at the start of the step, to that copy.
 L0:
 (W)     mov (8|M0) r126.0<1>:ud 0x0:ud
 (W)     and (1|M0) r126.2<1>:ud r0.0<0;1,0>:ud 0xFFFFFFC0:ud
@@ -203,12 +207,45 @@ Lin:
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r110.1<1>:ud r113.0<0;1,0>:ud r6.1<0;1,0>:ud {I@1}
 (W)     add (1|M0) r127.0<1>:ud r3.6<0;1,0>:ud 256:ud
-(W)     send.ugm (1|M0) r76 r110 null:0 0x0 0x0280F580 {A@1,$0}
+(W)     send.ugm (1|M0) r116 r110 null:0 0x0 0x0280F580 {A@1,$0}
 (W)     addc (1|M0) r111.0<1>:ud r127.0<0;1,0>:ud r6.0<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add (1|M0) r111.1<1>:ud r113.0<0;1,0>:ud r6.1<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) r84 r111 null:0 0x0 0x0280F580 {A@1,$1}
+(W)     send.ugm (1|M0) r244 r111 null:0 0x0 0x0280F580 {A@1,$1}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud 512:ud
+// Step 0's tiles go to buffer 0 (r3.5) before the loop; the step loop then writes each step's tiles one step early.
+(W)     add (1|M0) r124.0<1>:ud r3.5<0;1,0>:ud r6.2<0;1,0>:ud
+(W)     add (1|M0) r125.0<1>:ud r3.5<0;1,0>:ud r6.3<0;1,0>:ud
+(W)     add (1|M0) r126.0<1>:ud r124.0<0;1,0>:ud 256:ud {I@2}
+        mov (8|M0) r92.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r93.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r94.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r95.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r96.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r97.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r98.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r99.0<1>:ud 0x3c003c00:ud
+        sync.allwr ($0,$1)
+(W)     send.slm (1|M0) null r124 r116:8 0x0 0x0200E704 {A@1,$5}
+(W)     send.slm (1|M0) null r126 r244:8 0x0 0x0200E704 {A@1,$6}
+        dpas.8x8 (8|M0) r100:f null:f r92:hf r116.0:hf {$7}
+        dpas.8x8 (8|M0) r100:f r100:f r92:hf r244.0:hf {$7}
+        sync.nop null {$7.dst}
+        mov (1|M0) r108.0<1>:f r100.0<0;1,0>:f
+        mov (1|M0) r108.1<1>:f r101.0<0;1,0>:f
+        mov (1|M0) r108.2<1>:f r102.0<0;1,0>:f
+        mov (1|M0) r108.3<1>:f r103.0<0;1,0>:f
+        mov (1|M0) r108.4<1>:f r104.0<0;1,0>:f
+        mov (1|M0) r108.5<1>:f r105.0<0;1,0>:f
+        mov (1|M0) r108.6<1>:f r106.0<0;1,0>:f
+        mov (1|M0) r108.7<1>:f r107.0<0;1,0>:f
+(W)     send.slm (1|M0) null r125 r108:1 0x0 0x0200C504 {A@1,$8}
+(W)     send.slm (1|M0) r109 r0 null:0 0x0 0x0210001F {A@1,$0}
+(W)     mov (8|M0) null<1>:ud r109.0<1;1,0>:ud {$0.dst}
+(W)     send.gtwy (1|M0) null r7 null:0 0x0 0x02000004 {A@1,$1}
+        sync.allrd ($5,$6,$8)
+// r6.5: the buffer the current step writes; r3.5: the one it reads.
+(W)     mov (1|M0) r6.5<1>:ud 8704:ud
 Lstep:
 (W)     and (1|M0) r5.0<1>:ud r3.4<0;1,0>:ud 7:ud
 (W)     and (1|M0) r5.1<1>:ud r3.4<0;1,0>:ud 1:ud
@@ -225,9 +262,9 @@ Lstep:
         sync.nop null {A@1}
         addc (8|M0) r109.0<1>:ud r108.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1}
         mov (8|M0) r113.0<1>:ud acc0.0<1;1,0>:ud
-        add (8|M0) r118.1<2>:ud r113.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
-        mov (8|M0) r118.0<2>:ud r109.0<1;1,0>:ud {I@1}
-        send.ugm (8|M0) r56 r118 null:0 0x0 0x04483580 {A@1,$2}
+        add (8|M0) r72.1<2>:ud r113.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
+        mov (8|M0) r72.0<2>:ud r109.0<1;1,0>:ud {I@1}
+        send.ugm (8|M0) r56 r72 null:0 0x0 0x04483580 {A@1,$2}
         sync.nop null {A@1}
         add (8|M0) r108.0<1>:ud r4.0<1;1,0>:ud r3.7<0;1,0>:ud
         sync.nop null {A@1}
@@ -235,9 +272,9 @@ Lstep:
         sync.nop null {A@1}
         addc (8|M0) r109.0<1>:ud r108.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1}
         mov (8|M0) r113.0<1>:ud acc0.0<1;1,0>:ud
-        add (8|M0) r120.1<2>:ud r113.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
-        mov (8|M0) r120.0<2>:ud r109.0<1;1,0>:ud {I@1}
-        send.ugm (8|M0) r60 r120 null:0 0x0 0x04884580 {A@1,$3}
+        add (8|M0) r74.1<2>:ud r113.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
+        mov (8|M0) r74.0<2>:ud r109.0<1;1,0>:ud {I@1}
+        send.ugm (8|M0) r60 r74 null:0 0x0 0x04884580 {A@1,$3}
         sync.nop null {A@1}
         and (8|M0) r113.0<1>:ud r4.0<1;1,0>:ud 0xE0:ud
         sync.nop null {A@1}
@@ -269,9 +306,9 @@ Lpanel:
         add (8|M0) r108.0<1>:ud r4.0<1;1,0>:ud r6.4<0;1,0>:ud {I@1}
         addc (8|M0) r109.0<1>:ud r108.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1}
         mov (8|M0) r113.0<1>:ud acc0.0<1;1,0>:ud
-        add (8|M0) r122.1<2>:ud r113.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
-        mov (8|M0) r122.0<2>:ud r109.0<1;1,0>:ud {I@1}
-        send.ugm (8|M0) r228 r122 null:0 0x0 0x04884580 {A@1,$4}
+        add (8|M0) r224.1<2>:ud r113.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
+        mov (8|M0) r224.0<2>:ud r109.0<1;1,0>:ud {I@1}
+        send.ugm (8|M0) r228 r224 null:0 0x0 0x04884580 {A@1,$4}
         sync.nop null {A@1}
         add (8|M0) r108.0<1>:ud r254.0<1;1,0>:ud r6.4<0;1,0>:ud {I@1}
         addc (8|M0) r109.0<1>:ud r108.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1}
@@ -281,41 +318,24 @@ Lpanel:
         send.ugm (8|M0) r236 r96 null:0 0x0 0x04884580 {A@1,$11}
 (W)     shl (1|M0) r5.7<1>:ud r5.1<0;1,0>:ud 8:w
 (W)     add (1|M0) r6.4<1>:ud r6.4<0;1,0>:ud r5.7<0;1,0>:ud {I@1}
-Lcopy:
-// The first eight subgroups copy values and the other eight copy errors.
-// Wait for the second set of weight loads to consume r92..97 before reuse.
-(W)     add (1|M0) r124.0<1>:ud r3.5<0;1,0>:ud r6.2<0;1,0>:ud
-(W)     add (1|M0) r125.0<1>:ud r3.5<0;1,0>:ud r6.3<0;1,0>:ud
-(W)     add (1|M0) r126.0<1>:ud r124.0<0;1,0>:ud 256:ud {I@2}
+// The next step's activations, into r116..123 and r244..251, which the decode leaves alone; addresses in
+// r226 and r227. After the barrier below they go to the buffer the next step reads. f1.0: there is a next step.
+(W)     add (1|M0) r127.1<1>:ud r3.4<0;1,0>:ud 1:ud
+(W)     cmp (1|M0) (lt)f1.0 null<1>:ud r127.1<0;1,0>:ud r3.3<0;1,0>:ud {I@1}
+(W&~f1.0) jmpi Ldecode
+(W)     addc (1|M0) r226.0<1>:ud r3.6<0;1,0>:ud r6.0<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r226.1<1>:ud r113.0<0;1,0>:ud r6.1<0;1,0>:ud {I@1}
+(W)     add (1|M0) r127.0<1>:ud r3.6<0;1,0>:ud 256:ud
+(W)     send.ugm (1|M0) r116 r226 null:0 0x0 0x0280F580 {A@1,$0}
+(W)     addc (1|M0) r227.0<1>:ud r127.0<0;1,0>:ud r6.0<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r227.1<1>:ud r113.0<0;1,0>:ud r6.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) r244 r227 null:0 0x0 0x0280F580 {A@1,$1}
+(W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud 512:ud
+Ldecode:
+// The second set of weight loads has its addresses in r92..97, which the decode overwrites.
         sync.allrd ($9,$10,$11)
-        mov (8|M0) r92.0<1>:ud 0x3c003c00:ud
-        mov (8|M0) r93.0<1>:ud 0x3c003c00:ud
-        mov (8|M0) r94.0<1>:ud 0x3c003c00:ud
-        mov (8|M0) r95.0<1>:ud 0x3c003c00:ud
-        mov (8|M0) r96.0<1>:ud 0x3c003c00:ud
-        mov (8|M0) r97.0<1>:ud 0x3c003c00:ud
-        mov (8|M0) r98.0<1>:ud 0x3c003c00:ud
-        mov (8|M0) r99.0<1>:ud 0x3c003c00:ud
-        sync.allwr ($0,$1)
-(W)     send.slm (1|M0) null r124 r76:8 0x0 0x0200E704 {A@1,$5}
-(W)     send.slm (1|M0) null r126 r84:8 0x0 0x0200E704 {A@1,$6}
-        dpas.8x8 (8|M0) r100:f null:f r92:hf r76.0:hf {$7}
-        dpas.8x8 (8|M0) r100:f r100:f r92:hf r84.0:hf {$7}
-        sync.nop null {$7.dst}
-        mov (1|M0) r108.0<1>:f r100.0<0;1,0>:f
-        mov (1|M0) r108.1<1>:f r101.0<0;1,0>:f
-        mov (1|M0) r108.2<1>:f r102.0<0;1,0>:f
-        mov (1|M0) r108.3<1>:f r103.0<0;1,0>:f
-        mov (1|M0) r108.4<1>:f r104.0<0;1,0>:f
-        mov (1|M0) r108.5<1>:f r105.0<0;1,0>:f
-        mov (1|M0) r108.6<1>:f r106.0<0;1,0>:f
-        mov (1|M0) r108.7<1>:f r107.0<0;1,0>:f
-(W)     send.slm (1|M0) null r125 r108:1 0x0 0x0200C504 {A@1,$8}
-// Signal after publishing the activation tiles. Decode the weights while
-// the other subgroups arrive, then wait before reading the shared tiles.
-(W)     send.slm (1|M0) r109 r0 null:0 0x0 0x0210001F {A@1,$0}
-(W)     mov (8|M0) null<1>:ud r109.0<1;1,0>:ud {$0.dst}
-(W)     send.gtwy (1|M0) null r7 null:0 0x0 0x02000004 {A@1,$1}
 // The first four scales and minima use the low six bits of each byte.
 // The other four combine the remaining two bits with the last header word.
 // Rotating right by (j - 4) mod 32 puts bit j of every byte in bit 4.
@@ -585,14 +605,49 @@ Lother:
         add (8|M0) r242.8<1>:hf r242.8<1;1,0>:hf -1024.0:hf
         add (8|M0) r243.0<1>:hf r243.0<1;1,0>:hf -1024.0:hf
         add (8|M0) r243.8<1>:hf r243.8<1;1,0>:hf -1024.0:hf
+// Every thread has published this step's tiles (during its previous step). That also means that every thread has
+// finished the step before that one, so its buffer, r6.5, is free for the next step's tiles.
 (W)     sync.bar null
+(W&~f1.0) jmpi Lcompute
+// The first eight subgroups copy values and the other eight copy errors.
+(W)     add (1|M0) r124.0<1>:ud r6.5<0;1,0>:ud r6.2<0;1,0>:ud
+(W)     add (1|M0) r125.0<1>:ud r6.5<0;1,0>:ud r6.3<0;1,0>:ud
+(W)     add (1|M0) r126.0<1>:ud r124.0<0;1,0>:ud 256:ud {I@2}
+        mov (8|M0) r92.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r93.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r94.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r95.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r96.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r97.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r98.0<1>:ud 0x3c003c00:ud
+        mov (8|M0) r99.0<1>:ud 0x3c003c00:ud
+        sync.allwr ($0,$1)
+(W)     send.slm (1|M0) null r124 r116:8 0x0 0x0200E704 {A@1,$5}
+(W)     send.slm (1|M0) null r126 r244:8 0x0 0x0200E704 {A@1,$6}
+        dpas.8x8 (8|M0) r100:f null:f r92:hf r116.0:hf {$7}
+        dpas.8x8 (8|M0) r100:f r100:f r92:hf r244.0:hf {$7}
+        sync.nop null {$7.dst}
+        mov (1|M0) r108.0<1>:f r100.0<0;1,0>:f
+        mov (1|M0) r108.1<1>:f r101.0<0;1,0>:f
+        mov (1|M0) r108.2<1>:f r102.0<0;1,0>:f
+        mov (1|M0) r108.3<1>:f r103.0<0;1,0>:f
+        mov (1|M0) r108.4<1>:f r104.0<0;1,0>:f
+        mov (1|M0) r108.5<1>:f r105.0<0;1,0>:f
+        mov (1|M0) r108.6<1>:f r106.0<0;1,0>:f
+        mov (1|M0) r108.7<1>:f r107.0<0;1,0>:f
+(W)     send.slm (1|M0) null r125 r108:1 0x0 0x0200C504 {A@1,$8}
+(W)     send.slm (1|M0) r109 r0 null:0 0x0 0x0210001F {A@1,$0}
+(W)     mov (8|M0) null<1>:ud r109.0<1;1,0>:ud {$0.dst}
+(W)     send.gtwy (1|M0) null r7 null:0 0x0 0x02000004 {A@1,$1}
+// The compute below overwrites r116..123, r244..251 and r108.
+        sync.allrd ($5,$6,$8)
+Lcompute:
 // Logical and hardware SIMD8 coincide. Lane l reads word token*8+l,
 // so the eight channel pairs of each token span consecutive SLM banks.
         sync.nop null {A@1}
 // Both eight-row products use the same SLM operands. Apply values then
 // errors in the original DPAS order. Save the sum in r112 so r108..109
-// can receive the next tile while scale and minimum FMAs run. Alternate
-// SLM buffers so each barrier protects the previous step from overwrite.
+// can receive the next tile while scale and minimum FMAs run.
 (W)     add (1|M0) r124.0<1>:ud r6.7<0;1,0>:ud 0:ud
 (W)     add (1|M0) r125.0<1>:ud r6.7<0;1,0>:ud 256:ud
 (W)     add (1|M0) r126.0<1>:ud r3.5<0;1,0>:ud 8192:ud
@@ -1031,23 +1086,14 @@ Lother:
         dpasw.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
         sync.allwr ($8,$9)
 (W)     add (1|M0) r3.4<1>:ud r3.4<0;1,0>:ud 1:ud
-(W)     xor (1|M0) r3.5<1>:ud r3.5<0;1,0>:ud 8704:ud
-(W)     xor (1|M0) r6.7<1>:ud r6.7<0;1,0>:ud 8704:ud
-(W)     cmp (1|M0) (lt)f0.0 null<1>:ud r3.4<0;1,0>:ud r3.3<0;1,0>:ud {I@2}
-// Only prefetch the next K step if it exists. Its activation loads may
-// reuse the decoded weights once both final DPAS products have completed.
-(W&~f0.0) jmpi Ldrain
-(W)     addc (1|M0) r110.0<1>:ud r3.6<0;1,0>:ud r6.0<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r110.1<1>:ud r113.0<0;1,0>:ud r6.1<0;1,0>:ud {I@1}
-(W)     add (1|M0) r127.0<1>:ud r3.6<0;1,0>:ud 256:ud
-(W)     send.ugm (1|M0) r76 r110 null:0 0x0 0x0280F580 {A@1,$0}
-(W)     addc (1|M0) r111.0<1>:ud r127.0<0;1,0>:ud r6.0<0;1,0>:ud {AccWrEn,I@1}
-(W)     mov (1|M0) r113.0<1>:ud acc0.0<0;1,0>:ud
-(W)     add (1|M0) r111.1<1>:ud r113.0<0;1,0>:ud r6.1<0;1,0>:ud {I@1}
-(W)     send.ugm (1|M0) r84 r111 null:0 0x0 0x0280F580 {A@1,$1}
-(W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud 512:ud
-Ldrain:
+// Three buffers of 8704 bytes in turn: the next step reads the one this step wrote (r6.5), and then writes the one
+// after it. A thread may still be reading the third one, two steps back.
+(W)     mov (1|M0) r3.5<1>:ud r6.5<0;1,0>:ud
+(W)     add (1|M0) r6.7<1>:ud r6.5<0;1,0>:ud r6.6<0;1,0>:ud
+(W)     add (1|M0) r6.5<1>:ud r6.5<0;1,0>:ud 8704:ud
+(W)     cmp (1|M0) (ge)f1.0 null<1>:ud r6.5<0;1,0>:ud 26112:ud {I@1}
+(W&f1.0) mov (1|M0) r6.5<1>:ud 0:ud
+(W)     cmp (1|M0) (lt)f0.0 null<1>:ud r3.4<0;1,0>:ud r3.3<0;1,0>:ud {I@6}
         mad (8|M0) r192.0<1>:f r192.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
         mad (8|M0) r194.0<1>:f r194.0<1;0>:f r114.0<1;0>:f r117.0<1>:f
         mad (8|M0) r196.0<1>:f r196.0<1;0>:f r114.0<1;0>:f r118.0<1>:f

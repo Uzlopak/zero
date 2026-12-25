@@ -189,3 +189,57 @@ modes (nvfp4 and f32: greedy, MTP, DFlash 2; nvfp4 sampled; f32 n-gram with MTP)
 
 `dpasw-activations` is now the kernel in `shaders/`; the one it replaced is `variants/shipped-dpas`. In the model the logits equal
 the old kernel's at prompts of 200, 1,000, 1,048 and 2,040 tokens with NVFP4 (200 and 1,048 with f32 too).
+
+## Copy-ahead (2026-12-25, shipped)
+
+Each step's barrier now guards tiles that were written one step earlier:
+
+- Three buffers of 8,704 bytes in shared local memory instead of two (`slm_size` 26,112). Step `k` reads buffer `k % 3` and writes step `k + 1`'s tiles to
+  buffer `(k + 1) % 3` right after the barrier. The next barrier then has a whole step of time, not the decode of 16 rows.
+- The next step's activations are loaded at the start of a step into `r116`-`r123` and `r244`-`r251`, which the decode does not use. Three weight-load
+  address registers moved out of that range (`r118`, `r120`, `r122` to `r72`, `r74`, `r224`).
+- Step 0's tiles are copied before the loop; the last step loads and copies nothing.
+
+Same bits: the test case, 45 runs at 8, 64 and 512 tokens, the 4 GiB boundary check, and `ctest` (532 of 532). The old kernel is
+`variants/shipped-copy-own-step`. Studio times, ms, alone on the GPU (the 512 x 8,192 run had a slow mode up to 2 ms for every variant, so it gives p10
+of the flush probe, six alternating processes):
+
+| Tokens x rows | Before | Copy-ahead |
+|---|---:|---:|
+| 8 x 8,192 | 0.204 | 0.201 |
+| 64 x 8,192 | 0.245 | 0.235 |
+| 128 x 8,192 | 0.397 | 0.375 |
+| 512 x 4,096 | 0.708 | 0.676 |
+| 512 x 8,192, p10 without write-back | 1.260-1.270 | 1.212-1.252 |
+| `1g` (262,144 tokens, 256 rows) | 11.50-11.82 | 11.54-11.74, no difference |
+
+### In the model
+
+- Repeated-output check: prompts of 8, 64 and 200 tokens 100 times each, 1,000 and 2,040 tokens 80 times each, NVFP4 cache. All 460 rounds gave the
+  logits of the old kernel (4 rounds a length).
+- `zero bench`, NVFP4 KV, all experts resident, old and new kernels in alternating processes, two rounds pooled. No loss; the expected gain, about 0.4 %,
+  is below the scatter. The GPU hit its peak power limit in about two thirds of the samples (`reason_pl4`, 1.7-2.0 GHz), and run medians differed by up to
+  17 %.
+
+| Tokens/s, median | Old | New | Samples each |
+|---|---:|---:|---:|
+| prompt, 512 | 821.1 | 828.1 | 50 |
+| prompt, 1,024 | 895.7 | 900.5 | 50 |
+| prompt, 2,048 | 895.9 | 903.6 | 50 |
+| generation, 128 | 22.67 | 22.89 | 20 |
+
+## What limits it (2026-12-25)
+
+Parts removed from the kernel before copy-ahead (`studio/dense_q5k_parts`), 512 x 8,192, studio times: whole 1.325 ms, without stores 1.203, barrier
+1.262, weight loads 1.275, activation loads 1.280, all of these 1.118.
+
+- **The matrix units set the pace.** A saturated probe does 15.9 billion `dpas` a second (`studio/xmx_rate`), so the kernel's 16.8 million need 1.09 ms.
+  The "43 % busy, 26 %" above is wrong: the counter `xmx%` reads about 42 at full load, and the kernel was about 82 % busy.
+- Half of the `dpas` are for the rounding errors, so the floor moves only with the numbers.
+- **A studio time includes a write-back of the caches.** The timing event signals at host scope. `studio/dense_q5k_parts/flush_probe.cpp` times the same
+  dispatch both ways: 0.250 against 0.219 ms at 64 tokens, 1.311 against 1.270 ms at 512. The engine's command lists without events do not pay it.
+  So part of the "cost of the writes" above is the write-back, not the kernel.
+- Reading x16 and x16lo in every thread, without shared local memory and barrier, is 1.34x slower (`dense_q5k_parts/variants/direct-loads`).
+
+Tried on the same day, no gain: `weight-prefetch` (the next step's nibbles to L2 ahead; level at 64 and 512 tokens). `stores-l3-uncached` and
+`stores-uncached` (cache settings 5 and 1 on the stores) are 1.2x and 1.8x slower.

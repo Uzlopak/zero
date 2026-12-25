@@ -1,0 +1,15 @@
+# dense_q5k_prefill with one part removed, to see what each part costs. The results are wrong; only the time counts.
+# 512 tokens x 8192 rows x 2048 channels (QKV). Run with --kernels build/studio/dense_q5k_parts/whole.
+name: dense_q5k_parts-m512-n8192
+elements: 4194304
+buffers:
+  x16: {bytes: 2097152, fill: fp16}
+  x16lo: {bytes: 2097152, fill: fp16_low}
+  weights: {bytes: 11534336, fill: fp16}
+  y: {bytes: 16777216}
+stages:
+  - kernel: dense_q5k_parts
+    grid: [8, 32, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 512, 2048, 8192]
+outputs: [y]

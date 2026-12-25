@@ -1,0 +1,17 @@
+# dense_q5k_prefill at the engine's shape: 128 tokens, 8192 rows (QKV), k = 2048.
+name: dense_q5k_prefill-m128-n8192
+reference: dense_q5k_prefill
+elements: 1048576
+buffers:
+  x16: {bytes: 524288, fill: fp16}
+  x16lo: {bytes: 524288, fill: fp16_low}
+  weights: {bytes: 11534336, fill: fp16}
+  y: {bytes: 4194304}
+stages:
+  - kernel: dense_q5k_prefill
+    grid: [2, 32, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 128, 2048, 8192]
+    variants:
+      early-activation-loads: {grid: [2, 32, 1], group: [128, 1, 1]}
+outputs: [y]

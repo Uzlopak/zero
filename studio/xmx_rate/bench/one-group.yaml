@@ -1,0 +1,14 @@
+# One group of 16 threads, 8192 loops of 8 dpas.8x8 each: what a few threads get, so the dependency latency shows.
+name: xmx_rate-one-group
+elements: 16384
+buffers:
+  x16: {bytes: 4096, fill: fp16}
+  x16lo: {bytes: 4096, fill: fp16}
+  weights: {bytes: 4096, fill: fp16}
+  y: {bytes: 65536}
+stages:
+  - kernel: xmx_rate
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 8192, 2048, 8192]
+outputs: [y]

@@ -1,0 +1,15 @@
+# The matrix unit's rate: 32 groups of 16 threads (all 128 vector engines at 4 threads), 2048 loops of 8 dpas.8x8 each,
+# so 8.39 million dpas. The kernels compute nothing; only the time counts. Shipped column = variant chain1.
+name: xmx_rate-all-threads
+elements: 16384
+buffers:
+  x16: {bytes: 4096, fill: fp16}
+  x16lo: {bytes: 4096, fill: fp16}
+  weights: {bytes: 4096, fill: fp16}
+  y: {bytes: 65536}
+stages:
+  - kernel: xmx_rate
+    grid: [32, 1, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 2048, 2048, 8192]
+outputs: [y]
