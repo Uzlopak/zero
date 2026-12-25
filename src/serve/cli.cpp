@@ -42,6 +42,7 @@ constexpr std::string_view usage =
     "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--parallel N] [--draft-budget N] [--alias NAME]\n"
     "       [--api-key KEY] [--temp T] [--top-p P] [--top-k N] [--min-p P] [-n N] [--think] [--ignore-unsupported] [--constrain-tools] [--draft [--spec-draft-n-max N]]\n"
     "       --ple FILE [--expert-cache-max-slots N] [--expert-cache-idle-timeout SEC]\n"
+    "       [--expert-cache-idle-core N] [--expert-cache-core-idle-timeout SEC]\n"
     "       [--expert-cache-memory-reserve-mib N] [--expert-cache-read-threads N]\n"
     "       [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n"
     "       [--prompt-cache FILE [--prompt-cache-all]]\n"
@@ -66,6 +67,8 @@ constexpr std::string_view usage =
     "  --expert-cache-max-slots N       share up to N cached experts per layer across slots (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
     "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
     "  --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"
+    "  --expert-cache-idle-core N  keep the N most used experts per layer at the idle timeout (default 0)\n"
+    "  --expert-cache-core-idle-timeout SEC  release the idle core after SEC seconds (default 3600)\n"
     "  --expert-cache-memory-reserve-mib N  target available memory in MiB (default 2048, 0 disables pressure eviction)\n"
     "  --expert-cache-read-threads N  disk reader threads (1 to 768, default 16)\n";
 

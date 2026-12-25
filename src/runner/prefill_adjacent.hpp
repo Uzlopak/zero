@@ -26,6 +26,8 @@ inline bool adjacent_supported(const Qwen4Config& c,uint32_t positions) {
 
 // Offsets and lengths are in 32-bit words relative to the original 1,024-row
 // allocation. A null owner requests independent storage at graph creation.
+// streamed: experts come from the disk-backed cache, so lists have a cached and an overflow half and every
+// layer keeps its own counts, which this layout then leaves where they are.
 enum class AdjacentScope { common, left, right, combined };
 struct AdjacentRange {
   AdjacentScope scope;
@@ -33,7 +35,7 @@ struct AdjacentRange {
   const char* owner;
   size_t offset,words;
 };
-[[nodiscard]] std::vector<AdjacentRange> adjacent_ranges(const Qwen4Config&);
+[[nodiscard]] std::vector<AdjacentRange> adjacent_ranges(const Qwen4Config&,bool streamed=false);
 
 inline uint64_t adjacent_bytes(const Qwen4Config& c,uint64_t row_bytes) {
   // As in the fit model, allow one MiB per plain and timed command list.
@@ -58,6 +60,6 @@ struct AdjacentPrefill {
   std::array<PrefillHalf,2> halves;
   std::deque<ZeBuffer> storage;
   [[nodiscard]] Status bind(ZeContext&,const Qwen4Config&,std::map<std::string,const ZeBuffer*>&,
-                            const ZeBuffer& step,const ZeBuffer& rows);
+                            const ZeBuffer& step,const ZeBuffer& rows,bool streamed);
 };
 }

@@ -51,6 +51,8 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.model_path=options.gguf;
   gpu.expert_cache_unpacked_path=parsed.expert_cache_unpacked_path;
   gpu.eviction_idle_seconds = parsed.eviction_idle_seconds;
+  gpu.idle_core_slots = parsed.idle_core_slots;
+  gpu.core_idle_seconds = parsed.core_idle_seconds;
   gpu.expert_cache_memory_reserve_mib = parsed.expert_cache_memory_reserve_mib;
   gpu.expert_cache_read_threads = parsed.expert_cache_read_threads;
   if (!options.parallel||options.parallel>8) return failure("--parallel must be from 1 to 8");

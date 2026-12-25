@@ -25,7 +25,8 @@ uint64_t prompt_bytes(const Qwen4Config& c,uint32_t positions,uint64_t row,bool 
   const uint64_t m=std::max(widths.front(),std::min({positions/8*8,widths.front()+64,Qwen4ZePrefill::widths.front()}));
   uint64_t bytes=0;
   const size_t lists=c.experts*(stream?2u:1u);
-  for (const auto& b:prefill_scratch(c,m,std::max(1u,positions/c.pool),lists,stream||grouped?c.layers:1,reuse_partials))
+  const size_t count_rows=stream?c.layers+1:grouped?c.layers:1;
+  for (const auto& b:prefill_scratch(c,m,std::max(1u,positions/c.pool),lists,count_rows,reuse_partials))
     bytes+=4*b.capacity*(!stream && shared_prefill_owner(b.name)?1:parallel);
   for (const auto width:widths) bytes+=parallel*(width*(row+20)+32);
   return bytes;
@@ -120,7 +121,7 @@ Result<FitSizes> estimate_fit(const CliOptions& o,uint32_t parallel) {
                       adjacent_supported(c,o.context);
   s.prefill=prompt_bytes(c,o.context,row,grouped,false,parallel,adjacent);
   if (adjacent) s.adjacent_prefill=adjacent_bytes(c,row);
-  const auto streamed=prompt_bytes(c,o.context,row,grouped,true,parallel);
+  const auto streamed=prompt_bytes(c,o.context,row,grouped,true,parallel,adjacent);
   s.stream_fixed=fixed-3*s.page*c.layers+(streamed-s.prefill);
   const auto packed=ExpertFile::open(file,c,expert_file_path(o.gguf,o.expert_cache_unpacked_path));
   if (!o.expert_cache_unpacked_path.empty() && !packed) {

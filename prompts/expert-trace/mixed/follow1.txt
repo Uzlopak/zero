@@ -1,0 +1,1 @@
+Now write a small unit test for the function that computes the startup bytes.

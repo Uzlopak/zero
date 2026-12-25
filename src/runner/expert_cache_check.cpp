@@ -1,5 +1,6 @@
 // Opt-in real-model oracle. Compare complete logit bit patterns, including the
-// exact verify prefix, packed prefill overflow, evictions and a warm reset.
+// exact verify prefix, packed prefill overflow, evictions and a warm reset, and a
+// long prompt whose pieces share their expert reads.
 #include "runner/ze.hpp"
 #include <algorithm>
 #include <bit>
@@ -77,6 +78,46 @@ struct Observed {
   }
   return bits;
 }
+// One group of two chunks and one more piece after it, resident against cached.
+[[nodiscard]] Result<Observed> long_prompt(const GgufFile& file,const Qwen4Engram& engram,const char* dir,
+                                           uint32_t slots,const char* path,bool nvfp4) {
+  Qwen4ZeOptions options;
+  options.nvfp4_kv=nvfp4;
+  options.expert_activity=true;
+  options.positions=4096;
+  options.max_expert_cache=slots;
+  options.model_path=path;
+  ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,dir,options));
+  std::vector<uint32_t> input(3109),bits;
+  for (size_t i=0;i<input.size();++i) input[i]=uint32_t(100+(i*i*7+i*31)%20000);
+  ZERO_CHECK(gpu->prefill(input));
+  if (slots) {
+    const auto reads=gpu->expert_reads();
+    std::cout<<slots<<" slots, long prompt: "<<reads.experts<<" experts read in "<<reads.requests<<" requests"<<std::endl;
+  }
+  if (gpu->prompt_piece(input.size())!=2048) return failure("a long prompt did not run two chunks as a group");
+  for (unsigned i=0;i<=4;++i) {
+    ZERO_ASSIGN(logits,gpu->logits());
+    for (float value:logits) bits.push_back(std::bit_cast<uint32_t>(value));
+    ZERO_ASSIGN(token,gpu->selected());
+    bits.push_back(uint32_t(token));
+    if (i<4) ZERO_CHECK(gpu->forward(uint32_t(token)));
+  }
+  return Observed{std::move(bits),gpu->expert_activity()->snapshot()};
+}
+[[nodiscard]] Status check_long_prompt(const GgufFile& file,const Qwen4Engram& engram,const Qwen4Config& config,
+                                       char** argv,bool nvfp4) {
+  ZERO_ASSIGN(expected,long_prompt(file,engram,argv[3],0,argv[1],nvfp4));
+  for (uint32_t slots:{64u,config.experts_used}) {
+    ZERO_ASSIGN(actual,long_prompt(file,engram,argv[3],slots,argv[1],nvfp4));
+    if (actual.bits!=expected.bits) return failure("long prompt: resident and streamed logits differ");
+    if (actual.activity.prefill.counts!=expected.activity.prefill.counts ||
+        actual.activity.decode.counts!=expected.activity.decode.counts)
+      return failure("long prompt: resident and streamed expert activity differs");
+  }
+  std::cout<<"long prompt: logits, selections and expert activity identical\n";
+  return {};
+}
 [[nodiscard]] Status run(int argc,char** argv) {
   if (argc!=4 && !(argc==5 && std::string_view(argv[4])=="--nvfp4"))
     return failure("usage: expert_cache_check MODEL ENGRAM KERNEL_DIR [--nvfp4]");
@@ -98,7 +139,7 @@ struct Observed {
       }
       std::cout<<slots<<" slots: 20 complete NVFP4 logit vectors and selections bit-identical\n";
     }
-    return {};
+    return check_long_prompt(file,engram,config,argv,true);
   }
   ZERO_ASSIGN(expected,collect(file,engram,argv[3],0,argv[1]));
   for (uint32_t slots:{config.experts_used,config.experts/2}) {
@@ -109,7 +150,7 @@ struct Observed {
       return failure("resident and streamed expert activity differs");
   }
   std::cout<<"all logits, selections and expert activity counts identical\n";
-  return {};
+  return check_long_prompt(file,engram,config,argv,false);
 }
 }
 int main(int argc,char** argv) {

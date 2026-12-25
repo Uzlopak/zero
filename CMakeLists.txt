@@ -64,7 +64,7 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:${zero_duplicated_branches}>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fstack-usage>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wstack-usage=32768>)
-add_library(zero_core src/core/grammar_stack.cpp src/core/advanced.cpp src/model/state_file.cpp src/runner/expert_activity.cpp src/core/yaml.cpp src/format/gguf.cpp
+add_library(zero_core src/core/grammar_stack.cpp src/core/advanced.cpp src/model/state_file.cpp src/runner/expert_activity.cpp src/runner/expert_compaction.cpp src/core/yaml.cpp src/format/gguf.cpp
   src/format/qwen4_decode.cpp src/format/screen_codec.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 add_custom_target(source_identity
@@ -226,6 +226,14 @@ set_tests_properties(serve_web_contract PROPERTIES TIMEOUT 20)
 add_executable(expert_activity_test src/runner/expert_activity_test.cpp)
 target_link_libraries(expert_activity_test PRIVATE zero_core)
 add_test(NAME expert_activity COMMAND expert_activity_test)
+add_executable(expert_compaction_test src/runner/expert_compaction_test.cpp)
+target_link_libraries(expert_compaction_test PRIVATE zero_core)
+add_test(NAME expert_compaction COMMAND expert_compaction_test)
+add_library(expert_trace STATIC src/runner/expert_trace.cpp)
+target_link_libraries(expert_trace PUBLIC zero_core)
+add_executable(expert_trace_test src/runner/expert_trace_test.cpp)
+target_link_libraries(expert_trace_test PRIVATE expert_trace)
+add_test(NAME expert_trace COMMAND expert_trace_test)
 add_executable(serve_budget_test src/serve/budget_test.cpp)
 target_link_libraries(serve_budget_test PRIVATE structured_test_fixtures simdjson)
 add_test(NAME serve_budget COMMAND serve_budget_test)
@@ -1242,6 +1250,8 @@ add_dependencies(ze_conditional_test ze_kernel_route_log)
 add_test(NAME ze_conditional COMMAND ze_conditional_test ${CMAKE_CURRENT_BINARY_DIR}/ze/route_log.bin)
 add_executable(expert_cache_check src/runner/expert_cache_check.cpp)
 target_link_libraries(expert_cache_check PRIVATE qwen4_ze)
+add_executable(qwen4_expert_trace src/runner/expert_trace_tool.cpp)
+target_link_libraries(qwen4_expert_trace PRIVATE qwen4_ze expert_trace)
 add_executable(expert_cache_test src/runner/expert_cache_test.cpp)
 target_link_libraries(expert_cache_test PRIVATE qwen4_ze)
 add_test(NAME expert_cache COMMAND expert_cache_test ${CMAKE_CURRENT_BINARY_DIR}/ze)

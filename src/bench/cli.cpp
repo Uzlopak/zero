@@ -32,6 +32,8 @@ std::string text(const GgufFile& file,const char* key) {
         "  --expert-cache-max-slots N       cache up to N experts per layer (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
         "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
         "  --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"
+        "  --expert-cache-idle-core N       keep the N most used experts per layer at the idle timeout (default 0)\n"
+        "  --expert-cache-core-idle-timeout SEC  release the idle core after SEC seconds (default 3600)\n"
         "  --expert-cache-memory-reserve-mib N  target available memory in MiB (default 2048, 0 disables pressure eviction)\n"
         "  --expert-cache-read-threads N  disk reader threads (1 to 768, default 16)\n"
         "  --draft               maintain MTP caches, without speculative generation\n"

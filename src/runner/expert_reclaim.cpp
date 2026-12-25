@@ -1,5 +1,7 @@
 #include "runner/expert_cache.hpp"
+#include "runner/expert_compaction.hpp"
 #include <algorithm>
+#include <cstring>
 
 namespace zero {
 using namespace std::chrono_literals;
@@ -54,13 +56,40 @@ Status ExpertCache::trim(uint32_t keep) {
   return {};
 }
 
+// Trimming releases the slots above the limit, so first copy the best-scored experts down. This runs between
+// submissions, on the monitor's thread too, so it copies beside the submitting thread's list.
+Status ExpertCache::keep_best(uint32_t keep) {
+  for (auto& layer:layers_) {
+    if (layer.loaded<=keep) continue;
+    // The planner's state: owners by slot, then scores by expert.
+    std::array<uint32_t,512> state;
+    ZERO_CHECK(ctx_.copy_beside(state.data(),layer.state.mapped(),sizeof state));
+    std::array<float,256> scores;
+    std::memcpy(scores.data(),state.data()+256,sizeof scores);
+    const std::span owners(state.data(),std::min(valid_,layer.loaded));
+    uint8_t* const planes[]{layer.gate.data<uint8_t>(),layer.up.data<uint8_t>(),layer.down.data<uint8_t>()};
+    for (const auto [from,to]:compact_experts(owners,scores,keep))
+      for (size_t j=0;j<3;++j) {
+        const size_t bytes=j==2?dn_:gu_;
+        ZERO_CHECK(ctx_.copy_beside(planes[j]+to*bytes,planes[j]+from*bytes,bytes));
+      }
+    ZERO_CHECK(ctx_.copy_beside(layer.state.mapped(),owners.data(),std::min<size_t>(keep,owners.size())*4));
+  }
+  return trim(keep);
+}
+
 Status ExpertCache::maintain() {
   const auto now=policy_.now();
   if (policy_.eviction_idle_seconds && last_use_ &&
       now-*last_use_>=std::chrono::seconds(policy_.eviction_idle_seconds)) {
-    ZERO_CHECK(trim(0));
-    last_use_.reset();
-    last_check_.reset();
+    if (!policy_.idle_core_slots || now-*last_use_>=std::chrono::seconds(policy_.core_idle_seconds)) {
+      ZERO_CHECK(trim(0));
+      last_use_.reset();
+      last_check_.reset();
+    } else if (!cored_) {
+      ZERO_CHECK(keep_best(std::min(policy_.idle_core_slots,limit_)));
+      cored_=true;
+    }
   }
   if (!policy_.memory_reserve_mib || (last_check_ && now-*last_check_<1s)) return {};
   ZERO_ASSIGN(free,policy_.available());
@@ -80,7 +109,7 @@ Status ExpertCache::maintain() {
     return slots;
   };
   const uint32_t target=free<low?fit(high):std::clamp(limit_,fit(high),fit(low));
-  if (target<limit_) ZERO_CHECK(trim(target));
+  if (target<limit_) ZERO_CHECK(keep_best(target));
   limit_=target;
   return {};
 }
@@ -108,5 +137,6 @@ void ExpertCache::release() {
   std::lock_guard lock(mutex_);
   last_use_=policy_.now();
   active_=false;
+  cored_=false;
 }
 }

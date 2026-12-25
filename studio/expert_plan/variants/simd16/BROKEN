@@ -1,0 +1,2 @@
+Keeps the least recently used slot clock. Since 2026-12-25 the planner evicts by a decayed use score and its state has another layout.
+Last ran against the shipped kernel of 5fe86e09.

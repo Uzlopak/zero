@@ -67,6 +67,8 @@ Status generate(const CliOptions& o) {
   gpu.model_path=o.gguf;
   gpu.expert_cache_unpacked_path=o.expert_cache_unpacked_path;
   gpu.eviction_idle_seconds=o.eviction_idle_seconds;
+  gpu.idle_core_slots=o.idle_core_slots;
+  gpu.core_idle_seconds=o.core_idle_seconds;
   gpu.expert_cache_memory_reserve_mib=o.expert_cache_memory_reserve_mib;
   gpu.expert_cache_read_threads=o.expert_cache_read_threads;
   if (!o.cache_disk.empty()) {

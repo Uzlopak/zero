@@ -141,7 +141,9 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     ExpertCache::Place place;
     if (expert_file_) place=[source](auto layer,auto ids,auto out) { return source->place(layer,ids,out); };
     const ExpertCachePolicy policy{.eviction_idle_seconds=options_.eviction_idle_seconds,
-                                   .memory_reserve_mib=options_.expert_cache_memory_reserve_mib};
+                                   .memory_reserve_mib=options_.expert_cache_memory_reserve_mib,
+                                   .idle_core_slots=options_.idle_core_slots,
+                                   .core_idle_seconds=options_.core_idle_seconds};
     auto cache=ExpertCache::create(*context_,directory,c_,layers_,options_.max_expert_cache,fill,policy,place);
     if (!cache && place && cache.error().code==ErrorCode::unsupported) {
       std::cerr<<"Direct expert placement unavailable ("<<cache.error().message<<"). Using host staging.\n";

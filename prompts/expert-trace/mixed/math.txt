@@ -1,0 +1,1 @@
+A train leaves at 09:40 travelling 120 km/h. A second train leaves the same station at 10:10 at 150 km/h in the same direction. When and where does the second catch the first? Show every step.

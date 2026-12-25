@@ -1,0 +1,1 @@
+Write a Python function that merges overlapping intervals, with type hints and three test cases.

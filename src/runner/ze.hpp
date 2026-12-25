@@ -82,6 +82,8 @@ struct Qwen4ZeOptions {
   std::vector<uint32_t> taps;   // DFlash 2 taps (taps.hpp): the trunk layers whose next attention read is kept per position
   uint32_t max_expert_cache=0;  // resident by default, otherwise maximum device slots per trunk layer
   uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
+  uint32_t idle_core_slots=0;
+  uint32_t core_idle_seconds=default_expert_cache_core_idle_seconds;
   uint32_t expert_cache_memory_reserve_mib=default_expert_cache_memory_reserve_mib;
   uint32_t expert_cache_read_threads=default_expert_cache_read_threads;
 };
@@ -101,6 +103,7 @@ class Qwen4Ze {
   // Siblings share the context, weights, stage scratch, expert cache and optional activity totals. Serialize calls.
   [[nodiscard]] Result<std::unique_ptr<Qwen4Ze>> new_sequence();
   std::shared_ptr<const ExpertActivity> expert_activity() const { return activity_; }
+  void observe_experts(ExpertActivity::Observer observer) { if (activity_) activity_->observe(std::move(observer)); }
   std::shared_ptr<const ExpertLoadMetrics> expert_load_metrics() const {
     if (auto* cache=weights_->experts()) return cache->load_metrics();
     return std::make_shared<ExpertLoadMetrics>(uint64_t(layers_)*c_.experts);

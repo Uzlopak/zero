@@ -101,6 +101,22 @@ void check_adjacent_scratch(const Qwen4Config& model) {
                  a.end==b.first && b.end==pair.end,"expert rows must concatenate in token order");
   }
 }
+// With disk-backed experts the lists are twice as long, cached then overflow, and every layer keeps its own
+// counts: one row more than the layers, for the second chunk's layer zero.
+void check_adjacent_streamed_scratch(const Qwen4Config& model) {
+  const size_t n=model.experts;
+  const auto base=prefill_scratch(model,adjacent_chunk,1024,2*n,model.layers+1,true);
+  const auto words=[&](const char* name) { return std::ranges::find(base,std::string_view(name),&PrefillBuffer::name); };
+  for (const auto& v:adjacent_ranges(model,true)) {
+    test_require(std::string_view(v.name)!="counts","streamed chunks keep the per-layer counts");
+    if (!v.owner) continue;
+    const auto owner=words(v.owner);
+    test_require(owner!=base.end() && v.offset+v.words<=base[owner->owner].capacity,"streamed view outside scratch");
+    if (std::string_view(v.name)=="order")
+      test_require(v.words==size_t(adjacent_width)*2*n,"order holds both lists of every row");
+  }
+  test_require(words("counts")->words==2*n*(model.layers+1) && words("starts")->words==2*n,"streamed list sizes");
+}
 }
 
 int main() {
@@ -118,6 +134,7 @@ int main() {
     test_require(adjacent_supported(model,2048) && !adjacent_supported(model,2047) &&
                  !adjacent_supported(config,2048),"restrict the paired expert graph to its tested shape");
     check_adjacent_scratch(model);
+    check_adjacent_streamed_scratch(model);
     check_sibling_scratch(model);
     model.recurrent[0]=false;
     test_require(!adjacent_supported(model,2048),"keep the paired schedule restricted to the tested layer order");

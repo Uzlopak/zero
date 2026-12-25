@@ -34,4 +34,26 @@ int main() {
   test_require(!activity->streamed(slots,5,split,2) && !activity->streamed(slots,3,split,2) &&
                !activity->streamed(slots,5,{},2) && activity->snapshot().prefill.counts==mapped.counts,
                "invalid streamed activity cannot publish a partial pass");
+  // A paired streamed prompt plans layer zero once per chunk and passes the second as one more slice.
+  auto paired=test_value(ExpertActivity::create(2,4,2));
+  uint32_t plans[]{2,0,1,0,99, 0,1,0,0,99, 0,0,0,0,99};
+  const uint32_t lists[]{0,1,0,0, 1,2,0,0, 0,0,2,3, 1,0,0,0, 1,0,0,1, 0,0,0,0};
+  test_ok(paired->streamed(plans,5,lists,3));
+  const auto both=paired->snapshot().prefill;
+  test_require(both.rows==3 && both.latest==std::vector<uint32_t>{3,1,1,1,0,1,2,3},"add the second chunk to layer zero");
+  // An observer sees every pass, where a snapshot keeps only each phase's last one.
+  auto observed=test_value(ExpertActivity::create(2,4,2));
+  std::vector<std::pair<bool,uint32_t>> passes;
+  std::vector<uint32_t> seen;
+  observed->observe([&](bool decode,uint32_t rows,std::span<const uint32_t> counts) {
+    passes.emplace_back(decode,rows);
+    seen.assign(counts.begin(),counts.end());
+  });
+  test_ok(observed->groups(grouped,8,2));
+  test_require(passes==std::vector<std::pair<bool,uint32_t>>{{false,2}} &&
+      seen==std::vector<uint32_t>{2,1,1,0,0,1,1,2},"a prompt pass");
+  test_ok(observed->routes(routes,8,2,1));
+  test_require(passes.size()==3 && passes[1]==std::pair<bool,uint32_t>{false,1} &&
+      passes[2]==std::pair<bool,uint32_t>{true,1} && seen==std::vector<uint32_t>{0,0,1,1,0,1,0,1},
+      "one pass for each phase of a joint step");
 }

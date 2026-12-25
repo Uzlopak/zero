@@ -1,0 +1,18 @@
+# The mixed requests of docs/expert-residency.md: new|more DECODE_TOKENS FILE
+new 256 mixed/code.txt
+more 256 mixed/follow1.txt
+more 256 mixed/tool.txt
+new 256 mixed/german.txt
+new 256 mixed/docs.txt
+new 256 ../qa200.txt
+new 256 mixed/story.txt
+new 256 mixed/math.txt
+new 256 mixed/french.txt
+new 256 ../bench-tool.txt
+new 256 ../prefill570.txt
+new 256 mixed/agent.txt
+more 256 mixed/follow2.txt
+more 256 mixed/follow3.txt
+new 256 mixed/code2.txt
+new 256 mixed/german2.txt
+new 256 mixed/math2.txt

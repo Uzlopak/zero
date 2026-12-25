@@ -2,7 +2,8 @@
 
 With `--expert-cache-max-slots N`, Zero keeps at most N routed experts of each
 layer in unified memory and reads the rest from the SSD. The **expert residency
-manager** decides which experts stay. This is a plan; only stage 1 is built.
+manager** decides which experts stay. Stages 1 to 5 are built, with the checks in
+[stages](#stages) partly open. Stage 6 is not built.
 
 The goal is less time lost to SSD reads, by reading fewer experts and by
 waiting less for the ones read, and keeping the experts a user works with through
@@ -15,13 +16,12 @@ With the default of 0 slots every expert is resident and none of this applies.
 
 | Event | Behaviour |
 | --- | --- |
-| A miss with no free slot ([planner](../studio/expert_plan/expert_plan.cl)) | Least recently used, one cache per layer. Experts of the current call are pinned. Misses picked by more rows get slots first; the rest run from scratch. |
-| 300 s without use ([monitor](../src/runner/expert_reclaim.cpp)) | The whole cache is dropped. |
-| Memory pressure | The highest-numbered slots of every layer are released, whatever they hold. |
+| A miss with no free slot ([planner](../studio/expert_plan/expert_plan.cl)) | The expert with the lowest [score](#score) goes, one cache per layer. Experts of the current call are pinned. Misses picked by more rows get slots first; the rest run from scratch. |
+| 300 s without use ([monitor](../src/runner/expert_reclaim.cpp)) | The whole cache is dropped, or all but a [core](#retention) of each layer. |
+| Memory pressure | The highest-numbered slots of every layer are released, after the best-scored experts are copied below them. |
 | A decoded layer with a miss | With NVFP4, the GPU computes the cached experts while the host reads ([stage 1](#compute-during-the-read)). With f32, and in layer 0, it waits first. |
 
-How often an expert was used before the current call plays no part. See
-[expert streaming](expert-streaming.md) for loading and mapping.
+See [expert streaming](expert-streaming.md) for loading and mapping.
 
 ## Cutting the cost of loading
 
@@ -32,7 +32,7 @@ resident. All of the following keep the output bits.
 | Way | Effect | Plan |
 | --- | --- | --- |
 | Compute cached experts while the missing ones are read | Less waiting, same reads | Built, stage 1 |
-| Read each expert once per prompt | Fewer prompt reads | Stage 2 |
+| Read each expert once per prompt | Fewer prompt reads | Built, stage 2; not timed |
 | Better choice of what stays | Fewer reads, a small gain | Stages 3 to 6 |
 | Guess the next layer's experts and read early | Less waiting, more reads | Research |
 | More slots | Fewest reads, about 4 GiB per 64 slots | A setting, nothing to build |
@@ -86,7 +86,19 @@ The group has a fixed size, because the state passed between layers is 32 KiB a
 token: 128 MiB for 4,096 tokens, 1 GiB for 32,768. Reads grow with the number of
 groups. Groups of 1,024 tokens remove 58% of the trace's repeated reads and
 groups of 2,048 remove 92%, but its longest prompt has 2,444 tokens, so this
-says little about long ones. It also needs a new prompt recording.
+says little about long ones.
+
+Built with groups of 2,048, on the graph that resident prompts of that length
+already use: two 1,024-token chunks go through a layer in turn, then one expert
+pass covers both. A prompt under 2,048 tokens gains nothing. Layer 0 still loads
+per chunk, and several `zero serve` slots, drafting and images do not pair.
+Larger groups are not built. `zero serve` with one slot now takes 2,048 tokens
+between scheduler turns here too, so a cancel can wait about twice as long.
+
+Checked 2026-12-25: logits, selections and expert activity match all-resident at
+8 and 64 slots with both KV types ([check](../src/runner/expert_cache_check.cpp)).
+A synthetic 3,109-token prompt read 8,901 experts at 64 slots, against 10,833
+without grouping. Prompt speed was measured [with the later stages](#measured-with-stages-2-to-5).
 
 ### Guess the next layer's experts
 
@@ -183,26 +195,29 @@ LRU row differs slightly from the one above. Reads per decode token:
 
 ### Score
 
-Each layer has a clock that counts planner calls: one per decoded token and one
-per prompt piece. Each of its 256 experts has a score, kept while it is not
-resident.
+Each of a layer's 256 experts has a score, kept while it is not resident.
 
-* On use, `score = score · 2^(−age / H) + w`, with `age` in calls since the last
-  use. `w` is 1 while decoding and, for a prompt piece, the share of its rows
-  that picked the expert.
-* The victim is an empty slot, else the unpinned slot with the lowest decayed
-  score. Ties go to the lower slot.
-* `H` starts at 16 calls.
+* Every planner call (one per decoded token and one per prompt piece) multiplies
+  all scores by `2^(−1/16)`, so a score halves in `H` = 16 calls, and adds `w`
+  to each expert it uses. `w` is 1 while decoding and, for a prompt piece, the
+  share of its rows that picked the expert.
+* The victim is an empty slot, else the unpinned slot with the lowest score.
+  Ties go to the lower slot.
 
-Storing `log2(score) + last / H` orders slots without an `exp2` per comparison
-and changes only when the expert is used. The clock needs rebasing before f32
-loses precision. One number per expert is enough, so the state grows by 1 KB a
-layer. The planner already ranks 256 keys, so its time should stay about the
-same.
+Decaying every score on every call needs one multiplication per expert and no
+clock, `exp2` or rebasing. Scores are never negative, so their bits compare as
+unsigned integers in the search. They follow the owners in the layer's state,
+which is 2 KB. Weighting every use 1 would be simpler, but read 0.6% more at 64
+slots and 2 to 5% more at 128 and 192.
 
-The ranking of misses within one call stays, including the
-[image ranking](mmproj.md#expert-residency-after-image-prefill). Both the `.cl`
-baseline and the hand-kept `.asm` change.
+A call with a miss reads the 256 keys eight at a time. In the
+[kernel studio](../studio/expert_plan/README.md) a decoded step with one miss
+takes 22 µs, against 57 µs with the first, one value a load, and a step with
+every route cached takes 17 µs with both.
+
+The ranking of misses within one call is unchanged, including the
+[image ranking](mmproj.md#expert-residency-after-image-prefill). There a prompt
+piece's counts are priorities, so `w` is in proportion to priority.
 
 ### One pool
 
@@ -254,23 +269,51 @@ Reads per decode token:
 Splitting attention from recurrent layers gains nothing. Its 30-layer pool
 would pass 4 GiB only above 242 of the 256 slots.
 
+**A prompt must leave each layer its share.** The tables above count decode
+reads only. A plain shared pool lets a prompt piece, which uses far more experts
+than a decoded token, take other layers' slots, which are then read again. So a
+prompt piece may take another layer's slot only while its own layer holds fewer
+than N experts and that layer more than N. Decoding takes any slot.
+
+The rule was chosen on the trace above. Both workloads were then recorded again
+with prompts read in groups, and replayed. Experts read, decode and prompt
+together:
+
+| Slots | Mixed: LRU | score | two pools, shares | Agent: LRU | score | two pools, shares |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 503,362 | 472,903 | 491,137 | 637,311 | 598,535 | 616,503 |
+| 64 | 281,959 | 270,875 | 259,778 | 386,425 | 366,873 | 361,253 |
+| 128 | 110,850 | 110,399 | 104,996 | 160,658 | 154,339 | 150,991 |
+| 192 | 39,080 | 37,705 | 35,942 | 53,626 | 48,775 | 48,194 |
+
+The score beats LRU on both at every size, by up to 9%. Against a cache per layer
+with the score, two pools with the rule read 4 to 5% fewer experts from 64 slots
+up on the mixed trace and 1 to 2% fewer on the agent one, and 3 to 4% more at 32.
+
+**Not built.** The gate, a gain in replay on both workloads, is met from 64 slots
+up, but on the agent trace it is too small to carry a new planner.
+
+In both recordings the engine read what the replay of its rule predicts at 64
+slots, within 0.2% for prompts and to 3 experts or fewer while decoding.
+
 ### Retention
 
-Scores give the monitor an order it lacks today. It needs one operation,
-**compact then trim**: copy the best experts above the new limit into the worst
-slots below it, update the owner table, then release the tail pages.
+Scores give the monitor an order. It **compacts, then trims**: copies the
+best-scored experts above the new limit into free or worse slots below it,
+rewrites the owner table, then releases the tail pages
+([rule](../src/runner/expert_compaction.hpp)).
 
 * **Memory pressure:** compact then trim instead of cutting off the tail.
-* **Idle:** at the timeout keep a hot core of each layer; drop the core after a
-  second, longer timeout. The core's size and that timeout are still to choose.
+* **Idle:** with `--expert-cache-idle-core N`, the timeout keeps the N best
+  experts of each layer, and `--expert-cache-core-idle-timeout` (3600 s) drops
+  them. N is 0 by default, which releases everything as before.
 
-Only the submitting thread may use the copy list, but the monitor trims from its
-own thread while idle, when no batch is coming to do the copies. So the monitor
-needs a copy list of its own. It holds the cache's lock while it works, so a
-request that arrives meanwhile waits.
+The copies run on the context's second copy list, which the monitor's thread may
+use. The monitor holds the cache's lock while it works, so a request that arrives
+meanwhile waits.
 
-The trace cannot value this. Measure the time to first token and the reads of
-the first 64 tokens after an idle trim.
+The trace cannot value the core. To choose N, measure the time to first token
+and the reads of the first 64 tokens after an idle trim.
 
 ## Stages
 
@@ -279,15 +322,57 @@ Build, check and measure one stage before starting the next.
 | Stage | Build | Pass when |
 | --- | --- | --- |
 | 1 | **Compute during the read**, NVFP4 decode (built) | Logits bit-identical to resident at 8 and 64 slots ([check](../src/runner/expert_cache_check.cpp)); resident speed unchanged; over repeated runs, decode tokens/s up at 64 slots and not down at 128 |
-| 2 | Read once per prompt | Logits bit-identical; fewer prompt reads and faster prompts at 64 slots |
+| 2 | Read once per prompt (built; speed open) | Logits bit-identical; fewer prompt reads and faster prompts at 64 slots |
 | 3 | A trace recorder, a tested replay tool, and two workloads: this one and real agent transcripts | Replayed LRU matches the engine's decode reads within 1%; an `H` chosen on one workload still beats LRU on the other |
 | 4 | The score in `expert_plan` | `expert_cache_test` updated first; logits bit-identical; planner time not up; over repeated runs, decode tokens/s up at 64 slots and not down at 128 |
 | 5 | Compact then trim for pressure, then the idle hot core | Cache test passes; time to first token after idle not worse; memory targets still met |
-| 6 | Two pools of 20 layers, for 128 slots per layer and up | Replay shows the gain on both workloads; then the checks of stage 4 |
+| 6 | Two pools of 20 layers with [shares](#one-pool), for 64 slots per layer and up | Replay shows the gain on both workloads; then the checks of stage 4 |
 | 7 | Guessing the next layer's experts | Research only |
 
-Stage 3 needs no engine change: `Qwen4ZeOptions::expert_activity` already
-exposes each call's choices.
+`qwen4_expert_trace record` writes every planner call's choices for a
+[workload](../prompts/expert-trace), with what the engine read, and
+`qwen4_expert_trace replay` runs the rules over the trace
+([tool](../src/runner/expert_trace_tool.cpp)). `mixed.workload` is the requests
+measured above. `agent.workload` is a stand-in for agent sessions, made from this
+repository's files, not from recorded transcripts.
+
+### Measured with stages 2 to 5
+
+2026-12-25, against `5fe86e09` (stage 1), the mixed workload in one process with
+64 decoded tokens a request and NVFP4 KV, two runs of each build in reverse
+order, mean tokens/s. The two runs of a build differ by 1.4% or less.
+
+| Slots | | Before | After | Experts read |
+| --- | --- | ---: | ---: | ---: |
+| 64 | Prompt | 136.8 | 144.8 | 6% fewer |
+| 64 | Decode | 12.66 | 13.17 | 4% fewer |
+| 128 | Prompt | 188.6 | 194.5 | 5% fewer |
+| 128 | Decode | 16.18 | 16.37 | 6% fewer |
+
+All eight runs made the same tokens. The stages were not timed one by one.
+
+With every expert resident, `zero bench -ctk nvfp4 -ctv nvfp4 -r 5` against
+`000bbaef`, in tokens/s on 2026-12-26, shows no difference:
+
+| `-p` | Runs each | Prompt before | Prompt after | Decode before | Decode after |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | 3 | 848 | 877 | 23.1 | 22.8 |
+| 2,048 | 7 | 956 | 962 | 23.4 | 23.4 |
+
+Checked in the model the same day: trimming the cache in the middle of a
+conversation, also to 16 or 4 experts a layer, gives the logits of an untrimmed
+run with the same slots, and `--draft` and `-md` with DFlash 2 write the text of
+all-resident at 8 and 64 slots.
+
+### Open: slots and all-resident differ on some prompts
+
+With expert slots, logits are not always those of all-resident. It happens at
+`000bbaef` too, so these stages did not cause it, and it is not fixed. After a
+3,000-token prompt of real text the logits differ by up to 1.9, with the same
+bits for 64, 128 and 256 slots and for any piece size; up to 2,056 tokens of the
+same text they are identical. Sampled output (`--temp 0.8 --seed 7`) also differs
+on a 1,557-token prompt. Which side is wrong is not known. So the bit-identical
+results above hold for the prompts they checked, not for every prompt.
 
 ## Before building
 

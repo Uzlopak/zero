@@ -42,6 +42,7 @@ Status ExpertActivity::groups(std::span<const uint32_t> data,size_t stride,uint3
     phase.latest[i*n+e]=count;
     phase.counts[i*n+e]+=count;
   }
+  if (observer_) observer_(false,rows,phase.latest);
   return {};
 }
 
@@ -52,7 +53,9 @@ Status ExpertActivity::streamed(std::span<uint32_t> slots,size_t stride,
   const size_t n=data_.experts;
   if (stride<n || slots.size()/stride<data_.layers || split.size()/(2*n)<data_.layers)
     return failure("invalid streamed expert buffers");
-  for (size_t layer=0;layer<data_.layers;++layer) {
+  // A slice past the last layer is the second chunk's layer zero of a paired prompt.
+  const size_t slices=std::min({slots.size()/stride,split.size()/(2*n),size_t(data_.layers)+1});
+  for (size_t layer=0;layer<slices;++layer) {
     const auto counts=split.subspan(layer*2*n,2*n);
     for (size_t e=0;e<n;++e) {
       auto& slot=slots[layer*stride+e];
@@ -60,6 +63,7 @@ Status ExpertActivity::streamed(std::span<uint32_t> slots,size_t stride,
       slot=counts[slot?n+slot-1:e];
     }
   }
+  if (slices>data_.layers) for (size_t e=0;e<n;++e) slots[e]+=slots[data_.layers*stride+e];
   return groups(slots,stride,rows);
 }
 
@@ -89,6 +93,8 @@ Status ExpertActivity::routes(std::span<const uint32_t> data,size_t stride,uint3
       ++phase.latest[i*data_.experts+id];
     }
   }
+  if (observer_ && prompts) observer_(false,prompts,data_.prefill.latest);
+  if (observer_ && rows>prompts) observer_(true,rows-prompts,data_.decode.latest);
   return {};
 }
 }

@@ -19,6 +19,11 @@ any of the three commands. The default is 300 seconds. A value of 0 disables
 idle eviction while keeping normal replacement and memory-pressure eviction
 active. These cache settings have no effect on resident loading.
 
+`--expert-cache-idle-core N` keeps the N most used experts of each layer at the
+idle timeout, and `--expert-cache-core-idle-timeout SEC` (default 3600) releases
+them later. The default of 0 releases everything at the idle timeout. Memory
+pressure releases slots too, the least used experts first.
+
 `--expert-cache-memory-reserve-mib N` sets the target for available system
 memory. It defaults to 2048 MiB. A value of 0 disables pressure eviction.
 The reserve is a target and does not allocate memory. The separate 1 GiB

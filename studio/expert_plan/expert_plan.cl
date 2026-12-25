@@ -1,14 +1,19 @@
 // One group per layer. One-based slots and expert owners reserve zero for
 // overflow and empty slots. rows=0 takes moe_group counts, otherwise routes.
-// state holds owner and last-use clock by slot. The host marks disabled slots
-// between submissions. Only expert_fill publishes a new owner. One row of routes
+// state holds the owner by slot, then each expert's score. Every call decays
+// all scores by 2^(-1/16) and adds a used expert's weight: 1 for routes, and for
+// counts its share of the piece's rows, count * used / sum of the counts, at
+// most 1. A slot is as worth keeping as its owner's score. The host marks
+// disabled slots between submissions. Only expert_fill publishes a new owner. One row of routes
 // gets three lists of 16 in slots: every route's slot, the cached ones and the
 // ones being loaded, ~0 where a route is not in the list.
+// The score update rounds twice, as the assembly does.
+#pragma OPENCL FP_CONTRACT OFF
 __attribute__((intel_reqd_sub_group_size(8)))
 kernel void expert_plan(global const uint* input, global uint* state, global uint* plan,
                         global uint* slots, global uint* hit, global uint* mail,
                         uint layer, uint n, uint used, uint capacity, uint rows) {
-  local uint where[256], freq[256], key[256], victim[256], mapped[256], total;
+  local uint where[256], freq[256], key[256], victim[256], mapped[256], total, sum;
   uint x=get_local_id(0);
   uint owner=x<capacity ? state[x] : 0;
   bool enabled=x<capacity && owner!=0xffffffffu;
@@ -16,7 +21,7 @@ kernel void expert_plan(global const uint* input, global uint* state, global uin
   where[x]=0;
   freq[x]=!rows && x<n ? input[x] : 0;
   victim[x]=0;
-  if (!x) total=0;
+  if (!x) total=sum=0;
   barrier(CLK_LOCAL_MEM_FENCE);
   if (owner) where[owner-1]=x+1;
   if (x<used)
@@ -28,8 +33,10 @@ kernel void expert_plan(global const uint* input, global uint* state, global uin
   uint count=freq[x], slot=where[x];
   bool miss=count && !slot;
   if (miss) atomic_inc(&total);
+  atomic_add(&sum,count);
   // Pin every active hit until all readers of the old contents have finished.
-  key[x]=enabled && (!owner || !freq[owner-1]) ? (owner ? state[256+x] : 0) : 0xffffffffu;
+  // Scores are never negative, so their bits order like the floats.
+  key[x]=enabled && (!owner || !freq[owner-1]) ? (owner ? state[256+owner-1] : 0) : 0xffffffffu;
   barrier(CLK_LOCAL_MEM_FENCE);
   uint rank=0, oldest=0;
   if (total && (miss || key[x]!=0xffffffffu)) {
@@ -54,10 +61,12 @@ kernel void expert_plan(global const uint* input, global uint* state, global uin
     plan[768]=total;
     *hit=!total;
     if (total) { mail[0]=layer; mail[1]=total; }
-    state[512]=(state[512]+1)%0xfffffffeu;
   }
   barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
-  if (count && slot) state[256+slot-1]=state[512];
+  if (x<n) {
+    float weight=count ? min((float)count*(rows ? 1.0f : (float)used*native_recip((float)sum)),1.0f) : 0.0f;
+    state[256+x]=as_uint(as_float(state[256+x])*as_float(0x3F75257Du)+weight);
+  }
   if (rows==1 && x<used) {
     uint e=input[x], at=mapped[e]-1;
     slots[x]=at;

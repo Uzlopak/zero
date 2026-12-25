@@ -8,14 +8,17 @@ Status Qwen4Ze::prepare_experts() {
   // A streamed planner keeps the first 256 words (expert to slot). Its
   // temporary miss lists are dead before the next layer uses that space.
   const bool streamed=options_.max_expert_cache!=0;
-  const size_t slices=layers_+size_t(!streamed);
+  const size_t slices=layers_+1;
   const size_t view_bytes=streamed?ExpertCache::plan_bytes:bytes;
-  ZERO_ASSIGN(device,ZeBuffer::create(*context_,(slices-1)*bytes+view_bytes,ZeMemory::device));
+  // A streamed planner's miss lists spill over the next layers' slices, so the second histogram, which lives
+  // through the whole trunk, goes past the last layer's spill.
+  const size_t second=layers_-1+(view_bytes+bytes-1)/bytes;
+  ZERO_ASSIGN(device,ZeBuffer::create(*context_,second*bytes+view_bytes,ZeMemory::device));
   ZERO_ASSIGN(host,ZeBuffer::create(*context_,slices*bytes*(streamed?3:1),ZeMemory::host));
   weights_->expert_device_=std::move(device);
   expert_host_=std::move(host);
   for (size_t layer=0;layer<slices;++layer) {
-    ZERO_ASSIGN(view,ZeBuffer::view(weights_->expert_device_,layer*bytes,view_bytes));
+    ZERO_ASSIGN(view,ZeBuffer::view(weights_->expert_device_,(layer<layers_?layer:second)*bytes,view_bytes));
     weights_->expert_layers_.push_back(std::move(view));
   }
   return {};
@@ -31,11 +34,15 @@ Status Qwen4Ze::collect_experts(uint32_t rows,uint32_t prompt_mask) {
 Status Qwen4Ze::collect_prompt(const Qwen4ZePrefill& graph) {
   const auto* histograms=graph.layer_histograms();
   if (weights_->experts()) {
-    const size_t plans=layers_*expert_stride,lists=size_t(layers_)*c_.experts*2;
+    // A paired prompt planned layer zero once per chunk. The second chunk's is one more slice.
+    const size_t slices=layers_+size_t(graph.width==adjacent_width);
+    const size_t plans=slices*expert_stride,lists=slices*c_.experts*2;
     if (!histograms || lists*4>histograms->size() || (plans+lists)*4>expert_host_.size())
       return failure("undersized streamed expert histogram",ErrorCode::internal);
     auto* words=expert_host_.data<uint32_t>();
-    ZERO_CHECK(context_->copy(words,weights_->expert_device_.mapped(),plans*4));
+    ZERO_CHECK(context_->copy(words,weights_->expert_device_.mapped(),layers_*expert_stride*4));
+    if (slices>layers_)
+      ZERO_CHECK(context_->copy(words+layers_*expert_stride,weights_->expert_layers_[layers_].mapped(),expert_stride*4));
     ZERO_CHECK(context_->copy(words+plans,histograms->mapped(),lists*4));
     return activity_->streamed({words,plans},expert_stride,{words+plans,lists},graph.width);
   }

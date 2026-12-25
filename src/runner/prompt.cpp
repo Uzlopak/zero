@@ -97,7 +97,7 @@ Result<bool> Qwen4Ze::prefill_layers(std::span<const uint32_t> tokens,size_t fol
 bool Qwen4Ze::pairs_chunks() const {
   return options_.batched && !chunks_.empty() && chunks_.front()->width==adjacent_chunk &&
       layers_==c_.layers && adjacent_supported(c_,positions_) && !draft_block_ && !options_.ngram && !dflash_ &&
-      !taps_ && !vision_ && !options_.vision_server && !weights_->paged_state() && !weights_->experts() &&
+      !taps_ && !vision_ && !options_.vision_server && !weights_->paged_state() &&
       !weights_->prefix() && !bound_prefix_ && !prefill_observer_;
 }
 

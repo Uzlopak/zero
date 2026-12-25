@@ -35,6 +35,8 @@ struct InferenceBenchOptions {
   std::string expert_cache_unpacked_path;
   uint32_t max_expert_cache=0;     // maximum disk-backed expert slots per layer, 0 keeps all experts resident
   uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
+  uint32_t idle_core_slots=0;
+  uint32_t core_idle_seconds=default_expert_cache_core_idle_seconds;
   uint32_t expert_cache_memory_reserve_mib=default_expert_cache_memory_reserve_mib;
   uint32_t expert_cache_read_threads=default_expert_cache_read_threads;
   KvCacheType kv=KvCacheType::f32;  // -ctk/-ctv; nvfp4 is Qwen4 only

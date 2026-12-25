@@ -5,6 +5,7 @@
 
 namespace zero {
 inline constexpr uint32_t default_eviction_idle_seconds=300;
+inline constexpr uint32_t default_expert_cache_core_idle_seconds=3600;
 inline constexpr uint32_t default_expert_cache_memory_reserve_mib=2048;
 inline constexpr uint32_t default_expert_cache_read_threads=16;
 

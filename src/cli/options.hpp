@@ -39,6 +39,8 @@ struct CliOptions {
   uint32_t fit_target_mib=2048;
   std::optional<uint32_t> explicit_reserve_mib;
   uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
+  uint32_t idle_core_slots=0;
+  uint32_t core_idle_seconds=default_expert_cache_core_idle_seconds;
   uint32_t expert_cache_memory_reserve_mib=default_expert_cache_memory_reserve_mib;
   uint32_t expert_cache_read_threads=default_expert_cache_read_threads;
   bool draft=false;

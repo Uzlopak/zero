@@ -1,6 +1,7 @@
 #pragma once
 #include "core/status.hpp"
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -26,9 +27,17 @@ class ExpertActivity {
   [[nodiscard]] Status streamed(std::span<uint32_t> slots,size_t stride,std::span<const uint32_t> split,uint32_t rows);
   [[nodiscard]] Status routes(std::span<const uint32_t> data,size_t stride,uint32_t rows,uint32_t prompt_mask);
   [[nodiscard]] Snapshot snapshot() const;
+  // Sees each completed pass: whether it decoded, its rows, and how many of them picked each expert, by layer
+  // then expert. It runs under the lock and must not call back in.
+  using Observer=std::function<void(bool decode,uint32_t rows,std::span<const uint32_t> counts)>;
+  void observe(Observer observer) {
+    const std::lock_guard lock(mutex_);
+    observer_=std::move(observer);
+  }
  private:
   ExpertActivity(uint32_t layers,uint32_t experts,uint32_t used);
   mutable std::mutex mutex_;
   Snapshot data_;
+  Observer observer_;
 };
 }

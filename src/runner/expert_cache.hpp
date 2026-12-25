@@ -18,6 +18,10 @@ struct ExpertCachePolicy {
   using Clock=std::chrono::steady_clock;
   uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
   uint32_t memory_reserve_mib=default_expert_cache_memory_reserve_mib;
+  // At the idle timeout keep this many slots of each layer, the best-scored experts, until the cache has
+  // been idle for core_idle_seconds. 0 releases everything at the idle timeout.
+  uint32_t idle_core_slots=0;
+  uint32_t core_idle_seconds=default_expert_cache_core_idle_seconds;
   std::function<Clock::time_point()> now=Clock::now;
   std::function<Result<uint64_t>()> available=available_memory;
 };
@@ -86,6 +90,7 @@ class ExpertCache final : private ZeBatchResource {
   [[nodiscard]] Status monitor(ExpertCachePolicy);
   [[nodiscard]] Status maintain();
   [[nodiscard]] Status trim(uint32_t keep);
+  [[nodiscard]] Status keep_best(uint32_t keep);
   void invalidate_above(uint32_t keep);
   size_t mapped_bytes() const;
   ZeContext& ctx_;
@@ -93,7 +98,7 @@ class ExpertCache final : private ZeBatchResource {
   mutable std::mutex mutex_;
   std::condition_variable wake_;
   pthread_t worker_{};
-  bool monitoring_=false,stop_=false,active_=false;
+  bool monitoring_=false,stop_=false,active_=false,cored_=false;
   std::optional<ExpertCachePolicy::Clock::time_point> last_use_,last_check_;
   uint32_t limit_=0,valid_=0,published_=0;
   Status maintenance_;

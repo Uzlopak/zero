@@ -269,6 +269,87 @@ int main(int argc,char** argv) {
     test_require(lengths[0]==4 && !lengths[9] && !lengths[15] && lengths[16]+lengths[17]==3,
                  "priority changed list lengths or displaced the latest row");
   }
+  // The planner keeps what was used most over the last calls, not merely last: a score halves in 16 calls, a
+  // decoded step adds one, and a prompt piece adds the share of its rows that picked the expert.
+  {
+    auto steps=test_value(ExpertCache::create(*ctx,argv[1],c,1,3,fill,disabled));
+    auto pieces=test_value(ExpertCache::create(*ctx,argv[1],c,1,3,fill,disabled));
+    auto routes=test_value(ZeBuffer::create(*ctx,64));
+    auto counts=test_value(ZeBuffer::create(*ctx,128));
+    auto step=test_value(ZeBatch::create(*ctx,4,true));
+    auto step_after=test_value(ZeBatch::create(*ctx,4,true));
+    auto piece=test_value(ZeBatch::create(*ctx,4,true));
+    test_ok(steps->record(step,0,routes,1));
+    test_ok(pieces->record(step_after,0,routes,1));
+    test_ok(pieces->record(piece,0,counts,0));
+    test_ok(step.prepare());
+    test_ok(step_after.prepare());
+    test_ok(piece.prepare());
+    const auto decode=[&](ZeBatch& batch,uint32_t a,uint32_t b,std::vector<uint32_t> expected) {
+      routes.data<uint32_t>()[0]=a;routes.data<uint32_t>()[1]=b;reads.clear();
+      test_ok(batch.run());
+      test_require(reads==expected,"the planner evicted the wrong expert");
+    };
+    decode(step,0,1,{0,1});
+    decode(step,0,1,{});
+    decode(step,0,1,{});
+    decode(step,2,1,{2});  // the free slot
+    decode(step,3,1,{3});  // 0 was used longest ago, 2 least
+    decode(step,0,1,{});
+    // Four rows pick experts 4, 5 and 6 four, three and one time.
+    std::fill_n(counts.data<uint32_t>(),16,0u);
+    counts.data<uint32_t>()[4]=4;counts.data<uint32_t>()[5]=3;counts.data<uint32_t>()[6]=1;
+    reads.clear();test_ok(piece.run());
+    test_require(reads==std::vector<uint32_t>{4,5,6},"a prompt piece's misses");
+    decode(step_after,3,4,{3});
+    decode(step_after,5,4,{});
+  }
+  // Releasing slots keeps the most used experts, not the low slots: memory pressure and the idle core move
+  // them down first. Experts 0..7 land in slots 0..7 and are used once, 8..15 land above and are used thrice.
+  for (bool idle:{false,true}) {
+    std::atomic<uint64_t> room=8ull<<30;
+    ExpertCachePolicy squeeze;
+    squeeze.now=policy.now;
+    squeeze.available=[&]()->Result<uint64_t>{return room.load();};
+    squeeze.eviction_idle_seconds=idle?15:0;
+    squeeze.memory_reserve_mib=idle?0:2048;
+    squeeze.idle_core_slots=8;
+    squeeze.core_idle_seconds=40;
+    auto cache=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill,squeeze));
+    auto picks=test_value(ZeBuffer::create(*ctx,64));
+    auto row=test_value(ZeBatch::create(*ctx,2,true));
+    test_ok(cache->record(row,0,picks,1));
+    test_ok(row.prepare());
+    const auto use=[&](uint32_t first,uint64_t reads_more) {
+      for (uint32_t j=0;j<8;++j) picks.data<uint32_t>()[j]=first+j;
+      const auto before=cache->reads().experts;
+      test_ok(row.run());
+      test_require(cache->reads().experts==before+reads_more,"releasing slots dropped the used experts");
+      std::array<uint32_t,8> slots;
+      test_ok(ctx->copy(slots.data(),cache->slots().mapped(),sizeof slots));
+      const auto planes=cache->planes(0,true);
+      for (uint32_t j=0;j<8;++j)
+        for (const auto [plane,size]:{std::pair{planes.gate,size_t(4096*136)},std::pair{planes.up,size_t(4096*136)},
+                                      std::pair{planes.down,size_t(4096*144)}}) {
+          uint8_t last=0;
+          test_ok(ctx->copy(&last,plane->data<uint8_t>()+(slots[j]+1)*size-1,1));
+          test_require(last==first+j+1,"a slot holds another expert's weights");
+        }
+    };
+    use(0,8);
+    use(8,8);
+    use(8,0);
+    use(8,0);
+    const auto whole=cache->committed_bytes();
+    if (idle) seconds+=20;
+    else { room=1ull<<30; seconds+=2; }
+    use(8,0);
+    test_require(cache->committed_bytes()<whole,"released no memory");
+    if (idle) {
+      seconds+=50;
+      use(8,8);  // past the core's timeout nothing is left
+    }
+  }
   // One row's routes come apart into those already cached and those being loaded, for the two expert passes.
   auto routed=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill));
   auto picks=test_value(ZeBuffer::create(*ctx,64));

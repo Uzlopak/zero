@@ -1,0 +1,2 @@
+Erkläre in drei kurzen Sätzen, wie ein Mixture-of-Experts Sprachmodell funktioniert.
+Erkläre außerdem ausführlich, wie ein Kühlschrank funktioniert und warum er auf der Rückseite warm wird.

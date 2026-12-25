@@ -508,7 +508,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     } else if (defer_experts) {
       ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
     } else {
-      const auto& counts=layer_counts_.empty()?logical:layer_counts_[i];
+      const auto& counts=layer_counts_.empty()?logical:layer_counts_[index];
       // One work-group, a work-item per expert: the lists and where each begins in the tiles; its SLM slot
       // words hold choices 0..15.
       ZERO_CHECK(add("moe_group",{1,1,1},n,{routes,counts,buffer("order"),buffer("starts"),ZeArg(step,4),u(used),
@@ -537,7 +537,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       }
       // Each pass writes the token/slot pairs from its own lists, with unchanged
       // tile indices and arithmetic. Cached weights stay in their device slots.
-      auto project_lists=[&](ExpertPlanes weights,uint32_t bound,size_t offset)->Status {
+      auto gate_up=[&](ExpertPlanes weights,uint32_t bound,size_t offset)->Status {
         const ZeArg lengths(counts,offset),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
         const uint32_t entries=i==0?32:64, rows=i==0?64:32;
         // For resident weights a route directly names the expert. Its first occurrence
@@ -551,6 +551,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
           ZERO_CHECK(add(i==0?"moe_iq4xs_a16":"moe_iq4xs_joint",{(m+entries-1)/entries,w/rows,bound},rows,
               {buffer("x16_tiles"),*weights.gate,lengths,*weights.up,starts,buffer("slot_tiles"),u(hidden),u(w),u(m)}));
         }
+        return Status{};
+      };
+      auto down_lists=[&](ExpertPlanes weights,uint32_t bound,size_t offset)->Status {
+        const ZeArg lengths(counts,offset),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
         spread({.axis=0,.per=32,.rows=64});
         return add("moe_q4k_f16",{qwen4_q4k_f16_groups(live),hidden/256,bound},64,
             {buffer("slot_tiles"),*weights.down,lengths,order,starts,buffer("outputs"),u(w),u(hidden),u(m)});
@@ -558,8 +562,13 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       if (cache) ZERO_CHECK(cache->split(batch,counts,buffer("starts"),buffer("order"),m,plan));
       // Reclaim keeps at least 'used' slots per layer. For one live row all
       // selected experts fit, so split leaves every overflow list empty.
-      if (!cache || live>1) ZERO_CHECK(project_lists(planes,n,0));
-      if (cache) ZERO_CHECK(project_lists(cache->planes(i,true),cache->capacity(),n*4));
+      const bool overflow=!cache || live>1;
+      // A paired chunk's tiles share memory with its outputs: both lists' gate and up run before either down.
+      if (overflow) ZERO_CHECK(gate_up(planes,n,0));
+      if (overflow && !half) ZERO_CHECK(down_lists(planes,n,0));
+      if (cache) ZERO_CHECK(gate_up(cache->planes(i,true),cache->capacity(),n*4));
+      if (overflow && half) ZERO_CHECK(down_lists(planes,n,0));
+      if (cache) ZERO_CHECK(down_lists(cache->planes(i,true),cache->capacity(),n*4));
     }
     return shared_expert();
   };

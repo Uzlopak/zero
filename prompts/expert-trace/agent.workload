@@ -1,0 +1,18 @@
+# A stand-in for coding-agent sessions: long tool results and follow-ups in growing conversations. The text is
+# made from this repository, not recorded from an agent. new|more DECODE_TOKENS FILE [words before the file]
+new 256 ../../scripts/check_ze_asm.sh You are a coding agent in this repository. A test is flaky and you are asked to find out why. Here is the first script you read. Say what it checks and what to read next.
+more 256 ../../src/ze/conditional_test.cpp The read tool returned src/ze/conditional_test.cpp. Which assertion can depend on timing?
+more 256 ../../src/ze/conditional.hpp The read tool returned src/ze/conditional.hpp. Explain the interface the test uses.
+more 256 ../../src/ze/context.hpp The read tool returned src/ze/context.hpp. Does any call here block the host?
+more 192 ../../src/core/status.hpp The read tool returned src/core/status.hpp. Propose an edit to the test as a diff.
+more 192 ../../scripts/trace_graph_decode.sh The shell tool returned this script. Which command would you run next, and why?
+new 256 ../../src/runner/expert_cache.hpp You are a coding agent. The task is to report how many slots the expert cache holds. Here is the header you read. Plan the change.
+more 256 ../../src/runner/expert_reclaim.cpp The read tool returned src/runner/expert_reclaim.cpp. Where does the number of usable slots change?
+more 256 ../../src/core/experts.hpp The read tool returned src/core/experts.hpp. Add a field for the metric.
+more 256 ../../src/runner/expert_place.cpp The read tool returned src/runner/expert_place.cpp. Is anything here affected?
+more 192 ../../src/runner/expert_reader.hpp The read tool returned src/runner/expert_reader.hpp. Finish the change and say what to test.
+more 192 ../qa200.txt The user asks one more question before you stop. Answer it briefly.
+new 256 ../../src/runner/penalties.cpp You are a coding agent asked to review this file for a bug. Here it is.
+more 256 ../../src/runner/expert_activity.cpp The read tool returned a second file. Review it too and compare the style of both.
+more 256 ../german97.txt The user now writes in German. Answer in German.
+more 192 ../bench-json.txt The user sends this request. Do what it asks.

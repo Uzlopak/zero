@@ -3,9 +3,9 @@
 
 namespace zero {
 namespace {
-// One-based owners + last-use stamps and clock. The plan holds slots, staging
+// One-based owners by slot, then each expert's score. The plan holds slots, staging
 // offsets, the compact miss list and its length (see expert_plan).
-constexpr size_t state_bytes=513*4,mail_bytes=258*4,slots_bytes=3*ExpertCache::route_words*4;
+constexpr size_t state_bytes=512*4,mail_bytes=258*4,slots_bytes=3*ExpertCache::route_words*4;
 static_assert(ExpertCache::route_words==16);  // the most experts a row uses, and expert_plan's list length
 }
 Result<uint64_t> ExpertCache::startup_bytes(const Qwen4Config& c,uint32_t layers,uint32_t capacity,bool direct) {
