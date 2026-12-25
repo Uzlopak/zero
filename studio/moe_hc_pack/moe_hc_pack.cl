@@ -20,8 +20,11 @@ kernel void moe_hc_pack(global float* restrict x, global const float* restrict w
     const float injection = 2.0f / (1.0f + exp(-low[t * 260 + 256 + stream]));
     const float16 v = fma(mixed, (float16)injection, vload16(lane, x + base));
     vstore16(v, lane, x + base);
-    const float16 a = v * vload16(lane, w + stream * 2048 + first);
-    for (uint j = 0; j < 16; ++j) packed[base + j * 8 + lane] = a[j];
+    // From 128 tokens, one group each, hc_down_prefill_long reads the residual itself: the copy is for hc_down_prefill alone.
+    if (get_num_groups(0) < 128) {
+      const float16 a = v * vload16(lane, w + stream * 2048 + first);
+      for (uint j = 0; j < 16; ++j) packed[base + j * 8 + lane] = a[j];
+    }
     const float sq = dot(v.s0123, v.s0123) + dot(v.s4567, v.s4567)
                    + dot(v.s89ab, v.s89ab) + dot(v.scdef, v.scdef);
     const float total = sub_group_reduce_add(sq);

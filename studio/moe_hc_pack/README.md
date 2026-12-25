@@ -29,8 +29,9 @@ the eight expert outputs, the shared expert's output and the residual once, and 
 
 The same bits as the shipped kernel in all of them. The store settings were not tried on `hc_pack`, which has the same stores and is at the same limit.
 
-## Packed rows only below 128 tokens (2026-12-25): bits proven, not shipped
+## Packed rows only below 128 tokens (2026-12-25): shipped
 
 A copy without the two packed stores, the ceiling: 2.56-2.60 to 2.03-2.08 ms per 1,024 tokens (1.25-1.27x, three runs of 20), with the same bits in
-the residual and the norms. `pack-below-128` does that from 128 tokens, decided by the group count; its own time is not measured. It needs
-`hc_down_prefill_long` to read the residual: `studio/hc_down_prefill_long`. Check: `hc_pack/below-128/check.cpp`.
+the residual and the norms. The shipped kernel does that from 128 tokens, decided by the group count; its own time is not measured. From there
+`hc_down_prefill_long` reads the residual: `studio/hc_down_prefill_long`. `pack-always` is the kernel that wrote the copy at every size.
+Check: `hc_pack/below-128/check.cpp`.

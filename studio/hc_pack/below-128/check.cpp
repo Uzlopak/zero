@@ -1,9 +1,9 @@
-// hc_pack and moe_hc_pack as shipped against their pack-below-128 variants, which write the packed rows only below 128 tokens.
+// hc_pack and moe_hc_pack as shipped, which write the packed rows only below 128 tokens, against their pack-always variants.
 // Residual and norms must have the same bits; packed too below 128 tokens, and stay untouched from there on.
 // Each count is launched twice: directly, and with the group count read from memory (the engine's recordings for any length).
 // Assemble first, from the repository root (ocloc returns 0 on a rejected instruction: read what it prints):
-//   for k in hc_pack moe_hc_pack; do mkdir -p build/below128/$k; cp -R studio/$k/variants/pack-below-128/. build/below128/$k/
-//     ocloc asm -file $k.bin -dump build/below128/$k -device arl-h && cp build/below128/$k/$k.bin build/below128/$k.bin; done
+//   for k in hc_pack moe_hc_pack; do mkdir -p build/always/$k; cp -R studio/$k/variants/pack-always/. build/always/$k/
+//     ocloc asm -file $k.bin -dump build/always/$k -device arl-h && cp build/always/$k/$k.bin build/always/$k.bin; done
 // Then compile against the engine libraries as any test program, and run under the GPU lock other sessions use.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
@@ -21,8 +21,8 @@ int main() {
     auto k=test_value(module.kernel(kernel));
     return std::pair(std::move(module),std::move(k));
   };
-  const auto pack_old=load("build/ze/hc_pack.bin","hc_pack"),pack_new=load("build/below128/hc_pack.bin","hc_pack");
-  const auto moe_old=load("build/ze/moe_hc_pack.bin","moe_hc_pack"),moe_new=load("build/below128/moe_hc_pack.bin","moe_hc_pack");
+  const auto pack_old=load("build/always/hc_pack.bin","hc_pack"),pack_new=load("build/ze/hc_pack.bin","hc_pack");
+  const auto moe_old=load("build/always/moe_hc_pack.bin","moe_hc_pack"),moe_new=load("build/ze/moe_hc_pack.bin","moe_hc_pack");
   auto u=[](uint32_t v){return ZeArg::u32(v);};
   int failures=0;
   for(uint32_t m:{1u,7u,8u,32u,64u,127u,128u,129u,200u,1024u}) {
@@ -78,8 +78,8 @@ int main() {
         const bool rows=m<128 ? std::memcmp(old.data()+head,now.data()+head,vp.size()*4)==0
                               : std::memcmp(now.data()+head,vp.data(),vp.size()*4)==0;
         printf("m=%-5u %-18s %-8s residual+norms %s, packed %s (%s)%s\n",m,kind==0?"hc_pack":kind==1?"hc_pack combine":"moe_hc_pack",
-               indirect?"indirect":"direct",state?"same":"DIFFER",rows?"ok":"WRONG",m<128?"as shipped":"untouched",
-               old_wrote?"":"  shipped wrote nothing?");
+               indirect?"indirect":"direct",state?"same":"DIFFER",rows?"ok":"WRONG",m<128?"as before":"untouched",
+               old_wrote?"":"  pack-always wrote nothing?");
         failures+=!state+!rows+!old_wrote;
       }
     }

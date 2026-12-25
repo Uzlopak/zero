@@ -109,6 +109,9 @@ kernels:
         addrmode:        bindless
         addrspace:       global
         access_type:     readwrite
+      - arg_type:        group_count
+        offset:          80
+        size:            12
 kernels_misc_info:
   - name:            hc_pack
     args_info:

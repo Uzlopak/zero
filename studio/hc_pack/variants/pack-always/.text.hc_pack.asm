@@ -11,9 +11,6 @@ L0:
 (W)     shl (1|M0) r4.0<1>:ud r0.8<0;1,0>:ub 9:w
 (W)     mov (2|M0) a0.0<1>:ud r2.6<1;1,0>:ud {$0.dst}
 (W)     mov (4|M0) a0.2<1>:ud r3.0<1;1,0>:ud
-// r3.4 is the number of groups, four a token. From 128 tokens hc_down_prefill_long reads the residual itself,
-// so the packed copy is only written for shorter prompts, whose hc_down_prefill reads it.
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r3.4<0;1,0>:ud 512:uw
 (W)     shl (8|M0) r5.0<1>:ud r1.0<1;1,0>:uw 6:w {A@1}
 (W)     and (1|M0) r4.1<1>:ud r0.1<0;1,0>:ud 3:uw
 (W)     shl (1|M0) r4.2<1>:ud r0.1<0;1,0>:ud 13:w
@@ -127,8 +124,8 @@ Lpack:
 (W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f acc1.0<1;1,0>:f
 (W)     mov (8|M0) r108.0<1>:f acc0.0<1;1,0>:f
 (W)     add (1|M0) r19.0<1>:ud r18.0<0;1,0>:ud 256:uw
-(W&f1.1) send.ugm (1|M0) null r18 r64:8 a0.2 0x2200F504 {ExBSO,A@1,$0}
-(W&f1.1) send.ugm (1|M0) null r19 r72:8 a0.2 0x2200F504 {ExBSO,A@1,$1}
+(W)     send.ugm (1|M0) null r18 r64:8 a0.2 0x2200F504 {ExBSO,A@1,$0}
+(W)     send.ugm (1|M0) null r19 r72:8 a0.2 0x2200F504 {ExBSO,A@1,$1}
 (W)     shr (1|M0) r10.0<1>:ud r4.0<0;1,0>:ud 7:w
 (W)     shl (1|M0) r11.0<1>:ud r0.1<0;1,0>:ud 2:w
 (W)     mov (1|M0) r12.0<1>:ud 0:ud

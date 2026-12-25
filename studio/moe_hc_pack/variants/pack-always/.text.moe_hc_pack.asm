@@ -295,9 +295,6 @@ L0:
 (W)     mad (8|M0) r95.0<1>:f r95.0<1;0>:f r63.0<1;0>:f r107.7<0>:f
 (W)     shl (1|M0) r24.0<1>:ud r0.1<0;1,0>:ud 2:w
         sync.nop null {A@1}
-// r4.5 is the number of groups, one a live token. From 128 tokens hc_down_prefill_long reads the residual itself,
-// so the packed copy is only written for shorter prompts, whose hc_down_prefill reads it.
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r4.5<0;1,0>:ud 128:uw
 // Match hc_pack reduction order. Each stream writes an 8x16 transpose
 // and one sum per part, with a single barrier after all four streams.
 Lstream:
@@ -406,8 +403,8 @@ Lpack:
 (W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f acc1.0<1;1,0>:f
 (W)     mov (8|M0) r108.0<1>:f acc0.0<1;1,0>:f
 (W)     add (1|M0) r19.0<1>:ud r18.0<0;1,0>:ud 256:uw
-(W&f1.1) send.ugm (1|M0) null r18 r64:8 a0.2 0x2200F504 {ExBSO,A@1,$0}
-(W&f1.1) send.ugm (1|M0) null r19 r72:8 a0.2 0x2200F504 {ExBSO,A@1,$1}
+(W)     send.ugm (1|M0) null r18 r64:8 a0.2 0x2200F504 {ExBSO,A@1,$0}
+(W)     send.ugm (1|M0) null r19 r72:8 a0.2 0x2200F504 {ExBSO,A@1,$1}
 (W)     shr (1|M0) r10.0<1>:ud r4.0<0;1,0>:ud 7:w
 (W)     shl (1|M0) r24.2<1>:ud r14.1<0;1,0>:ud 6:w
 (W)     add (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud r24.2<0;1,0>:ud {I@1}

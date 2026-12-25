@@ -148,6 +148,9 @@ kernels:
         addrmode:        bindless
         addrspace:       global
         access_type:     readwrite
+      - arg_type:        group_count
+        offset:          116
+        size:            12
 kernels_misc_info:
   - name:            moe_hc_pack
     args_info:

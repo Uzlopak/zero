@@ -1,10 +1,11 @@
-// hc_pack + hc_down_prefill_long as shipped (old) against the pair without the packed copy (new): hc_pack that does not
-// write it, hc_down_prefill_long that reads the residual and the norm weights.
-// check bits                      every token count, both combine and tiled settings, bits of residual, norms, low and tiles
+// The pair with the packed copy (old: hc_pack's pack-always, hc_down_prefill_long's packed-input) against the pair without it
+// (new): the shipped hc_pack and a hc_down_prefill_long that reads the residual and the norm weights.
+// check bits [LONG.bin]           every token count, both combine and tiled settings, bits of residual, norms, low and tiles
 // check time TOKENS ROUNDS old|new [LONG.bin]
+// LONG.bin is the shipped kernel by default, or any variant that reads the residual (residual-input*, block-input*).
 // Assemble first, from the repository root, into build/pack-chain/ (ocloc returns 0 on a rejected instruction):
-//   hc_pack/variants/no-packed-store           -> build/pack-chain/no-packed-store.bin  (kernel hc_pack)
-//   hc_down_prefill_long/variants/residual-input -> build/pack-chain/residual-input.bin (kernel hc_down_prefill_long)
+//   hc_pack/variants/pack-always          -> build/pack-chain/pack-always.bin   (kernel hc_pack)
+//   hc_down_prefill_long/variants/VARIANT -> build/pack-chain/VARIANT.bin       (kernel hc_down_prefill_long)
 // each with `cp -R VARIANT/. DIR && ocloc asm -file KERNEL.bin -dump DIR -device arl-h`.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
@@ -28,14 +29,15 @@ int main(int argc,char** argv) {
   auto& c=*ctx;
   const bool timing=argc>1 && std::string(argv[1])=="time";
   const std::string only=timing && argc>4?argv[4]:"";
-  const std::string long_new=timing && argc>5?argv[5]:"build/pack-chain/residual-input.bin";
+  const int long_at=timing?5:2;
+  const std::string long_new=argc>long_at?argv[long_at]:"build/ze/hc_down_prefill_long.bin";
   auto load=[&](const std::string& file,const char* kernel) {
     auto module=test_value(ZeModule::load(c,file));
     auto k=test_value(module.kernel(kernel));
     return std::pair(std::move(module),std::move(k));
   };
-  const auto pack_old=load("build/ze/hc_pack.bin","hc_pack"),pack_new=load("build/pack-chain/no-packed-store.bin","hc_pack");
-  const auto down_old=load("build/ze/hc_down_prefill_long.bin","hc_down_prefill_long"),down_new=load(long_new,"hc_down_prefill_long");
+  const auto pack_old=load("build/pack-chain/pack-always.bin","hc_pack"),pack_new=load("build/ze/hc_pack.bin","hc_pack");
+  const auto down_old=load("build/pack-chain/packed-input.bin","hc_down_prefill_long"),down_new=load(long_new,"hc_down_prefill_long");
   auto u=[](uint32_t v){return ZeArg::u32(v);};
   int failures=0;
   auto one=[&](uint32_t m,uint32_t combine,uint32_t tiled,uint32_t rounds) {

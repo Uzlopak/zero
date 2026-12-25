@@ -21,4 +21,6 @@ stages:
     variants:
       grf256:           {grid: [7680, 1, 1], group: [128, 1, 1]}
       grf256-stateless: {grid: [7680, 1, 1], group: [128, 1, 1]}
-outputs: [x, packed, norms]
+      pack-always:      {grid: [7680, 1, 1], group: [128, 1, 1]}
+# From 128 tokens the shipped kernel writes no packed rows (pack-always does), so they are not compared.
+outputs: [x, norms]

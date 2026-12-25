@@ -7,11 +7,12 @@
 #include <string>
 
 namespace zero {
-// The FP32 product x*w goes into the PLE key scratch after its last read.
+// Below long_from tokens the FP32 product x*w goes into the PLE key scratch after its last read, for hc_down_prefill.
 // RMS scaling follows the dot.
 struct HcPrefill {
   static constexpr uint32_t hidden=2048, streams=4, rank=256, rows=rank+streams;
   // From this many tokens on the matrix unit is faster. It rounds the last digits differently.
+  // hc_pack and moe_hc_pack hold the same count: from it they write no product.
   static constexpr uint32_t long_from=128;
 
   ZeBatch& batch;
@@ -31,19 +32,19 @@ struct HcPrefill {
   // `low` always gets the gates, and without `tiles` the rank rows too. With `tiles` its rank rows are left undefined.
   [[nodiscard]] Status down(const ZeBuffer& weight,const Qwen4ZeQ8& q8,bool packed,const ZeBuffer* tiles) const {
     if (!packed) ZERO_CHECK(pack(weight,false));
-    const auto add=[&](const char* name,uint32_t row_groups,uint32_t group) {
-      return batch.add(name,kernels.at(name).kernel,{row_groups,(tokens+31)/32,1},{group,1,1},
-          {buffer("key_normed"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),ZeArg::u32(tokens),
-           tiles?*tiles:buffer("low"),ZeArg::u32(tiles!=nullptr)});
-    };
+    const ZeArg out=tiles?*tiles:buffer("low"), tiled=ZeArg::u32(tiles!=nullptr), count=ZeArg::u32(tokens);
     // A recording that serves any length holds both kernels, and the live tokens start one of them.
+    // The short one reads the packed copy of x*w, which hc_pack and moe_hc_pack write below long_from tokens only.
     if (tokens<long_from || batch.follows_rows()) {
       batch.spread({.axis=1,.per=32,.below=long_from});
-      ZERO_CHECK(add("hc_down_prefill",(rows+7)/8,128));
+      ZERO_CHECK(batch.add("hc_down_prefill",kernels.at("hc_down_prefill").kernel,{(rows+7)/8,(tokens+31)/32,1},{128,1,1},
+          {buffer("key_normed"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),count,out,tiled}));
     }
     if (tokens<long_from) return {};
+    // The long one reads the residual and the norm weights itself.
     batch.spread({.axis=1,.per=32,.from=long_from});
-    return add("hc_down_prefill_long",1,256);
+    return batch.add("hc_down_prefill_long",kernels.at("hc_down_prefill_long").kernel,{1,(tokens+31)/32,1},{256,1,1},
+        {buffer("residual"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),count,out,tiled,weight});
   }
 
   [[nodiscard]] Status combine(Qwen4ZeWeights& weights,const std::string& next) const {

@@ -21,4 +21,5 @@ stages:
       sq-first:        {grid: [6, 1, 1], group: [128, 1, 1]}
       sq-interleave:   {grid: [6, 1, 1], group: [128, 1, 1]}
       sq-mid:          {grid: [6, 1, 1], group: [128, 1, 1]}
+      pack-always:     {grid: [6, 1, 1], group: [128, 1, 1]}
 outputs: [x, packed]

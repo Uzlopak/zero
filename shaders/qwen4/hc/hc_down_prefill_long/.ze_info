@@ -110,6 +110,20 @@ kernels:
         addrmode:        bindless
         addrspace:       global
         access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          80
+        size:            8
+        arg_index:       8
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          88
+        size:            4
+        arg_index:       8
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
 kernels_misc_info:
   - name:            hc_down_prefill_long
     args_info:
@@ -161,5 +175,11 @@ kernels_misc_info:
         access_qualifier: NONE
         type_name:       'uint;4'
         type_qualifiers: NONE
+      - index:           8
+        name:            w
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float*;8'
+        type_qualifiers: restrict const
 l1_cache_policy: wbp
 ...

@@ -28,6 +28,8 @@ int main(int argc,char** argv) {
   const auto combine=load("hc_combine"),scalar=load("hc_down_decode");
   constexpr uint32_t capacity=136,width=2048,streams=4,wide=width*streams,n=260,rank=256;
   constexpr uint32_t sentinel=0x7fc0cd00u;
+  // From here hc_pack and moe_hc_pack write no packed copy: hc_down_prefill_long reads the residual itself.
+  constexpr uint32_t copy_below=128;
   std::mt19937 rng(193);
   const auto device=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,bytes,ZeMemory::device)); };
   const auto upload=[&]<class T>(const std::vector<T>& values) {
@@ -73,7 +75,7 @@ int main(int argc,char** argv) {
     for (uint32_t j=0;j<9;++j) shared_values[t*width+j]=std::bit_cast<float>(bits+j-4);
   }
   const auto shared=upload(shared_values),routes=upload(slots),gate=upload(gates);
-  for (uint32_t m:{1u,8u,17u,128u}) {
+  for (uint32_t m:{1u,8u,17u,127u,128u}) {
     auto x=upload(initial),ref=upload(initial);
     auto norms=filled(capacity*streams),want_norms=filled(capacity*streams);
     auto products=filled(capacity*wide),want_products=filled(capacity*wide);
@@ -89,10 +91,13 @@ int main(int argc,char** argv) {
     test_ok(batch.run());
     const auto at=" for "+std::to_string(m)+" tokens";
     test_require(read(x)==read(ref),"MoE residual or guard changed"+at);
-    test_require(read(products)==read(want_products),"MoE products or guard changed"+at);
+    const auto copy=read(products);
+    test_require(copy==read(want_products),"MoE products or guard changed"+at);
+    test_require((copy==std::vector<uint32_t>(capacity*wide,sentinel))==(m>=copy_below),"MoE packed copy"+at);
     test_require(read(norms)==read(want_norms),"MoE norms or guard changed"+at);
   }
-  for (uint32_t m:{8u,16u,24u,32u,40u,48u,56u,64u,72u,128u}) {
+  for (uint32_t m:{8u,16u,24u,32u,40u,48u,56u,64u,72u,120u,128u,136u}) {
+    const bool copies=m<copy_below;
     auto x=upload(residual_values),ref=upload(residual_values);
     auto norms=filled(capacity*streams),want_norms=filled(capacity*streams);
     auto low=filled(capacity*n),want_low=filled(capacity*n),gate_rows=filled(capacity*n),tiles=filled(capacity*rank);
@@ -108,23 +113,30 @@ int main(int argc,char** argv) {
            u(width),u(n),u(rank),f(0.25f),f(1e-6f)}));
     test_ok(batch.add("combine_pack",pack.kernel,{m*streams,1,1},{128,1,1},
         {x,weight,products,norms,block,inject,f(1e-6f),u(1)}));
-    test_ok(batch.add("down",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},
-        {products,norms,weights,scales,low,u(m),low,u(0)}));
-    test_ok(batch.add("tiled",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},
-        {products,norms,weights,scales,gate_rows,u(m),tiles,u(1)}));
+    // The short down reads the packed copy, so it runs only where the copy is written.
+    if (copies) {
+      test_ok(batch.add("down",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},
+          {products,norms,weights,scales,low,u(m),low,u(0)}));
+      test_ok(batch.add("tiled",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},
+          {products,norms,weights,scales,gate_rows,u(m),tiles,u(1)}));
+    }
     test_ok(batch.prepare());
     test_ok(batch.run());
     const auto at=" for "+std::to_string(m)+" tokens";
     const auto combined=read(x),packed_bits=read(products);
     test_require(combined==read(ref),"combined residual changed"+at);
     test_require(packed_bits==read(want_products),"packed products changed"+at);
+    test_require(read(norms)==read(want_norms),"norms changed"+at);
+    if (!copies) {
+      test_require(packed_bits==std::vector<uint32_t>(capacity*wide,sentinel),"HC pack wrote a packed copy"+at);
+      continue;
+    }
     for (uint32_t i=0;i<m*wide;++i) {
       const uint32_t slot=(i/128)*128+(i%16)*8+(i/16)%8;
       const float weighted=std::bit_cast<float>(combined[i])*scale[i%wide];
       test_require(packed_bits[slot]==std::bit_cast<uint32_t>(weighted),"HC pack changed an FP32 product");
     }
     test_require(packed_bits[m*wide]==sentinel,"HC pack wrote an inactive token"+at);
-    test_require(read(norms)==read(want_norms),"norms changed"+at);
     const auto got=read(low),expected=read(want_low);
     for (uint32_t t=0;t<m;++t)
       for (uint32_t r=rank;r<n;++r)
@@ -141,12 +153,25 @@ int main(int argc,char** argv) {
   // The matrix unit adds in another order: the values may differ in the last digits, but not with the output order or the size of the recording.
   const auto& li=wide_down.kernel.info();
   test_require(li.registers==256 && li.subgroup_size==8 && li.local_bytes==65536,"unexpected long HC down resources");
+  // The long kernel multiplies by the weights itself. With powers of two of either sign the product is exact, so both kernels get the
+  // same numbers, and a wrong weight shows.
+  std::vector<float> powers(wide);
+  for (uint32_t i=0;i<wide;++i) {
+    const uint32_t h=(i*2654435761u)>>13;
+    powers[i]=std::ldexp(h&1?-1.f:1.f,int(h/2%3)-1);
+  }
+  const auto long_weight=upload(powers);
   for (uint32_t m:{1u,8u,12u,40u,72u,128u}) {
-    const auto products=upload(qwen4_test_noise(rng,size_t(capacity)*wide,1.f)),norms=upload(qwen4_test_noise(rng,size_t(capacity)*streams,1.f));
+    // The short kernel reads the products as hc_pack lays them out, the long one the residual and the weights.
+    const auto laid=qwen4_test_noise(rng,size_t(capacity)*wide,1.f);
+    std::vector<float> values(laid.size());
+    for (size_t i=0;i<values.size();++i) values[i]=laid[(i/128)*128+(i%16)*8+(i/16)%8]/powers[i%wide];
+    const auto residual=upload(values),products=upload(laid),norms=upload(qwen4_test_noise(rng,size_t(capacity)*streams,1.f));
     const auto want=filled(capacity*n),low=filled(capacity*n),again=filled(capacity*n),tiles=filled(capacity*rank),recorded=filled(capacity*n),gate_only=filled(capacity*n);
     auto batch=test_value(ZeBatch::create(*context,5));
     const auto add_long=[&](const ZeBuffer& y,uint32_t tokens,uint32_t groups,const ZeBuffer& ranks,uint32_t tiled) {
-      test_ok(batch.add("long",wide_down.kernel,{1,groups,1},{256,1,1},{products,norms,weights,scales,y,u(tokens),ranks,u(tiled)}));
+      test_ok(batch.add("long",wide_down.kernel,{1,groups,1},{256,1,1},
+          {residual,norms,weights,scales,y,u(tokens),ranks,u(tiled),long_weight}));
     };
     // The short kernel takes only whole tiles: with one token its thread pairs part and the GPU hangs.
     test_ok(batch.add("short",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},{products,norms,weights,scales,want,u((m+7)/8*8),want,u(0)}));

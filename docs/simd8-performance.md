@@ -226,6 +226,8 @@ both the busy experts and the many short tails.
   product as 16 vectors of eight lanes in the engram's key scratch.
   Each projection reads a 128-channel part in two block loads. At the
   model entrance and after the engram, pack the incoming residual directly.
+  Since 2026-12-25 the product is stored below 128 tokens only: from there
+  `hc_down_prefill_long` reads the residual and the norm weights itself.
 * **[Gated DeltaNet prefill](../shaders/qwen4/deltanet/gdn_prefill/.text.gdn_prefill.asm)**
   first paired two recurrent rows in 128 GRFs. The 256-GRF version keeps
   eight 128-float rows in `r32..159` and shares keys, queries, sigmoid and

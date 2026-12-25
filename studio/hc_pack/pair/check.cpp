@@ -1,5 +1,6 @@
-// Compares hc_pack + hc_down_prefill as shipped with the pair that keeps no packed copy (no-packed-store, residual-input).
-// Assemble both (`ocloc asm -file NAME.bin -dump DIR -device arl-h`) to build/hp/bin/no-packed-store.bin and residual-input.bin.
+// Compares hc_pack (variant pack-always) + hc_down_prefill as shipped with the pair that keeps no packed copy (no-packed-store,
+// residual-input). Assemble all three (`ocloc asm -file KERNEL.bin -dump DIR -device arl-h`) to build/hp/bin/pack-always.bin,
+// no-packed-store.bin and residual-input.bin.
 // check TOKENS ROUNDS COMBINE [old|new]; time old and new in separate processes, taking turns disturbs the times.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
@@ -15,7 +16,7 @@ int main(int argc,char** argv){auto ctx=test_value(ZeContext::create());auto& c=
  const auto vx=qwen4_test_noise(rng,m*4*H,1.f),vl=qwen4_test_noise(rng,size_t(m)*260,1.f);const auto x=raw(vx.size()),low=raw(vl.size());
  const auto w=up(4*H),packed=raw(m*4*H),norms=raw(m*4),block=up(m*H,1e-3f),words=up(264*2*H);std::vector<uint16_t> hv(264*512);for(auto& h:hv)h=uint16_t(0x1000+rng()%0x1800);const auto scales=raw(264*256);test_ok(c.copy(scales.data<char>(),hv.data(),hv.size()*2));
  auto load=[&](const char* f,const char* k){auto mo=test_value(ZeModule::load(c,f));auto ke=test_value(mo.kernel(k));return std::pair(std::move(mo),std::move(ke));};
- const auto p0=load("build/ze/hc_pack.bin","hc_pack"),d0=load("build/ze/hc_down_prefill.bin","hc_down_prefill"),p1=load("build/hp/bin/no-packed-store.bin","hc_pack"),d1=load("build/hp/bin/residual-input.bin","hc_down_prefill");
+ const auto p0=load("build/hp/bin/pack-always.bin","hc_pack"),d0=load("build/ze/hc_down_prefill.bin","hc_down_prefill"),p1=load("build/hp/bin/no-packed-store.bin","hc_pack"),d1=load("build/hp/bin/residual-input.bin","hc_down_prefill");
  auto u=[](uint32_t v){return ZeArg::u32(v);};std::array<ZeBatch,2> b{test_value(ZeBatch::create(c,2)),test_value(ZeBatch::create(c,2))};
  for(int i=0;i<2;++i)test_ok(b[i].add("pack",(i?p1:p0).second,{m*4,1,1},{128,1,1},{x,w,packed,norms,block,low,ZeArg::f32(1e-6f),u(comb)}));
  test_ok(b[0].add("down",d0.second,{33,(m+31)/32,1},{128,1,1},{packed,norms,words,scales,low,u(m),low,u(0)}));test_ok(b[1].add("down",d1.second,{33,(m+31)/32,1},{128,1,1},{x,norms,words,scales,low,u(m),w}));

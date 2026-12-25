@@ -1,0 +1,1 @@
+Takes the packed copy of x*w (8 arguments), as shipped until 2026-12-25; the shipped kernel reads the residual and w. Check: ../../check.cpp.
