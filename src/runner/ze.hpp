@@ -327,6 +327,8 @@ class Qwen4Ze {
   // residual in s_->residual (after position - 1), so the block's cache covers every position. Skipped for a
   // position the block has seen (draft() ran there).
   [[nodiscard]] Status follow(uint32_t token, size_t position);
+  // Moves the MTP block past the accepted drafts of a verify pass, whose rows start at `first`, and keeps the residual after the last one.
+  [[nodiscard]] Status follow_accepted(std::span<const uint32_t> accepted, const Qwen4ZeVerify& verify, uint32_t first);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
   [[nodiscard]] Status prefill_impl(std::span<const uint32_t>,size_t following,bool select_last,bool decode=false,
                                     const std::function<void()>& yield={});
@@ -417,6 +419,9 @@ class Qwen4Ze {
   std::optional<ZeBatch> draft_;              // the MTP block and its head, with options.draft
   std::optional<ZeBatch> draft_block_;        // one MTP cache update (follow or accepted draft)
   std::unique_ptr<Qwen4ZeMtpCache> draft_cache_;
+  // By count, from two accepted drafts on: one MTP cache update for all of them. Made when first needed.
+  struct Follow { ZeBuffer ids, step, residuals; std::array<std::optional<ZeBatch>,Qwen4ZeVerify::max_width> batches; };
+  std::optional<Follow> follow_;
   std::vector<std::unique_ptr<Qwen4ZeMtpPrefill>> draft_prefill_; // same order as chunks_
   PromptGraphs<Qwen4ZeMtpPrefill,3> vision_follow_;
   // By count - 2: 2 .. options.drafts chained drafts in one submission, each drafting on the one before's

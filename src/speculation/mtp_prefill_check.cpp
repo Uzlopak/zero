@@ -2,11 +2,37 @@
 #include "runner/ze.hpp"
 #include "text/tokenizer.hpp"
 
+#include <array>
 #include <bit>
+#include <functional>
 #include <iostream>
 
 namespace {
 using namespace zero;
+using Keep=std::function<void(std::span<const float>)>;
+// Accepted drafts move the MTP cache several positions at once. The text a pass returns does not depend on that cache, the
+// number of drafts it accepts and the next draft's logits do. Both must be the same however the cache is updated.
+[[nodiscard]] Status accept_drafts(Qwen4Ze& gpu,std::span<const uint32_t> prompt,std::vector<uint32_t>& bits,const Keep& keep) {
+  gpu.reset();
+  ZERO_CHECK(gpu.prefill(prompt));
+  std::array<uint32_t,4> passes{};  // by accepted drafts
+  for(unsigned round=0;round<12;++round) {
+    ZERO_ASSIGN(pending,gpu.selected());
+    uint32_t last=uint32_t(pending);
+    for(unsigned step=0;step<1+round%3;++step) {
+      ZERO_ASSIGN(known,gpu.speculate(last,2+round%2));
+      if(known.empty() || known.size()>passes.size()) return failure("invalid number of accepted drafts",ErrorCode::validation);
+      ++passes[known.size()-1];
+      bits.push_back(uint32_t(known.size())); bits.insert(bits.end(),known.begin(),known.end());
+      last=known.back();
+    }
+    ZERO_CHECK(gpu.draft(last));
+    ZERO_ASSIGN(draft,gpu.draft_logits()); keep(draft);
+    ZERO_CHECK(gpu.forward(last));
+  }
+  if(!passes[2] || !passes[3]) return failure("no pass accepted 2 or none accepted 3 drafts",ErrorCode::validation);
+  return {};
+}
 [[nodiscard]] Result<std::vector<uint32_t>> inspect(const GgufFile& file,const Qwen4Engram& engram,
     std::string_view directory,std::span<const uint32_t> tokens,bool nvfp4,bool batched) {
   Qwen4ZeOptions options;
@@ -27,24 +53,17 @@ using namespace zero;
       ZERO_ASSIGN(draft,gpu->draft_logits()); keep(draft);
       ZERO_CHECK(gpu->forward(uint32_t(next)));
     }
-    // Exercise cache maintenance without a draft head, then verify the next draft after
-    // speculative acceptance has replaced any chained rows with trunk-derived keys.
-    if(count==33) {
-      ZERO_ASSIGN(pending,gpu->selected());
-      ZERO_CHECK(gpu->forward(uint32_t(pending)));
-      ZERO_ASSIGN(first,gpu->selected());
-      ZERO_ASSIGN(known,gpu->speculate(uint32_t(first)));
-      bits.insert(bits.end(),known.begin(),known.end());
-      ZERO_CHECK(gpu->draft(known.back()));
-      ZERO_ASSIGN(after,gpu->draft_logits()); keep(after);
-      ZERO_CHECK(gpu->forward(known.back()));
-    }
     // A follow-up prompt after generated tokens exercises the boundary with an already advanced draft.
     ZERO_CHECK(gpu->prefill(tokens.subspan(count,16)));
     ZERO_ASSIGN(next,gpu->selected());
     ZERO_CHECK(gpu->draft(uint32_t(next)));
     ZERO_ASSIGN(draft,gpu->draft_logits()); keep(draft);
     std::cout << "checked " << (nvfp4?"nvfp4":"f32") << " batched=" << batched << ' ' << count << std::endl;
+  }
+  // A short and a long cache, both ending inside a block of the sparse attention's index.
+  for(const size_t prompt:{33u,1025u}) {
+    ZERO_CHECK(accept_drafts(*gpu,tokens.first(prompt),bits,keep));
+    std::cout << "checked accepted drafts after " << prompt << std::endl;
   }
   return bits;
 }

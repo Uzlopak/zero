@@ -1108,7 +1108,7 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_pair.cpp src/runner/prefill_record.cpp
   src/runner/prefill_adjacent.cpp src/speculation/draft.cpp
   src/speculation/mtp_prefill.cpp src/speculation/mtp_cache.cpp
-  src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/propose_joint.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/gdn_pending.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/layers/screen.cpp
+  src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/propose_joint.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/gdn_pending.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/speculation/follow.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 target_sources(qwen4_ze PRIVATE src/runner/fit.cpp src/runner/fit_model.cpp src/cli/fit.cpp)

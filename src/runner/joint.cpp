@@ -174,12 +174,7 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
         std::optional<DispatchTrace::Scope> stage;
         if(auto* trace=s.profiling_?DispatchTrace::current():nullptr)
           stage.emplace(*trace,std::string(trace->context())+" | MTP follow segment "+std::to_string(result.size()));
-        const auto bytes=size_t(s.c_.hidden)*s.c_.hc_count*4;
-        for(uint32_t i=0;i<p.accepted;++i) {
-          ZERO_CHECK(s.context_->copy(s.s_->residual->mapped(),verify.residual(p.first+i),bytes));
-          ZERO_CHECK(s.run_block(*s.draft_block_,p.proposal.tokens[i+1]));
-        }
-        ZERO_CHECK(s.context_->copy(s.s_->residual->mapped(),verify.residual(p.first+p.accepted),bytes));
+        ZERO_CHECK(s.follow_accepted(std::span(p.proposal.tokens).subspan(1,p.accepted),verify,p.first));
       }
       *s.state_.data<int32_t>()=int32_t(p.known.back());s.sampled_=false;s.speculated_=true;s.selected_=true;s.last_verify_=nullptr;
       result.push_back(std::move(p.known));

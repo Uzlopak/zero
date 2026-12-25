@@ -155,17 +155,8 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
   // They go in front of any draws left over from a wider step: a narrower step may not have used them all.
   if (row_draw.size()>accepted+1) pending_draws_.insert(pending_draws_.begin(),row_draw.begin()+accepted+1,row_draw.end());
   ZERO_CHECK(failed(verify.commit(accepted+1,profiling_?&profile_:nullptr)));
-  // The block follows each accepted draft (block position P + i takes draft i + 1 with the residual after
-  // P + i), then the residual after the last accepted token stays for the next step. A rejected draft's keys
-  // and values stay in the caches until its position comes again.
-  if (draft_block_) {
-    const size_t bytes=size_t(c_.hidden)*c_.hc_count*4;
-    for (uint32_t i=0;i<accepted;++i) {
-      ZERO_CHECK(failed(context_->copy(s_->residual->mapped(),verify.residual(i),bytes)));
-      ZERO_CHECK(failed(run_block(*draft_block_,row_tokens[i+1])));
-    }
-    ZERO_CHECK(failed(context_->copy(s_->residual->mapped(),verify.residual(accepted),bytes)));
-  }
+  // A rejected draft's keys and values stay in the block's caches until its position comes again.
+  if (draft_block_) ZERO_CHECK(failed(follow_accepted(std::span(row_tokens).subspan(1,accepted),verify,0)));
   std::vector<uint32_t> known(row_tokens.begin()+1,row_tokens.begin()+1+accepted);
   known.push_back(picks[accepted]);
   *state_.data<int32_t>()=int32_t(known.back());
