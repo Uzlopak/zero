@@ -230,6 +230,11 @@ Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
   ZERO_ASSIGN(down,w_.q8("output_hc_down.weight",rank,wide));
   ZERO_ASSIGN(up,w_.q8_tiled("output_hc_up.weight",wide,rank));
   ZERO_ASSIGN(output,w_.packed("output.weight",GgufType::Q6_K,c_.vocab,hidden));
+  // The best scores lie in the front of the partials, 8 bytes a row; clearing them runs beside the mixer.
+  const auto choice=[&](uint32_t mode,bool wait) {
+    return batch.add("head_choice",kernels_.at("head_choice").kernel,{1,m,1},{8,1,1},{buffer("vocab_partials"),picks_,u(mode)},wait);
+  };
+  ZERO_CHECK(choice(0,false));
   // The head mixer as one-token decoding runs it (no inject rows, a Q8_0 up matrix and a separate mix).
   ZERO_CHECK(batch.add("hc_norm",kernels_.at("hc_norm").kernel,{streams*m,1,1},{32,1,1},
       {buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),u(streams)},false));
@@ -239,12 +244,9 @@ Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
       {buffer("low"),*up.words,*up.scales,buffer("gate"),u(rank),u(wide),u(m)}));
   ZERO_CHECK(add("hc_mix",{m*hidden/128,1,1},{buffer("normed"),buffer("gate"),buffer("mixed"),u(hidden),u(streams)}));
   ZERO_CHECK(batch.add("output",kernels_.at("dense_q6k_m8").kernel,{(c_.vocab+15)/16,1,1},{128,1,1},
-      {buffer("mixed"),*output,buffer("vocab_logits"),u(hidden),u(c_.vocab),u(m)}));
-  // Grid Y selects a row: dependent passes stay separate, independent rows share a dispatch.
-  const uint32_t tiles=(c_.vocab+1023)/1024;
-  for (uint32_t pass=0;pass<2;++pass)
-    ZERO_CHECK(add("greedy",{pass?1:tiles,m,1},
-        {buffer("vocab_logits"),buffer("vocab_partials"),picks_,u(c_.vocab),u(pass),u(tiles)}));
+      {buffer("mixed"),*output,buffer("vocab_logits"),u(hidden),u(c_.vocab),u(m),buffer("vocab_partials")}));
+  // The head raised each row's best score itself, so the logits need no second read. Grid Y selects a row.
+  ZERO_CHECK(choice(1,true));
   // With draws (the gate open), each row samples after its greedy choice with the passes one-token decoding
   // uses for nucleus sampling: the row's logits, its state after the choice, its partials, its draw and its
   // token. The rows run each pass side by side.

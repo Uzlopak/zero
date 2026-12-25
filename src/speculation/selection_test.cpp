@@ -62,9 +62,9 @@ int main(int argc,char** argv) {
     auto together=test_value(ZeBatch::create(*context,18));
     for(uint32_t pass=0;pass<2;++pass) {
       for(uint32_t t=0;t<rows;++t)
-        test_ok(individual.add("greedy",greedy.kernel,{pass?1:tiles,1,1},{128,1,1},
+        test_ok(individual.add("greedy",greedy.kernel,{pass?1:tiles,1,1},{8,1,1},
             {ZeArg(logits,size_t(t)*vocab*4),at(scalar,partials,t),at(scalar,state,t),u(vocab),u(pass),u(tiles)},t+1==rows));
-      test_ok(together.add("greedy",greedy.kernel,{pass?1:tiles,rows,1},{128,1,1},
+      test_ok(together.add("greedy",greedy.kernel,{pass?1:tiles,rows,1},{8,1,1},
           {logits,at(grid,partials),at(grid,state),u(vocab),u(pass),u(tiles)}));
     }
     individual.set_gate(&scalar_gate);together.set_gate(&grid_gate);

@@ -197,7 +197,7 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
     ZERO_CHECK(hc_->mix(batch,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
         {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},false));
     if (defer_screen) return screen_->pack(batch,*s.mixed);
-    return screen_->record(batch,{*s.mixed,*s.output,*s.draft_logits,*s.draft_partials,*io.state});
+    return screen_->record(batch,{*s.mixed,*s.output,*s.draft_logits,*io.state});
   }
   return head_->record(batch,*hc_,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
       {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},{*s.output,*s.draft_logits,*s.draft_partials,*io.state},

@@ -58,7 +58,7 @@ Status Qwen4Penalties::prepare(std::optional<ZeBatch>& slot,const ZeBuffer& logi
   // The head reduced the unadjusted projection. Refresh both the winner and
   // its score before either greedy readback or the sampler's first pass.
   for (uint32_t pass=0;pass<2;++pass)
-    ZERO_CHECK(batch.add("greedy",greedy_.kernel,{pass?1:tiles,rows,1},{128,1,1},
+    ZERO_CHECK(batch.add("greedy",greedy_.kernel,{pass?1:tiles,rows,1},{8,1,1},
         {logits,partials,picks,u(vocab_),u(pass),u(tiles)}));
   ZERO_CHECK(batch.prepare());
   slot.emplace(std::move(batch));

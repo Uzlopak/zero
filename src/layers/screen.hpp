@@ -34,9 +34,10 @@ class Qwen4ZeScreen {
                                                     std::span<const uint8_t> raw, uint32_t rows, uint32_t width,
                                                     std::shared_ptr<const Table> shared={});
   // x: width floats; output: the matrix as qwen4_ze_pack gives it;
-  // logits: rows; partials: two per 1024 rows; token: the greedy choice, -1 for unusable logits.
-  struct Buffers { const ZeBuffer &x, &output, &logits, &partials, &token; };
+  // logits: rows; token: the greedy choice, -1 for unusable logits.
+  struct Buffers { const ZeBuffer &x, &output, &logits, &token; };
   [[nodiscard]] Status record(ZeBatch&, const Buffers&) const;
+  // Also clears both best scores; score_pair() and finish() raise and read them.
   [[nodiscard]] Status pack(ZeBatch&,const ZeBuffer& x) const;
   [[nodiscard]] Status score_pair(ZeBatch&,const ZeKernel&,const Qwen4ZeScreen&,
                                   const ZeGate* left,const ZeGate* right) const;
@@ -48,11 +49,14 @@ class Qwen4ZeScreen {
   static size_t scratch_bytes(uint32_t rows,uint32_t width);
 
  private:
-  Qwen4ZeScreen(Qwen4ZeKernel p, Qwen4ZeKernel s, Qwen4ZeKernel g, Qwen4ZeKernel r)
-      : pack_(std::move(p)), screen_(std::move(s)), greedy_(std::move(g)), rescore_(std::move(r)) {}
+  Qwen4ZeScreen(Qwen4ZeKernel p, Qwen4ZeKernel s, Qwen4ZeKernel c, Qwen4ZeKernel r)
+      : pack_(std::move(p)), screen_(std::move(s)), choice_(std::move(c)), rescore_(std::move(r)) {}
   uint32_t rows_=0, width_=0;
-  Qwen4ZeKernel pack_, screen_, greedy_, rescore_;
+  Qwen4ZeKernel pack_, screen_, choice_, rescore_;
   std::shared_ptr<const Table> table_;
+  [[nodiscard]] Status choose(ZeBatch&,const ZeArg& key,const ZeBuffer& token) const;
+  // best_: the screen's choice, then at kKeys the best score of the screen and of the rescored rows (head_choice).
+  static constexpr size_t kKeys=8, kBestBytes=24;
   ZeBuffer activation_, scores_, best_;
 };
 }

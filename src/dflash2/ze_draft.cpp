@@ -49,6 +49,7 @@ Result<Dflash2ZeDraft> Dflash2ZeDraft::create(ZeContext& context, const std::str
   ZERO_ASSIGN(successor,upload(books.successor));
   ZERO_ASSIGN(gate_weights,d.drafter_.keep(weights.selector_gate,true));
   ZERO_ASSIGN(logits,d.drafter_.scratch(size_t(rows)*vocab));
+  ZERO_ASSIGN(best,d.drafter_.scratch(size_t(rows)*2));   // the head writes each row's best score; the top-k below replaces it
   constexpr uint32_t groups=32;   // each row's logits split over this many workgroups, then merged
   ZERO_ASSIGN(cand_ids,d.drafter_.scratch(size_t(rows)*groups*top));
   ZERO_ASSIGN(cand_scores,d.drafter_.scratch(size_t(rows)*groups*top));
@@ -64,7 +65,7 @@ Result<Dflash2ZeDraft> Dflash2ZeDraft::create(ZeContext& context, const std::str
   // The head on rows 1 .. 7 in one pass over the matrix, then the top-16, the gates and the walk.
   const ZeBuffer& normed=d.drafter_.hidden();
   ZERO_CHECK(d.head_.add("output",d.drafter_.kernel("dense_q6k_m8").kernel,{(vocab+15)/16,1,1},{128,1,1},
-      {ZeArg(normed,size_t(hidden)*4),*output,*logits,u(hidden),u(vocab),u(rows)}));
+      {ZeArg(normed,size_t(hidden)*4),*output,*logits,u(hidden),u(vocab),u(rows),*best}));
   ZERO_CHECK(d.head_.add("topk",d.drafter_.kernel("dflash2_topk_ze").kernel,{groups,rows,1},{128,1,1},
       {*logits,*cand_ids,*cand_scores,u(vocab),u(groups)}));
   ZERO_CHECK(d.head_.add("merge",d.drafter_.kernel("dflash2_topk_merge_ze").kernel,{rows,1,1},{128,1,1},

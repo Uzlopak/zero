@@ -2,8 +2,6 @@ ElfType 64b
 Section name, Section type
 .text.screen, 1
 .symtab, 2
-.spv, 4278190089
-.misc.buildOptions, 4278190100
 .note.intelgt.metrics, 7
 .rel.text.screen, 9
 .ze_info, 4278190097

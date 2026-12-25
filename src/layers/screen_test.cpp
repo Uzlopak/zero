@@ -66,21 +66,33 @@ void paired_screen(ZeContext& context,const char* directory) {
   const auto packed=qwen4_test_upload(context,codes),scales=qwen4_test_upload(context,steps);
   const auto output=[&]{return qwen4_test_upload(context,std::vector<float>(padded,-777.f));};
   auto ya=output(),yb=output();
+  // best: key << 32 | ~row of the highest score of each vector, raised from 0.
+  const auto none=[&]{return qwen4_test_upload(context,std::vector<uint64_t>(2));};
+  auto best=none();
   const auto u=ZeArg::u32;
   auto reference=test_value(ZeBatch::create(context,2));
-  test_ok(reference.add("left",solo.kernel,{3,1,1},{128,1,1},{x,packed,scales,ya,u(width),u(rows)}));
-  test_ok(reference.add("right",solo.kernel,{3,1,1},{128,1,1},{z,packed,scales,yb,u(width),u(rows)}));
+  test_ok(reference.add("left",solo.kernel,{3,1,1},{128,1,1},{x,packed,scales,ya,u(width),u(rows),best}));
+  test_ok(reference.add("right",solo.kernel,{3,1,1},{128,1,1},{z,packed,scales,yb,u(width),u(rows),ZeArg(best,8)}));
   test_ok(reference.prepare());
   test_ok(reference.run());
+  const auto top=[&](const ZeBuffer& y,uint32_t slot,const ZeBuffer& from) {
+    const auto at=uint32_t(std::max_element(y.data<float>(),y.data<float>()+rows)-y.data<float>());
+    test_require(~uint32_t(from.data<uint64_t>()[slot])==at,"screen best of vector "+std::to_string(slot));
+  };
+  top(ya,0,best);
+  top(yb,1,best);
   for (uint32_t mask:{0u,1u,2u,3u,4u}) {
-    auto out_a=output(),out_b=output();
+    auto out_a=output(),out_b=output(),raised=none();
     auto ga=qwen4_test_upload(context,std::vector<uint32_t>{mask&1});
     auto gb=qwen4_test_upload(context,std::vector<uint32_t>{mask&2});
     auto batch=test_value(ZeBatch::create(context,1));
     test_ok(batch.add("pair",pair.kernel,{3,1,1},{128,1,1},
-        {x,packed,scales,out_a,u(width),u(rows),z,out_b,ga,gb,u(mask!=4)}));
+        {x,packed,scales,out_a,u(width),u(rows),z,out_b,ga,gb,u(mask!=4),raised,ZeArg(raised,8)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
+    for (uint32_t slot:{0u,1u})
+      test_require(raised.data<uint64_t>()[slot]==(mask&(slot?6:5)?best.data<uint64_t>()[slot]:0),
+          "paired screen best, gate "+std::to_string(mask));
     for (uint32_t i=0;i<padded;++i) {
       const auto bits=[](float v){return std::bit_cast<uint32_t>(v);};
       test_require(bits(out_a.data<float>()[i])==bits(mask&5?ya.data<float>()[i]:-777.f) &&
@@ -109,9 +121,10 @@ void single_block(ZeContext& context, const char* directory) {
       "screen must use native SIMD8 without scratch");
   const auto input=qwen4_test_upload(context,x), packed=qwen4_test_upload(context,codes),
       scales=qwen4_test_upload(context,steps), scores=qwen4_test_upload(context,std::vector<float>(padded,-10000.f));
+  const auto best=qwen4_test_upload(context,std::vector<uint64_t>(1));
   auto batch=test_value(ZeBatch::create(context,1));
   test_ok(batch.add("screen",screen.kernel,{1,1,1},{128,1,1},
-      {input,packed,scales,scores,ZeArg::u32(32),ZeArg::u32(rows)}));
+      {input,packed,scales,scores,ZeArg::u32(32),ZeArg::u32(rows),best}));
   test_ok(batch.prepare());
   test_ok(batch.run());
   for (uint32_t i=0;i<padded;++i) {
@@ -161,9 +174,10 @@ void unpack_codes(ZeContext& context, const char* directory) {
   const auto screen=test_value(Qwen4ZeKernel::load(context,directory,"screen"));
   const auto input=qwen4_test_upload(context,x), packed=qwen4_test_upload(context,codes),
       scales=qwen4_test_upload(context,steps), scores=qwen4_test_upload(context,std::vector<float>(rows,-10000.f));
+  const auto best=qwen4_test_upload(context,std::vector<uint64_t>(1));
   auto batch=test_value(ZeBatch::create(context,1));
   test_ok(batch.add("screen",screen.kernel,{rows/128,1,1},{128,1,1},
-      {input,packed,scales,scores,ZeArg::u32(width),ZeArg::u32(rows)}));
+      {input,packed,scales,scores,ZeArg::u32(width),ZeArg::u32(rows),best}));
   test_ok(batch.prepare());
   test_ok(batch.run());
   test_require(std::ranges::equal(expected,std::span(scores.data<float>(),rows)),"packed screen byte decoding");
@@ -222,7 +236,7 @@ int main(int argc, char** argv) {
   const auto upload=[&](const auto& v) { return qwen4_test_upload(*context,v); };
   const auto x_b=upload(x), output=upload(packed),
       full=upload(std::vector<float>(rows)), logits=upload(std::vector<float>(rows)),
-      partials=upload(std::vector<float>((rows+1023)/1024*2)), token=upload(std::vector<int32_t>{-1});
+      token=upload(std::vector<int32_t>{-1});
   auto screen=test_value(Qwen4ZeScreen::create(*context,argv[1],raw,rows,width));
   auto sibling=test_value(Qwen4ZeScreen::create(*context,argv[1],{},rows,width,screen.table()));
   test_require(sibling.table()==screen.table() && sibling.scores().mapped()!=screen.scores().mapped(),
@@ -232,7 +246,7 @@ int main(int argc, char** argv) {
   auto dense=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q6k"));
   auto batch=test_value(ZeBatch::create(*context,8));
   test_ok(qwen4_ze_dense(batch,dense.kernel,x_b,output,full,width,rows));
-  test_ok(sibling.record(batch,{x_b,output,logits,partials,token}));
+  test_ok(sibling.record(batch,{x_b,output,logits,token}));
   test_ok(batch.prepare());
   test_ok(batch.run());
 
@@ -257,4 +271,9 @@ int main(int argc, char** argv) {
   test_require(kept>1 && kept<rows/4,"the margin keeps some rows");
   const auto top=std::ranges::max_element(exact)-exact.begin();
   test_require(token.data<int32_t>()[0]==int32_t(top),"screened greedy token differs from the full head's");
+  // Again with much lower scores, all within the margin: the best scores of the first run must be gone.
+  for (uint32_t i=0;i<width;++i) x_b.data<float>()[i]*=-1e-3f;
+  test_ok(batch.run());
+  test_require(token.data<int32_t>()[0]==int32_t(std::ranges::max_element(exact)-exact.begin()),
+      "the screened choice kept an earlier run's best score");
 }

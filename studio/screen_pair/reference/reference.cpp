@@ -59,8 +59,8 @@ size_t buffer_bytes(const StudioCase& spec, const std::string& name) {
 
 Result<std::vector<char>> studio_reference_screen_pair(const StudioCase& spec, const StudioBytes& inputs) {
   const auto& args = spec.stages.front().args;
-  if (args.size() != 11 || spec.outputs.size() != 2)
-    return failure("studio: screen_pair takes x, codes, steps, y, k, n, xb, yb, gate_a, gate_b, gated and outputs y, yb");
+  if (args.size() != 13 || spec.outputs.size() != 2)
+    return failure("studio: screen_pair takes x, codes, steps, y, k, n, xb, yb, gate_a, gate_b, gated, best, best_b and outputs y, yb");
   ZERO_ASSIGN(k, parse_number<uint32_t>(args[4], "k"));
   ZERO_ASSIGN(n, parse_number<uint32_t>(args[5], "n"));
   ZERO_ASSIGN(gated, parse_number<uint32_t>(args[10], "gated"));

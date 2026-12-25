@@ -1,0 +1,8 @@
+ElfType 64b
+Section name, Section type
+.text.head_choice, 1
+.symtab, 2
+.note.intelgt.metrics, 7
+.rel.text.head_choice, 9
+.ze_info, 4278190097
+.note.intelgt.compat, 7

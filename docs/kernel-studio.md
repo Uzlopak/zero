@@ -62,7 +62,8 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
   (`embed_q5k`), or `require_disable_eufusion: true` under `execution_env` in `.ze_info`, which lets each thread jump on its own. Loop counts
   equal in all threads are fine. Eight kernels keep fusion on with a thread-dependent `jmpi` and are right only for their present sizes:
   - The limit falls between two pairs: `dense_q5k_gdn` (row 64), `hc_up_mix_row` (thread 2), `moe_q4k_decode` (thread 4).
-  - Sizes keep pairs together: `dense_q5k_prefill` (rows a multiple of 32), `hc_down_prefill` (tokens a multiple of 8).
+  - Sizes keep pairs together: `dense_q5k_prefill` (rows a multiple of 32), `hc_down_prefill` (tokens a multiple of 8;
+    with one token it hung the GPU on 2026-12-25).
   - `typical_probe`: the loop limit leaves room for the odd thread's next 8 logits.
   - The odd thread comes along and stores the same value again: `hc_pack`, `moe_router_decode`.
 - A float instruction reads its source from the same lane positions as its destination. `mov r38.0<1>:f r38.4<1;1,0>:f` moves nothing useful:
@@ -114,6 +115,12 @@ moe_iq4xs_f16 0.50, attn_qsa 0.34, dense_q5k_f16 0.31, moe_q4k_f16 0.25, hc_up_m
 dense_q8_f16 0.20. These predate the speedups made later that day; re-profile before picking.
 Since then `moe_iq4xs_joint` and `moe_iq4xs_a16` replaced `moe_iq4xs_f16` in prefill.
 
+## Atomics
+
+A 64-bit maximum by a 64-bit address works on the Arc 140T: `send.ugm ... 0x04000791`, two registers of addresses and two of data. Even with one lane the message
+needs all four. With one register each (`0x02000791`) the GPU hung and was reset (2026-12-25). A first attempt through a bindless surface hung as well, also with too
+little data, so whether a surface works is open. See `studio/head_choice/`.
+
 ## Inventory
 
 `refs` counts non-test source files naming the kernel literally. 0 can mean the name is built
@@ -124,7 +131,7 @@ at run time, so it does not prove the kernel is unused.
 | common | add | 8 | 128 | 24 | 0 | 8 | 0 | 4 |
 | common | advanced_dry | 8 | 128 | 259 | 0 | 27 | 0 | 1 |
 | common | advanced_filter | 8 | 128 | 2174 | 0 | 903 | 0 | 1 |
-| common | dense_q6k_m8 | 8 | 128 | 838 | 0 | 80 | 0 | 3 |
+| common | dense_q6k_m8 | 8 | 128 | 861 | 0 | 81 | 0 | 3 |
 | common | embed_q5k | 8 | 128 | 12 | 0 | 9 | 0 | 5 |
 | common | grammar_commit | 8 | 128 | 42 | 0 | 19 | 0 | 1 |
 | common | grammar_counted_commit | 8 | 128 | 50 | 0 | 19 | 0 | 1 |
@@ -133,7 +140,8 @@ at run time, so it does not prove the kernel is unused.
 | common | grammar_mask | 8 | 128 | 83 | 0 | 13 | 0 | 1 |
 | common | grammar_prefix | 8 | 128 | 37 | 0 | 16 | 0 | 1 |
 | common | grammar_stack | 8 | 128 | 1452 | 0 | 114 | 0 | 1 |
-| common | greedy | 8 | 128 | 137 | 0 | 14 | 0 | 6 |
+| common | greedy | 8 | 128 | 199 | 0 | 13 | 0 | 3 |
+| common | head_choice | 8 | 128 | 16 | 0 | 4 | 0 | 4 |
 | common | hc_norm | 8 | 128 | 436 | 0 | 62 | 0 | 9 |
 | common | penalties | 8 | 128 | 204 | 0 | 14 | 0 | 1 |
 | common | read_bw | 16 | 128 | 45 | 0 | 7 | 0 | 1 |
@@ -205,8 +213,8 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/dense | dense_q5k_row | 8 | 128 | 1115 | 64 | 47 | 0 | 3 |
 | qwen4/dense | dense_q5k_verify | 8 | 256 | 1306 | 64 | 54 | 0 | 2 |
 | qwen4/dense | dense_q6k | 8 | 128 | 235 | 0 | 16 | 0 | 2 |
-| qwen4/dense | dense_q6k_head | 8 | 256 | 389 | 0 | 27 | 0 | 2 |
-| qwen4/dense | dense_q6k_screened | 8 | 128 | 245 | 0 | 21 | 0 | 1 |
+| qwen4/dense | dense_q6k_head | 8 | 256 | 396 | 0 | 28 | 0 | 2 |
+| qwen4/dense | dense_q6k_screened | 8 | 128 | 252 | 0 | 22 | 0 | 1 |
 | qwen4/dense | dense_q8_f16 | 8 | 128 | 462 | 8 | 62 | 0 | 0 |
 | qwen4/dense | f16_pack | 8 | 128 | 47 | 0 | 8 | 0 | 3 |
 | qwen4/dense | f16_pack_tiled | 8 | 128 | 56 | 0 | 7 | 0 | 3 |
@@ -265,9 +273,9 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/speculation | mtp_gate | 8 | 128 | 160 | 0 | 74 | 0 | 1 |
 | qwen4/speculation | mtp_join | 8 | 128 | 369 | 0 | 44 | 0 | 0 |
 | qwen4/speculation | mtp_join_m | 8 | 128 | 263 | 0 | 44 | 0 | 2 |
-| qwen4/speculation | screen | 8 | 128 | 67 | 4 | 13 | 0 | 2 |
+| qwen4/speculation | screen | 8 | 128 | 75 | 4 | 14 | 0 | 2 |
 | qwen4/speculation | screen_pack | 8 | 128 | 258 | 0 | 15 | 0 | 2 |
-| qwen4/speculation | screen_pair | 8 | 128 | 88 | 2 | 14 | 0 | 2 |
+| qwen4/speculation | screen_pair | 8 | 128 | 104 | 2 | 16 | 0 | 2 |
 | qwen-asr | asr_decoder_argmax | 8 | 128 | 226 | 0 | 81 | 0 | 1 |
 | qwen-asr | asr_decoder_attention | 8 | 128 | 805 | 0 | 172 | 0 | 1 |
 | qwen-asr | asr_decoder_embed | 8 | 128 | 30 | 0 | 7 | 0 | 2 |

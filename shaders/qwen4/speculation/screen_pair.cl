@@ -6,10 +6,22 @@
 // accumulation order (one fma per block, in block order) must not change.
 #pragma OPENCL FP_CONTRACT OFF
 #pragma OPENCL EXTENSION cl_khr_integer_dot_product : enable
+// best takes the highest score as key << 32 | ~row: order_key() sorts like the floats, both zeros alike, NaN and +inf on top,
+// and the lowest row wins a tie. head_choice clears it before and turns it into the token after.
+#pragma OPENCL EXTENSION cl_khr_int64_base_atomics : enable
+#pragma OPENCL EXTENSION cl_khr_int64_extended_atomics : enable
+uint order_key(float score) {
+  const uint bits = as_uint(score), magnitude = bits & 0x7fffffffu;
+  if (magnitude > 0x7f800000u || bits == 0x7f800000u) return 0xffffffffu;
+  return (int)bits < 0 ? 0u - bits : bits | 0x80000000u;
+}
+void raise_best(global ulong* best, float score, uint row) {
+  atom_max((volatile global ulong*)best, (ulong)order_key(score) << 32 | (uint)~row);
+}
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void screen_pair(global const uint* x, global const uint2* codes, global const uint* steps, global float* y, uint k, uint n,
                         global const uint* xb, global float* yb, global const uint* gate_a,
-                        global const uint* gate_b, uint gated) {
+                        global const uint* gate_b, uint gated, global ulong* best, global ulong* best_b) {
   const bool left = !gated || gate_a[0], right = !gated || gate_b[0];
   if (!left && !right) return;
   const uint blocks = k / 32;
@@ -45,6 +57,6 @@ kernel void screen_pair(global const uint* x, global const uint2* codes, global 
     sum = fma((float)dots, 0.5f * size * as_float(*scale_at), sum);
     sum_b = fma((float)dots_b, 0.5f * size * as_float(xb[b]), sum_b);
   }
-  if (left) y[row] = sum;
-  if (right) yb[row] = sum_b;
+  if (left) { y[row] = sum; raise_best(best, sum, row); }
+  if (right) { yb[row] = sum_b; raise_best(best_b, sum_b, row); }
 }

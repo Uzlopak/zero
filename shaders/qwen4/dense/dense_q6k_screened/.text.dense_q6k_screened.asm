@@ -360,6 +360,16 @@ L4480:
 (W)     mov (1|M0)               r6.0<2>:f     r3.0<0;1,0>:f                    {Compacted,I@2}
 (W)     add3 (1|M0)              r6.1<2>:ud    r4.0<0;0>:ud      r106.2<0;0>:ud    r1.5<0>:ud       {A@1}
 (W)     send.ugm (1|M0)          null     r6      r118:1  0x0            0x02008584           {A@1,$3} // wr:1+1, rd:0; store.ugm.d32x1t.a64
+// best = max(best, key << 32 | ~row), the order of dense_q6k_head. A row the screen skipped posts nothing: the message keeps the
+// mask, because its thread runs through here too when the other thread of the pair scores a row.
+(W)     not (1|M0)               r10.0<1>:ud   r106.0<0;1,0>:ud
+(W)     or (1|M0)                r10.1<1>:ud   r118.0<0;1,0>:ud  0x80000000:ud
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:d     r118.0<0;1,0>:d   0:w
+(W)     cmp (1|M0)    (le)f0.1   null<1>:f     r118.0<0;1,0>:f   0x7F7FFFFF:f
+(W)     mov (2|M0)               r8.0<1>:ud    r2.6<1;1,0>:ud
+(W&f0.0) mov (1|M0)              r10.1<1>:d    -r118.0<0;1,0>:d                        {I@3}
+(W&~f0.1) mov (1|M0)             r10.1<1>:ud   0xFFFFFFFF:ud                           {F@1}
+        send.ugm (1|M0)          null     r8      r10:2   0x0            0x04000791           {A@1,$4} // atomic_umax.ugm.d64.a64
 L4544:
         join (8|M0)                          L4560                                
 L4560:

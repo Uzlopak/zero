@@ -19,7 +19,7 @@ constexpr uint32_t guard = 0xa5a5a5a5u;
 
 struct Arm {
   Qwen4ZeKernel kernel;
-  ZeBuffer output;
+  ZeBuffer output, best;
   ZeBatch batch;
 };
 
@@ -36,11 +36,12 @@ struct Arm {
   std::vector<uint32_t> initial(size_t(vocab) + guard_words, sentinel);
   std::fill(initial.begin() + vocab, initial.end(), guard);
   ZERO_CHECK(ctx.copy(output.mapped(), initial.data(), output.size()));
+  ZERO_ASSIGN(best, ZeBuffer::create(ctx, 8, ZeMemory::device));
   ZERO_ASSIGN(batch, ZeBatch::create(ctx, 1));
   ZERO_CHECK(batch.add("dense_q6k_head", kernel.kernel, {vocab / 8, 1, 1}, {64, 1, 1},
-                       {input, weights, output, ZeArg::u32(width), ZeArg::u32(vocab)}));
+                       {input, weights, output, ZeArg::u32(width), ZeArg::u32(vocab), best}));
   ZERO_CHECK(batch.prepare());
-  return Arm{std::move(kernel), std::move(output), std::move(batch)};
+  return Arm{std::move(kernel), std::move(output), std::move(best), std::move(batch)};
 }
 
 [[nodiscard]] Status compare(ZeContext& ctx, const Arm& a, const Arm& b) {

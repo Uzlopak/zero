@@ -16,13 +16,13 @@ class Qwen4ZeHead {
   [[nodiscard]] Status embed(ZeBatch&, const ZeBuffer& ids, const ZeBuffer& table, const ZeBuffer& residual,
                              uint32_t hidden, uint32_t streams, uint32_t vocab) const;
   // `output`: Q6_K as qwen4_ze_pack gives it. logits: vocab; partials: two per
-  // 1024 logits; token: the greedy choice, -1 for unusable logits.
+  // 1024 logits, of which the paired head uses the first two for its best score; token: the greedy choice, -1 for unusable logits.
   struct Output { const ZeBuffer &output, &logits, &partials, &token; };
   [[nodiscard]] Status record(ZeBatch&, const Qwen4ZeHc&, const Qwen4ZeHcShape&, const ZeBuffer& residual,
                               const Qwen4ZeHc::Weights&, const Qwen4ZeHc::State&, const Output&, uint32_t vocab) const;
  private:
-  Qwen4ZeHead(Qwen4ZeKernel e, Qwen4ZeKernel d, Qwen4ZeKernel paired, Qwen4ZeKernel g)
-      : embed_(std::move(e)), dense_(std::move(d)), paired_(std::move(paired)), greedy_(std::move(g)) {}
-  Qwen4ZeKernel embed_, dense_, paired_, greedy_;
+  Qwen4ZeHead(Qwen4ZeKernel e, Qwen4ZeKernel d, Qwen4ZeKernel paired, Qwen4ZeKernel g, Qwen4ZeKernel c)
+      : embed_(std::move(e)), dense_(std::move(d)), paired_(std::move(paired)), greedy_(std::move(g)), choice_(std::move(c)) {}
+  Qwen4ZeKernel embed_, dense_, paired_, greedy_, choice_;
 };
 }

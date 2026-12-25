@@ -9,9 +9,22 @@
 // bytes 8h + l / 4 + 2p; so every lane reads its own weights and no value moves between lanes.
 // weights: n rows of k/256 blocks. See src/layers/screen.hpp.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
+// best takes the highest score as key << 32 | ~row: order_key() sorts like the floats, both zeros alike, NaN and +inf on top,
+// and the lowest row wins a tie. head_choice clears it before and turns it into the token after.
+#pragma OPENCL EXTENSION cl_khr_int64_base_atomics : enable
+#pragma OPENCL EXTENSION cl_khr_int64_extended_atomics : enable
+uint order_key(float score) {
+  const uint bits = as_uint(score), magnitude = bits & 0x7fffffffu;
+  if (magnitude > 0x7f800000u || bits == 0x7f800000u) return 0xffffffffu;
+  return (int)bits < 0 ? 0u - bits : bits | 0x80000000u;
+}
+void raise_best(global ulong* best, float score, uint row) {
+  atom_max((volatile global ulong*)best, (ulong)order_key(score) << 32 | (uint)~row);
+}
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void dense_q6k_screened(global const float* x, global const uchar* weights, global float* y,
-                               global const float* screen, global const int* best, uint k, uint n, float margin) {
+                               global const float* screen, global const int* best, uint k, uint n, float margin,
+                               global ulong* raised) {
   const uint row = get_group_id(0) * 16 + get_sub_group_id(), lane = get_sub_group_local_id();
   if (row >= n) return;
   const int pick = best[0];
@@ -51,5 +64,5 @@ kernel void dense_q6k_screened(global const float* x, global const uchar* weight
     }
   }
   const float total = sub_group_reduce_add(sum);
-  if (lane == 0) y[row] = total;
+  if (lane == 0) { y[row] = total; raise_best(raised, total, row); }
 }

@@ -32,7 +32,7 @@ Status Qwen4Ze::record_pair(ZeBatch& batch,std::deque<ZeGate>& gates,Qwen4Ze& pe
       if (paired) {
         batch.set_gate(gate[i]);
         ZERO_CHECK(s.screen_->finish(batch,{*buffers.mixed,*buffers.output,*buffers.draft_logits,
-                                             *buffers.draft_partials,*choices[i]}));
+                                             *choices[i]}));
       }
       ZeGate* next=nullptr;
       if (depth+1<caps[i]) {

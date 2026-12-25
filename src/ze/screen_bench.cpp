@@ -25,8 +25,9 @@ Run run(ZeContext& ze, const std::string& dir, uint32_t groups, const ZeBuffer& 
   auto module = test_value(ZeModule::load(ze, dir + "/screen.bin"));
   auto kernel = test_value(module.kernel("screen"));
   Run out{test_value(ZeBuffer::create(ze, size_t(n) * 4)), 0};
+  auto best = test_value(ZeBuffer::create(ze, 8, ZeMemory::device));
   auto batch = test_value(ZeBatch::create(ze, 1));
-  test_ok(batch.add("screen", kernel, {groups, 1, 1}, {128, 1, 1}, {packed, codes, steps, out.y, ZeArg::u32(k), ZeArg::u32(n)}));
+  test_ok(batch.add("screen", kernel, {groups, 1, 1}, {128, 1, 1}, {packed, codes, steps, out.y, ZeArg::u32(k), ZeArg::u32(n), best}));
   test_ok(batch.prepare());
   std::vector<double> ms;
   for (int i = 0; i < 25; ++i) {
@@ -79,10 +80,11 @@ int main(int argc, char** argv) {
     auto separate=test_value(ZeBatch::create(*ze,2)),shared=test_value(ZeBatch::create(*ze,1));
     const auto output=[&]{return test_value(ZeBuffer::create(*ze,n*4,ZeMemory::device));};
     auto left=output(),right=output(),ya=output(),yb=output();
+    auto best=test_value(ZeBuffer::create(*ze,16,ZeMemory::device));
     const auto u=ZeArg::u32;
-    test_ok(separate.add("a",solo,{groups(128),1,1},{128,1,1},{a,codes,steps,left,u(k),u(n)}));
-    test_ok(separate.add("b",solo,{groups(128),1,1},{128,1,1},{b,codes,steps,right,u(k),u(n)}));
-    test_ok(shared.add("pair",pair,{groups(128),1,1},{128,1,1},{a,codes,steps,ya,u(k),u(n),b,yb,a,b,u(0)}));
+    test_ok(separate.add("a",solo,{groups(128),1,1},{128,1,1},{a,codes,steps,left,u(k),u(n),best}));
+    test_ok(separate.add("b",solo,{groups(128),1,1},{128,1,1},{b,codes,steps,right,u(k),u(n),ZeArg(best,8)}));
+    test_ok(shared.add("pair",pair,{groups(128),1,1},{128,1,1},{a,codes,steps,ya,u(k),u(n),b,yb,a,b,u(0),best,ZeArg(best,8)}));
     test_ok(separate.prepare());test_ok(shared.prepare());
     test_ok(separate.run());test_ok(shared.run());
     std::vector<uint32_t> want(n),got(n);

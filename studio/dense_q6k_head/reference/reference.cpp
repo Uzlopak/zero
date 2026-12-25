@@ -44,7 +44,7 @@ unsigned code_of(const unsigned char* block, unsigned e) {
 
 Result<std::vector<char>> studio_reference_dense_q6k_head(const StudioCase& spec, const StudioBytes& inputs) {
   const auto& args=spec.stages.front().args;
-  if (args.size()!=5 || spec.outputs.size()!=1) return failure("studio: dense_q6k_head takes x, weights, y, k, n and outputs y");
+  if (args.size()!=6 || spec.outputs.size()!=1) return failure("studio: dense_q6k_head takes x, weights, y, k, n, best and outputs y");
   const auto x=inputs.find(args[0]), w=inputs.find(args[1]);
   ZERO_ASSIGN(k,parse_number<uint32_t>(args[3],"k"));
   ZERO_ASSIGN(n,parse_number<uint32_t>(args[4],"n"));

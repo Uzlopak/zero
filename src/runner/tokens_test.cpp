@@ -55,13 +55,14 @@ void dense(ZeContext& context, const std::string& directory, GgufType type, std:
     auto storage=test_value(ZeBuffer::create(context,prefix+bytes));
     test_ok(qwen4_ze_pack(type,raw,{storage.data<uint8_t>()+prefix,bytes}));
     const ZeArg weights(storage,prefix);
+    const auto best=test_value(ZeBuffer::create(context,8*8));   // Q6_K: each token's best score, tested with the heads
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (const uint32_t m:widths) {
       same(context,name+" k="+std::to_string(k),k,n,m,rng,
           [&](ZeBatch& b, const ZeArg& x, const ZeArg& y) { test_ok(qwen4_ze_dense(b,one.kernel,x,weights,y,k,n)); },
           [&](ZeBatch& b, const ZeBuffer& x, const ZeBuffer& y) {
             if (q5k) test_ok(b.add(name+"_m8",all.kernel,{(n+15)/16,1,1},{128,1,1},{x,weights,y,y,u(k),u(n),u(n),u(m)}));
-            else test_ok(b.add(name+"_m8",all.kernel,{(n+15)/16,1,1},{128,1,1},{x,weights,y,u(k),u(n),u(m)}));
+            else test_ok(b.add(name+"_m8",all.kernel,{(n+15)/16,1,1},{128,1,1},{x,weights,y,u(k),u(n),u(m),best}));
           });
       if (!q5k) continue;
       // The split: rows below it in y, the rest in z, each m rows; together the unsplit result.

@@ -170,6 +170,16 @@ L3600:
         add3 (8|M0)              r13.1<2>:ud   r12.0<1;0>:ud     r10.0<1;0>:ud     r4.7<0>:ud       {I@1}
         mov (8|M0)               r13.0<2>:d    r11.0<1;1,0>:d
         send.ugm (8|M0)          null     r13     r56:1   0x0            0x04000584           {A@1,$11} // wr:2+1, rd:0; store.ugm.d32.a64
+// best = max(best, key << 32 | ~row) for the rows of all lanes, the order of dense_q6k_head. r75: ~row in the even words, the key in the odd.
+        not (8|M0)               r75.0<2>:ud   r36.0<1;1,0>:ud
+        or (8|M0)                r75.1<2>:ud   r56.0<1;1,0>:ud   0x80000000:ud
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r56.0<1;1,0>:d    0:w
+        cmp (8|M0)    (le)f0.1   null<1>:f     r56.0<1;1,0>:f    0x7F7FFFFF:f
+        mov (8|M0)               r77.0<2>:ud   r6.4<0;1,0>:ud
+(f0.0)  mov (8|M0)               r75.1<2>:d    -r56.0<1;1,0>:d                         {I@3}
+        mov (8|M0)               r77.1<2>:ud   r6.5<0;1,0>:ud
+(~f0.1) mov (8|M0)               r75.1<2>:ud   0xFFFFFFFF:ud                           {F@1}
+        send.ugm (8|M0)          null     r77     r75:2   0x0            0x04000791           {A@1,$13} // atomic_umax.ugm.d64.a64
 L3688:
         join (8|M0)                          L3832
 L3704:
@@ -184,6 +194,16 @@ L3736:
         add3 (8|M0)              r13.1<2>:ud   r12.0<1;0>:ud     r10.0<1;0>:ud     r5.3<0>:ud       {I@1}
         mov (8|M0)               r13.0<2>:d    r11.0<1;1,0>:d
         send.ugm (8|M0)          null     r13     r57:1   0x0            0x04000584           {A@1,$12} // wr:2+1, rd:0; store.ugm.d32.a64
+// The same for the second vector, whose gate may be open alone. The first message may still read r75-r78, so it has its own registers.
+        not (8|M0)               r81.0<2>:ud   r36.0<1;1,0>:ud
+        or (8|M0)                r81.1<2>:ud   r57.0<1;1,0>:ud   0x80000000:ud
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r57.0<1;1,0>:d    0:w
+        cmp (8|M0)    (le)f0.1   null<1>:f     r57.0<1;1,0>:f    0x7F7FFFFF:f
+        mov (8|M0)               r83.0<2>:ud   r6.6<0;1,0>:ud
+(f0.0)  mov (8|M0)               r81.1<2>:d    -r57.0<1;1,0>:d                         {I@3}
+        mov (8|M0)               r83.1<2>:ud   r6.7<0;1,0>:ud
+(~f0.1) mov (8|M0)               r81.1<2>:ud   0xFFFFFFFF:ud                           {F@1}
+        send.ugm (8|M0)          null     r83     r81:2   0x0            0x04000791           {A@1,$14} // atomic_umax.ugm.d64.a64
 L3832:
         join (8|M0)                          L3848
 L3848:

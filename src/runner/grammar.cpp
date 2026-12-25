@@ -163,7 +163,7 @@ Status Qwen4ZeGrammar::record(ZeBatch& batch,const Buffers& b,uint32_t rows,ZeGa
     }
   }
   for(uint32_t pass=0;pass<2;++pass)
-    ZERO_CHECK(batch.add("greedy",kernels_.at("greedy").kernel,{pass?1:tiles,rows,1},{128,1,1},
+    ZERO_CHECK(batch.add("greedy",kernels_.at("greedy").kernel,{pass?1:tiles,rows,1},{8,1,1},
         {b.logits,b.partials,b.picks,u(vocab_),u(pass),u(tiles)}));
   const auto pass=[&](uint32_t mode,uint32_t groups) {
     return batch.add("sample",kernels_.at("sample").kernel,{groups,rows,1},{128,1,1},

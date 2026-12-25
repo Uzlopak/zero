@@ -12,12 +12,20 @@ buffers:
 stages:
   - kernel: greedy
     grid: [32768, 8, 1]
-    group: [128, 1, 1]
+    group: [8, 1, 1]
     args: [logits, partials, picks, 33554432, 0, 32768]
+    variants:
+      shipped-128-items: {grid: [32768, 8, 1], group: [128, 1, 1]}
+      simd16: {grid: [32768, 8, 1], group: [128, 1, 1]}
+      vec4: {grid: [32768, 8, 1], group: [128, 1, 1]}
   - kernel: greedy
     grid: [1, 8, 1]
-    group: [128, 1, 1]
+    group: [8, 1, 1]
     args: [logits, partials, picks, 33554432, 1, 32768]
+    variants:
+      shipped-128-items: {grid: [1, 8, 1], group: [128, 1, 1]}
+      simd16: {grid: [1, 8, 1], group: [128, 1, 1]}
+      vec4: {grid: [1, 8, 1], group: [128, 1, 1]}
   - kernel: sample
     grid: [1, 8, 1]
     group: [128, 1, 1]

@@ -7,6 +7,7 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
+(W)     mov (2|M0)               r38.0<1>:ud   r2.4<1;1,0>:ud                   // best; r2 is scratch from here on
 (W)     shl (1|M0)               r2.1<1>:d     r36.1<0;1,0>:d    4:w               {Compacted,A@1}
 (W)     add (1|M0)               r37.0<1>:d    r36.8<0;1,0>:ub   r2.1<0;1,0>:d    {I@1}
 (W)     cmp (8|M0)    (lt)f0.1   null<1>:ud    r37.0<0;1,0>:ud   r1.7<0;1,0>:ud   {I@1}
@@ -1187,6 +1188,32 @@ L14936:
 L15056:
         join (8|M0)                          L15072                                
 L15072:
+// best[t] = max(best[t], key << 32 | ~row), the order of dense_q6k_head, for all tokens in one message: lane t is token t.
+// Everything here ignores the mask, so f1.0 picks the lanes that count: tokens below m, and none where the row is n or past it.
+        sync.nop                             null                             {A@1}
+(W)     mov (1|M0)               r60.0<1>:ud   r102.0<0;1,0>:ud
+(W)     mov (1|M0)               r60.1<1>:ud   r104.0<0;1,0>:ud
+(W)     mov (1|M0)               r60.2<1>:ud   r106.0<0;1,0>:ud
+(W)     mov (1|M0)               r60.3<1>:ud   r108.0<0;1,0>:ud
+(W)     mov (1|M0)               r60.4<1>:ud   r110.0<0;1,0>:ud
+(W)     mov (1|M0)               r60.5<1>:ud   r112.0<0;1,0>:ud
+(W)     mov (1|M0)               r60.6<1>:ud   r114.0<0;1,0>:ud
+(W)     mov (1|M0)               r60.7<1>:ud   r116.0<0;1,0>:ud
+(W)     mov (8|M0)               r61.0<1>:uw   0x76543210:uv
+(W)     not (8|M0)               r64.0<2>:ud   r37.0<0;1,0>:ud
+(W)     or (8|M0)                r64.1<2>:ud   r60.0<1;1,0>:ud   0x80000000:ud         {I@3}
+(W)     cmp (8|M0)    (lt)f0.0   null<1>:d     r60.0<1;1,0>:d    0:w
+(W)     cmp (8|M0)    (le)f0.1   null<1>:f     r60.0<1;1,0>:f    0x7F7FFFFF:f
+(W)     shl (8|M0)               r66.0<1>:ud   r61.0<1;1,0>:uw   3:uw                  {I@4}
+(W&f0.0) mov (8|M0)              r64.1<2>:d    -r60.0<1;1,0>:d                         {I@3}
+(W)     addc (8|M0)              r67.0<1>:ud   r66.0<1;1,0>:ud   r38.0<0;1,0>:ud       {AccWrEn,I@2}
+(W)     mov (8|M0)               r68.0<1>:ud   acc0.0<1;1,0>:ud
+(W&~f0.1) mov (8|M0)             r64.1<2>:ud   0xFFFFFFFF:ud                           {F@1}
+(W)     mov (8|M0)               r70.0<2>:ud   r67.0<1;1,0>:ud                         {I@3}
+(W)     add (8|M0)               r70.1<2>:ud   r68.0<1;1,0>:ud   r38.1<0;1,0>:ud       {I@3}
+(W)     cmp (8|M0)    (lt)f1.0   null<1>:ud    r61.0<1;1,0>:uw   r2.0<0;1,0>:ud
+(W&f1.0) cmp (8|M0)   (lt)f1.0   null<1>:ud    r37.0<0;1,0>:ud   r1.7<0;1,0>:ud
+(W&f1.0) send.ugm (8|M0)         null     r70     r64:2   0x0            0x04000791           {A@1,$15} // atomic_umax.ugm.d64.a64
 (W)     mov (8|M0)               r127.0<1>:f   r36.0<1;1,0>:f                   {Compacted}
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L15096:

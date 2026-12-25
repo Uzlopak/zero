@@ -1,5 +1,6 @@
 # screen_pair, small, for ctest: 1000 rows end inside a tile and a work-group (8 groups of 128),
 # the y and yb buffers hold 1024 rows, so the guard tail must stay zero.
+# best takes the highest score (studio/head_choice). It is no output here: the variants leave it alone.
 name: screen_pair-test
 reference: screen_pair
 elements: 1000
@@ -12,11 +13,13 @@ buffers:
   yb: {bytes: 4096}
   gate_a: {bytes: 4}
   gate_b: {bytes: 4}
+  best: {bytes: 64}
+  best_b: {bytes: 64}
 stages:
   - kernel: screen_pair
     grid: [8, 1, 1]
     group: [128, 1, 1]
-    args: [x, codes, steps, y, 512, 1000, xb, yb, gate_a, gate_b, 0]
+    args: [x, codes, steps, y, 512, 1000, xb, yb, gate_a, gate_b, 0, best, best_b]
     variants:
       unroll2: {grid: [8, 1, 1], group: [128, 1, 1]}
       simd16: {grid: [8, 1, 1], group: [128, 1, 1]}

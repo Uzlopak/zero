@@ -52,7 +52,9 @@ int main(int argc, char** argv) {
   auto tail=test_value(ZeBatch::create(*context,10));
   test_ok(head.record(tail,hc,s,residual,{norm_b,dw,ds,uw,&us},{normed,low,gate,mixed,norms},
       {out_b,logits,partials,token},vocab));
-  test_require(tail.size()>=3 && tail.name(tail.size()-3)=="dense_q6k_head","expected paired Q6_K blocks");
+  // The paired head keeps its best score itself: cleared ahead of the mixer, read after the head, and no scan of the logits.
+  test_require(tail.size()>=3 && tail.name(0)=="head_choice" && tail.name(tail.size()-2)=="dense_q6k_head" &&
+               tail.name(tail.size()-1)=="head_choice","expected paired Q6_K blocks that keep the best score");
   auto uneven=test_value(ZeBatch::create(*context,10));
   test_ok(head.record(uneven,hc,s,residual,{norm_b,dw,ds,uw,&us},{normed,low,gate,mixed,norms},
       {out_b,logits,partials,token},vocab-1));
@@ -91,6 +93,12 @@ int main(int argc, char** argv) {
     const auto best=std::ranges::max_element(got);
     test_require(token.data<uint32_t>()[0]==uint32_t(best-got.begin()),"greedy token differs");
   }
+  // Equal scores give the lowest id. The earlier runs' higher scores must be gone.
+  const std::vector<float> kept(norm_b.data<float>(),norm_b.data<float>()+wide);
+  std::fill_n(norm_b.data<float>(),wide,0.f);
+  test_ok(tail.run());
+  test_require(token.data<uint32_t>()[0]==0,"equal logits must give the lowest id");
+  std::copy(kept.begin(),kept.end(),norm_b.data<float>());
   // A logit that is not a number leaves no choice.
   norm_b.data<float>()[0]=std::numeric_limits<float>::quiet_NaN();
   test_ok(tail.run());

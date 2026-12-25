@@ -1,4 +1,4 @@
-// dense_q6k_head(x, weights, y, k, n). Native SIMD8, one 2048-wide row per subgroup.
+// dense_q6k_head(x, weights, y, k, n, best). Native SIMD8, one 2048-wide row per subgroup.
 // The host supplies eight whole rows per group and buffers addressable with 32-bit offsets.
 // Lane l keeps channels 4l..4l+3 of each 32-channel quarter in the original dot order.
 // Each 212-byte block contains 128 low bytes, 64 high bytes, 16 signed scales and a padded FP16 multiplier.
@@ -438,6 +438,17 @@ Lblock:
 (W)     add (1|M0) r28.0<1>:f r6.0<0;1,0>:f r6.1<0;1,0>:f {A@1}
 (W)     mov (1|M0) r4.0<1>:ud r3.1<0;1,0>:ud
 (W)     send.ugm (1|M0) null r4 r28:1 a0.2 0x22008504 {ExBSO,A@1,$0}
+// best = max(best, key << 32 | ~row). The key orders the scores: both zeros equal, -inf 0x00800000, a NaN or +inf above all.
+// Among equal scores ~row keeps the lowest row. head_choice clears best before the head and turns it into the token after.
+(W)     cmp (1|M0) (lt)f0.0 null<1>:d r28.0<0;1,0>:d 0:w {A@1}
+(W)     not (1|M0) r34.0<1>:ud r3.0<0;1,0>:ud
+(W)     or (1|M0) r34.1<1>:ud r28.0<0;1,0>:ud 0x80000000:ud
+(W&f0.0) mov (1|M0) r34.1<1>:d -r28.0<0;1,0>:d {A@1}
+(W)     cmp (1|M0) (le)f0.0 null<1>:f r28.0<0;1,0>:f 0x7F7FFFFF:f {A@1}
+(W&~f0.0) mov (1|M0) r34.1<1>:ud 0xFFFFFFFF:ud {A@1}
+// One lane, but the message has the size of eight: two registers of address and two of data. With one of each it hung the GPU.
+(W)     mov (2|M0) r32.0<1>:ud r2.4<1;1,0>:ud
+(W)     send.ugm (1|M0) null r32 r34:2 0x0 0x04000791 {A@1,$1} // atomic_umax.ugm.d64.a64
 (W)     send.gtwy (1|M0) null r255 null:0 0x0 0x02000010 {EOT,A@1}
         illegal
         illegal

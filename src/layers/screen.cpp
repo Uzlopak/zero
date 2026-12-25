@@ -42,7 +42,7 @@ struct Qwen4ZeScreen::Table {
 };
 
 size_t Qwen4ZeScreen::scratch_bytes(uint32_t rows,uint32_t width) {
-  return (width/32+width/4)*4+size_t(rows)*4+4;
+  return (width/32+width/4)*4+size_t(rows)*4+kBestBytes;
 }
 
 size_t Qwen4ZeScreen::device_bytes(uint32_t rows, uint32_t width) {
@@ -58,9 +58,9 @@ Result<Qwen4ZeScreen> Qwen4ZeScreen::create(ZeContext& context, const std::strin
     return failure("Qwen4 screen: incompatible shared table");
   ZERO_ASSIGN(screen_pack,Qwen4ZeKernel::load(context,directory,"screen_pack"));
   ZERO_ASSIGN(screen,Qwen4ZeKernel::load(context,directory,"screen"));
-  ZERO_ASSIGN(greedy,Qwen4ZeKernel::load(context,directory,"greedy"));
+  ZERO_ASSIGN(choice,Qwen4ZeKernel::load(context,directory,"head_choice"));
   ZERO_ASSIGN(rescore,Qwen4ZeKernel::load(context,directory,"dense_q6k_screened"));
-  Qwen4ZeScreen made(std::move(screen_pack),std::move(screen),std::move(greedy),std::move(rescore));
+  Qwen4ZeScreen made(std::move(screen_pack),std::move(screen),std::move(choice),std::move(rescore));
   made.rows_=rows;
   made.width_=width;
   const auto device=[&](ZeBuffer& buffer, size_t bytes, const void* source)->Status {
@@ -80,11 +80,12 @@ Result<Qwen4ZeScreen> Qwen4ZeScreen::create(ZeContext& context, const std::strin
   made.table_=std::move(shared);
   ZERO_CHECK(device(made.activation_,size_t(width/32+width/4)*4,nullptr));
   ZERO_CHECK(device(made.scores_,size_t(rows)*4,nullptr));
-  ZERO_CHECK(device(made.best_,4,nullptr));
+  ZERO_CHECK(device(made.best_,kBestBytes,nullptr));
   return made;
 }
 
 Status Qwen4ZeScreen::pack(ZeBatch& batch,const ZeBuffer& x) const {
+  ZERO_CHECK(batch.add("head_choice",choice_.kernel,{1,2,1},{8,1,1},{ZeArg(best_,kKeys),best_,ZeArg::u32(0)},false));
   // The screen reads a single vector with one activation scale per 32 channels.
   return batch.add("screen pack",pack_.kernel,{(width_/32+127)/128,1,1},{128,1,1},
       {x,activation_,ZeArg::u32(width_/32)});
@@ -96,7 +97,7 @@ Status Qwen4ZeScreen::record(ZeBatch& batch, const Buffers& b) const {
   ZERO_CHECK(pack(batch,b.x));
   // The approximate logits: two SIMD8 subgroups per tile of 16 rows, eight tiles per group.
   ZERO_CHECK(batch.add("screen",screen_.kernel,{(tiles+7)/8,1,1},{128,1,1},
-      {activation_,table_->codes,table_->steps,scores_,u(width_),u(rows_)}));
+      {activation_,table_->codes,table_->steps,scores_,u(width_),u(rows_),ZeArg(best_,kKeys)}));
   return finish(batch,b);
 }
 
@@ -109,22 +110,20 @@ Status Qwen4ZeScreen::score_pair(ZeBatch& batch,const ZeKernel& kernel,const Qwe
   // first indirect grid, which the preceding decision clears on stop.
   return batch.add("screen pair",kernel,{(rows_+127)/128,1,1},{128,1,1},
       {activation_,table_->codes,table_->steps,scores_,u(width_),u(rows_),peer.activation_,peer.scores_,
-       left?left->args:activation_,right?right->args:peer.activation_,u(left!=nullptr)});
+       left?left->args:activation_,right?right->args:peer.activation_,u(left!=nullptr),
+       ZeArg(best_,kKeys),ZeArg(peer.best_,kKeys)});
+}
+
+Status Qwen4ZeScreen::choose(ZeBatch& batch,const ZeArg& key,const ZeBuffer& token) const {
+  return batch.add("head_choice",choice_.kernel,{1,1,1},{8,1,1},{key,token,ZeArg::u32(1)});
 }
 
 Status Qwen4ZeScreen::finish(ZeBatch& batch,const Buffers& b) const {
   const auto u=ZeArg::u32;
-  const uint32_t argmax_tiles=(rows_+1023)/1024;
-  const auto greedy=[&](const ZeBuffer& logits, const ZeBuffer& token)->Status {
-    ZERO_CHECK(batch.add("greedy",greedy_.kernel,{argmax_tiles,1,1},{128,1,1},
-        {logits,b.partials,token,u(rows_),u(0),u(argmax_tiles)}));
-    return batch.add("greedy",greedy_.kernel,{1,1,1},{128,1,1},
-        {logits,b.partials,token,u(rows_),u(1),u(argmax_tiles)});
-  };
-  ZERO_CHECK(greedy(scores_,best_));
+  ZERO_CHECK(choose(batch,ZeArg(best_,kKeys),best_));
   // The rows near the screen's best, exactly; sixteen rows per group.
   ZERO_CHECK(batch.add("screen rescore",rescore_.kernel,{(rows_+15)/16,1,1},{128,1,1},
-      {b.x,b.output,b.logits,scores_,best_,u(width_),u(rows_),ZeArg::f32(margin)}));
-  return greedy(b.logits,b.token);
+      {b.x,b.output,b.logits,scores_,best_,u(width_),u(rows_),ZeArg::f32(margin),ZeArg(best_,kKeys+8)}));
+  return choose(batch,ZeArg(best_,kKeys+8),b.token);
 }
 }

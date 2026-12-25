@@ -49,6 +49,13 @@ kernels:
         offset:          32
         size:            4
         arg_index:       5
+      - arg_type:        arg_bypointer
+        offset:          48
+        size:            8
+        arg_index:       6
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
 kernels_misc_info:
   - name:            dense_q6k_m8
     args_info:
@@ -87,6 +94,12 @@ kernels_misc_info:
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'
+        type_qualifiers: NONE
+      - index:           6
+        name:            best
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'ulong*;8'
         type_qualifiers: NONE
 l1_cache_policy: wbp
 ...

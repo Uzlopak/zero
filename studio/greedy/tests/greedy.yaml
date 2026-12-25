@@ -10,12 +10,26 @@ buffers:
 stages:
   - kernel: greedy
     grid: [5, 1, 1]
-    group: [128, 1, 1]
+    group: [8, 1, 1]
     args: [logits, partials, result, 5000, 0, 5]
-    variants: {simd16: {grid: [5, 1, 1], group: [128, 1, 1]}, vec4: {grid: [5, 1, 1], group: [128, 1, 1]}}
+    variants:
+      shipped-128-items: {grid: [5, 1, 1], group: [128, 1, 1]}
+      simd16: {grid: [5, 1, 1], group: [128, 1, 1]}
+      vec4: {grid: [5, 1, 1], group: [128, 1, 1]}
+      tile-a-thread: {grid: [5, 1, 1], group: [8, 1, 1]}
+      tile-a-thread-compacted: {grid: [5, 1, 1], group: [8, 1, 1]}
+      tile-a-thread-short: {grid: [5, 1, 1], group: [8, 1, 1]}
+      tile-a-thread-short-compacted: {grid: [5, 1, 1], group: [8, 1, 1]}
   - kernel: greedy
     grid: [1, 1, 1]
-    group: [128, 1, 1]
+    group: [8, 1, 1]
     args: [logits, partials, result, 5000, 1, 5]
-    variants: {simd16: {grid: [1, 1, 1], group: [128, 1, 1]}, vec4: {grid: [1, 1, 1], group: [128, 1, 1]}}
+    variants:
+      shipped-128-items: {grid: [1, 1, 1], group: [128, 1, 1]}
+      simd16: {grid: [1, 1, 1], group: [128, 1, 1]}
+      vec4: {grid: [1, 1, 1], group: [128, 1, 1]}
+      tile-a-thread: {grid: [1, 1, 1], group: [8, 1, 1]}
+      tile-a-thread-compacted: {grid: [1, 1, 1], group: [8, 1, 1]}
+      tile-a-thread-short: {grid: [1, 1, 1], group: [8, 1, 1]}
+      tile-a-thread-short-compacted: {grid: [1, 1, 1], group: [8, 1, 1]}
 outputs: [partials, result]

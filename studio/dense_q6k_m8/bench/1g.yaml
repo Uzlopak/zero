@@ -1,4 +1,5 @@
 # dense_q6k_m8 over about 1 GB of Q6_K weights: n = 480000 rows of k = 2560 (ten blocks, 2120 bytes a row), m = 8 tokens.
+# best takes the highest score (studio/head_choice). It is no output here: the variants leave it alone.
 name: dense_q6k_m8-1g
 reference: dense_q6k_m8
 elements: 480000
@@ -6,11 +7,12 @@ buffers:
   x: {bytes: 81920, fill: noise}
   weights: {bytes: 1017600000, fill: fp16}
   y: {bytes: 15360000}
+  best: {bytes: 64}
 stages:
   - kernel: dense_q6k_m8
     grid: [30000, 1, 1]
     group: [128, 1, 1]
-    args: [x, weights, y, 2560, 480000, 8]
+    args: [x, weights, y, 2560, 480000, 8, best]
     variants:
       rows2:  {grid: [15000, 1, 1], group: [128, 1, 1]}
       block4: {grid: [30000, 1, 1], group: [128, 1, 1]}

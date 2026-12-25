@@ -1,4 +1,5 @@
 # screen_pair over 786432 rows of 4096 values: codes 805 MB and steps 201 MB, far past any cache.
+# best takes the highest score (studio/head_choice). It is no output here: the variants leave it alone.
 name: screen_pair-1g
 reference: screen_pair
 elements: 786432
@@ -11,11 +12,13 @@ buffers:
   yb: {bytes: 3145728}
   gate_a: {bytes: 4}
   gate_b: {bytes: 4}
+  best: {bytes: 64}
+  best_b: {bytes: 64}
 stages:
   - kernel: screen_pair
     grid: [6144, 1, 1]
     group: [128, 1, 1]
-    args: [x, codes, steps, y, 4096, 786432, xb, yb, gate_a, gate_b, 0]
+    args: [x, codes, steps, y, 4096, 786432, xb, yb, gate_a, gate_b, 0, best, best_b]
     variants:
       unroll2: {grid: [6144, 1, 1], group: [128, 1, 1]}
       simd16: {grid: [6144, 1, 1], group: [128, 1, 1]}

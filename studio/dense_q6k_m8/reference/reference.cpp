@@ -41,8 +41,8 @@ float weight(const unsigned char* blk, unsigned h, unsigned p, unsigned e) {
 
 Result<std::vector<char>> studio_reference_dense_q6k_m8(const StudioCase& spec, const StudioBytes& inputs) {
   const auto& args=spec.stages.front().args;
-  if (args.size()!=6 || spec.outputs.size()!=1 || spec.outputs[0]!=args[2])
-    return failure("studio: dense_q6k_m8 takes x, weights, y, k, n, m and outputs y");
+  if (args.size()!=7 || spec.outputs.size()!=1 || spec.outputs[0]!=args[2])
+    return failure("studio: dense_q6k_m8 takes x, weights, y, k, n, m, best and outputs y");
   const auto x=inputs.find(args[0]), w=inputs.find(args[1]);
   if (x==inputs.end() || w==inputs.end()) return failure("studio: dense_q6k_m8 needs x and weights as inputs");
   ZERO_ASSIGN(k,parse_number<uint32_t>(args[3],"k"));

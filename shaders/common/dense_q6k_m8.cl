@@ -2,8 +2,21 @@
 // follows dense_q6k's accumulation order. x has m rows of k, y has m rows of n.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 #define TOKENS 8
+// best takes the highest score as key << 32 | ~row: order_key() sorts like the floats, both zeros alike, NaN and +inf on top,
+// and the lowest row wins a tie. head_choice clears it before and turns it into the token after.
+#pragma OPENCL EXTENSION cl_khr_int64_base_atomics : enable
+#pragma OPENCL EXTENSION cl_khr_int64_extended_atomics : enable
+uint order_key(float score) {
+  const uint bits = as_uint(score), magnitude = bits & 0x7fffffffu;
+  if (magnitude > 0x7f800000u || bits == 0x7f800000u) return 0xffffffffu;
+  return (int)bits < 0 ? 0u - bits : bits | 0x80000000u;
+}
+void raise_best(global ulong* best, float score, uint row) {
+  atom_max((volatile global ulong*)best, (ulong)order_key(score) << 32 | (uint)~row);
+}
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
-kernel void dense_q6k_m8(global const float* x, global const uchar* weights, global float* y, uint k, uint n, uint m) {
+kernel void dense_q6k_m8(global const float* x, global const uchar* weights, global float* y, uint k, uint n, uint m,
+                         global ulong* best) {
   const uint row = get_group_id(0) * 16 + get_sub_group_id(), lane = get_sub_group_local_id();
   if (row >= n) return;
   const uint blocks = k / 256, shift = 8 * (lane / 4);
@@ -46,6 +59,6 @@ kernel void dense_q6k_m8(global const float* x, global const uchar* weights, glo
   for (uint t = 0; t < TOKENS; ++t) {
     if (t >= m) break;
     const float total = sub_group_reduce_add(sum[t]);
-    if (lane == 0) y[(size_t)t * n + row] = total;
+    if (lane == 0) { y[(size_t)t * n + row] = total; raise_best(best + t, total, row); }
   }
 }
