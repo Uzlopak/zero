@@ -6,7 +6,8 @@ description: Improve a Level Zero kernel of this repo through the kernel studio 
 # Tune a kernel
 
 New code starts in `studio/`, never in `shaders/`. Only a measured winner is copied to `shaders/`, under the kernel's own name.
-No second production kernel such as `<kernel>_log1p`.
+No second production kernel such as `<kernel>_log1p`. The exception is a kernel for other token counts, which the engine picks
+by itself (section 6).
 
 A kernel in `shaders/` is named after its job: `<family>_<step>_<phase>`, such as `hc_down_prefill`.
 
@@ -120,8 +121,13 @@ group each load only four rows: the even thread rows 0-3, the odd one rows 4-7. 
 1. Copy the shipped dump to `studio/<kernel>/variants/<name>/` and edit `.text.<kernel>.asm`. Name it after what it does,
    in technical terms (`no-local-ids`, `block-messages`), never after where it came from (`ship-...`). Drop combinations that show nothing
    new; the README keeps their result.
-2. List it under `variants:` in the case files, with its grid and group.
+2. List it under `variants:` in the case files, with its grid and group. The group must equal `reqd_work_group_size` in the
+   variant's `.ze_info`: `ple_gate`'s `t4-g256`, built for 32, ran with 64 without complaint and said `same` (2026-12-25).
 3. `scripts/build-studio.sh` once, then `STUDIO_KERNEL=<kernel> scripts/studio_build.sh` after each edit.
+
+Time the compiled `.cl` as a variant too, down to small token counts. A hand-written kernel that takes more tokens a group pads
+more: the `.cl` of `hc_up_mix_batch16` (16 tokens a group, the assembly 32) was 1.38x at 16 tokens and 1.07-1.13x at 32-48, and
+is now `hc_up_mix_short` (2026-12-25).
 
 Beyond the pitfalls in the docs:
 
@@ -400,6 +406,10 @@ Beyond the pitfalls in the docs:
 
 ## 6. Ship the winner
 
+Every gain in the studio ships unless something gets slower (the user's rule, 2026-12-25). `zero bench` need not show the gain,
+but it must show no loss. A loss there means the new kernel does not fit the ones around it: find which, instead of dropping the
+gain. A gain at one shape with a loss at another ships only if the engine picks by shape.
+
 1. Keep the old `zero` with its `ze` folder for step 3. Copy the variant over `shaders/<group>/<kernel>/`, update the `.cl`, and update grid
    and arguments in every caller and test. Compile the `.cl` and check that it gives the assembly's bits.
 2. Build with `--parallel 4`, then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
@@ -412,11 +422,30 @@ Beyond the pitfalls in the docs:
    and `git mv` its folder to `studio/_archive/`. A replaced kernel is archived as `<kernel>_old`.
    With the same arguments it stays a variant instead, `shipped-<what>`, so that every case keeps comparing the two.
 
+### Two kernels by token count
+
+- Take the threshold from a sweep over token counts, not from the sizes of one bench case.
+- In the graph that takes any length, record both: `ZeGate::Spread` has `.from` and `.below` (the dispatch runs when
+  from <= live rows < below). `batch.follows_rows()` says this is that graph. In the other recordings `spread()` does nothing,
+  so pick by `live` there. `gdn_out_q16` and `gdn_out_prefill` in `prefill_record.cpp` show it.
+- Compare old and new in the model at lengths on both sides of every threshold, and at an odd count: `gdn_out_prefill`
+  takes two tokens a thread and writes one more row then.
+
+### A kernel under a new name
+
+- A dump copied from a variant: rename `.text.<name>.asm`, `.rel.text.<name>`, and the names in `sections.txt`, `.symtab` and
+  both entries of `.ze_info`. From a `.cl`, `scripts/ze_bootstrap.sh <name>` makes the folder.
+- Add `zero_ze_kernel(<name>)` and the test's `add_dependencies` in `CMakeLists.txt`, the name in the engine's load list
+  (`prefill.cpp`, `verify.cpp`) and the call. Give it a test against the kernel it stands beside.
+
 ## 7. Record it
 
 - Findings go to `studio/<kernel>/README.md`: what was tried, the numbers, what ships and why, including what lost. `docs/kernel-studio.md`
   holds only general rules.
 - Keep losing variants. One that no longer runs gets a `BROKEN` file with the reason and the last commit where it worked.
+- When a shipped kernel gets a correctness fix, give its older variants the fix or a `BROKEN` file at once, and take broken ones
+  out of the cases that list them, or those cases stop. Three `ple_gate` variants still lacked the address-carry fix and still
+  said `same` (2026-12-25).
 
 ## 8. Report and commit
 
