@@ -214,6 +214,8 @@ Beyond the pitfalls in the docs:
 - After a winning change, time the earlier losers and winners again with it: with shifted weights the 64-token groups were no longer worth it.
 - `A@n` counts back in each unit separately: `A@4` waits for the fourth-last integer *and* the fourth-last float instruction, not for the last four.
   Name the unit instead (`I@3`). `{A@1}` on every conversion of a weight unpack costs 0.7 % of `hc_down_prefill`.
+- In the shipped kernels only `send` has both a distance and a token in one `{}`. IGA rejected `{A@1,$4}` on `math.inv` and `{A@1,$5.dst}` on a `cmp`
+  ("invalid SWSB"): put `sync.nop null {A@1}` first and give the instruction the token alone.
 - Hand-written code often has `{A@1}` on every instruction, which waits for everything before it. To find such kernels, count it on lines that are
   not a `send`. Then give each instruction only the wait its registers need:
   - Count back to the last instruction in the same unit that wrote a register it reads. A conversion from integer to float counts as float.
@@ -425,7 +427,8 @@ gain. A gain at one shape with a loss at another ships only if the engine picks 
 
 1. Keep the old `zero` with its `ze` folder for step 3. Copy the variant over `shaders/<group>/<kernel>/`, update `studio/<kernel>/<kernel>.cl`, and update grid
    and arguments in every caller and test. Compile the `.cl` and check that it gives the assembly's bits.
-2. Build with `--parallel 4`, then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
+2. Build with `--parallel 4` and search its output for `Error while assembling`: `ocloc` returns 0 on a rejected instruction, so the build and the
+   `ze_asm` tests pass, and the kernel fails only when it is loaded. Then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
 3. Soak the kernel in the model (section 4). If the engine changed, also compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--draft`,
    `-md <DFlash 2 folder>` with `-ctk nvfp4 -ctv nvfp4`, f32 greedy, checkpoints. First check that the old and new kernel files differ. Say
    which paths were not run.
@@ -456,9 +459,11 @@ gain. A gain at one shape with a loss at another ships only if the engine picks 
 - Findings go to `studio/<kernel>/README.md`: what was tried, the numbers, what ships and why, including what lost. `docs/kernel-studio.md`
   holds only general rules.
 - Keep losing variants. One that no longer runs gets a `BROKEN` file with the reason and the last commit where it worked.
-- When a shipped kernel gets a correctness fix, give its older variants the fix or a `BROKEN` file at once, and take broken ones
-  out of the cases that list them, or those cases stop. Three `ple_gate` variants still lacked the address-carry fix and still
-  said `same` (2026-12-25).
+- When a shipped kernel gets a correctness fix, or computes something new, give its older variants the change or a `BROKEN` file at once,
+  and take broken ones out of the cases that list them, or those cases stop. Three `ple_gate` variants still lacked the address-carry fix
+  and still said `same` (2026-12-25).
+- Taking a variant out of `variants:` does not stop it: every built folder runs, with the shipped kernel's grid and group. Only `BROKEN`
+  stops it. A new worktree has no `build/studio`, so its cases pass on the shipped kernel alone until `scripts/studio_build.sh` has run.
 
 ## 8. Report and commit
 
