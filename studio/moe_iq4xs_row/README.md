@@ -47,3 +47,13 @@ Speed beside an unchanged copy, five studio runs a case and three of `threads_in
 
 `m256` reads 69.4 GB/s, the memory limit, so fewer instructions gain nothing. The times of `token` moved between 0.136 and 0.176 ms from run to
 run, for all kernels alike.
+
+## 64-bit pointers instead of surfaces (2026-12-25)
+
+`a64-pointers` uses the 64-bit pointers instead of the surfaces, with the same arguments, `.ze_info` and prologue. It keeps the pointers in r40-r41, as r1 and r5
+are reused.
+
+## dpasw does not apply
+
+There is one token, so each `dpas.8x1` takes one activation row, and every thread needs all of it. `dpasw` shares the eight activation rows of `dpas.8x8`
+between two threads; with one row there is nothing to share.

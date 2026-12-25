@@ -1,0 +1,20 @@
+# qsa_select at the engine's shape with noise scores (almost no ties, NaNs among them): the digit search lands all over
+# the histogram.
+name: qsa_select-noise-test
+reference: qsa_select
+elements: 6
+buffers:
+  scores: {bytes: 49152, fill: noise}
+  steps: {bytes: 96, words: [2051,0,0,0, 2054,0,0,0, 6000,0,0,0, 7003,0,0,0, 8191,0,0,0, 2047,0,0,0]}
+  cells: {bytes: 49408}
+stages:
+  - kernel: qsa_select
+    grid: [6, 1, 1]
+    group: [128, 1, 1]
+    args: [scores, cells, steps, 512, 2048, 2052]
+    variants:
+      block-search: {grid: [6, 1, 1], group: [128, 1, 1]}
+      replicate:    {grid: [6, 1, 1], group: [128, 1, 1]}
+      rank:         {grid: [6, 1, 1], group: [128, 1, 1]}
+      both:         {grid: [6, 1, 1], group: [128, 1, 1]}
+outputs: [cells]

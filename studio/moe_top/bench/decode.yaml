@@ -1,0 +1,15 @@
+# moe_top at the decode shape: one token of 256 experts, top 8.
+name: moe_top-decode
+reference: moe_top
+elements: 1
+buffers:
+  logits: {bytes: 1024, fill: noise}
+  routes: {bytes: 64}
+stages:
+  - kernel: moe_top
+    grid: [1, 1, 1]
+    group: [16, 1, 1]
+    args: [logits, routes, 256, 8]
+    variants:
+      simd8: {grid: [1, 1, 1], group: [8, 1, 1]}
+outputs: [routes]

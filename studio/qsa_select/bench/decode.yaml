@@ -1,0 +1,20 @@
+# qsa_select as decode dispatches it at context 8192: one token, 512 blocks kept, the position 6000 of the run (1500
+# visible blocks in a row of 2048). Noise scores: no ties to speak of, and the top digits spread as far down as real ones.
+name: qsa_select-decode
+reference: qsa_select
+elements: 1
+buffers:
+  scores: {bytes: 8192, fill: noise}
+  steps: {bytes: 16, words: [6000, 0, 0, 0]}
+  cells: {bytes: 8448}
+stages:
+  - kernel: qsa_select
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [scores, cells, steps, 512, 2048, 2052]
+    variants:
+      block-search: {grid: [1, 1, 1], group: [128, 1, 1]}
+      replicate:    {grid: [1, 1, 1], group: [128, 1, 1]}
+      rank:         {grid: [1, 1, 1], group: [128, 1, 1]}
+      both:         {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [cells]

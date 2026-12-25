@@ -1,0 +1,18 @@
+# q8_xmx_row at a Qwen4 decode shape: 2,048 channels to 8,192 rows (10 calls a token).
+name: q8_xmx_row-k2048-n8192
+reference: q8_xmx
+elements: 8192
+buffers:
+  words: {bytes: 34816, fill: noise}
+  weights: {bytes: 16777216, fill: noise}
+  scales: {bytes: 1048576, fill: fp16}
+  y: {bytes: 32800}
+  step: {bytes: 16, words: [0, 1, 0, 0]}
+stages:
+  - kernel: q8_xmx_row
+    grid: [2048, 1, 1]
+    group: [32, 1, 1]
+    args: [words, weights, scales, y, step, 8, 2048, 8192]
+    variants:
+      group-of-sixteen-threads: {grid: [512, 1, 1], group: [128, 1, 1]}
+outputs: [y]

@@ -1,0 +1,19 @@
+# gdn_rates as plain decoding runs it: one live token in a tile of eight, so four groups of eight threads.
+name: gdn_rates-decode
+reference: gdn_rates
+elements: 8
+buffers:
+  words: {bytes: 32768, fill: fp16}
+  low: {bytes: 32768, fill: fp16_low}
+  weights: {bytes: 131072, fill: noise}
+  scales: {bytes: 8192, fill: fp16}
+  beta: {bytes: 1024}
+  alpha: {bytes: 1024}
+stages:
+  - kernel: gdn_rates
+    grid: [4, 1, 1]
+    group: [64, 1, 1]
+    args: [words, low, weights, scales, beta, alpha]
+    variants:
+      scattered-sums: {grid: [4, 1, 1], group: [64, 1, 1]}
+outputs: [beta, alpha]

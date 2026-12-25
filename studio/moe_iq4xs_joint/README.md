@@ -35,13 +35,13 @@ Pairs are safe: every jump depends on the expert, its list length or the loop, w
 
 The MTP runs of both builds gave the same tokens.
 
-## Variant `dpasw`: two threads share a tile (2026-12-24), not shipped
+## Two threads share a tile (`dpasw`, 2026-12-24): shipped 2026-12-25
 
 Every thread loaded all eight token rows of a tile (256 bytes). With `dpasw.8x8` the threads of a pair load four rows each and both calculate with all
-eight. Changes: 64 `dpas` became `dpasw`, 32 tile loads became half as large, and odd threads start 128 bytes further on. It was taken out of
-`shaders/` again the same day on request: ask before shipping it. `dpas` is a copy of the shipped kernel. GPU time a layer in us, layers with their own weights:
+eight. Changes: 64 `dpas` became `dpasw`, 32 tile loads became half as large, and odd threads start 128 bytes further on. Shipped in `efbba840`;
+variant `dpas` is the kernel before. GPU time a layer in us, layers with their own weights:
 
-| Tokens | shipped (`dpas`) | `dpasw` | speed |
+| Tokens | `dpas` | `dpasw` | speed |
 |---|---:|---:|---:|
 | 8, 32, 128, 256 | | | 1.00-1.01 |
 | 512 | 3,481 | 3,406 | 1.02 |
@@ -71,3 +71,24 @@ A scale is six bits `s`, meaning `s - 32`. Two variants build the float from its
 Same bits as the shipped kernel. Timed on a quiet machine beside an unchanged copy, five studio runs of `m1024` and `timing/threads_in_pairs.cpp` at 64 to 2,048 tokens.
 Studio: 0.998-1.002x for both, 0.999-1.003x for the copy. The memory limit sets the pace (67.6 GB/s), and the scales are a small part of the
 instructions of a step.
+
+## Variant `early-matrix`: the first tile's gate starts before the last gathers (2026-12-25): slower
+
+From a review of the `dpasw` kernel. The two gate `dpasw` of the first tile in a K step go out while the last wave of codebook gathers is on its way.
+The review wanted them right after the second wave; in the second half of the loop that overwrites `r75`-`r78`, which still hold indices for the third
+and fourth wave, so they go after the address calculations. Same bits at 64 to 2,048 tokens. Speed against the shipped kernel, `timing/threads_in_pairs.cpp`:
+
+| Tokens | 64 | 256 | 512 | 1,024 | 2,048 |
+|---|---:|---:|---:|---:|---:|
+| `early-matrix` | 1.00 | 0.99 | 0.97 | 0.93-0.96 | 0.93-0.94 |
+
+The variant also waits for the third `dpasw` before it asks for the next tile, which the shipped kernel does not. How much of the loss that is was not tested.
+
+Other claims of the same review:
+
+- Pairing `math.exp` and `math.inv` of two tiles: not built. A copy with all 128 of them replaced by moves ran at 0.96-1.03x, the spread of the
+  unchanged kernel against itself, so there is nothing to gain.
+- `sync.allwr` before the end message: not needed. A store writes no register, the barrier between dispatches makes it visible, and Intel's compiler
+  adds none.
+- Odd first source register of `dpasw` (`r119`, `r111`): works, bit for bit.
+- "`dpasw` takes half the matrix time": no. Each thread does the same matrix work; only the activation loads are halved.

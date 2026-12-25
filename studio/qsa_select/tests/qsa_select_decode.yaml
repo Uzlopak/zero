@@ -1,0 +1,21 @@
+# qsa_select at the engine's shape (blocks 512, a row of 2048 blocks) with edge scores, which tie almost everywhere,
+# so the digit search and the block-order rule for equal keys carry the result. Six tokens: the first selecting one,
+# one with a tail of three, two further on, the full row and one that does not select yet. cells has guard dwords.
+name: qsa_select-decode-test
+reference: qsa_select
+elements: 6
+buffers:
+  scores: {bytes: 49152, fill: edges}
+  steps: {bytes: 96, words: [2051,0,0,0, 2054,0,0,0, 6000,0,0,0, 7003,0,0,0, 8191,0,0,0, 2047,0,0,0]}
+  cells: {bytes: 49408}
+stages:
+  - kernel: qsa_select
+    grid: [6, 1, 1]
+    group: [128, 1, 1]
+    args: [scores, cells, steps, 512, 2048, 2052]
+    variants:
+      block-search: {grid: [6, 1, 1], group: [128, 1, 1]}
+      replicate:    {grid: [6, 1, 1], group: [128, 1, 1]}
+      rank:         {grid: [6, 1, 1], group: [128, 1, 1]}
+      both:         {grid: [6, 1, 1], group: [128, 1, 1]}
+outputs: [cells]

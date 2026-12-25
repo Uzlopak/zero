@@ -32,3 +32,13 @@ their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs
 | 1 | 74.9 | 73.7 | 1.02 |
 
 Pairs are safe: the only jump is the loop. A new jump on something that differs between the two threads of a pair would need the setting back.
+
+## 64-bit pointers instead of surfaces (2026-12-25)
+
+`a64-pointers` uses the 64-bit pointers that arrive inline in r1 instead of the surfaces: every message is a flat A64 one, and the addresses carry into the
+high half. The arguments, `.ze_info` and the prologue (which the loader patches) stay. Idea: surface states cost a few us a dispatch, and this kernel is short.
+
+## dpasw does not apply
+
+There is one token, so each `dpas.8x1` takes one activation row, and every thread needs all of it. `dpasw` shares the eight activation rows of `dpas.8x8`
+between two threads; with one row there is nothing to share.

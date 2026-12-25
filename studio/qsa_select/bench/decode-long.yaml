@@ -1,0 +1,19 @@
+# qsa_select for one decoded token at context 32768: position 30000 (7500 visible blocks in a row of 8192), 512 kept.
+name: qsa_select-decode-long
+reference: qsa_select
+elements: 1
+buffers:
+  scores: {bytes: 32768, fill: noise}
+  steps: {bytes: 16, words: [30000, 0, 0, 0]}
+  cells: {bytes: 8448}
+stages:
+  - kernel: qsa_select
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [scores, cells, steps, 512, 8192, 2052]
+    variants:
+      block-search: {grid: [1, 1, 1], group: [128, 1, 1]}
+      replicate:    {grid: [1, 1, 1], group: [128, 1, 1]}
+      rank:         {grid: [1, 1, 1], group: [128, 1, 1]}
+      both:         {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [cells]
