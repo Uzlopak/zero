@@ -1,5 +1,6 @@
 #include "qwen-vl/weights.hpp"
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <unordered_set>
 
@@ -63,12 +64,13 @@ Result<ProjectorWeights> ProjectorWeights::load(ZeContext& context, const GgufFi
   ZERO_ASSIGN(validated, plan_projector_weights(file, decoder, config, tokenizer, staging_bytes));
   return upload(context, file, std::move(validated));
 }
-Result<ProjectorWeights> ProjectorWeights::load_deepstack(ZeContext& context, const GgufFile& file, size_t staging_bytes) {
+Result<ProjectorWeights> ProjectorWeights::load_deepstack(ZeContext& context, const GgufFile& file, size_t staging_bytes,
+                                                          TensorReader* from) {
   ZERO_ASSIGN(validated, plan_deepstack_weights(file, staging_bytes));
-  return upload(context, file, std::move(validated));
+  return upload(context, file, std::move(validated), from);
 }
 Result<ProjectorWeights> ProjectorWeights::upload(ZeContext& context, const GgufFile& file,
-                                                  ValidatedWeights validated) {
+                                                  ValidatedWeights validated, TensorReader* from) {
   const auto capacity = size_t(std::min<uint64_t>(validated.plan.staging_bytes, validated.plan.total_bytes));
   ZERO_ASSIGN(staging, ZeBuffer::create(context, capacity, ZeMemory::host));
   ZERO_ASSIGN(arena, ZeArena::create(context, size_t(64) << 20, ZeMemory::device_unfilled));
@@ -86,7 +88,14 @@ Result<ProjectorWeights> ProjectorWeights::upload(ZeContext& context, const Gguf
     for (uint64_t offset = 0; offset < tensor.bytes;) {
       const size_t count = size_t(std::min<uint64_t>(capacity, tensor.bytes - offset));
       auto* host = static_cast<uint8_t*>(staging.mapped());
-      auto read = file.read_into(tensor.file_offset + offset, {host, count});
+      Status read;
+      if (from) {
+        const auto got = from->get({file.data() + tensor.file_offset + offset, count});
+        if (got) std::memcpy(host, got->data(), count);
+        else read = std::unexpected(got.error());
+      } else {
+        read = file.read_into(tensor.file_offset + offset, {host, count});
+      }
       if (!read) {
         read.error().message = "Qwen-VL tensor " + tensor.name + ": " + read.error().message;
         return std::unexpected(std::move(read.error()));

@@ -1,6 +1,7 @@
 // The DiT on the GPU against the CPU reference, on a small random two-block model with Q4_K and Q5_K projections,
 // on one with Q8_0, and sizes that are not multiples of the kernels' tiles.
 #include "core/test_support.hpp"
+#include "qwen-image/file_test_support.hpp"
 #include "qwen-image/dit_gpu.hpp"
 #include "reference/qwen-image/dit.hpp"
 #include "runner/test_support.hpp"
@@ -32,9 +33,9 @@ struct Model {
     bytes.push_back(qwen4_test_blocks(rng,size_t(rows)*columns/256,block,{0,2},gain*(type==GgufType::Q5_K?2e-5f:4e-5f)));
     return {type,bytes.back(),rows,columns};
   }
-  explicit Model(bool q8) {
+  explicit Model(bool q8, uint32_t layers=2) {
     DitConfig& c=w.config;
-    c={2,256,2,128,256,16,32,16,{16,56,56}};
+    c={layers,256,2,128,256,16,32,16,{16,56,56}};
     w.img_in=f32(c.hidden,c.latent_channels,0.4f);
     w.text_in=f32(c.hidden,c.context,0.3f);
     w.text_out=f32(c.hidden,c.hidden,0.1f);
@@ -123,4 +124,25 @@ int main(int argc, char** argv) {
                    "reference latents of a wrong size are rejected");
     }
   }
+  // Weights read from a file, a block ahead, give the bits of weights held in memory. Five blocks use each of the
+  // reader's two buffers again.
+  const Model deep(false,5);
+  DitWeights filed=deep.w;
+  std::vector<Matrix*> matrices{&filed.img_in,&filed.modulation,&filed.norm_out,&filed.proj_out,&filed.time_in,
+      &filed.time_out,&filed.text_norm,&filed.text_in,&filed.text_out};
+  for (DitBlock& b:filed.blocks)
+    matrices.insert(matrices.end(),{&b.to_q,&b.to_k,&b.to_v,&b.to_out,&b.gate_up,&b.out,&b.norm_q,&b.norm_k});
+  std::vector<uint8_t> unread;
+  auto file=put_on_file(matrices,unread);
+  filed.file=&file;
+  auto held=test_value(DitGpu::create(*context,argv[1],deep.w,21,4,6,{}));
+  auto read=test_value(DitGpu::create(*context,argv[1],filed,21,4,6,{}));
+  const auto text=qwen4_test_noise(rng,size_t(21)*deep.w.config.context,1.0f);
+  const auto latent=qwen4_test_noise(rng,size_t(4)*6*16,1.5f);
+  for (DitGpu* each:{held.get(),read.get()}) {
+    test_ok(each->prefix(text,{}));
+    test_ok(each->set_latent(latent));
+    test_ok(each->step(1.0f,0.7f));
+  }
+  test_require(std::ranges::equal(read->velocity(),held->velocity()),"weights read from a file give other bits");
 }

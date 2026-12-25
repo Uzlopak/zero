@@ -30,6 +30,8 @@ class SafeTensorsFile {
   [[nodiscard]] static Result<SafeTensorsFile> open(const std::string& path);
   // Sorted by name.
   const std::vector<SafeTensor>& tensors() const { return tensors_; }
+  // The whole file, which every tensor's span lies in.
+  std::span<const uint8_t> mapped() const { return {static_cast<const uint8_t*>(mapping_),size_}; }
   [[nodiscard]] Result<const SafeTensor*> find(std::string_view name) const;
 
  private:

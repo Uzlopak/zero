@@ -2,6 +2,7 @@
 #include "format/qwen4_decode.hpp"
 #include "qwen-image/dit_gpu_state.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 
 namespace zero::qwen_image {
@@ -60,10 +61,12 @@ Status DitGpu::State::upload_weights(const DitWeights& w) {
       {&time_out,&w.time_out},{&modulation,&w.modulation},{&norm_out,&w.norm_out},{&proj_out,&w.proj_out},
       {&text_in,&w.text_in},{&text_out,&w.text_out}};
   for (const auto& [to,from]:small_ones) {
-    ZERO_ASSIGN(uploaded,upload_dense(*from));
+    ZERO_ASSIGN(read,read_matrix(w.file,*from));
+    ZERO_ASSIGN(uploaded,upload_dense(read));
     *to=uploaded;
   }
-  ZERO_ASSIGN(norm,upload_vector(w.text_norm));
+  ZERO_ASSIGN(read,read_matrix(w.file,w.text_norm));
+  ZERO_ASSIGN(norm,upload_vector(read));
   text_norm=norm;
   std::vector<float> row(size_t(config.hidden)*8,0.0f);
   const float minus=-1.0f;
@@ -86,7 +89,22 @@ Status DitGpu::State::upload_weights(const DitWeights& w) {
     largest=std::max({largest,tiled_words(from.to_q,3),tiled_words(from.to_out),tiled_words(from.gate_up),tiled_words(from.out)});
   ZERO_ASSIGN(staged,ZeBuffer::create(*context,largest*4,ZeMemory::host));
   const std::span<uint32_t> tiles{staged.data<uint32_t>(),largest};
-  for (const DitBlock& from:w.blocks) {
+  // A block's weights are read from the file while the block before it is tiled and copied.
+  const auto ahead=[&](size_t block)->Status {
+    if (!w.file || block>=w.blocks.size()) return {};
+    const DitBlock& b=w.blocks[block];
+    const std::array tensors{b.to_q.raw,b.to_k.raw,b.to_v.raw,b.to_out.raw,b.gate_up.raw,b.out.raw,b.norm_q.raw,
+        b.norm_k.raw};
+    return w.file->ahead(tensors);
+  };
+  ZERO_CHECK(ahead(0));
+  for (size_t block=0;block<w.blocks.size();++block) {
+    DitBlock from=w.blocks[block];
+    for (Matrix* m:{&from.to_q,&from.to_k,&from.to_v,&from.to_out,&from.gate_up,&from.out,&from.norm_q,&from.norm_k}) {
+      ZERO_ASSIGN(bytes,read_matrix(w.file,*m));
+      *m=bytes;
+    }
+    ZERO_CHECK(ahead(block+1));
     Block b;
     if (from.gate_up.type!=GgufType::Q4_K && from.gate_up.type!=GgufType::Q8_0)
       return failure("Qwen-Image DiT: gate and up have to be Q4_K or Q8_0",ErrorCode::unsupported);

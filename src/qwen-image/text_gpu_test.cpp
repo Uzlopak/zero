@@ -1,6 +1,7 @@
 // The text encoder on the GPU against the CPU reference, on a small random two-layer Q8_0 model with grouped
 // key heads. Also tile_q8 and text_embed, through it.
 #include "core/test_support.hpp"
+#include "qwen-image/file_test_support.hpp"
 #include "qwen-image/dit_tiles.hpp"
 #include "qwen-image/text_gpu.hpp"
 #include "reference/qwen-image/text.hpp"
@@ -112,4 +113,16 @@ int main(int argc, char** argv) {
   std::cout<<"five layers: relative rms "<<error<<'\n';
   test_require(error<2e-3,"hidden states of five layers differ from the reference");
   test_require(test_value(longer->encode(tokens,1))==got,"a second prompt differs");
+  // The same weights read from a file, a layer ahead: the same bits, also for a second prompt.
+  TextWeights filed=deep.w;
+  std::vector<Matrix*> matrices{&filed.embedding};
+  for (TextBlock& b:filed.blocks)
+    matrices.insert(matrices.end(),{&b.q,&b.k,&b.v,&b.output,&b.gate,&b.up,&b.down,&b.attn_norm,&b.ffn_norm,
+        &b.q_norm,&b.k_norm});
+  std::vector<uint8_t> unread;
+  auto file=put_on_file(matrices,unread);
+  filed.file=&file;
+  auto read=test_value(TextGpu::create(*context,argv[1],filed,21));
+  for (int prompt=0;prompt<2;++prompt)
+    test_require(test_value(read->encode(tokens,1))==got,"weights read from a file give other bits");
 }

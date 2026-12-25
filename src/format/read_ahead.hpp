@@ -36,4 +36,25 @@ class ReadAhead {
   ReadAhead() noexcept;
   std::unique_ptr<State> state_;
 };
+
+// The tensors of a mapped model file, read past the page cache: a span of the mapping only names the bytes to
+// read, and its pages are never touched.
+class TensorReader {
+ public:
+  [[nodiscard]] static Result<TensorReader> create(int fd, std::span<const uint8_t> mapping);
+  [[nodiscard]] static Result<TensorReader> open(const std::string& path, std::span<const uint8_t> mapping);
+  // As ReadAhead::ahead: starts reading these tensors, and keeps the two latest sets.
+  [[nodiscard]] Status ahead(std::span<const std::span<const uint8_t>> tensors);
+  // The tensor's bytes: from a set read ahead, else read now and kept until the next such call.
+  [[nodiscard]] Result<std::span<const uint8_t>> get(std::span<const uint8_t> tensor);
+
+ private:
+  TensorReader(ReadAhead reader, std::span<const uint8_t> mapping) : reader_(std::move(reader)), mapping_(mapping) {}
+  [[nodiscard]] Result<FileRange> range(std::span<const uint8_t> tensor) const;
+  ReadAhead reader_;
+  std::span<const uint8_t> mapping_;
+};
+
+// A tensor's bytes through `from`; without one the tensor is held in memory and comes back as it is.
+[[nodiscard]] Result<std::span<const uint8_t>> read_tensor(TensorReader* from, std::span<const uint8_t> tensor);
 }

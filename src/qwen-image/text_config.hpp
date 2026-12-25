@@ -9,6 +9,7 @@ struct TextBlock {
 };
 struct TextWeights {
   TextConfig config;
+  TensorReader* file{};  // reads the bytes that `raw` names; null: the spans hold them
   Matrix embedding;
   std::vector<TextBlock> blocks;
 };

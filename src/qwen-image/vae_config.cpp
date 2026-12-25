@@ -24,7 +24,7 @@ constexpr std::array<float,64> latent_deviation{
 
 class Source {
  public:
-  explicit Source(std::span<const SafeTensor> tensors) {
+  Source(std::span<const SafeTensor> tensors, TensorReader* file) : file_(file) {
     for (const auto& tensor:tensors) named_.emplace(tensor.name,&tensor);
   }
   bool has(const std::string& name) const { return named_.contains(name); }
@@ -43,9 +43,10 @@ class Source {
       return failure("Qwen-Image VAE: bad size of "+name,ErrorCode::validation);
     std::vector<float> out(count);
     const size_t each=f32?4:2;
+    ZERO_ASSIGN(bytes,read_tensor(file_,t->bytes));
     // A run of values a thread: a call for every value took 1.6 s for the decoder.
     ZERO_CHECK(parallel_ranges(count,size_t(1)<<16,[&](size_t first,size_t last)->Status {
-      return qwen4_decode_row(f32?GgufType::F32:GgufType::BF16,t->bytes.subspan(first*each,(last-first)*each),
+      return qwen4_decode_row(f32?GgufType::F32:GgufType::BF16,bytes.subspan(first*each,(last-first)*each),
                               std::span(out).subspan(first,last-first));
     }));
     return out;
@@ -84,6 +85,7 @@ class Source {
   }
  private:
   std::unordered_map<std::string,const SafeTensor*> named_;
+  TensorReader* file_{};
 };
 
 // The published statistics belong to the 64-channel latent; other widths (tests) stay as they are.
@@ -110,8 +112,8 @@ void statistics(auto& v) {
 }
 }
 
-Result<VaeEncoder> load_vae_encoder(std::span<const SafeTensor> tensors) {
-  const Source source(tensors);
+Result<VaeEncoder> load_vae_encoder(std::span<const SafeTensor> tensors, TensorReader* file) {
+  const Source source(tensors,file);
   VaeEncoder v;
   ZERO_ASSIGN(input,source.conv("encoder.conv1",0));
   uint32_t width=input.outputs;
@@ -151,8 +153,8 @@ Result<VaeEncoder> load_vae_encoder(std::span<const SafeTensor> tensors) {
   return v;
 }
 
-Result<VaeDecoder> load_vae_decoder(std::span<const SafeTensor> tensors) {
-  const Source source(tensors);
+Result<VaeDecoder> load_vae_decoder(std::span<const SafeTensor> tensors, TensorReader* file) {
+  const Source source(tensors,file);
   VaeDecoder v;
   ZERO_ASSIGN(post_quant,source.conv("conv2",0));
   ZERO_ASSIGN(input,source.conv("decoder.conv1",post_quant.outputs));

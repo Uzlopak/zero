@@ -9,6 +9,9 @@ The order for one Qwen-Image 2.1 Turbo image, as recorded by
 
 - Three stages run one after another. Each loads its weights when it starts and
   frees them when it ends.
+- Weights are read straight from the SSD, past Linux's page cache, by `TensorReader`
+  ([read_ahead.hpp](../src/format/read_ahead.hpp)): the text encoder's a layer ahead
+  of their use, the DiT's a block ahead. Only the files' headers go through their mappings.
 - `×3` means called that many times in a row.
 - Every dispatch waits for the one before it. None overlap, not even Q, K and V.
 - Kernels are in `shaders/qwen-image/{text,dit,vae}/`. `dit_rows` and `dit_attn` also

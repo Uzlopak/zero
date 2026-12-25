@@ -1,5 +1,6 @@
 #pragma once
 #include "format/gguf.hpp"
+#include "format/read_ahead.hpp"
 #include "qwen-vl/config.hpp"
 #include <span>
 #include <string>
@@ -45,8 +46,10 @@ class ProjectorWeights {
                                                       const DecoderVisionConfig&, size_t staging_bytes);
   [[nodiscard]] static Result<ProjectorWeights> load(ZeContext&, const GgufFile&, const GgufFile&,
                                                       const Qwen4Config&, const Tokenizer&, size_t staging_bytes);
-  // A projector with DeepStack, for the image model (validate_deepstack_projector).
-  [[nodiscard]] static Result<ProjectorWeights> load_deepstack(ZeContext&, const GgufFile&, size_t staging_bytes);
+  // A projector with DeepStack, for the image model (validate_deepstack_projector). Its tensors are read
+  // through `from` when one is given, and by GgufFile::read_into otherwise.
+  [[nodiscard]] static Result<ProjectorWeights> load_deepstack(ZeContext&, const GgufFile&, size_t staging_bytes,
+                                                               TensorReader* from=nullptr);
   ProjectorWeights(ProjectorWeights&&) noexcept = default;
   ProjectorWeights& operator=(ProjectorWeights&&) = delete;
   ProjectorWeights(const ProjectorWeights&) = delete;
@@ -58,7 +61,8 @@ class ProjectorWeights {
   size_t staging_bytes() const { return staging_bytes_; }
   size_t reserved_bytes() const { return arena_.reserved(); }
  private:
-  [[nodiscard]] static Result<ProjectorWeights> upload(ZeContext&, const GgufFile&, ValidatedWeights);
+  [[nodiscard]] static Result<ProjectorWeights> upload(ZeContext&, const GgufFile&, ValidatedWeights,
+                                                       TensorReader* from=nullptr);
   ProjectorWeights(ProjectorConfig config, ZeArena arena, uint64_t payload, size_t staging)
       : config_(std::move(config)), arena_(std::move(arena)), payload_bytes_(payload), staging_bytes_(staging) {}
   ProjectorConfig config_;

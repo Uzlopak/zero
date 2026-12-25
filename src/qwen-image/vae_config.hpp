@@ -2,6 +2,7 @@
 // The Qwen-Image 2.1 VAE (Wan 2.2 layout). Its temporal kernels are 1, so a still image is pure 2-D;
 // time_conv never runs for one frame and is not read.
 #include "core/status.hpp"
+#include "format/read_ahead.hpp"
 #include "format/safetensors.hpp"
 #include <cstdint>
 #include <span>
@@ -50,7 +51,8 @@ struct VaeEncoder {
   std::vector<float> head_gamma;
   Conv head, quant;         // twice the latent's channels: the mean, then the log variance, which is not used
 };
-[[nodiscard]] Result<VaeEncoder> load_vae_encoder(std::span<const SafeTensor> tensors);
+// The tensors are read through `file` (null: their spans hold the bytes).
+[[nodiscard]] Result<VaeEncoder> load_vae_encoder(std::span<const SafeTensor> tensors, TensorReader* file=nullptr);
 // Copies and widens the decoder's BF16 or F32 tensors.
-[[nodiscard]] Result<VaeDecoder> load_vae_decoder(std::span<const SafeTensor> tensors);
+[[nodiscard]] Result<VaeDecoder> load_vae_decoder(std::span<const SafeTensor> tensors, TensorReader* file=nullptr);
 }

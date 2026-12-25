@@ -32,6 +32,9 @@ struct TextGpu::State {
   [[nodiscard]] Status allocate();
   // Writes host memory only, so it may run beside a batch on the GPU.
   [[nodiscard]] static Status load_layer(const TextBlock&, const Weights&);
+  // Starts reading a layer's weights from the file; then reads them and tiles them, with the next layer's on the way.
+  [[nodiscard]] Status read_ahead(size_t layer);
+  [[nodiscard]] Status prepare_layer(size_t layer, const Weights&);
   [[nodiscard]] Status record();
   [[nodiscard]] Status record_layer(size_t set);
   [[nodiscard]] Status place(std::span<const TextImage>);

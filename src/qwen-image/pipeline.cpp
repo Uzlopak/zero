@@ -84,7 +84,8 @@ uint64_t decoder_memory(const GenerateOptions& o) { return (uint64_t(1)<<30)+uin
     }
   }
   ZERO_ASSIGN(file,SafeTensorsFile::open(o.vae));
-  ZERO_ASSIGN(weights,load_vae_encoder(file.tensors()));
+  ZERO_ASSIGN(reader,TensorReader::open(o.vae,file.mapped()));
+  ZERO_ASSIGN(weights,load_vae_encoder(file.tensors(),&reader));
   for (auto& reference:out) {
     const uint32_t height=reference.seen.grid.height*32, width=reference.seen.grid.width*32;
     ZERO_CHECK(fits("the VAE encoder",(uint64_t(1)<<30)+uint64_t(width)*height*1700));
@@ -107,6 +108,8 @@ struct Diffusion {
                                                uint32_t rows, std::span<const DitImage> images, bool beside_text) {
   ZERO_ASSIGN(file,GgufFile::open(o.diffusion_model));
   ZERO_ASSIGN(weights,load_dit(file.tensors(),{file.data(),file.mapped_size()}));
+  ZERO_ASSIGN(reader,TensorReader::create(file.descriptor(),{file.data(),file.mapped_size()}));
+  weights.file=&reader;
   ZERO_ASSIGN(gpu,DitGpu::create(context,kernels,weights,rows,o.height/16,o.width/16,images,beside_text));
   return Diffusion{weights.config,std::move(gpu)};
 }
@@ -142,6 +145,8 @@ struct Conditioning {
   ZERO_ASSIGN(file,GgufFile::open(o.llm));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(weights,load_text(file.tensors(),{file.data(),file.mapped_size()}));
+  ZERO_ASSIGN(reader,TensorReader::create(file.descriptor(),{file.data(),file.mapped_size()}));
+  weights.file=&reader;
   std::vector<VisionGrid> grids;
   for (const auto& reference:references) grids.push_back(reference.seen.grid);
   ZERO_ASSIGN(prompt,encode_prompt(tokenizer,o.prompt,grids));
@@ -208,7 +213,8 @@ struct Conditioning {
   ZERO_CHECK(fits("the VAE decoder",decoder_memory(o)));
   StageTrace trace(o);
   ZERO_ASSIGN(file,SafeTensorsFile::open(o.vae));
-  ZERO_ASSIGN(weights,load_vae_decoder(file.tensors()));
+  ZERO_ASSIGN(reader,TensorReader::open(o.vae,file.mapped()));
+  ZERO_ASSIGN(weights,load_vae_decoder(file.tensors(),&reader));
   ZERO_ASSIGN(vae,VaeGpu::create(context,kernels,weights,o.height/16,o.width/16));
   trace.loaded();
   ZERO_ASSIGN(rgba,vae->decode(latent,trace.on()));

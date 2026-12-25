@@ -45,10 +45,35 @@ Status TextGpu::State::allocate() {
     ZERO_ASSIGN(buffer,device(bytes));
     *to=buffer;
   }
-  return parallel_ranges(table->size(),size_t(1)<<22,[&](size_t first,size_t last)->Status {
-    std::memcpy(table->data<uint8_t>()+first,weights->embedding.raw.data()+first,last-first);
-    return {};
-  });
+  // The embedding table, read in pieces so that the reader's buffer stays small.
+  constexpr size_t piece=size_t(64)<<20;
+  for (size_t at=0;at<table->size();at+=piece) {
+    ZERO_ASSIGN(from,read_tensor(weights->file,weights->embedding.raw.subspan(at,std::min(piece,table->size()-at))));
+    ZERO_CHECK(parallel_ranges(from.size(),size_t(1)<<22,[&](size_t first,size_t last)->Status {
+      std::memcpy(table->data<uint8_t>()+at+first,from.data()+first,last-first);
+      return {};
+    }));
+  }
+  return {};
+}
+
+Status TextGpu::State::read_ahead(size_t layer) {
+  if (!weights->file || layer>=weights->blocks.size()) return {};
+  const TextBlock& b=weights->blocks[layer];
+  const std::array tensors{b.q.raw,b.k.raw,b.v.raw,b.output.raw,b.down.raw,b.gate.raw,b.up.raw,b.attn_norm.raw,
+      b.ffn_norm.raw,b.q_norm.raw,b.k_norm.raw};
+  return weights->file->ahead(tensors);
+}
+
+Status TextGpu::State::prepare_layer(size_t layer, const Weights& to) {
+  TextBlock block=weights->blocks[layer];
+  for (Matrix* m:{&block.q,&block.k,&block.v,&block.output,&block.down,&block.gate,&block.up,&block.attn_norm,
+                  &block.ffn_norm,&block.q_norm,&block.k_norm}) {
+    ZERO_ASSIGN(bytes,read_matrix(weights->file,*m));
+    *m=bytes;
+  }
+  ZERO_CHECK(read_ahead(layer+1));
+  return load_layer(block,to);
 }
 
 Status TextGpu::State::load_layer(const TextBlock& block, const Weights& w) {
@@ -155,13 +180,14 @@ Result<std::vector<float>> TextGpu::encode(std::span<const uint32_t> tokens, uin
     ZERO_CHECK(s.context->copy(s.x->data<float>()+size_t(image.start)*c.hidden,image.rows.data(),image.rows.size()*4));
   // The next layer is tiled while the GPU runs this one: both take tens of milliseconds.
   const std::vector<TextBlock>& blocks=s.weights->blocks;
-  ZERO_CHECK(State::load_layer(blocks.front(),s.sets[0]));
+  ZERO_CHECK(s.read_ahead(0));
+  ZERO_CHECK(s.prepare_layer(0,s.sets[0]));
   for (size_t layer=0;layer<blocks.size();++layer) {
     Status next{};
     {
       std::jthread tiler;  // ends before `next`, also when the run fails
       if (layer+1<blocks.size())
-        tiler=std::jthread([&] { next=State::load_layer(blocks[layer+1],s.sets[(layer+1)%2]); });
+        tiler=std::jthread([&] { next=s.prepare_layer(layer+1,s.sets[(layer+1)%2]); });
       ZERO_CHECK(s.layer_run[layer%2]->run(profile));
     }
     ZERO_CHECK(next);

@@ -45,13 +45,13 @@ struct VisionGpu::State {
     if (!found) return failure("vision tower: "+name+" is missing",ErrorCode::validation);
     return found;
   }
-  [[nodiscard]] Status add_merger(const GgufFile&, const std::string& norm, uint32_t width, const std::string& up,
+  [[nodiscard]] Status add_merger(const GgufFile&, TensorReader&, const std::string& norm, uint32_t width, const std::string& up,
                                   const std::string& down);
   [[nodiscard]] Result<std::vector<float>> merge(const Merger&, VisionGrid, const ZeBuffer& x, const ZeBuffer& a, const ZeBuffer& b);
 };
 
-Status VisionGpu::State::add_merger(const GgufFile& file, const std::string& norm, uint32_t width, const std::string& up,
-                                    const std::string& down) {
+Status VisionGpu::State::add_merger(const GgufFile& file, TensorReader& from, const std::string& norm, uint32_t width,
+                                    const std::string& up, const std::string& down) {
   Merger m;
   m.norm_width=width;
   for (const auto& [to,name]:{std::pair{&m.norm_bias,norm+".bias"},{&m.up,up+".weight"},{&m.up_bias,up+".bias"},
@@ -63,7 +63,8 @@ Status VisionGpu::State::add_merger(const GgufFile& file, const std::string& nor
   if (tensor==file.tensors().end() || tensor->byte_size!=size_t(width)*4)
     return failure("vision tower: "+norm+".weight has another size",ErrorCode::validation);
   std::vector<float> scale(width);
-  std::memcpy(scale.data(),file.data()+tensor->byte_offset,tensor->byte_size);
+  ZERO_ASSIGN(bytes,from.get({file.data()+tensor->byte_offset,tensor->byte_size}));
+  std::memcpy(scale.data(),bytes.data(),bytes.size());
   for (float& s:scale) s-=1.0f;
   ZERO_ASSIGN(buffer,ZeBuffer::create(*context,scale.size()*4,ZeMemory::device));
   ZERO_CHECK(context->copy(buffer.mapped(),scale.data(),scale.size()*4));
@@ -108,7 +109,9 @@ Result<std::unique_ptr<VisionGpu>> VisionGpu::create(ZeContext& context, const s
   std::unique_ptr<VisionGpu> gpu(new VisionGpu);
   State& s=*gpu->state_;
   s.context=&context;
-  ZERO_ASSIGN(weights,vl::ProjectorWeights::load_deepstack(context,file,size_t(16)<<20));
+  // The weights are read past the page cache.
+  ZERO_ASSIGN(reader,TensorReader::create(file.descriptor(),{file.data(),file.mapped_size()}));
+  ZERO_ASSIGN(weights,vl::ProjectorWeights::load_deepstack(context,file,size_t(16)<<20,&reader));
   s.weights.emplace(std::move(weights));
   s.loaded.reserve(kernels);
   for (const char* name:names) {
@@ -125,10 +128,10 @@ Result<std::unique_ptr<VisionGpu>> VisionGpu::create(ZeContext& context, const s
   s.taps=s.weights->config().deep;
   for (const uint32_t block:s.taps) {
     const std::string base="v.deepstack."+std::to_string(block);
-    ZERO_CHECK(s.add_merger(file,base+".norm",merged,base+".fc1",base+".fc2"));
+    ZERO_CHECK(s.add_merger(file,reader,base+".norm",merged,base+".fc1",base+".fc2"));
   }
   s.taps.push_back(vl::ProjectorConfig::layers-1);
-  ZERO_CHECK(s.add_merger(file,"v.post_ln",hidden,"mm.0","mm.2"));
+  ZERO_CHECK(s.add_merger(file,reader,"v.post_ln",hidden,"mm.0","mm.2"));
   ZERO_ASSIGN(flag,ZeBuffer::create(context,4));
   s.flag=std::move(flag);
   return gpu;

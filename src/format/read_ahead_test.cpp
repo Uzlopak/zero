@@ -17,6 +17,9 @@ int main() {
   std::ofstream(path,std::ios::binary).write(reinterpret_cast<const char*>(content.data()),std::streamsize(content.size()));
   const int fd=test_value(open_read_only(path));
   auto reader=test_value(ReadAhead::create(fd,2));
+  // Stands for the file's mapping: only its addresses count, so what comes back was read from the file.
+  const std::vector<uint8_t> unread(content.size());
+  auto tensors=test_value(TensorReader::open(path,unread));
   std::filesystem::remove(path);
   const auto holds=[&](FileRange range) {
     const auto got=reader.get(range);
@@ -44,4 +47,21 @@ int main() {
   }
   test_require(!reader.ahead({{content.size(),1}}),"read ahead past the end");
   test_require(holds({0,16}),"unusable after a refused range");
+
+  const std::span<const uint8_t> mapping(unread), file(content);
+  const auto matches=[&](std::span<const uint8_t> tensor) {
+    const auto got=read_tensor(&tensors,tensor);
+    return got && got->size()==tensor.size() &&
+           std::equal(got->begin(),got->end(),content.begin()+(tensor.data()-mapping.data()));
+  };
+  const auto one=mapping.subspan(5000,3u<<20), two=mapping.subspan(17,100);
+  test_require(matches(two) && matches(one),"a tensor read on demand differs");
+  const std::vector<std::span<const uint8_t>> both{one,two};
+  test_ok(tensors.ahead(both));
+  test_require(matches(one) && matches(two),"a tensor read ahead differs");
+  test_require(!read_tensor(&tensors,file.first(4)),"a span outside the mapping was read");
+  const std::vector<std::span<const uint8_t>> foreign{file.first(4)};
+  test_require(!tensors.ahead(foreign),"read ahead outside the mapping");
+  const auto held=test_value(read_tensor(nullptr,file.subspan(3,9)));
+  test_require(held.data()==file.data()+3 && held.size()==9,"a tensor held in memory was not given back");
 }
