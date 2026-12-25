@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 body="$root/shaders/qwen4/attn/attn_nvfp4_body.clh"
 status=0
 for name in attn_g8_nvfp4 attn_qsa_nvfp4 attn_g8_dual_nvfp4 attn_qsa_dual_nvfp4 attn_prep_split_nvfp4 attn_prep_split8_nvfp4 \
-            vision_attn_prep_nvfp4 vision_qsa_keys_nvfp4 vision_attn_g8_rows8_nvfp4 vision_attn_qsa_rows8_nvfp4; do
+            vision_attn_prep_nvfp4 vision_qsa_keys_e4m3 vision_attn_g8_rows8_nvfp4 vision_attn_qsa_rows8_nvfp4; do
   out="$root/shaders/qwen4/attn/$name.cl"
   tmp=$(mktemp)
   {

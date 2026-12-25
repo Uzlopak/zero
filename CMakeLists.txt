@@ -866,7 +866,7 @@ set_tests_properties(qwen4_ze_gdn PROPERTIES RUN_SERIAL TRUE)
 zero_ze_kernel(attn_g8)
 # Qwen4 sparse attention (QSA).
 foreach(name qsa_keys qsa_score qsa_select qsa_select_decode attn_qsa attn_prep_nvfp4 attn_g8_nvfp4 attn_qsa_nvfp4
-    qsa_keys_nvfp4 qsa_score_nvfp4 qsa_score_nvfp4_pair)
+    qsa_keys_e4m3 qsa_score_e4m3 qsa_score_e4m3_pair)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qsa_selection_bench EXCLUDE_FROM_ALL src/bench/qsa_selection.cpp)
@@ -880,12 +880,12 @@ add_test(NAME qwen4_ze_qsa COMMAND qwen4_ze_qsa_test ${CMAKE_CURRENT_BINARY_DIR}
 set_tests_properties(qwen4_ze_qsa PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_qsa_fp8_test src/layers/qsa_fp8_test.cpp)
 target_link_libraries(qwen4_ze_qsa_fp8_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_qsa_fp8_test ze_kernel_qsa_keys_nvfp4 ze_kernel_qsa_score_nvfp4)
+add_dependencies(qwen4_ze_qsa_fp8_test ze_kernel_qsa_keys_e4m3 ze_kernel_qsa_score_e4m3)
 add_test(NAME qwen4_ze_qsa_fp8 COMMAND qwen4_ze_qsa_fp8_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_qsa_fp8 PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_qsa_pair_test src/layers/qsa_pair_test.cpp)
 target_link_libraries(qwen4_ze_qsa_pair_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_qsa_pair_test ze_kernel_qsa_score_nvfp4 ze_kernel_qsa_score_nvfp4_pair ze_kernel_qsa_select)
+add_dependencies(qwen4_ze_qsa_pair_test ze_kernel_qsa_score_e4m3 ze_kernel_qsa_score_e4m3_pair ze_kernel_qsa_select)
 add_test(NAME qwen4_ze_qsa_pair COMMAND qwen4_ze_qsa_pair_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_qsa_pair PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_kv_test src/layers/kv_test.cpp)
@@ -1223,7 +1223,7 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m8 ze_kernel_screen ze_kernel_screen_pair ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m8 ze_kernel_moe_q4k_m8
   ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_gdn ze_kernel_hc_up_mix_row
-  ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_score_nvfp4_pair ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_dense_bf16_verify ze_kernel_ngram_draft)
+  ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_score_e4m3_pair ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_dense_bf16_verify ze_kernel_ngram_draft)
 add_executable(qwen4_ze_prefill_exact_check src/runner/prefill_exact_check.cpp)
 target_link_libraries(qwen4_ze_prefill_exact_check PRIVATE qwen4_ze)
 add_executable(qwen4_ze_packed_check src/speculation/packed_check.cpp)
@@ -1356,7 +1356,7 @@ target_link_libraries(vision_queue_test PRIVATE zero_serve)
 add_test(NAME vision_queue COMMAND vision_queue_test)
 set_tests_properties(vision_queue PROPERTIES TIMEOUT 20)
 foreach(kernel IN ITEMS vision_embed vision_attn_prep vision_qsa_keys vision_expert_rank
-                        vision_attn_prep_nvfp4 vision_qsa_keys_nvfp4 vision_attn_g8_rows8_nvfp4 vision_attn_qsa_rows8_nvfp4)
+                        vision_attn_prep_nvfp4 vision_qsa_keys_e4m3 vision_attn_g8_rows8_nvfp4 vision_attn_qsa_rows8_nvfp4)
   zero_ze_kernel(${kernel})
   add_dependencies(qwen4_ze ze_kernel_${kernel})
 endforeach()
@@ -1365,7 +1365,7 @@ add_dependencies(qwen4_ze_kv_attn_test ze_kernel_attn_g8 ze_kernel_attn_qsa
 add_executable(vision_gpu_test src/runner/vision_test.cpp)
 target_link_libraries(vision_gpu_test PRIVATE zero_ze qwen4_reference)
 add_dependencies(vision_gpu_test ze_kernel_vision_embed ze_kernel_vision_attn_prep ze_kernel_vision_qsa_keys
-                 ze_kernel_vision_attn_prep_nvfp4 ze_kernel_vision_qsa_keys_nvfp4)
+                 ze_kernel_vision_attn_prep_nvfp4 ze_kernel_vision_qsa_keys_e4m3)
 add_test(NAME vision_gpu COMMAND vision_gpu_test ${CMAKE_BINARY_DIR}/ze)
 set_tests_properties(vision_gpu PROPERTIES RUN_SERIAL TRUE)
 

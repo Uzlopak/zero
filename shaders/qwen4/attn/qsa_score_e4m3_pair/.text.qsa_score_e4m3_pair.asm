@@ -1,4 +1,4 @@
-// Two query rows share each pooled-key load/decode; all sums retain qsa_score_nvfp4's order.
+// Two query rows share each pooled-key load/decode; all sums retain qsa_score_e4m3's order.
 // E4M3 queries in FP32 have zero low halves: packing their upper halves is lossless.
 // The query vectors are repacked into contiguous SIMD8 BF16 operands. Mixed mul/mad
 // reads those exact values directly and accumulates in FP32; no value is rounded.

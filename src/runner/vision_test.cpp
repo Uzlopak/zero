@@ -9,7 +9,7 @@ namespace {
 // FP32 vision graph. A partial block straddles the previous chunk at slot 5.
 void packed_vision(ZeContext& ctx,const char* dir,Qwen4ZeKernel& prep,Qwen4ZeKernel& index) {
   auto packed=test_value(Qwen4ZeKernel::load(ctx,dir,"vision_attn_prep_nvfp4"));
-  auto sparse=test_value(Qwen4ZeKernel::load(ctx,dir,"vision_qsa_keys_nvfp4"));
+  auto sparse=test_value(Qwen4ZeKernel::load(ctx,dir,"vision_qsa_keys_e4m3"));
   for (auto k:{&packed,&sparse})
     test_require(!k->kernel.info().spill_bytes && k->kernel.info().registers==128,"packed vision kernel spilled");
   test_require(packed.kernel.info().subgroup_size==16 && sparse.kernel.info().subgroup_size==8,

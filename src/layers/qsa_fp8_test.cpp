@@ -1,8 +1,9 @@
-// The indexer's E4M3 kernels (qsa_keys_nvfp4, qsa_score_nvfp4) against the CPU codec and operations
+// The indexer's E4M3 kernels (qsa_keys_e4m3, qsa_score_e4m3) against the CPU codec and operations
 // (kv_nvfp4.hpp, qsa.hpp). Scores: every E4M3 byte but the NaNs decoded as pooled keys, and scored
 // with float queries. Keys: runs of one to four tokens over 76 positions, as the FP32 test: the raw key exact; the
 // query and the pooled key within one E4M3 step of the CPU's (the GPU's float math differs from the CPU's in the last
 // bits, which can flip a rounding), nearly all identical; then the GPU's scores over its own stored query and keys.
+#include "layers/attn.hpp"
 #include "reference/kv_nvfp4.hpp"
 #include "reference/qsa.hpp"
 #include "runner/kernel.hpp"
@@ -63,8 +64,8 @@ void neighbours(const std::string& what, float got, float want, uint32_t& differ
 int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_qsa_fp8_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
-  auto keys_kernel=test_value(Qwen4ZeKernel::load(*context,argv[1],"qsa_keys_nvfp4"));
-  auto score_kernel=test_value(Qwen4ZeKernel::load(*context,argv[1],"qsa_score_nvfp4"));
+  auto keys_kernel=test_value(Qwen4ZeKernel::load(*context,argv[1],qwen4_kv_kernel("qsa_keys",true).c_str()));
+  auto score_kernel=test_value(Qwen4ZeKernel::load(*context,argv[1],qwen4_kv_kernel("qsa_score",true).c_str()));
   std::mt19937 rng(11);
   const auto noise=[&](size_t n, float low, float high) {
     std::vector<float> v(n);
@@ -91,7 +92,7 @@ int main(int argc, char** argv) {
     auto q=upload(*context,query);
     steps(step,7,1);   // position 7 sees 2 blocks, more than the 1 kept
     auto batch=test_value(ZeBatch::create(*context,2));
-    test_ok(batch.add("qsa_score_nvfp4",score_kernel.kernel,{1,1,1},{128,1,1},
+    test_ok(batch.add("qsa_score_e4m3",score_kernel.kernel,{1,1,1},{128,1,1},
         {q,pooled,scores,ZeArg(step,16),u(1),u(2)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
@@ -110,9 +111,9 @@ int main(int argc, char** argv) {
   std::deque<ZeBatch> runs;
   for (uint32_t m=1;m<=4;++m) {
     auto& batch=runs.emplace_back(test_value(ZeBatch::create(*context,4)));
-    test_ok(batch.add("qsa_keys_nvfp4",keys_kernel.kernel,{m,1,1},{128,1,1},
+    test_ok(batch.add("qsa_keys_e4m3",keys_kernel.kernel,{m,1,1},{128,1,1},
         {q,k,keys,pooled,q_norm,k_norm,step,u(rope),u(budget)}));
-    test_ok(batch.add("qsa_score_nvfp4",score_kernel.kernel,{2,1,m},{128,1,1},
+    test_ok(batch.add("qsa_score_e4m3",score_kernel.kernel,{2,1,m},{128,1,1},
         {q,pooled,scores,ZeArg(step,16),u(budget),u(most)}));
     test_ok(batch.prepare());
   }

@@ -1,7 +1,7 @@
 ---
 version:         '1.73'
 kernels:
-  - name:            qsa_keys_nvfp4
+  - name:            qsa_keys_e4m3
     user_attributes:
       intel_reqd_sub_group_size: 8
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
@@ -149,7 +149,7 @@ kernels:
       work_group_walk_order_dimensions: [ 0, 0, 0 ]
       eu_thread_count: 8
 kernels_misc_info:
-  - name:            qsa_keys_nvfp4
+  - name:            qsa_keys_e4m3
     args_info:
       - index:           0
         name:            q

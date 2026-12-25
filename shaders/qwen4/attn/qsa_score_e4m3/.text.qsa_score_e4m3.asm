@@ -1,5 +1,5 @@
-// qsa_score_nvfp4: qsa_score over the NVFP4 mode's E4M3 pooled keys (source of truth; bootstrapped from
-// ../qsa_score_nvfp4.cl; see src/reference/qsa.hpp, src/layers/attn.hpp and qsa_keys_nvfp4). SIMD8, workgroup of 128
+// qsa_score_e4m3: qsa_score over the NVFP4 mode's E4M3 pooled keys (source of truth; bootstrapped from
+// ../qsa_score_e4m3.cl; see src/reference/qsa.hpp, src/layers/attn.hpp and qsa_keys_e4m3). SIMD8, workgroup of 128
 // (16 subgroups); grid x = groups striding over the blocks, z = token. For a token at position p that selects
 // (visible = (p + 1) / 4 > blocks): scores[token * stride + b] = sum over the 4 heads of max(q_h . key_b, 0) for
 // every b < visible, the heads added in order from 0.0. Subgroup s of group g takes blocks b = g * 16 + s, then

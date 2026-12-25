@@ -4,7 +4,7 @@
 // Lane l reads words l, l+8, l+16, l+24 in a SIMD8 block read: contiguous across lanes.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 #define HEADS 4
-// qsa_keys_nvfp4 emits E4M3 values in FP32: their low 16 bits are zero.
+// qsa_keys_e4m3 emits E4M3 values in FP32: their low 16 bits are zero.
 // Pack the upper halves without rounding, then restore the identical FP32 bits.
 uint2 pack_query(float4 x) {
   const uint4 bits=as_uint4(x);
@@ -21,7 +21,7 @@ float4 e4m3_value4(uint bytes) {
   return (float4)(e4m3_value(bytes), e4m3_value(bytes >> 8), e4m3_value(bytes >> 16), e4m3_value(bytes >> 24));
 }
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
-kernel void qsa_score_nvfp4_pair(global const float4* q, global const uint* pooled, global float* scores,
+kernel void qsa_score_e4m3_pair(global const float4* q, global const uint* pooled, global float* scores,
                               global const uint* steps, uint blocks, uint stride, uint tokens) {
   const uint token = get_group_id(2)*2, lane = get_sub_group_local_id();
   const uint raw0 = (steps[token*4]+1)/4;

@@ -1,7 +1,7 @@
 Id, Name, Section, Value, Type, Visibility, Binding
 0, UNDEF, UNDEF, 0, 0, 0, 0
-1, _entry, .text.vision_qsa_keys_nvfp4, 288, 0, 0, 0
-2, vision_qsa_keys_nvfp4, .text.vision_qsa_keys_nvfp4, 0, 2, 0, 0
+1, _entry, .text.qsa_keys_e4m3, 288, 0, 0, 0
+2, qsa_keys_e4m3, .text.qsa_keys_e4m3, 0, 2, 0, 0
 3, _entry, .text.Intel_Symbol_Table_Void_Program, 48, 0, 0, 0
 4, Intel_Symbol_Table_Void_Program, .text.Intel_Symbol_Table_Void_Program, 0, 2, 0, 0
 5, __INTEL_PATCH_CROSS_THREAD_OFFSET_OFF_R0, UNDEF, 0, 0, 0, 1

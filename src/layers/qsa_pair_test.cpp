@@ -79,9 +79,9 @@ int main(int argc, char** argv) {
   test_require(argc!=4 || quad || octa,"expected quad or octa");
   const uint32_t tile=octa?8:quad?4:2;
   auto ze=test_value(ZeContext::create());
-  auto scalar=test_value(Qwen4ZeKernel::load(*ze,argv[1],"qsa_score_nvfp4"));
+  auto scalar=test_value(Qwen4ZeKernel::load(*ze,argv[1],"qsa_score_e4m3"));
   auto select=test_value(Qwen4ZeKernel::load(*ze,argv[1],"qsa_select"));
-  auto pair=test_value(Qwen4ZeKernel::load(*ze,argv[1],argc>=3 ? argv[2] : "qsa_score_nvfp4_pair"));
+  auto pair=test_value(Qwen4ZeKernel::load(*ze,argv[1],argc>=3 ? argv[2] : "qsa_score_e4m3_pair"));
   const auto& info=pair.kernel.info();
   test_require((info.registers==128 || ((quad || octa) && info.registers==256)) && info.spill_bytes==0 && info.private_bytes==0 &&
       info.required_subgroup_size==8,"SIMD8, supported GRFs, no scratch");

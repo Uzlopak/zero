@@ -28,7 +28,7 @@ float e4m3_value(uint byte) {
   return (byte & 0x7Fu) == 0x7Fu ? NAN : (byte & 0x80u ? -value : value);
 }
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
-kernel void qsa_keys_nvfp4(global float* q, global const float* k, global float* keys, global uchar* pooled,
+kernel void qsa_keys_e4m3(global float* q, global const float* k, global float* keys, global uchar* pooled,
                      global const float* q_norm, global const float* k_norm, global const uint* step, uint rope,
                      uint blocks
 #ifdef VISION
