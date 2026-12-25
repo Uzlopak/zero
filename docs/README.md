@@ -42,6 +42,7 @@
 | [tool-calls.md](tool-calls.md) | Tool argument validation, JSON Schema profile and pending GPU constraints |
 | [inference-benchmark.md](inference-benchmark.md) | `zero bench`: llama-bench-style throughput, its timing and logits contracts |
 | [decode-performance.md](decode-performance.md) | Qwen4 decode tuning handoff, measured gains, failed experiments and parity checks |
+| [decode-unification.md](decode-unification.md) | Plan: check the NVFP4 decode path; leave f32 where it is |
 | [simd8-performance.md](simd8-performance.md) | Arc 140T kernel tuning, register budgets, measured gains and failed experiments |
 | [repeat-penalty.md](repeat-penalty.md) | Repetition, presence and frequency penalties for generation, serving and benchmarks |
 | [qwen4-plan.md](qwen4-plan.md) | Qwen4-35B-A3B on Level Zero: plan and status |
