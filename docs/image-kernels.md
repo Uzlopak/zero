@@ -146,6 +146,8 @@ stops after `dit_heads`, as only its keys and values are read again.
   `dit_attn_pack` reads them.
 - Positions: `dit_rope` writes a table of cos and sin once per image, for the text
   and for the image.
+- `dit_norm_pack` reserves 8 KB of SLM a group that it never uses. That limits the threads: each reads its row three
+  times, and with all threads at work the rows no longer fit the L2 cache.
 
 The DiT's weights are tiled once per image, one at a time, into host memory and copied
 from there to device memory. This starts as soon as the prompt is tokenized, beside the
