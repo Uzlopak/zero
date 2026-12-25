@@ -4,9 +4,7 @@
 
 namespace zero::qwen_image {
 Status TextGpu::State::record() {
-  const TextConfig& c=weights->config;
-  const uint32_t hidden=c.hidden, ffn=c.ffn, t=tokens, m16=(t+15)/16*16;
-  const uint32_t key_tiles=(t+15)/16*2, query_tiles=(t+7)/8, kv=c.kv_heads*c.head_dim;
+  const uint32_t hidden=weights->config.hidden, t=tokens;
   ZERO_CHECK(embed_run->add("text_embed",loaded[embed].kernel,{t,hidden/32,1},{8,1,1},
       {ids,*table,*x,ZeArg::u32(hidden)}));
   for (size_t set=0;set<sets.size();++set) ZERO_CHECK(record_layer(set));
