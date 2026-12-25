@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Memory bandwidth per kernel from the graphs that --trace-graph writes (labels: src/core/dispatch_label.cpp).
 # GB/s and the MB read and written come from the GPU's counters, so they cover weights, activations and KV.
-# A dispatch that runs beside others has no counters. Usage: trace_bandwidth.sh [-n ROWS] [-l GBS] FILE.mmd...
+# Record the graphs with ZET_ENABLE_METRICS=1 set, or there are no counters; a dispatch that runs beside others
+# has none either. On the Arc 140T also set LD_LIBRARY_PATH=$HOME/.local/opt/unitrace-arc140t/lib/arc140t: the
+# system's metrics library cannot make a query pool there. Usage: trace_bandwidth.sh [-n ROWS] [-l GBS] FILE.mmd...
 set -euo pipefail
 
 rows=20
@@ -21,7 +23,10 @@ shift $((OPTIND - 1))
 for file in "$@"; do
   [[ -f $file && -r $file ]] || { echo "${0##*/}: cannot read $file" >&2; exit 1; }
   awk -v rows="$rows" -v limit="$limit" -v file="$file" '
-    /^[ \t]*summary\["/ { title = $0; sub(/^[^"]*"/, "", title); sub(/<br\/>.*/, "", title) }
+    /^[ \t]*summary\["/ {
+      if (match($0, /no counters: [^<"]*/)) why = substr($0, RSTART, RLENGTH)  # asked for, but they did not start
+      title = $0; sub(/^[^"]*"/, "", title); sub(/<br\/>.*/, "", title)
+    }
     # One node is one dispatch of the recording: name<br/>..."MS ms x RUNS (...)"...<br/>bw=..GB/s (..) rd=..MB wr=..MB
     /^[ \t]*b[0-9]+d[0-9]+\["/ {
       label = $0; sub(/^[^"]*"/, "", label); sub(/"[^"]*$/, "", label)
@@ -64,10 +69,15 @@ for file in "$@"; do
         printf "  %s\n", best
       }
       if (more) printf "%5.1f%% in %d more kernels (-n 0 shows all)\n", 100 * more_ms / all, more
-      printf "\n%.0f%% of the kernel time is counted", 100 * all_counted / all
-      if (all_counted) printf ", at %.1f GB/s on average (%.0f%% of %.1f)",
-        all_weighted / all_counted, 100 * all_weighted / all_counted / limit, limit
-      printf ". MB are per call; - means no counters.\n"
+      if (all_counted)
+        printf "\n%.0f%% of the kernel time is counted, at %.1f GB/s on average (%.0f%% of %.1f). MB are per call; - means no counters.\n",
+          100 * all_counted / all, all_weighted / all_counted, 100 * all_weighted / all_counted / limit, limit
+      else {
+        printf "\nNo GB/s, because the graph has %s.\n",
+          why != "" ? why : "no hardware counters: record it with ZET_ENABLE_METRICS=1 set"
+        if (why ~ /QueryPool/)
+          print "On the Arc 140T, also set LD_LIBRARY_PATH=$HOME/.local/opt/unitrace-arc140t/lib/arc140t when recording."
+      }
     }
   ' "$file"
   if [[ $file != "${!#}" ]]; then echo; fi
