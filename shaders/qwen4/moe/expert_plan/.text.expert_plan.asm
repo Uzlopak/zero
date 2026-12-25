@@ -559,10 +559,29 @@ L6088:
         add (8|M0)               r13.1<2>:ud   r12.0<1;1,0>:ud   r4.7<0;1,0>:ud   {I@1}
         mov (8|M0)               r13.0<2>:d    r11.0<1;1,0>:d
         shl (8|M0)               r9.0<1>:d     r9.0<1;1,0>:d     2:w               {Compacted,$4.dst}
-        add (8|M0)               r9.0<1>:d     r9.0<1;1,0>:d     4096:w               {I@1}
-        send.slm (8|M0)          r10      r9      null:0  0x0            0x02100500           {A@1,$7} // wr:1+0, rd:1; load.slm.d32.a32
+// where[e] (at e*4) is zero only for an expert being loaded. r64 on are used nowhere above.
+        send.slm (8|M0)          r64      r9      null:0  0x0            0x02100500           {A@1,$5} // wr:1+0, rd:1; load.slm.d32.a32
+        add (8|M0)               r65.0<1>:d    r9.0<1;1,0>:d     4096:w               {A@1}
+        send.slm (8|M0)          r10      r65     null:0  0x0            0x02100500           {A@1,$7} // wr:1+0, rd:1; load.slm.d32.a32
         add (8|M0)               r10.0<1>:d    r10.0<1;1,0>:d    -1:w               {Compacted,$7.dst}
         send.ugm (8|M0)          null     r13     r10:1   0x0            0x04000584           {A@1,$8} // wr:2+1, rd:0; store.ugm.d32.a64
+// slots[16 + x] lists the cached routes, slots[32 + x] the loaded ones; ~0 is "not in this list".
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r64.0<1;1,0>:d    0:w               {$5.dst}
+(f0.0)  sel (8|M0)               r66.0<1>:d    r10.0<1;1,0>:d    -1:w               {A@1}
+(~f0.0) sel (8|M0)               r67.0<1>:d    r10.0<1;1,0>:d    -1:w               {A@1}
+        add (8|M0)               r68.0<1>:d    r28.0<1;1,0>:d    64:w               {A@1}
+        addc (8|M0)              r69.0<1>:ud   r4.6<0;1,0>:ud    r68.0<1;1,0>:ud    {AccWrEn,A@1}
+        mov (8|M0)               r70.0<1>:ud   acc0.0<1;1,0>:ud
+        add (8|M0)               r72.1<2>:ud   r70.0<1;1,0>:ud   r4.7<0;1,0>:ud     {A@1}
+        mov (8|M0)               r72.0<2>:d    r69.0<1;1,0>:d                       {A@1}
+        send.ugm (8|M0)          null     r72     r66:1   0x0            0x04000584           {A@1,$9} // wr:2+1, rd:0; store.ugm.d32.a64
+// A 64-bit address fills two registers (r72, r73), which the send above may still be reading.
+        add (8|M0)               r76.0<1>:d    r28.0<1;1,0>:d    128:w              {A@1}
+        addc (8|M0)              r77.0<1>:ud   r4.6<0;1,0>:ud    r76.0<1;1,0>:ud    {AccWrEn,A@1}
+        mov (8|M0)               r78.0<1>:ud   acc0.0<1;1,0>:ud
+        add (8|M0)               r80.1<2>:ud   r78.0<1;1,0>:ud   r4.7<0;1,0>:ud     {A@1}
+        mov (8|M0)               r80.0<2>:d    r77.0<1;1,0>:d                       {A@1}
+        send.ugm (8|M0)          null     r80     r67:1   0x0            0x04000584           {A@1,$10} // wr:2+1, rd:0; store.ugm.d32.a64
 L6288:
         join (8|M0)                          L6304
 L6304:

@@ -113,6 +113,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   names_.push_back(std::move(name));
   sections_.push_back(section_);
   waits_.push_back(wait);
+  skippable_.push_back(skipping_);
   weight_bytes_.push_back(weights);
   launch_.push_back(gate && !gate->on_gpu ? reinterpret_cast<const uint32_t*>(
       static_cast<const char*>(gate->args.mapped())+size_t(gate->used-1)*ZeGate::kStrideBytes) : nullptr);

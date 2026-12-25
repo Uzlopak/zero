@@ -24,6 +24,10 @@ struct ZeBatch::State {
   // without profiling execute the plain list.
   std::vector<ze_command_list_handle_t> plain,timed;
   uint32_t segment_size=0;
+  // A jump and its label must share a list: while a block is recorded, the list is not split.
+  bool pinned=false;
+  // Splits a list that is too full to take a short block.
+  [[nodiscard]] Status make_room();
   [[nodiscard]] Status open_lists();
   [[nodiscard]] Status close_lists(bool last);
   [[nodiscard]] Status next_step();

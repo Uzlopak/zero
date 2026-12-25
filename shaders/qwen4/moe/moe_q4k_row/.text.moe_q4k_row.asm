@@ -33,7 +33,11 @@ L0:
 // Eight rows share an interleaved block. The eight d halves and eight
 // dmin halves start at byte 0 and 16. Each of the next three words
 // per lane is a 32-byte plane. Each result row occupies 8192 bytes.
-(W)     shl (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 8:w {$0.dst}
+// A route id of ~0 is not part of this pass (expert_plan). The group shares Z, so all of it leaves.
+(W)     cmp (1|M0) (eq)f0.0 null<1>:d r6.0<0;1,0>:d -1:w {$0.dst}
+        sync.nop null {A@1}
+(W&f0.0) jmpi Lend
+(W)     shl (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 8:w {A@1}
 (W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud r3.3<0;1,0>:ud {A@1}
 (W)     mul (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 2304:uw {A@1}
 (W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud r2.4<0;1,0>:ud {A@1}

@@ -269,4 +269,26 @@ int main(int argc,char** argv) {
     test_require(lengths[0]==4 && !lengths[9] && !lengths[15] && lengths[16]+lengths[17]==3,
                  "priority changed list lengths or displaced the latest row");
   }
+  // One row's routes come apart into those already cached and those being loaded, for the two expert passes.
+  auto routed=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill));
+  auto picks=test_value(ZeBuffer::create(*ctx,64));
+  auto row=test_value(ZeBatch::create(*ctx,2,true));
+  test_ok(routed->record(row,0,picks,1));
+  test_ok(row.prepare());
+  const auto pass=[&](uint32_t first,uint32_t fresh) {
+    // Routes below `first` pick experts not seen before, from `fresh` on; the rest keep theirs.
+    for (uint32_t j=0;j<first;++j) picks.data<uint32_t>()[j]=fresh+j;
+    test_ok(row.run());
+    std::array<uint32_t,3*ExpertCache::route_words> words{};
+    test_ok(ctx->copy(words.data(),routed->slots().mapped(),sizeof words));
+    for (uint32_t j=0;j<8;++j) {
+      const uint32_t slot=words[j],cached=words[ExpertCache::route_words+j],missed=words[2*ExpertCache::route_words+j];
+      const bool miss=j<first;
+      test_require(slot<128,"a route has no slot");
+      test_require(cached==(miss?~0u:slot) && missed==(miss?slot:~0u),"a route is in the wrong expert pass");
+    }
+  };
+  pass(8,0);
+  pass(0,0);
+  pass(3,40);
 }

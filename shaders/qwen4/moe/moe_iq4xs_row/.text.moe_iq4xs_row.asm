@@ -75,9 +75,13 @@ Ltable:
 (W)     mov (1|M0) r42.1<1>:ud r40.3<0;1,0>:ud
 (W&f1.0) mov (1|M0) r42.0<1>:ud r40.6<0;1,0>:ud {A@1}
 (W&f1.0) mov (1|M0) r42.1<1>:ud r40.7<0;1,0>:ud {A@1}
+// A route id of ~0 is not part of this pass (expert_plan). The group shares Z, so all of it leaves.
+(W)     cmp (1|M0) (eq)f0.0 null<1>:d r96.0<0;1,0>:d -1:w {$4.dst}
+        sync.nop null {A@1}
+(W&f0.0) jmpi Lend
 // Four 64-byte headers precede each block's four 1024-byte panels.
 // Each strip has eight blocks.
-(W)     shl (1|M0) r3.0<1>:ud r96.0<0;1,0>:ud 4:w {$4.dst}
+(W)     shl (1|M0) r3.0<1>:ud r96.0<0;1,0>:ud 4:w {A@1}
 (W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud r2.6<0;1,0>:ud {A@1}
 (W)     mul (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud 34816:uw {A@1}
 (W)     mov (1|M0) r1.0<1>:ud r2.8<0;1,0>:ub

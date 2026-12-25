@@ -36,20 +36,25 @@ ZeBatch::Times ZeBatch::times_from(const std::vector<std::pair<uint64_t,uint64_t
   return times;
 }
 
+bool ZeBatch::skipped(size_t i) const {
+  return skippable_[i] && zeEventQueryStatus(state_->events[i])==ZE_RESULT_NOT_READY;
+}
+
 Result<ZeBatch::Times> ZeBatch::timings() const {
   ZERO_CHECK(usable());
   if (!profiled_) return failure("the last run was not profiled");
   const ZeContext& ctx=*state_->ctx;
   std::vector<std::pair<uint64_t,uint64_t>> spans;
-  for (auto event : state_->events) {
-    ze_kernel_timestamp_result_t stamp{};
-    ZERO_CHECK(ze_check(zeEventQueryKernelTimestamp(event,&stamp),"zeEventQueryKernelTimestamp"));
+  for (size_t i=0;i<state_->events.size();++i) {
+    ze_kernel_timestamp_result_t stamp{};  // empty for a jumped-over dispatch, which signals nothing
+    if (!skipped(i))
+      ZERO_CHECK(ze_check(zeEventQueryKernelTimestamp(state_->events[i],&stamp),"zeEventQueryKernelTimestamp"));
     spans.emplace_back(stamp.global.kernelStart,stamp.global.kernelEnd);
   }
   Times times=times_from(spans,ctx.timestamp_valid_bits(),ctx.timer_resolution_ns());
   // A zero grid still has a span (its launch), so a skipped dispatch shows in the gate, not the timestamps.
   for (size_t i=0;i<spans.size();++i)
-    times.dispatch_weight_bytes.push_back(launch_[i] && !launch_[i][0] ? 0 : weight_bytes_[i]);
+    times.dispatch_weight_bytes.push_back(skipped(i) || (launch_[i] && !launch_[i][0]) ? 0 : weight_bytes_[i]);
   return times;
 }
 }
@@ -61,7 +66,7 @@ Result<std::vector<DispatchCounters>> ZeBatch::counters() const {
   std::vector<DispatchCounters> out(names_.size());
   if (const ZeMetrics* metrics=state_->ctx->metrics())
     for (size_t i=0;i<names_.size();++i) {
-      if (!state_->counted[i] || (launch_[i] && !launch_[i][0])) continue;
+      if (!state_->counted[i] || skipped(i) || (launch_[i] && !launch_[i][0])) continue;
       ZERO_ASSIGN(read,metrics->read(state_->counted[i],state_->metric_scratch));
       out[i]=read;
     }

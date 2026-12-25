@@ -2,6 +2,8 @@
 #include "ze/batch.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <thread>
 
 using namespace zero;
 int main(int argc,char** argv) {
@@ -119,6 +121,64 @@ int main(int argc,char** argv) {
     test_require(calls.empty(),"hit requested service across list boundary");
     *input.data<uint32_t>()=0;
   }
+  // Work recorded between a request and its wait runs while the service does, and work after a miss is
+  // jumped over on a hit. The service sleeps, so the GPU's timestamps tell which side of it a dispatch ran.
+  auto seven=test_value(ZeBuffer::create(*ctx,4));
+  auto progress=test_value(ZeBuffer::create(*ctx,4));
+  *seven.data<uint32_t>()=7;
+  auto both=test_value(ZeBatch::create(*ctx,8,true));
+  test_require(!ordinary.if_missed(hit,[]{return Status{};}),"ordinary list accepted a skip");
+  test_ok(both.add("predicate",copy,{1,1,1},{128,1,1},{input,hit,ZeArg::u32(1),ZeArg::u32(0)}));
+  bool drain=false;
+  constexpr auto read_time=std::chrono::milliseconds(100);
+  test_ok(both.on_miss(hit,[&]()->Status {
+    calls.push_back(0);
+    if (fail) return failure("read failed",ErrorCode::io);
+    std::this_thread::sleep_for(read_time);
+    *reply.data<uint32_t>()=5;
+    return {};
+  },[&]{return drain;},[&]{
+    return both.add("during",copy,{1,1,1},{128,1,1},{seven,progress,ZeArg::u32(1),ZeArg::u32(0)});
+  }));
+  test_ok(both.if_missed(hit,[&]{
+    return both.add("after",copy,{1,1,1},{128,1,1},{reply,output,ZeArg::u32(1),ZeArg::u32(0)});
+  }));
+  test_ok(both.add("always",copy,{1,1,1},{128,1,1},{progress,output,ZeArg::u32(1),ZeArg::u32(1)}));
+  test_ok(both.prepare());
+  for (bool profile:{false,true}) for (bool pause:{false,true}) for (uint32_t cached:{1u,0u,1u}) {
+    drain=pause;
+    *input.data<uint32_t>()=cached;
+    *progress.data<uint32_t>()=0;
+    *reply.data<uint32_t>()=0;
+    std::fill_n(output.data<uint32_t>(),4,0u);
+    calls.clear(); fail=false;
+    test_ok(both.run(profile));
+    test_require(calls.size()==(cached?0u:1u),"wrong requests around overlapped work");
+    test_require(output.data<uint32_t>()[1]==7,"a dispatch around the skip was lost");
+    test_require(output.data<uint32_t>()[0]==(cached?0u:5u),"the work after a miss ran on the wrong side");
+    if (profile) {
+      const auto times=test_value(both.timings());
+      test_require(times.dispatch_ms.size()==4 && (times.dispatch_ms[2]>0)==!cached,"wrong timing of skipped work");
+      test_require(times.dispatch_start_ms[1]<50,"the dispatch before the wait did not run beside the service");
+      test_require(cached || times.dispatch_start_ms[2]>=double(read_time.count()),"missed work did not wait");
+      test_require(test_value(both.counters()).size()==4,"counters of skipped work failed");
+    }
+  }
+  // A failed service skips the work after the miss, and the next run is whole again.
+  drain=false; fail=true;
+  *input.data<uint32_t>()=0;
+  std::fill_n(output.data<uint32_t>(),4,0u);
+  test_require(!both.run() && !output.data<uint32_t>()[0],"failed service ran the work after the miss");
+  fail=false;
+  *progress.data<uint32_t>()=0;
+  test_ok(both.run());
+  test_require(output.data<uint32_t>()[0]==5,"failed service prevented the next run");
+  // Branches do not nest: the request and its wait are one block.
+  auto nested=test_value(ZeBatch::create(*ctx,8,true));
+  test_require(!nested.on_miss(hit,[]{return Status{};},{},[&]{return nested.on_miss(hit,[]{return Status{};});}),
+               "a request inside a request was accepted");
+  *input.data<uint32_t>()=0;
+  calls.clear();
   // Destruction must release a pending GPU wait without invoking a callback.
   test_ok(batch.start());
   batch=std::move(ordinary);

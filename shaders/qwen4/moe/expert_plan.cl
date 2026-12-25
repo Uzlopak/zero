@@ -1,7 +1,9 @@
 // One group per layer. One-based slots and expert owners reserve zero for
 // overflow and empty slots. rows=0 takes moe_group counts, otherwise routes.
 // state holds owner and last-use clock by slot. The host marks disabled slots
-// between submissions. Only expert_fill publishes a new owner.
+// between submissions. Only expert_fill publishes a new owner. One row of routes
+// gets three lists of 16 in slots: every route's slot, the cached ones and the
+// ones being loaded, ~0 where a route is not in the list.
 __attribute__((intel_reqd_sub_group_size(8)))
 kernel void expert_plan(global const uint* input, global uint* state, global uint* plan,
                         global uint* slots, global uint* hit, global uint* mail,
@@ -56,5 +58,10 @@ kernel void expert_plan(global const uint* input, global uint* state, global uin
   }
   barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);
   if (count && slot) state[256+slot-1]=state[512];
-  if (rows==1 && x<used) slots[x]=mapped[input[x]]-1;
+  if (rows==1 && x<used) {
+    uint e=input[x], at=mapped[e]-1;
+    slots[x]=at;
+    slots[16+x]=where[e] ? at : ~0u;  // where[e] is zero only for an expert being loaded
+    slots[32+x]=where[e] ? ~0u : at;
+  }
 }

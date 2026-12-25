@@ -10,9 +10,16 @@ class ZeConditional {
  public:
   [[nodiscard]] static Result<std::unique_ptr<ZeConditional>> create(ZeContext&);
   ~ZeConditional();
-  [[nodiscard]] Status append(ze_command_list_handle_t plain, ze_command_list_handle_t timed,
-                              const ZeBuffer& hit, std::function<Status()> service,
-                              std::function<bool()> needs_idle,size_t next_list);
+  // Jumps over the request when `hit` is 1. What follows runs while the host serves, until await() waits for
+  // the reply, jumping the same way. A service that needs a drained queue continues at next_list.
+  [[nodiscard]] Status request(ze_command_list_handle_t plain, ze_command_list_handle_t timed,
+                               const ZeBuffer& hit, std::function<Status()> service,
+                               std::function<bool()> needs_idle);
+  [[nodiscard]] Status await(ze_command_list_handle_t plain, ze_command_list_handle_t timed,
+                             const ZeBuffer& hit, size_t next_list);
+  // Jumps over what follows, until land(), when `hit` is 1.
+  [[nodiscard]] Status skip(ze_command_list_handle_t plain, ze_command_list_handle_t timed, const ZeBuffer& hit);
+  [[nodiscard]] Status land(ze_command_list_handle_t plain, ze_command_list_handle_t timed);
   [[nodiscard]] Status guard(ze_command_list_handle_t list);
   [[nodiscard]] Status close(ze_command_list_handle_t list,bool last);
   [[nodiscard]] Status reset();
@@ -33,6 +40,8 @@ class ZeConditional {
   ze_result_t (ZE_APICALL *jump_)(ze_command_list_handle_t,Label*,Operand*){};
   [[nodiscard]] Result<Label*> label(ze_command_list_handle_t, const std::string& name);
   [[nodiscard]] Status process();
+  [[nodiscard]] Status jump_if(ze_command_list_handle_t, const std::string& name, const ZeBuffer& hit);
+  uint32_t skips_=0;
   struct Service {
     std::function<Status()> run;
     std::function<bool()> needs_idle;

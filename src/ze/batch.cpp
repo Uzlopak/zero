@@ -84,23 +84,61 @@ Status ZeBatch::use(ZeBatchResource& resource) {
   return {};
 }
 
-Status ZeBatch::on_miss(const ZeBuffer& hit,std::function<Status()> service,std::function<bool()> needs_idle) {
+Status ZeBatch::predicated(const ZeBuffer& hit) const {
   ZERO_CHECK(usable());
   if (prepared_) return failure("batch is already prepared");
   if (!state_->conditional) return failure("on_miss requires a conditional batch");
-  if (!service || !hit.mapped() || hit.size()<4 || reinterpret_cast<uintptr_t>(hit.mapped())%4)
-    return failure("on_miss requires a service and an aligned predicate word");
-  broken_=true;
-  ZERO_CHECK(state_->next_step());
-  ZERO_CHECK(state_->flush_device());
+  if (!hit.mapped() || hit.size()<4 || reinterpret_cast<uintptr_t>(hit.mapped())%4)
+    return failure("on_miss requires an aligned predicate word");
+  if (state_->pinned) return failure("on_miss and if_missed blocks do not nest");
+  return {};
+}
+
+Status ZeBatch::on_miss(const ZeBuffer& hit,std::function<Status()> service,std::function<bool()> needs_idle,
+                        std::function<Status()> during) {
+  ZERO_CHECK(predicated(hit));
+  if (!service) return failure("on_miss requires a service");
+  State& state=*state_;
   const bool split=bool(needs_idle);
-  ZERO_CHECK(state_->conditional->append(state_->plain.back(),state_->timed.back(),hit,
-                                         std::move(service),std::move(needs_idle),state_->plain.size()));
-  if (split) {
-    ZERO_CHECK(state_->close_lists(false));
-    ZERO_CHECK(state_->open_lists());
-    state_->segment_size=0;
+  broken_=true;
+  ZERO_CHECK(state.make_room());
+  ZERO_CHECK(state.flush_device());
+  ZERO_CHECK(state.conditional->request(state.plain.back(),state.timed.back(),hit,std::move(service),
+                                        std::move(needs_idle)));
+  broken_=false;
+  if (during) {
+    state.pinned=true;
+    const Status recorded=during();
+    state.pinned=false;
+    if (!recorded) broken_=true;
+    ZERO_CHECK(recorded);
   }
+  broken_=true;
+  ZERO_CHECK(state.conditional->await(state.plain.back(),state.timed.back(),hit,state.plain.size()));
+  if (split) {
+    ZERO_CHECK(state.close_lists(false));
+    ZERO_CHECK(state.open_lists());
+    state.segment_size=0;
+  }
+  broken_=false;
+  return {};
+}
+
+Status ZeBatch::if_missed(const ZeBuffer& hit,std::function<Status()> record) {
+  ZERO_CHECK(predicated(hit));
+  if (!record) return failure("if_missed requires dispatches to record");
+  State& state=*state_;
+  broken_=true;
+  ZERO_CHECK(state.make_room());
+  ZERO_CHECK(state.conditional->skip(state.plain.back(),state.timed.back(),hit));
+  broken_=false;
+  state.pinned=skipping_=true;
+  const Status recorded=record();
+  state.pinned=skipping_=false;
+  if (!recorded) broken_=true;
+  ZERO_CHECK(recorded);
+  broken_=true;
+  ZERO_CHECK(state.conditional->land(state.plain.back(),state.timed.back()));
   broken_=false;
   return {};
 }
@@ -148,10 +186,20 @@ Status ZeBatch::State::close_lists(bool last) {
   return {};
 }
 
+Status ZeBatch::State::make_room() {
+  if (segment_size>96) {
+    ZERO_CHECK(close_lists(false));
+    ZERO_CHECK(open_lists());
+    segment_size=0;
+  }
+  ++segment_size;
+  return {};
+}
+
 Status ZeBatch::State::next_step() {
   // Intel's experimental labels patch offsets within a single native command buffer. Leave
   // ample room for timed dispatches and branches in its 1 MiB default. Submit all lists together.
-  if (conditional && ++segment_size>128) {
+  if (conditional && ++segment_size>128 && !pinned) {
     ZERO_CHECK(close_lists(false));
     ZERO_CHECK(open_lists());
     segment_size=1;

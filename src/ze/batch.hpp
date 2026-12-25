@@ -112,8 +112,12 @@ class ZeBatch {
   // On 0, finish() invokes service before the next dispatch. Failure skips the rest of the list.
   // When needs_idle requests it, drain the queue before service and resume at
   // the following list. This permits mapping device pages between submissions.
+  // `during` records dispatches between the request and its wait: they run on a hit too, and on a miss while
+  // the host serves. A drained service starts after them.
   [[nodiscard]] Status on_miss(const ZeBuffer& hit, std::function<Status()> service,
-                               std::function<bool()> needs_idle={});
+                               std::function<bool()> needs_idle={}, std::function<Status()> during={});
+  // The dispatches `record` adds are jumped over when the word is 1. Neither block holds another.
+  [[nodiscard]] Status if_missed(const ZeBuffer& hit, std::function<Status()> record);
   [[nodiscard]] Status use(ZeBatchResource&);
   // Keep captured storage alive through every replay and the final queue drain.
   [[nodiscard]] Status retain(const ZeContext&,std::shared_ptr<const void> storage);
@@ -159,11 +163,16 @@ class ZeBatch {
   struct State;
   ZeBatch() = default;
   [[nodiscard]] Status usable() const;  // not moved from, and no add() failed half way
+  [[nodiscard]] Status predicated(const ZeBuffer& hit) const;
+  // A dispatch that was jumped over in the last profiled run.
+  [[nodiscard]] bool skipped(size_t i) const;
   std::unique_ptr<State> state_;
   std::vector<std::string> names_;
   std::string section_;
   std::vector<std::string> sections_;
   std::vector<bool> waits_;
+  std::vector<bool> skippable_;  // per dispatch: recorded inside if_missed()
+  bool skipping_=false;
   std::vector<uint64_t> weight_bytes_;
   std::vector<DispatchLaunch> shapes_;  // for --trace-graph
   std::vector<const uint32_t*> launch_;  // a host gate's launch arguments for the dispatch, else null

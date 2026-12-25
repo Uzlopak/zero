@@ -28,6 +28,9 @@ class ExpertCache final : private ZeBatchResource {
  public:
   ~ExpertCache();
   static constexpr size_t plan_bytes=769*sizeof(uint32_t);
+  // A one-row plan writes three slot lists, each this many words: every route, the cached ones and the ones
+  // being loaded (expert_plan). A route a list does not hold is ~0 there, and the expert kernels skip it.
+  static constexpr uint32_t route_words=16;
   using Place=std::function<Status(uint32_t,std::span<const uint32_t>,std::span<ExpertTarget>)>;
   using Fill=std::function<Status(uint32_t,std::span<const uint32_t>,std::span<uint8_t>)>;
   [[nodiscard]] static Result<uint64_t> startup_bytes(const Qwen4Config&,uint32_t layers,uint32_t capacity,bool direct=false);
@@ -36,14 +39,19 @@ class ExpertCache final : private ZeBatchResource {
   bool direct() const { return bool(place_); }
   // With rows=0 each expert has a priority (normally its count), zero if idle.
   // Otherwise input contains rows of [ids, weights].
+  // `during` records work that runs while missing experts are loaded, on the cached() routes among it, and
+  // `after` the work that runs once they are, on the missed() routes; `after` is skipped without a miss.
   [[nodiscard]] Status record(ZeBatch&,uint32_t layer,const ZeBuffer& input,uint32_t rows,
-                              const ZeBuffer* saved_plan=nullptr);
+                              const ZeBuffer* saved_plan=nullptr,std::function<Status()> during={},
+                              std::function<Status()> after={});
   // After tiling, put cached lists in the second half of these buffers, in
   // slot order. Leave only overflow in the first half, in logical order.
   [[nodiscard]] Status split(ZeBatch&,const ZeBuffer& counts,const ZeBuffer& starts,
                              const ZeBuffer& order,uint32_t rows,const ZeBuffer* saved_plan=nullptr);
   ExpertPlanes planes(uint32_t layer,bool scalar) const;
   const ZeBuffer& slots() const { return slots_; }
+  ZeArg cached() const { return ZeArg(slots_,route_words*sizeof(uint32_t)); }
+  ZeArg missed() const { return ZeArg(slots_,2*route_words*sizeof(uint32_t)); }
   uint32_t capacity() const { return capacity_; }
   ExpertReads reads() const { return {requests_,loads_->cache_loads.load(std::memory_order_relaxed)}; }
   std::shared_ptr<const ExpertLoadMetrics> load_metrics() const { return loads_; }

@@ -216,6 +216,36 @@ int main(int argc, char** argv) {
       test_require(std::all_of(end,end+width,[](uint16_t x){return x==0;}),
           "direct gate/up wrote past the last route");
       same("direct down outputs",got_down,expected_down);
+
+      // expert_plan marks a route that is not in a pass with ~0. The kernels leave its rows alone, and two
+      // passes over complementary lists write what one pass over every route writes.
+      std::vector<uint32_t> cached(routes.begin(),routes.begin()+used), missed=cached;
+      for (uint32_t slot=0;slot<used;++slot) (slot%3?cached:missed)[slot]=~0u;
+      const auto first_ids=upload(cached), second_ids=upload(missed);
+      std::vector<uint8_t> whole(got.size()), whole_down(got_down.size());
+      test_ok(context->copy(whole.data(),got.mapped(),got.size()));
+      test_ok(context->copy(whole_down.data(),got_down.mapped(),got_down.size()));
+      for (const auto* out:{&got,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));
+      for (const auto* pass:{&first_ids,&second_ids}) {
+        auto split=test_value(ZeBatch::create(*context,2));
+        test_ok(split.add("joint row",gate_row.kernel,{1,width/32,used},{64,1,1},
+            {input,gate_weights,*pass,up_weights,got}));
+        test_ok(split.add("down row",down_row.kernel,{hidden/32,1,used},{32,1,1},
+            {got,down_weights,*pass,got_down}));
+        test_ok(split.prepare());
+        test_ok(split.run());
+        if (pass!=&first_ids) continue;
+        test_ok(context->copy(readback.mapped(),got_down.mapped(),got_down.size()));
+        for (uint32_t slot=0;slot<used;++slot) {
+          const auto* row=readback.data<uint32_t>()+size_t(slot)*hidden;
+          const bool wrote=std::any_of(row,row+hidden,[](uint32_t x){return x!=0;});
+          test_require(wrote==(cached[slot]!=~0u),"a route outside the pass was not left alone");
+        }
+      }
+      std::vector<uint8_t> parts(got.size()), parts_down(got_down.size());
+      test_ok(context->copy(parts.data(),got.mapped(),got.size()));
+      test_ok(context->copy(parts_down.data(),got_down.mapped(),got_down.size()));
+      test_require(parts==whole && parts_down==whole_down,"two passes differ from one");
     }
     const size_t active=size_t(tokens)*used*hidden;
     for (size_t i=0;i<active;++i)

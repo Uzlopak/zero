@@ -472,25 +472,39 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     if (pending && pending->route_log_)
       ZERO_CHECK(batch.add("route_log",pending->kernels_.at("route_log").kernel,
           {(live*2*used+127)/128,1,1},{128,1,1},{routes,*pending->route_log_,u(live*2*used),u(i*live*2*used)},false));
+    const auto shared_expert=[&]()->Status {
+      ZERO_CHECK(xmx(*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
+      ZERO_CHECK(xmx(*su.words,*su.scales,buffer("s_up"),hidden,shared));
+      ZERO_CHECK(pack(buffer("s_gate"),buffer("s_up"),shared,7));  // SiLU(gate) * up
+      return xmx(*sd.words,*sd.scales,buffer("shared"),shared,hidden);
+    };
     if (direct) {
-      // One row always fits in the cache. Use its physical slots for weight
-      // lookup and leave the logical routes and weights intact for moe_sum.
-      if (cache) ZERO_CHECK(cache->record(batch,i,routes,1));
-      const auto& ids=cache?cache->slots():routes;
       // One launch packs the row for both expert projections: INT16 tiles for Q8_0, FP16 words for IQ4_XS.
-      if (hidden==2048 && kernels_.contains("pack_decode"))
-        ZERO_CHECK(add("pack_decode",{hidden/512,1,1},128,
-            {buffer("mixed"),tiles,buffer("x16_tiles"),u(hidden/32),u(m)}));
-      else {
+      const auto pack_row=[&]()->Status {
+        if (hidden==2048 && kernels_.contains("pack_decode"))
+          return add("pack_decode",{hidden/512,1,1},128,
+              {buffer("mixed"),tiles,buffer("x16_tiles"),u(hidden/32),u(m)});
         ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5,false));
-        ZERO_CHECK(add("f16_pack",{hidden/256,1,1},128,
-            {buffer("mixed"),buffer("mixed"),buffer("x16_tiles"),buffer("x16lo"),u(0)}));
-      }
-      ZERO_CHECK(add("moe_iq4xs_row",{1,w/32,used},64,
-          {buffer("x16_tiles"),*gate,ids,*up,buffer("slot_tiles")}));
-      // Group Z writes in route order, independently of the shared expert.
-      ZERO_CHECK(add("moe_q4k_row",{hidden/32,1,used},32,
-          {buffer("slot_tiles"),*down,ids,buffer("outputs")},false));
+        return add("f16_pack",{hidden/256,1,1},128,
+            {buffer("mixed"),buffer("mixed"),buffer("x16_tiles"),buffer("x16lo"),u(0)});
+      };
+      // Group Z writes in route order, independently of the shared expert and of the other routes.
+      const auto routed_experts=[&](const ZeArg& ids,bool wait)->Status {
+        ZERO_CHECK(add("moe_iq4xs_row",{1,w/32,used},64,{buffer("x16_tiles"),*gate,ids,*up,buffer("slot_tiles")}));
+        return add("moe_q4k_row",{hidden/32,1,used},32,{buffer("slot_tiles"),*down,ids,buffer("outputs")},wait);
+      };
+      // One row always fits in the cache. Its physical slots look up the weights; the logical routes stay as
+      // they are for moe_sum. While missing experts are read, the cached routes and the shared expert run.
+      if (cache)
+        return cache->record(batch,i,routes,1,nullptr,
+            [&]()->Status {
+              ZERO_CHECK(pack_row());
+              ZERO_CHECK(routed_experts(cache->cached(),false));
+              return shared_expert();
+            },
+            [&]{ return routed_experts(cache->missed(),true); });
+      ZERO_CHECK(pack_row());
+      ZERO_CHECK(routed_experts(routes,false));
     } else if (defer_experts) {
       ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
     } else {
@@ -547,10 +561,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       if (!cache || live>1) ZERO_CHECK(project_lists(planes,n,0));
       if (cache) ZERO_CHECK(project_lists(cache->planes(i,true),cache->capacity(),n*4));
     }
-    ZERO_CHECK(xmx(*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
-    ZERO_CHECK(xmx(*su.words,*su.scales,buffer("s_up"),hidden,shared));
-    ZERO_CHECK(pack(buffer("s_gate"),buffer("s_up"),shared,7));  // SiLU(gate) * up
-    return xmx(*sd.words,*sd.scales,buffer("shared"),shared,hidden);
+    return shared_expert();
   };
 
   ZERO_CHECK(connect(p+"hc_attn",hc.prepared(i),p+"hc_ffn",
