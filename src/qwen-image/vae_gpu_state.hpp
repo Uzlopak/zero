@@ -9,7 +9,7 @@
 
 namespace zero::qwen_image {
 struct VaeRecorder {
-  enum Kernel { conv, prep, dup, latent, rgba, pack, scores, softmax, values, border, conv_prep, down, kernels };
+  enum Kernel { conv, prep, dup, latent, rgba, pack, scores, softmax, values, border, conv_prep, down, prep_down, conv_down, kernels };
   ZeContext* context{};
   std::vector<Qwen4ZeKernel> loaded;
   std::map<std::string,ZeBuffer> buffers;  // ZeArg keeps their addresses, which a map does not move

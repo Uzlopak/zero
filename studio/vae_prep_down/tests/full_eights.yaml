@@ -1,0 +1,13 @@
+# 32 x 4 pixels, 16 channels: a half width of 16, where the even columns need one more eight for their zero.
+name: vae_prep_down-full-eights
+reference: vae_prep_down
+elements: 2048
+buffers:
+  x: {bytes: 13056, fill: noise}
+  y: {bytes: 7680}
+stages:
+  - kernel: vae_prep_down
+    grid: [3, 6, 1]
+    group: [8, 1, 1]
+    args: [x, y, 16, 4, 1, 34, 24, 40]
+outputs: [y]

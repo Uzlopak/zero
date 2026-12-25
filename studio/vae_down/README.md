@@ -7,6 +7,6 @@ The shortcut of the VAE encoder's downsampling blocks. Step 0 writes the mean of
 - Timed 2026-12-25 at the encoder's first halving, 96 channels from 1024x1024 (`bench/`, three runs of 20): the mean 7.33 ms at 69 GB/s,
   the add 5.89 ms. The add reads only every second row of x, so it moves 404 MB, also 69 GB/s. Both are at the memory limit: a better
   kernel cannot be faster.
-- What could go is the work itself. `vae_down`'s add keeps every second row and column of a convolution computed at full size, at all four
-  halvings. A strided convolution that adds the shortcut itself would compute a quarter as much and drop the add. Not built: the whole
-  encoder takes about 0.62 s of an edit of about a minute, and the convolution is only a part of that.
+- The engine no longer runs step 1, the add. Its full-size convolution and this add were replaced by `vae_prep_down` and
+  `vae_conv_down`, a convolution with stride 2 that adds the shortcut itself ([vae_conv_down](../vae_conv_down/README.md)).
+  The kernel keeps the step, and `tests/add.yaml` still checks it.

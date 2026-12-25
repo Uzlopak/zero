@@ -13,7 +13,8 @@ The order for one Qwen-Image 2.1 Turbo image, as recorded by
 - Every dispatch waits for the one before it. None overlap, not even Q, K and V.
 - Kernels are in `shaders/qwen-image/{text,dit,vae}/`. `dit_rows` and `dit_attn` also
   serve the text encoder; `dit_attn` runs only there.
-- The DiT, `text_gemm`, `vae_conv`, `vae_prep` and `vae_conv_prep` kernels are written by hand and have no `.cl`.
+- The DiT, `text_gemm`, `vae_conv`, `vae_conv_down`, `vae_prep`, `vae_prep_down` and `vae_conv_prep` kernels are
+  written by hand and have no `.cl`.
 
 One 1024×1024 image, 8 steps, GPU time from `--trace-graph` (2026-12-24). The image
 is the same, byte for byte:
@@ -226,7 +227,7 @@ all pictures.
 ### VAE encoder, once per picture
 
 From pixels to the reference latent ([vae_encoder_gpu.cpp](../src/qwen-image/vae_encoder_gpu.cpp)). It takes
-about 0.62 s for a 1024×1024 picture.
+about 0.6 s for a 1024×1024 picture.
 
 | # | Kernel | Purpose |
 |---:|---|---|
@@ -242,8 +243,8 @@ Each downsampling stage:
 |---:|---|---|
 | 1 | `vae_down`, mean | Shortcut: the mean of each 2×2 square. The last stage copies with `vae_prep` instead |
 | 2 | 2 residual blocks | As in the decoder |
-| 3 | `vae_prep`, `vae_conv` | 3×3 convolution at full size |
-| 4 | `vae_down`, add | Add its odd rows and columns to the shortcut. The other three quarters are not used |
+| 3 | `vae_prep_down` | Copy to FP16, the even columns of a row apart from the odd ones |
+| 4 | `vae_conv_down` | 3×3 convolution with stride 2, added to the shortcut |
 
 The last stage does not halve: a 1×1 `vae_conv` adds its shortcut.
 

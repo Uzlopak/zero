@@ -7,12 +7,38 @@ struct VaeEncoderGpu::State : VaeRecorder {
   uint32_t height{}, width{};
   ZeBuffer picture;  // shared: the first convolution's FP16 input
   [[nodiscard]] Status record(const VaeEncoder&, const Conv& input, const Conv& moments);
-  [[nodiscard]] Status halve(const ZeBuffer& x, const Planes& in, ZeBuffer& y, const Planes& out, uint32_t temporal, uint32_t step) {
+  // y = the means of the 2x2 squares of x (vae_down, step 0), the shortcut around a halving block.
+  [[nodiscard]] Status halve(const ZeBuffer& x, const Planes& in, ZeBuffer& y, const Planes& out, uint32_t temporal) {
     return dispatch("vae_down",down,{(out.width+7)/8,out.height,out.groups()},
         {x,y,ZeArg::u32(in.stride()),ZeArg::u32(in.plane()),ZeArg::u32(out.stride()),ZeArg::u32(out.plane()),
-         ZeArg::u32(temporal),ZeArg::u32(step)});
+         ZeArg::u32(temporal),ZeArg::u32(0)});
   }
+  [[nodiscard]] Status add_halved(const std::string& name, const Conv&, const ZeBuffer& x, const Planes& in,
+                                  ZeBuffer& y, const Planes& out);
 };
+
+// y += the 3x3 convolution of x with stride 2, padded below and to the right, x and y FP32. vae_prep_down writes its FP16
+// input with the even and the odd columns apart, so that each column tap of vae_conv_down reads neighbouring pixels.
+Status VaeEncoderGpu::State::add_halved(const std::string& name, const Conv& c, const ZeBuffer& x, const Planes& in,
+                                        ZeBuffer& y, const Planes& out) {
+  if (c.kernel!=3 || c.inputs!=in.channels || c.outputs!=out.channels || in.channels%16 ||
+      in.height!=out.height*2 || in.width!=out.width*2)
+    return failure("Qwen-Image VAE: unsupported downsampling convolution",ErrorCode::unsupported);
+  ZERO_ASSIGN(packed,pack_conv(c));
+  ZERO_ASSIGN(weights,upload(name+".weight",packed.weights.data(),packed.weights.size()*sizeof(_Float16)));
+  ZERO_ASSIGN(bias,upload(name+".bias",packed.bias.data(),packed.bias.size()*sizeof(float)));
+  // Columns a row of a group: `odd` even ones, the picture's and at least one zero, then the odd ones; both in eights.
+  const uint32_t odd=(out.width/8+1)*8, stride=odd+(out.width+7)/8*8;
+  ZERO_ASSIGN(split,activations->take(size_t(in.height+2)*in.groups()*stride*32));
+  ZERO_CHECK(dispatch("vae_prep_down",prep_down,{odd/8,in.height+2,in.groups()},
+      {x,*split,ZeArg::u32(out.width),ZeArg::u32(in.height),ZeArg::u32(in.groups()),ZeArg::u32(in.plane()),
+       ZeArg::u32(odd),ZeArg::u32(stride)}));
+  const ConvGrid grid=conv_grid(out.height,out.width,out.groups());
+  ZERO_CHECK(dispatch("vae_conv_down",conv_down,grid.groups,
+      {*split,*weights,*bias,y,ZeArg::u32(out.width),ZeArg::u32(out.height),ZeArg::u32(stride),ZeArg::u32(in.groups()),
+       ZeArg::u32(out.groups()),ZeArg::u32(odd),ZeArg::u32(out.plane()),ZeArg::u32(grid.chunk)},ConvGrid::threads*8));
+  return release(split);
+}
 
 namespace {
 Conv identity(uint32_t channels) {
@@ -63,7 +89,7 @@ Status VaeEncoderGpu::State::record(const VaeEncoder& v, const Conv& input, cons
         return failure("Qwen-Image VAE: unsupported downsampling shortcut",ErrorCode::unsupported);
       ZERO_ASSIGN(made,acquire(smaller,4));
       shortcut=made;
-      ZERO_CHECK(halve(*stream,start,*shortcut,smaller,block.temporal,0));
+      ZERO_CHECK(halve(*stream,start,*shortcut,smaller,block.temporal));
     } else {
       if (start.channels!=outputs) return failure("Qwen-Image VAE: unsupported shortcut",ErrorCode::unsupported);
       ZERO_ASSIGN(made,prepare(name+".shortcut",Prep::copy,*stream,start,{}));
@@ -74,11 +100,7 @@ Status VaeEncoderGpu::State::record(const VaeEncoder& v, const Conv& input, cons
       stream=next;
     }
     if (halves) {
-      ZERO_ASSIGN(plain,prepare(name+".plain",Prep::copy,*stream,shape,{}));
-      // The stream's buffer takes the full-size convolution, of which every second value is kept.
-      ZERO_CHECK(convolve(name+".resample",block.resample,*plain,shape,*stream,false));
-      ZERO_CHECK(release(plain));
-      ZERO_CHECK(halve(*stream,shape,*shortcut,smaller,1,1));
+      ZERO_CHECK(add_halved(name+".resample",block.resample,*stream,shape,*shortcut,smaller));
       ZERO_CHECK(release(stream));
       stream=shortcut;
       shape=smaller;

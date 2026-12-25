@@ -8,7 +8,8 @@ namespace zero::qwen_image {
 Status VaeRecorder::load(ZeContext& in, const std::string& directory) {
   context=&in;
   constexpr std::array<const char*,kernels> names{"vae_conv","vae_prep","vae_dup","vae_latent","vae_rgba",
-      "vae_attn_pack","vae_attn_scores","vae_softmax","vae_attn_values","vae_border","vae_conv_prep","vae_down"};
+      "vae_attn_pack","vae_attn_scores","vae_softmax","vae_attn_values","vae_border","vae_conv_prep","vae_down",
+      "vae_prep_down","vae_conv_down"};
   for (const char* name:names) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(in,directory,name));
     loaded.push_back(std::move(kernel));

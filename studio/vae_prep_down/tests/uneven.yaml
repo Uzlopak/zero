@@ -1,0 +1,13 @@
+# 22 x 6 pixels, 32 channels: a half width of 11, so both parts of a row end inside an eight.
+name: vae_prep_down-uneven
+reference: vae_prep_down
+elements: 4224
+buffers:
+  x: {bytes: 26624, fill: noise}
+  y: {bytes: 16384}
+stages:
+  - kernel: vae_prep_down
+    grid: [2, 8, 2]
+    group: [8, 1, 1]
+    args: [x, y, 11, 6, 2, 26, 16, 32]
+outputs: [y]

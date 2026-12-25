@@ -1461,13 +1461,15 @@ target_link_libraries(qwen_image_vae_conv_prep_test PRIVATE qwen_image_reference
 add_dependencies(qwen_image_vae_conv_prep_test ze_kernel_vae_conv ze_kernel_vae_prep ze_kernel_vae_conv_prep)
 add_test(NAME qwen_image_vae_conv_prep COMMAND qwen_image_vae_conv_prep_test ${CMAKE_BINARY_DIR}/ze)
 set_tests_properties(qwen_image_vae_conv_prep PROPERTIES RUN_SERIAL TRUE)
-foreach(name vae_dup vae_down vae_latent vae_rgba vae_attn_pack vae_attn_scores vae_softmax vae_attn_values vae_border)
+foreach(name vae_dup vae_down vae_prep_down vae_conv_down vae_latent vae_rgba vae_attn_pack vae_attn_scores vae_softmax
+    vae_attn_values vae_border)
   zero_ze_kernel(${name})
 endforeach()
 add_library(qwen_image_ze src/qwen-image/vae_gpu.cpp src/qwen-image/vae_encoder_gpu.cpp src/qwen-image/vae_gpu_blocks.cpp src/qwen-image/scratch.cpp)
 target_link_libraries(qwen_image_ze PUBLIC qwen_image zero_ze)
 add_dependencies(qwen_image_ze ze_kernel_vae_conv ze_kernel_vae_conv_prep ze_kernel_vae_prep ze_kernel_vae_dup ze_kernel_vae_latent
-  ze_kernel_vae_rgba ze_kernel_vae_attn_pack ze_kernel_vae_attn_scores ze_kernel_vae_softmax ze_kernel_vae_attn_values ze_kernel_vae_border ze_kernel_vae_down)
+  ze_kernel_vae_rgba ze_kernel_vae_attn_pack ze_kernel_vae_attn_scores ze_kernel_vae_softmax ze_kernel_vae_attn_values ze_kernel_vae_border ze_kernel_vae_down
+  ze_kernel_vae_prep_down ze_kernel_vae_conv_down)
 add_executable(qwen_image_vae_gpu_test src/qwen-image/vae_gpu_test.cpp)
 target_link_libraries(qwen_image_vae_gpu_test PRIVATE qwen_image_ze qwen_image_reference)
 add_test(NAME qwen_image_vae_gpu COMMAND qwen_image_vae_gpu_test ${CMAKE_BINARY_DIR}/ze)
