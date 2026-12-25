@@ -16,7 +16,7 @@ for variant in control scan replicate both; do
   esac
   dir="$out/$variant"
   mkdir -p "$dir"
-  ocloc compile -device arl-h -file shaders/qwen4/attn/qsa_select.cl -options "$flags" -out_dir "$dir"
+  ocloc compile -device arl-h -file studio/qsa_select/qsa_select.cl -options "$flags" -out_dir "$dir"
   cp "$dir/qsa_select_arl.bin" "$dir/qsa_select.bin"
   for module in "$PWD"/build/ze/*.bin; do
     if [[ ${module##*/} != qsa_select.bin ]]; then ln -sfn "$module" "$dir/"; fi

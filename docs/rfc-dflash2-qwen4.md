@@ -228,7 +228,7 @@ milestone.
 
 ## Step 3 decomposition (drafter kernels)
 
-Every kernel starts as an OpenCL baseline in `shaders/<group>/<name>.cl`, is bootstrapped to Xe assembly with
+Every kernel starts as an OpenCL baseline in `studio/<name>/<name>.cl`, is bootstrapped to Xe assembly with
 `scripts/ze_bootstrap.sh`, and gets a parity test against the CPU reference in `src/dflash2_*` before it is wired.
 Weights stay BF16 in `ZeMemory::device` buffers at first (Q8 planes later, as a measured change).
 

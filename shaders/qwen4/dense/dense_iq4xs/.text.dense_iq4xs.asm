@@ -1,4 +1,4 @@
-// dense_iq4xs: y[row] = dot(IQ4_XS row, x) in FP32 (baseline shaders/qwen4/dense/dense_iq4xs.cl).
+// dense_iq4xs: y[row] = dot(IQ4_XS row, x) in FP32 (baseline dense_iq4xs.cl).
 // Arguments (r1): x = r1.0-1, weights = r1.2-3, y = r1.4-5, k = r1.6, n = r1.7. 64-bit addresses are dword pairs.
 // SIMD16 logical subgroup (two native SIMD8 halves), one output row per thread, eight threads per group.
 // A block is 136 bytes: FP16 d, 16 high scale bits, 4 low scale bytes, 128 codebook index bytes. The 16 codebook values

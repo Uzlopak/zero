@@ -246,7 +246,7 @@ the background worker returns to the initial binding size without a new batch.
 1. [Startup](../src/runner/ze.cpp) validates all tensors and omits the routed
    gate, up and down matrices from the initial uploads and read-ahead. Attention,
    routers, shared experts, the output head and any MTP block stay resident.
-2. [The planner](../shaders/qwen4/moe/expert_plan.cl) looks up the current
+2. [The planner](../studio/expert_plan/expert_plan.cl) looks up the current
    choices on the GPU. It protects hits, ranks remaining slots by least recent
    use and normally gives more frequent prompt misses first choice.
    [Image prompts](mmproj.md#expert-residency-after-image-prefill) rank misses
@@ -267,7 +267,7 @@ the background worker returns to the initial binding size without a new batch.
    queue. A partially overwritten victim cannot be reused because the next
    submission invalidates the slot owners before running the planner.
 4. [Packed prefill](../src/runner/prefill_record.cpp) groups logical routes and
-   tiles activations once. [A list remap](../shaders/qwen4/moe/expert_lists.cl)
+   tiles activations once. [A list remap](../studio/expert_lists/expert_lists.cl)
    lets the regular projections read cached weights in place. A second set of
    lists covers overflow in scratch. The two sets write disjoint token slots.
    Verification uses the same lookup with a logical workspace for all active IDs.

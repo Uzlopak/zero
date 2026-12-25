@@ -1,7 +1,7 @@
 // swiglu: y = SiLU(gate) * up for the live step.tokens * n values, four per work-item (n a multiple of 4), SIMD8, a
 // grid-stride loop over float4 indices. Per value the same expression as the
 // scalar version, so results are bit-identical to Vulkan. Grid (tokens * n / 4 + 127) / 128 groups of 128.
-// Baseline from `ocloc compile -device arl-h -cl-intel-greater-than-4GB-buffer-required` (shaders/common/swiglu.cl).
+// Baseline from `ocloc compile -device arl-h -cl-intel-greater-than-4GB-buffer-required` (swiglu.cl).
 // Tokens: {$n} send scoreboard (dst/src waits), {I@n}/{F@n}/{A@n} distance to the producing integer/float/any pipe.
 // 
 // Kernel arguments (payload byte offsets from .ze_info): 24 gate*, 32 up*, 40 y*, 48 step*, 56 n, 64 global size xyz;

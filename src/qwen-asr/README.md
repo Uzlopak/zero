@@ -567,8 +567,8 @@ its budget or fails preparation, the other proceeds alone. A failed shared
 GPU submission returns an error to both participants. Audio boundaries,
 prompt history, language and stop decisions remain per request.
 
-The paired [projections](../../shaders/qwen-asr/asr_decoder_linear_pair.cl)
-and [vocabulary head](../../shaders/qwen-asr/asr_decoder_head_pair.cl)
+The paired [projections](../../studio/asr_decoder_linear_pair/asr_decoder_linear_pair.cl)
+and [vocabulary head](../../studio/asr_decoder_head_pair/asr_decoder_head_pair.cl)
 load the weights once for both inputs. Their Xe assembly uses SIMD8, 128 GRFs
 and no spills. It advances the packed projection offsets by a fixed stride
 and loads four dwords per lane in the head. All 28 layers preserve the
@@ -1023,9 +1023,9 @@ Long prefills submit at most four query tiles at a time. The score
 workspace is bounded at 8 MiB. A cached step needs one query regardless
 of the remaining output budget.
 
-Only the final live row is normalized and projected. The [head](../../shaders/qwen-asr/asr_decoder_head.cl)
+Only the final live row is normalized and projected. The [head](../../studio/asr_decoder_head/asr_decoder_head.cl)
 can retain all 151,936 BF16 logits for diagnostics or emit one maximum
-and index per 16 vocabulary entries. The [GPU reduction](../../shaders/qwen-asr/asr_decoder_argmax.cl)
+and index per 16 vocabulary entries. The [GPU reduction](../../studio/asr_decoder_argmax/asr_decoder_argmax.cl)
 breaks ties in favor of the lowest ID. The next embedding lookup consumes
 that ID on device. The host reads only selected IDs during transcription.
 

@@ -49,7 +49,7 @@ where reusing dead row storage for partials lowers static shared memory from
 zero or the 140T. NVIDIA `cp.async`, tensor instructions and warp/CTA layouts
 are not directly portable.
 
-Zero's [selector](../shaders/dflash2/dflash2_select_ze.cl) computes all
+Zero's [selector](../studio/dflash2_select_ze/dflash2_select_ze.cl) computes all
 (row, previous-state, candidate) scores in parallel, then follows the selected
 path. This avoids serially recomputing each row's choice and is already tested
 against the CPU reference. However, each pair reads a rank-256 predecessor,
@@ -93,7 +93,7 @@ NVIDIA-specific integer carry instructions and a distributed publication path.
 The useful algorithm is the **bounded fast path plus exact fallback**.
 
 Zero already computes exact top-16 in two stages:
-[dflash2_topk_ze](../shaders/dflash2/dflash2_topk_ze.cl) keeps per-lane lists,
+[dflash2_topk_ze](../studio/dflash2_topk_ze/dflash2_topk_ze.cl) keeps per-lane lists,
 then repeatedly merges their heads, followed by a global merge. Its
 [sampler](sampling-optimization.md) also uses shortlists and radix fallbacks.
 Measure top-k independently and within DFlash2 before replacing either.

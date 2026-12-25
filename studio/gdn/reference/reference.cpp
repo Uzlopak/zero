@@ -1,4 +1,4 @@
-// What `gdn` computes (shaders/qwen4/deltanet/gdn.cl, in the order of its .asm). Channels per token: the query
+// What `gdn` computes (studio/gdn/gdn.cl, in the order of its .asm). Channels per token: the query
 // heads of key_heads * 128, then the keys of key_heads * 128, then the values of heads * 128. For value head h,
 // key head k = h % key_heads, token t < step[1] and state row r: biased = alpha + dt[h]; softplus = biased above 20,
 // else ln(1 + e^biased); decay = e^(softplus * a[h]); gate = 1 / (1 + e^-beta); product = k . S (a 16-term chain per

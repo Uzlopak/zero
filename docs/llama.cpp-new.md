@@ -90,7 +90,7 @@ separate multi-workgroup variant splits very wide rows into multiple passes;
 its source says the extra launches have a device-specific break-even and the
 reported tuning is for another Intel device.
 
-Zero's [QSA selector](../shaders/qwen4/attn/qsa_select.cl) uses a shared
+Zero's [QSA selector](../studio/qsa_select/qsa_select.cl) uses a shared
 histogram and a lane-zero bin walk. This overlaps the candidates in
 [inferzero-new.md](inferzero-new.md) and [llm.asm-new.md](llm.asm-new.md), but
 llama.cpp supplies a concrete **interleaved histogram-copy layout** and an

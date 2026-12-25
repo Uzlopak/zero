@@ -3,7 +3,7 @@
 // of r_s * dot(row segment s, x[s] * w[s]), r_s = rsqrt(sum(x[s]^2) / width + epsilon), then v * scale with SiLU
 // below rank. Workgroup of 16 subgroups of 8 takes two rows; subgroup p takes the 128-value chunks p, p + 16, ...
 // of each stream, lane l values 16l..16l+15; each subgroup also sums its values' squares per stream. The partial
-// sums meet in SLM in subgroup order; group 0 stores r_s to norms. Baseline ../hc_down_decode.cl.
+// sums meet in SLM in subgroup order; group 0 stores r_s to norms. Baseline hc_down_decode.cl.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             

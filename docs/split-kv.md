@@ -40,9 +40,9 @@ Rows hold a weak reference to the sequence group because the group can
 itself own recorded batches. Both the context and live group must match
 at attachment. Rebuild commands if a captured address or bound changes.
 
-The [append kernel](../shaders/qwen4/attn/attn_prep_split_nvfp4.cl)
+The [append kernel](../studio/attn_prep_split_nvfp4/attn_prep_split_nvfp4.cl)
 rotates at the absolute position and subtracts the boundary only when
-writing KV. The [attention kernels](../shaders/qwen4/attn/attn_nvfp4_body.clh)
+writing KV. The [attention kernels](../studio/_opencl/attn_nvfp4_body.clh)
 keep the same 64-row chunks and reduction order as the contiguous path.
 QSA supplies sorted positions. Each chunk computes the split once and
 keeps byte offsets in shared local memory. The two value loops consume

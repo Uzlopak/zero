@@ -52,7 +52,7 @@ On a Core Ultra 5 125H, Qwen4 UD-IQ4_XS fast, after a 29,284-token prompt,
 numbers are profiled and the GPU is not the 140T, so neither the selection nor
 the end-to-end gain is a zero result.
 
-This candidate is unusually concrete in zero: [qsa_select.cl](../shaders/qwen4/attn/qsa_select.cl)
+This candidate is unusually concrete in zero: [qsa_select.cl](../studio/qsa_select/qsa_select.cl)
 also makes a shared atomic increment for each matching key and has lane zero
 walk 256 bins. It already parallelizes the later placement of selected cells,
 so the proposed target is the **histogram construction and threshold search**,

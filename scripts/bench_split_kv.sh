@@ -102,7 +102,7 @@ if [[ $suite == isa || $suite == all ]]; then
     mkdir -p "$control"
     cp "$ZERO_KERNELS"/attn_{g8,qsa}_nvfp4.bin "$control/"
     for name in attn_{g8_dual,qsa_dual,prep_split}_nvfp4; do
-      source_file="shaders/qwen4/attn/$name.cl"
+      source_file="studio/$name/$name.cl"
       options=$(sed -n 's|^// ze-options: *||p' "$source_file")
       run "$control/$name.stdout" ocloc compile -file "$source_file" -device arl-h -options "$options" -out_dir "$control"
       mv "$control/${name}_arl.bin" "$control/$name.bin"

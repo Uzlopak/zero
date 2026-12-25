@@ -1,5 +1,5 @@
 // moe_top(all_logits, all_routes, experts, used): the used largest of experts <= 256 logits (lower index wins a
-// tie) and their renormalized softmax weights; one subgroup of 16 per token. Baseline ../moe_top.cl. Lane L keeps
+// tie) and their renormalized softmax weights; one subgroup of 16 per token. Baseline moe_top.cl. Lane L keeps
 // logits L, L + 16, ... in r68-r106; each round scans them with bitwise conditions and selects, no branches.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             

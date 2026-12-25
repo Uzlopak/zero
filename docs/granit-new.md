@@ -146,7 +146,7 @@ with one common selection. Its eight-query CUDA geometry and matrix operations
 are not prescribed for Xe.
 
 Zero already scores and selects QSA cells, and its selector establishes specific
-ordering and tie behavior; see [`qsa_select.cl`](../shaders/qwen4/attn/qsa_select.cl)
+ordering and tie behavior; see [`qsa_select.cl`](../studio/qsa_select/qsa_select.cl)
 and the [verify recorder](../src/speculation/verify_record.cpp). Determine
 whether the prompt path has enough overlap between neighboring query selections
 and whether its current access pattern already captures that reuse. Measure the
@@ -253,10 +253,10 @@ half must never carry into the high half, and the high-half total must fit.
 The planner's stable scatter also preserves the intended source order.
 
 Zero already applies this mathematical trick in
-[`qsa_select.cl`](../shaders/qwen4/attn/qsa_select.cl): above-threshold and
+[`qsa_select.cl`](../studio/qsa_select/qsa_select.cl): above-threshold and
 equal-threshold counts occupy separate halves of a scan value. It is not a new
 optimization to port there. In contrast, the current
-[`moe_group.cl`](../shaders/qwen4/moe/moe_group.cl) visibly scans rounded
+[`moe_group.cl`](../studio/moe_group/moe_group.cl) visibly scans rounded
 expert counts for offsets; it does not obviously need an independent active
 group prefix. Do not add a second counter merely to use the trick. It becomes
 useful if a future GPU plan genuinely needs both prefixes and can replace two

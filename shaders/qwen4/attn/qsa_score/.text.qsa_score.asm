@@ -1,4 +1,4 @@
-// qsa_score: QSA block scores for each token of a run (source of truth; bootstrapped from ../qsa_score.cl; see
+// qsa_score: QSA block scores for each token of a run (source of truth; bootstrapped from qsa_score.cl; see
 // src/reference/qsa.hpp and src/layers/attn.hpp). SIMD8, workgroup of 128 (16 subgroups); grid x = groups striding
 // over the blocks, z = token. For a token at position p that selects (visible = (p + 1) / 4 > blocks):
 // scores[token * stride + b] = sum over the 4 heads of max(q_h . pooled_b, 0) for every b < visible. Subgroup s of

@@ -2,11 +2,11 @@
 # Generate the NVFP4 OpenCL baselines. Existing assembly is maintained separately.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-body="$root/shaders/qwen4/attn/attn_nvfp4_body.clh"
+body="$root/studio/_opencl/attn_nvfp4_body.clh"
 status=0
 for name in attn_g8_nvfp4 attn_qsa_nvfp4 attn_g8_dual_nvfp4 attn_qsa_dual_nvfp4 attn_prep_split_nvfp4 attn_prep_split8_nvfp4 \
             vision_attn_prep_nvfp4 vision_qsa_keys_e4m3 vision_attn_g8_rows8_nvfp4 vision_attn_qsa_rows8_nvfp4; do
-  out="$root/shaders/qwen4/attn/$name.cl"
+  out="$root/studio/$name/$name.cl"
   tmp=$(mktemp)
   {
     echo "// ze-options:"
@@ -20,15 +20,15 @@ for name in attn_g8_nvfp4 attn_qsa_nvfp4 attn_g8_dual_nvfp4 attn_qsa_dual_nvfp4 
     elif [ "${name#vision_}" != "$name" ]; then
       echo "#define VISION"
       echo "#define ${name#vision_} $name"
-      tail -n +2 "$root/shaders/qwen4/attn/${name#vision_}.cl"
+      tail -n +2 "$root/studio/${name#vision_}/${name#vision_}.cl"
     elif [ "$name" = attn_prep_split8_nvfp4 ]; then
       echo "#define attn_prep_nvfp4 $name"
-      sed -n '2,/^                            ) {/p' "$root/shaders/qwen4/attn/attn_prep_nvfp4.cl" |
+      sed -n '2,/^                            ) {/p' "$root/studio/attn_prep_nvfp4/attn_prep_nvfp4.cl" |
         sed 's#Grid (heads + kv#Grid (heads / 8 + kv#'
-      cat "$root/shaders/qwen4/attn/attn_prep_split8_body.clh"
+      cat "$root/studio/_opencl/attn_prep_split8_body.clh"
     elif [ "$name" = attn_prep_split_nvfp4 ]; then
       echo "#define attn_prep_nvfp4 $name"
-      tail -n +2 "$root/shaders/qwen4/attn/attn_prep_nvfp4.cl"
+      tail -n +2 "$root/studio/attn_prep_nvfp4/attn_prep_nvfp4.cl"
     else
       echo "#define ATTN_NAME $name"
       case "$name" in attn_qsa_*) echo "#define CELLS";; esac

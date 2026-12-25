@@ -1,4 +1,4 @@
-// ple_conv_batch: 16 channels of one token a thread, every row from memory. Baseline ../ple_conv_batch.cl.
+// ple_conv_batch: 16 channels of one token a thread, every row from memory. Baseline ple_conv_batch.cl.
 // residual[t][c] += gated[t][c] + silu(w[c][3] * x[t][c] + w[c][0] * x[t-3d][c] + w[c][1] * x[t-2d][c] + w[c][2] * x[t-d][c]); x is normed, before it history.
 // SIMD8, 16 channels and 1 tokens a thread: grid (channels / 256, tokens / 1 rounded up), group 128. channels: a multiple of 256.
 // Other tap counts take the slower path LAny.

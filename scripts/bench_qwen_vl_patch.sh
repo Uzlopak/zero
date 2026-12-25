@@ -48,7 +48,7 @@ case "$comparison" in
 esac
 for order in 0 1; do
   export ZERO_VL_PATCH_RESULTS="$results/$order" ZERO_VL_PATCH_REVERSE=$order
-  env -u LD_LIBRARY_PATH xe-forge-skill benchmark shaders/qwen-vl/vl_resize.cl shaders/qwen-vl/vl_resize_patch.cl \
+  env -u LD_LIBRARY_PATH xe-forge-skill benchmark studio/vl_resize/vl_resize.cl studio/vl_resize_patch/vl_resize_patch.cl \
     --dsl opencl --device xpu --variant "$mode" \
     --external-benchmark 'scripts/bench_qwen_vl_patch_conv.sh {baseline} {trial} {variant}'
 done

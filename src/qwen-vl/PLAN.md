@@ -413,7 +413,7 @@ workspace. A projected-row cache hit skips the tower and cannot demonstrate
 command reuse.
 
 **Row 9 — decide how the decoder consumes rows.** Use the actual merger
-and [embedding kernel](../../shaders/qwen4/dense/vision_embed.cl). Compare
+and [embedding kernel](../../studio/vision_embed/vision_embed.cl). Compare
 the current host round trip with copying into a stable device buffer and
 reading the producer's device rows directly. Use a shared context for both
 device paths. Have `mm.2` write directly into the destination owned by

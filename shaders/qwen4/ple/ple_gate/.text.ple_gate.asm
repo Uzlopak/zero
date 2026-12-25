@@ -1,4 +1,4 @@
-// ple_gate: the key and query norms, the gate and the convolution norm in one kernel. Baseline ../ple_gate.cl.
+// ple_gate: the key and query norms, the gate and the convolution norm in one kernel. Baseline ple_gate.cl.
 // kn = norm(key, nk), qn = norm(query, nq); gated = value * sigmoid(r(kn . qn / sqrt(width))); normed = norm(gated, nc),
 // r(x) = sign(x) * sqrt(max(|x|, 1e-6)), norm(x, w) = x * rsqrt(sum(x^2) / width + epsilon) * w.
 // SIMD8, 8 threads a row: grid (streams, tokens), group 64. width: a multiple of 128. Every sum keeps 128 chains, value i in chain

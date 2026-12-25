@@ -15,7 +15,7 @@ With the default of 0 slots every expert is resident and none of this applies.
 
 | Event | Behaviour |
 | --- | --- |
-| A miss with no free slot ([planner](../shaders/qwen4/moe/expert_plan.cl)) | Least recently used, one cache per layer. Experts of the current call are pinned. Misses picked by more rows get slots first; the rest run from scratch. |
+| A miss with no free slot ([planner](../studio/expert_plan/expert_plan.cl)) | Least recently used, one cache per layer. Experts of the current call are pinned. Misses picked by more rows get slots first; the rest run from scratch. |
 | 300 s without use ([monitor](../src/runner/expert_reclaim.cpp)) | The whole cache is dropped. |
 | Memory pressure | The highest-numbered slots of every layer are released, whatever they hold. |
 | A decoded layer with a miss | With NVFP4, the GPU computes the cached experts while the host reads ([stage 1](#compute-during-the-read)). With f32, and in layer 0, it waits first. |

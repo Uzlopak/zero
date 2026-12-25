@@ -1,4 +1,4 @@
-// What `hc_down_decode` computes (shaders/qwen4/hc/hc_down_decode.cl), in the order of its compiled assembly. Per token,
+// What `hc_down_decode` computes (studio/hc_down_decode/hc_down_decode.cl), in the order of its compiled assembly. Per token,
 // each stream s has r_s = 1 / sqrt(sum(x[s]^2) * (1 / width) + epsilon), the squares summed per lane, per 8-lane subgroup
 // and then across subgroups in order. Row y[row] = sum over s of r_s * dot(row segment s, x[s] * w[s]): products of 16
 // values per lane, a float4 dot as the last product then fused multiply-adds of components 2, 1, 0, the per-block

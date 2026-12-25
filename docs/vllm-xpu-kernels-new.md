@@ -122,7 +122,7 @@ contains several useful independent ideas:
   within a subgroup, and has special handling for equal keys. Its comments
   report that some cache hints did not improve the tested workload.
 
-Zero's [`qsa_select.cl`](../shaders/qwen4/attn/qsa_select.cl) uses four exact
+Zero's [`qsa_select.cl`](../studio/qsa_select/qsa_select.cl) uses four exact
 8-bit radix passes, shared atomics, a lane-zero threshold walk, and a final
 ordered scan that keeps the first equal-scoring blocks and emits selected
 cells in ascending order. It already packs above/equal counts into one scan.
@@ -181,7 +181,7 @@ lane-to-word mapping, physical SIMD8 and bank-contiguous strides for packed
 SLM loads. Compare halo loads saved against barriers, shared memory, GRFs and
 occupancy.
 
-The current [convolution](../shaders/qwen4/deltanet/conv.cl) retains its
+The current [convolution](../studio/conv/conv.cl) retains its
 three previous values in registers as it advances through tokens, loading
 each new value once per channel. Staging that same serial window in SLM
 would not remove repeated halo loads. A cooperative tile would need a
@@ -214,7 +214,7 @@ XPU's [Qwen4 PLE convolution](../../vllm-xpu-kernels/csrc/xpu/qwen4_exp/qwen4_ex
 has decode, segmented prefill and speculative modes, plus a separate
 writeback path. It distinguishes missing initial states, padded/invalid slots,
 accepted prefix and indirect token mappings. Zero's
-[`ple_conv_decode.cl`](../shaders/qwen4/ple/ple_conv_decode.cl) already fuses convolution,
+[`ple_conv_decode.cl`](../studio/ple_conv_decode/ple_conv_decode.cl) already fuses convolution,
 SiLU, residual contribution and history shift for decode, and its verifier
 has separate history commit. The XPU operator rounds the convolution to BF16
 before activation; zero's path uses its own FP32 operations. It is a useful
@@ -278,8 +278,8 @@ state ring, while recording the **first** position of a pooled group, including
 three-axis positions where applicable.
 
 Zero already combines its QSA raw-key write, ordered pooling, normalization
-and rotary work in [`qsa_keys.cl`](../shaders/qwen4/attn/qsa_keys.cl), and
-selects ordered cells in [`qsa_select.cl`](../shaders/qwen4/attn/qsa_select.cl).
+and rotary work in [`qsa_keys.cl`](../studio/qsa_keys/qsa_keys.cl), and
+selects ordered cells in [`qsa_select.cl`](../studio/qsa_select/qsa_select.cl).
 This source is most useful as an independent boundary and segmentation audit,
 not as a reason to split zero's fused path into more launches. Compare the
 pooling accumulation order and output formats before adapting any part; XPU

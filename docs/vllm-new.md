@@ -222,7 +222,7 @@ the main loop there. It avoids traversing padded sentinel entries. The
 associated commit changes the kernel and tests; no comparable 140T timing was
 established in this survey.
 
-This is largely covered in zero. Its [QSA attention kernel](../shaders/qwen4/attn/attn_qsa.cl)
+This is largely covered in zero. Its [QSA attention kernel](../studio/attn_qsa/attn_qsa.cl)
 receives a count followed by selected cells and divides the **selected** cells
 among runs; the NVFP4 variants also bound counts. Thus an extra backward scan
 is probably redundant. Check whether a particular multi-row or merge path

@@ -1,7 +1,7 @@
 // ple_accept(normed, history, step, channels, taps, dilation): commits the first step.tokens = n tokens of a
 // ple_conv_batch run to the engram history [(taps - 1) * dilation rows][channels]: row r takes row r + n of the
 // history followed by the inputs (normed: [token][channels]); r + n > r, so reading ahead in place sees rows not
-// yet rewritten. Source of truth (bootstrapped from ../ple_accept.cl). SIMD8, the native width; one work-item
+// yet rewritten. Source of truth (bootstrapped from ple_accept.cl). SIMD8, the native width; one work-item
 // per channel; stateless 64-bit addressing.
 // Arguments (inferred from use): normed r4.4-5, history r4.6-7, step r5.0-1, channels r5.2, taps r5.3,
 // dilation r5.4. Per lane: c r6; rows = (taps - 1) * dilation r8; n = step[1] r11; r r3.4; at = r + n r3.5.

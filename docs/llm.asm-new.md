@@ -55,7 +55,7 @@ block order. Its stated geometry is one 256-thread group, wave32, up to 32,768
 pooled scores and a 200-VGPR allocation. Those limits and wave instructions
 are AMD-specific.
 
-Zero's [QSA selector](../shaders/qwen4/attn/qsa_select.cl) uses one SIMD8
+Zero's [QSA selector](../studio/qsa_select/qsa_select.cl) uses one SIMD8
 128-work-item group per token, a shared 256-bin histogram per pass, atomic
 increments for scores matching the prefix, and a lane-zero threshold search.
 It already preserves ascending block order and lower-block tie priority. This
@@ -150,7 +150,7 @@ and subtraction are cheaper. It is not a different quantization. It only
 preserves the full result if the subsequent multiplication by the original
 block scale and all accumulations occur in exactly the same order as before.
 
-Zero's [IQ4_XS path](../shaders/qwen4/moe/moe_iq4xs.cl) already shares each
+Zero's [IQ4_XS path](../studio/moe_iq4xs/moe_iq4xs.cl) already shares each
 activation across eight rows and gate/up, interleaves weights at load, and uses
 a local table of two decoded values per byte. Its actual assembly may have
 more specialized scheduling than the baseline `.cl`. Inspect the current

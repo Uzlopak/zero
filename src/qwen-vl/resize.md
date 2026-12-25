@@ -142,13 +142,13 @@ export ZERO_VL_RESIZE_BASE_MODE=mtmd
 export ZERO_VL_RESIZE_SAMPLES=5
 export ZERO_VL_RESIZE_DIR="$PWD/build/qwen-vl/resize-reuse-news-forward"
 env -u LD_LIBRARY_PATH xe-forge-skill benchmark \
-  shaders/qwen-vl/vl_resize.cl shaders/qwen-vl/vl_resize.cl \
+  studio/vl_resize/vl_resize.cl studio/vl_resize/vl_resize.cl \
   --dsl opencl --device xpu --variant reuse \
   --external-benchmark 'scripts/bench_qwen_vl_resize.sh {baseline} {trial} {variant}'
 export ZERO_VL_RESIZE_REVERSE=1
 export ZERO_VL_RESIZE_DIR="$PWD/build/qwen-vl/resize-reuse-news-reverse"
 env -u LD_LIBRARY_PATH xe-forge-skill benchmark \
-  shaders/qwen-vl/vl_resize.cl shaders/qwen-vl/vl_resize.cl \
+  studio/vl_resize/vl_resize.cl studio/vl_resize/vl_resize.cl \
   --dsl opencl --device xpu --variant reuse \
   --external-benchmark 'scripts/bench_qwen_vl_resize.sh {baseline} {trial} {variant}'
 ```

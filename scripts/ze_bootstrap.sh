@@ -1,15 +1,21 @@
 #!/bin/sh
 # Make the first assembly of a Level Zero kernel from its OpenCL C baseline:
-#   shaders/<group>/<name>.cl  ->  shaders/<group>/<name>/  (an `ocloc disasm` dump)
+#   studio/<name>/<name>.cl  ->  shaders/<group>/<name>/  (an `ocloc disasm` dump)
 # Refuses to touch an existing directory: after the bootstrap the .asm is the source
-# of truth, and regenerating it would drop any comments it carries. Usage: ze_bootstrap.sh <name> [device]
+# of truth, and regenerating it would drop any comments it carries.
+# Usage: ze_bootstrap.sh <group>/<name> [device], for example qwen4/attn/attn_g8
 set -eu
-name=$1; device=${2:-arl-h}
+case "${1:-}" in */*) ;; *) echo "usage: ze_bootstrap.sh <group>/<name> [device]" >&2; exit 2;; esac
+group=${1%/*}; name=${1##*/}; device=${2:-arl-h}
 here=$(cd "$(dirname "$0")/.." && pwd)
-source=$(ls "$here"/shaders/*/"$name.cl" "$here"/shaders/*/*/"$name.cl" 2>/dev/null | head -n 1)
-[ -f "$source" ] || { echo "no baseline source shaders/<group>/$name.cl" >&2; exit 1; }
-target="${source%.cl}"
-[ ! -e "$target" ] || { echo "$target exists; edit its .asm instead of regenerating" >&2; exit 1; }
+source="$here/studio/$name/$name.cl"
+[ -f "$source" ] || { echo "no baseline source studio/$name/$name.cl" >&2; exit 1; }
+[ -d "$here/shaders/$group" ] || { echo "no kernel group shaders/$group" >&2; exit 1; }
+# Kernel names are unique across the groups: the build finds a directory by name alone.
+for existing in "$here"/shaders/*/"$name" "$here"/shaders/*/*/"$name"; do
+  [ ! -e "$existing" ] || { echo "$existing exists; edit its .asm instead of regenerating" >&2; exit 1; }
+done
+target="$here/shaders/$group/$name"
 work=${TMPDIR:-/tmp}/ze_bootstrap_$name
 mkdir -p "$work"
 # Default: stateless 64-bit addressing. A "// ze-options: FLAGS" line in the source replaces the flags

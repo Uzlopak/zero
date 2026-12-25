@@ -1,4 +1,4 @@
-// What `conv` computes (shaders/qwen4/deltanet/conv.cl), with the kernel's order of float operations: per channel c of
+// What `conv` computes (studio/conv/conv.cl), with the kernel's order of float operations: per channel c of
 // heads * 128 and token t < step[1], the window is the three past inputs of c, oldest first, then x[t][c]; acc is
 // w3 * x, then fma(w2, p2, acc), fma(w1, p1, acc), fma(w0, p0, acc). y = SiLU(acc) = acc / (1 + exp(-acc)), the plain
 // definition. Heads below `extra` are divided by sqrt(eps + sum of squares), the sum in sum16 order over 16-lane groups,

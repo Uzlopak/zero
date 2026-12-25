@@ -1,4 +1,4 @@
-// hc_norm: four threads keep their 512 values of x in registers; w comes in a ring. Baseline ../hc_norm.cl.
+// hc_norm: four threads keep their 512 values of x in registers; w comes in a ring. Baseline hc_norm.cl.
 // y[g][i] = x[g][i] * rsqrt(sum(x[g]^2) / width + epsilon) * w[g % streams][i]. SIMD8, 4 threads a row g: grid (rows), group 32. width: a multiple of 128.
 // The sum keeps 128 chains, value i in chain i % 128; sixteen neighbours add as l + 8, 4, 2, 1, then the eight sums in order.
 // 2,048 values have their own path; other widths take one block at a time.

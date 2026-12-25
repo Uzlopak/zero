@@ -112,7 +112,7 @@ decoding, DFlash 2 counts any requested exact tail from the end of that prefix i
 modes. The final prompt token runs separately. With penalties enabled, the
 saved prefix consumes no sampling draw.
 
-The [penalties kernel](../shaders/common/penalties.cl) runs three ordered passes
+The [penalties kernel](../studio/penalties/penalties.cl) runs three ordered passes
 using the [native Xe source](../shaders/common/penalties/.text.penalties.asm).
 
 1. Clear a 32-bit count per vocabulary ID per target row.

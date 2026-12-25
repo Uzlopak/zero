@@ -97,6 +97,7 @@ Every variant that was built and measured is committed, winner or not.
 
 ```
 studio/<kernel>/README.md           what was tried, how fast it was, what ships and why
+studio/<kernel>/<kernel>.cl         its OpenCL baseline; shared bodies and headers are in studio/_opencl/
 studio/<kernel>/reference/          what the kernel computes, on the CPU
 studio/<kernel>/tests/*.yaml        small cases with edge values; ctest runs them
 studio/<kernel>/bench/*.yaml        large cases for timing

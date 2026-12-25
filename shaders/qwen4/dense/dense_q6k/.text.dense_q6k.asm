@@ -1,5 +1,5 @@
 // dense_q6k(x, weights, y, k, n): y[row] = Q6_K row . x. Native SIMD8, one row per subgroup, 16 per group of 128;
-// stateless 64-bit addressing. Baseline ../dense_q6k.cl. Lane l reads bytes 4l..4l+3 of each 32-byte stretch
+// stateless 64-bit addressing. Baseline dense_q6k.cl. Lane l reads bytes 4l..4l+3 of each 32-byte stretch
 // of the block itself (transposed loads: one message per stretch for the subgroup), so nothing is shuffled.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             

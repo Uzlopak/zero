@@ -50,7 +50,7 @@ Inferzero combines repeated same-bin contributions before shared atomics and
 parallelizes threshold-bin search. llama.cpp's SYCL radix selector uses
 interleaved histogram copies and a workgroup scan. llm.asm suggests private
 histograms and special handling of uniform buckets. Zero's
-[`qsa_select.cl`](../shaders/qwen4/attn/qsa_select.cl) uses shared increments
+[`qsa_select.cl`](../studio/qsa_select/qsa_select.cl) uses shared increments
 and a lane-zero bin walk; its later output placement is already parallel.
 Evaluate these as separate alternatives, not additive promised gains. See
 [inferzero](inferzero-new.md), [llama.cpp](llama.cpp-new.md) and

@@ -200,10 +200,10 @@ on the command line.
    embeddings fit in one prefill chunk. Reset clears sequence state. Each
    upload replaces the full position map and every referenced image row.
    Growing a buffer invalidates the commands before its address changes.
-   The [embedding kernel](../shaders/qwen4/dense/vision_embed.cl) overlays each
+   The [embedding kernel](../studio/vision_embed/vision_embed.cl) overlays each
    image row across all four residual streams after text embedding. The
-   [attention](../shaders/qwen4/attn/vision_attn_prep.cl) and
-   [QSA](../shaders/qwen4/attn/vision_qsa_keys.cl) variants use the three
+   [attention](../studio/vision_attn_prep/vision_attn_prep.cl) and
+   [QSA](../studio/vision_qsa_keys/vision_qsa_keys.cl) variants use the three
    interleaved axes for 32 rotary pairs with sections `[11,11,10,0]`.
    KV writes still use physical slots. A pooled QSA key uses the coordinates
    of the first token of its four-token block. The ordinary text graphs
@@ -726,7 +726,7 @@ different experts. The first decode missed on 270 of its 320 routes.
 Two independent changes address that transition.
 
 * **Cache placement.** For streamed visual batches with power-of-two top-k,
-  [vision_expert_rank](../shaders/qwen4/moe/vision_expert_rank.cl) reads
+  [vision_expert_rank](../studio/vision_expert_rank/vision_expert_rank.cl) reads
   the last route in each nonempty, token-ordered list. The most recent
   token wins, with frequency breaking ties. The low 11 bits fit a count
   of 1,024. The score reuses router logits after selection. Only the
@@ -1055,7 +1055,7 @@ the contributions of descriptor reads, branching and workgroup ordering.
 
 ### Fusing the expert sum and residual update
 
-[moe_hc_pack](../shaders/qwen4/moe/moe_hc_pack.cl) uses one workgroup per
+[moe_hc_pack](../studio/moe_hc_pack/moe_hc_pack.cl) uses one workgroup per
 live token. Each native SIMD8 subgroup accumulates the shared expert
 and eight routed outputs for 128 channels in slot order. It keeps the
 sum in registers for all four residual streams, writes the products for

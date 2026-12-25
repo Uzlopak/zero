@@ -273,7 +273,7 @@ adopt the example's `seq_q`, subgroup or GRF values from PVC as a rule.
 ## 6. Wide vector loads, stores and normalization
 
 The Qwen4 `swiglu` baseline already loads and stores `float4` per work-item.
-[`hc_norm`](../shaders/common/hc_norm.cl) now loads whole blocks too: each of
+[`hc_norm`](../studio/hc_norm/hc_norm.cl) now loads whole blocks too: each of
 its four threads takes 32 neighbouring floats of every 128, which keeps the
 sum's fixed order and its bits. Short dispatches became 1.4 to 1.6 times as
 fast; a prompt piece is limited by memory and did not change
@@ -325,7 +325,7 @@ extra layout pass.
 
 ## 7. Rotary preparation and cache writes
 
-The production [`attn_prep_nvfp4`](../shaders/qwen4/attn/attn_prep_nvfp4.cl)
+The production [`attn_prep_nvfp4`](../studio/attn_prep_nvfp4/attn_prep_nvfp4.cl)
 already normalizes and rotates Q/K and writes K and V into their cache rows.
 The same MTP control trace attributed 6.39 ms to verification and 1.98 ms to
 draft `attn_prep`, out of 3,681 ms reported GPU time. No separate cache-copy

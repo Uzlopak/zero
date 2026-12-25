@@ -3,7 +3,7 @@
 // whole, so there is no SLM and no barrier. Block reads give lane l channels l + 8p; the sum of squares reads
 // each register's eight lanes by constant index and adds them in the SIMD16 version's tree order (an xor
 // butterfly would let the compiler pick its own order). Grid ((heads + 15) / 16, tokens). Stateful 32-bit
-// addressing (// ze-options: empty). Baseline ../gdn_out_sigmoid.cl.
+// addressing (// ze-options: empty). Baseline gdn_out_sigmoid.cl.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             

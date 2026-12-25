@@ -410,7 +410,7 @@ Every gain in the studio ships unless something gets slower (the user's rule, 20
 but it must show no loss. A loss there means the new kernel does not fit the ones around it: find which, instead of dropping the
 gain. A gain at one shape with a loss at another ships only if the engine picks by shape.
 
-1. Keep the old `zero` with its `ze` folder for step 3. Copy the variant over `shaders/<group>/<kernel>/`, update the `.cl`, and update grid
+1. Keep the old `zero` with its `ze` folder for step 3. Copy the variant over `shaders/<group>/<kernel>/`, update `studio/<kernel>/<kernel>.cl`, and update grid
    and arguments in every caller and test. Compile the `.cl` and check that it gives the assembly's bits.
 2. Build with `--parallel 4`, then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
 3. Soak the kernel in the model (section 4). If the engine changed, also compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--draft`,
@@ -434,7 +434,7 @@ gain. A gain at one shape with a loss at another ships only if the engine picks 
 ### A kernel under a new name
 
 - A dump copied from a variant: rename `.text.<name>.asm`, `.rel.text.<name>`, and the names in `sections.txt`, `.symtab` and
-  both entries of `.ze_info`. From a `.cl`, `scripts/ze_bootstrap.sh <name>` makes the folder.
+  both entries of `.ze_info`. From `studio/<name>/<name>.cl`, `scripts/ze_bootstrap.sh <group>/<name>` makes the folder.
 - Add `zero_ze_kernel(<name>)` and the test's `add_dependencies` in `CMakeLists.txt`, the name in the engine's load list
   (`prefill.cpp`, `verify.cpp`) and the call. Give it a test against the kernel it stands beside.
 
