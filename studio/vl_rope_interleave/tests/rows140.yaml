@@ -2,10 +2,12 @@
 name: vl_rope_interleave-rows140
 buffers:
   qkv: {bytes: 1949184, fill: noise}
-  packed: {bytes: 1249280}
+  packed: {bytes: 1249280, fill: noise}   # noise, so that a zero word the kernel leaves unwritten shows
 stages:
   - kernel: vl_rope_interleave
     grid: [2432, 1, 1]
     group: [128, 1, 1]
     args: [qkv, packed, 140, 163840, 7, 0.59948425]
+    variants:   # a thread for 8 rows takes padded rows * (20 K + 576 V) / 128 groups; at the shipped grid it runs past the buffers
+      rows-in-lanes: {grid: [1192, 1, 1], group: [128, 1, 1]}
 outputs: [qkv, packed]

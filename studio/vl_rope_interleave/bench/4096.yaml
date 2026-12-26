@@ -8,4 +8,6 @@ stages:
     grid: [38912, 1, 1]
     group: [128, 1, 1]
     args: [qkv, packed, 4096, 2621440, 32, 0.59948425]
+    variants:   # a thread for 8 rows takes padded rows * (20 K + 576 V) / 128 groups; at the shipped grid it runs past the buffers
+      rows-in-lanes: {grid: [19072, 1, 1], group: [128, 1, 1]}
 outputs: [qkv, packed]

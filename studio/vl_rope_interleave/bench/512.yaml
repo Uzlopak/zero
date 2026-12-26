@@ -1,0 +1,13 @@
+# Vision rope and key/value packing, 512 patches. The queries are rotated in place, so both buffers are outputs. Compared with the shipped bytes; guard bytes behind both.
+name: vl_rope_interleave-512
+buffers:
+  qkv: {bytes: 7091712, fill: noise}
+  packed: {bytes: 2494464}
+stages:
+  - kernel: vl_rope_interleave
+    grid: [4864, 1, 1]
+    group: [128, 1, 1]
+    args: [qkv, packed, 512, 327680, 32, 0.59948425]
+    variants:   # a thread for 8 rows takes padded rows * (20 K + 576 V) / 128 groups; at the shipped grid it runs past the buffers
+      rows-in-lanes: {grid: [2384, 1, 1], group: [128, 1, 1]}
+outputs: [qkv, packed]
