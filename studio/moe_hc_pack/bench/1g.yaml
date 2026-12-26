@@ -3,6 +3,9 @@
 name: moe_hc_pack-1g
 reference: moe_hc_pack
 elements: 7680
+tolerance: 4e-7
+absolute: 8e-6
+loose: "the GPU's two gates round differently (exp, and a reciprocal in place of the divide); exactness is held in the tests"
 buffers:
   x: {bytes: 251658240, fill: noise}
   w: {bytes: 32768, fill: noise}

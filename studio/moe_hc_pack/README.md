@@ -13,7 +13,7 @@ Runs in the prompt path. Its two jumps never differ within a pair of threads, so
 | grf256 | 2.62-2.64 ms | 0.96-0.97 |
 | grf256-stateless | 2.59-2.63 ms | 0.98 |
 
-The studio marks every version WRONG against the CPU reference, the shipped one included (error 5.6e-06 in the test, 1.5e-05 at 1,024 tokens).
+Every version, the shipped one included, was WRONG against the CPU reference then: see the last section.
 
 ## At the memory limit (2026-12-25): store cache settings, nothing shipped
 
@@ -35,3 +35,22 @@ A copy without the two packed stores, the ceiling: 2.56-2.60 to 2.03-2.08 ms per
 the residual and the norms. The shipped kernel does that from 128 tokens, decided by the group count; its own time is not measured. From there
 `hc_down_prefill_long` reads the residual: `studio/hc_down_prefill_long`. `pack-always` is the kernel that wrote the copy at every size.
 Check: `hc_pack/below-128/check.cpp`.
+
+## Against the CPU reference (2026-12-25): the gates round, the rest is exact
+
+The cases asked for equal bits, so every version was WRONG, the kernel before today's too. Output by output, over 200 random inputs at 3 tokens, 40 at
+7,680 and 4 at 1,024:
+
+| gate and low | `x` | `packed` | `norms` |
+|---|---|---|---|
+| 0, so both gates are exact | the reference's bits | the reference's bits | within one float (1.2e-7) |
+| noise | off by up to 1.5e-5 | up to 6.1e-5 | up to 3.7e-7 relative |
+
+All of it comes from the two gates: the GPU's `exp` rounds differently, and the kernel multiplies by a reciprocal where the reference divides. So:
+
+- `tests/moe_hc_pack-gate-one.yaml` (`x`, `packed`): exact.
+- `tests/moe_hc_pack-norms.yaml`: `tolerance: 1.2e-7`.
+- `tests/moe_hc_pack.yaml` and `bench/`: `tolerance: 4e-7`, `absolute: 8e-6`. `x` needed 3.7e-6 (3 tokens), 7.4e-6 (7,680) and 6.4e-6 (1,024) beside 4e-7.
+
+Wrong kernels in the shipped one's place: another expert's route weight on 1 channel in 16, and the injection's 2.0 as 2.000001, are WRONG in all five
+cases. Two experts added in the other order on 1 channel in 16 are WRONG only in the gate-one and norms cases: the limits of the gated cases miss it.

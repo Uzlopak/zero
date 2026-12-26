@@ -1,0 +1,26 @@
+# Thirty-six tokens: the second group has four, a partial tile, and keeps one rank sum.
+name: hc_down_prefill_long-partial
+reference: hc_down_prefill_long
+elements: 9360
+tolerance: 4e-7
+loose: SiLU rounds differently (3.6e-07 at most over a billion values); the sums are exact, see the gate case
+buffers:
+  residual: {bytes: 1179648, fill: noise}
+  norms: {bytes: 576, fill: noise}
+  words: {bytes: 2129920, fill: bits}
+  scales: {bytes: 133120, fill: fp16}
+  y: {bytes: 38464}
+  w: {bytes: 32768, fill: noise}
+stages:
+  - kernel: hc_down_prefill_long
+    grid: [1, 2, 1]
+    group: [256, 1, 1]
+    args: [residual, norms, words, scales, y, 36, y, 0, w]
+    variants:
+      block-input:                {grid: [1, 2, 1], group: [256, 1, 1]}
+      residual-input:             {grid: [1, 2, 1], group: [256, 1, 1]}
+      residual-input-unpack-first: {grid: [1, 2, 1], group: [256, 1, 1]}
+      residual-input-x-cached:    {grid: [1, 2, 1], group: [256, 1, 1]}
+      residual-input-x-default:   {grid: [1, 2, 1], group: [256, 1, 1]}
+      partials-every-2:           {grid: [1, 2, 1], group: [256, 1, 1], numerics: own}
+outputs: [y]

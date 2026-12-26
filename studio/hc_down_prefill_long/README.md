@@ -80,3 +80,92 @@ The engine passes this kernel the residual and the norm weights from 128 tokens.
 The logits' bits and the saved state are the old build's in 60-80 rounds each of 8, 120, 127, 128, 129, 200, 512, 1,000, 1,144, 1,152 and 2,040
 tokens. The answers are the same with f32 greedy and sampled, `--draft`, DFlash 2 and with a picture. Not run: `zero serve` and its checkpoints.
 `moe_hc_pack` was not timed on its own without the copy.
+
+### Against the CPU reference (2026-12-25): slightly less precise, which the KL does not show
+
+Against the exact result this kernel is a little worse than `hc_down_prefill`: rank rows 1.47-1.61e-7 against 1.2-1.4e-7 rms, gate rows 1.1-1.7e-7
+against 1.0-1.35e-7 (`studio/hc_down_prefill`, `compare/exact.cpp`; still this kernel's bits). Where the difference comes from is in the next
+section but one. The KL below does not tell the two kernels apart: which is closer at a length depends on which side of a near tie each lands.
+
+The matrix unit rounds the last digits differently. `.claude/skills/tune-kernel/reference_kl.cpp` gave prompts in one call of 128 to 256 tokens (17 lengths
+of each of two texts), once with the engine as built and once with a copy whose `long_from` never applies and whose pack kernels always write the copy.
+Mean KL from the FP32 CPU reference with the same cache:
+
+| cache | text | this kernel | `hc_down_prefill` | this kernel closer at |
+|---|---|---:|---:|---:|
+| FP32 | `prompts/prefill570.txt` | 1.4e-7 | 9.1e-4 | 15 of 17 |
+| FP32 | `docs/mmproj.md` | 3.9e-3 | 6.5e-3 | 12 of 17 |
+| NVFP4 | `prompts/prefill570.txt` | 3.8e-3 | 2.9e-3 | 7 of 17 |
+| NVFP4 | `docs/mmproj.md` | 1.8e-2 | 2.2e-2 | 9 of 17 |
+
+A few lengths carry most of each mean (near ties between experts). For scale, the NVFP4 cache format alone costs 2.1e-2 and 3.9e-2 on these texts.
+
+With an NVFP4 cache, prompts from 128 tokens no longer give generating's bits: 0 of 34 lengths here, 34 of 34 with `hc_down_prefill`. The top token
+differed from generating's at 1 of the 34. Longer than 256 tokens was not compared.
+
+## Precision: where the extra rounding comes from (2026-12-25)
+
+`compare/precision.cpp` redoes the arithmetic on the CPU and changes one source of error at a time. That this arithmetic is the kernel's was checked
+with `compare/bits.cpp` (64 tokens, 20 runs, no value differs) and by the studio's gate case. rms error of the row sums against the exact result,
+512 tokens:
+
+| order of the arithmetic | rank rows | gate rows |
+|---|---:|---:|
+| `hc_down_prefill` (short) | 1.19e-7 | 1.17e-7 |
+| this kernel | 1.45e-7 | 1.28e-7 |
+| partial sums every chunk | 1.39e-7 | 1.28e-7 |
+| partial sums every 2 chunks | 1.30e-7 | 1.28e-7 |
+| (b) the norm's mantissa applied where a partial sum is added | 1.42e-7 | 1.27e-7 |
+| (b), every 2 chunks | 1.26e-7 | 1.27e-7 |
+| (b), every 2 chunks, gate sums anew every 8 chunks | 1.26e-7 | 1.04e-7 |
+| an input's FP16 rounding error kept exact (not possible for free) | 1.38e-7 | 1.15e-7 |
+| a block's dot product rounded once (not possible for free) | 1.40e-7 | 1.24e-7 |
+
+- Most of the rank rows' extra error is how many additions run in a row, not the FP16 split or the matrix unit.
+- (b): an input takes only the power of two of `norm * 32`, so it is rounded once less.
+- Not built: (b), and the gate sums starting anew (which needs 8 more registers).
+
+Variant `partials-every-2`: the flush at every second chunk, three lines of the shipped kernel. Its bits are this arithmetic's (`bits.cpp`, 64 tokens,
+20 runs). Outputs on the GPU against the exact result, 512 tokens: rank rows 1.62e-7 to 1.50e-7 rms, worst 2.3e-6 to 1.7e-6 (of the rms value); gate
+rows unchanged. It flushes 16 times instead of 8 and costs nothing measurable: 0.99x (0.96-1.03) at 128, 256 and 1,024 tokens, 20 studio rounds alone
+on the GPU. At 128 tokens it matches its CPU arithmetic bit for bit (20 runs, rank, gate and past the end). The studio cases show it `WRONG` (2.5e-3
+at 128, 4.9e-3 at 1,024) because `reference/` states the shipped order and the tolerance is relative on rows that nearly cancel.
+
+Studio cases since this day: `reference/` states the arithmetic; `tests/` has 40, 36 and 1 tokens and the gate rows alone (exact), `bench/` 128, 256
+and 1,024. The variants that read the residual run in them; `packed-input` and `residual-input-no-weights` stay `BROKEN`.
+
+### At few tokens (2026-12-25): not a replacement for the short and decode kernels
+
+`hc_pack` + down kernel at the engine's shapes, us, medians of 160 runs, two processes, alone on the GPU, eight weight matrices in turn. "Now" is
+`hc_down_prefill` with the copy, and `hc_down_decode` alone at one token.
+
+| tokens | now | this kernel |
+|---:|---:|---:|
+| 1 | 38 | 174-193 |
+| 8 | 68-72 | 178-195 |
+| 16 | 90-92 | 198-205 |
+| 32 | 130 | 293-294 |
+| 64 | 204-217 | 284-285 |
+| 128 | 283 | 315-316 |
+
+Off a multiple of 8 it also skips its partial sums, so one token would get other bits than a long prompt, and less precise ones (3.3e-7). Using one
+rounding everywhere needs a version of this arithmetic made for few tokens.
+
+## Weights in interleaved order (2026-12-26): same bits, about level
+
+`weights-interleaved/` (its own folder, as it needs the words repacked): rows 8t..8t+7 take turns every 32 bytes, so a message reads 256 adjacent
+bytes. It is for the other `hc_down` kernels, which are to be moved onto the matrix unit and use that order (`studio/hc_down_verify_xmx`,
+`studio/hc_down_decode_xmx`): one order in memory has to serve them all. `check.cpp`: 1.5 million values at 8, 40, 128, 256 and 1,024 tokens, tiled
+and not, none differ, nothing past the end.
+
+Medians in us, range of three runs, alone on the GPU, eight weight matrices in turn:
+
+| tokens | shipped | interleaved |
+|---:|---:|---:|
+| 8 | 176-216 | 146-184 |
+| 40 | 180-184 | 178-183 |
+| 128 | 253-258 | 255-257 |
+| 256 | 276-277 | 287-288 |
+| 1,024 | 709-712 | 701-705 |
+
+Level at 40 and 128, 4 % slower at 256 in all three runs, about 1 % faster at 1,024. The loss at 256 is open.

@@ -1,0 +1,28 @@
+# The norms of moe_hc_pack over 64 tokens (256 streams), with gate and low 0 so that only the square root rounds.
+name: moe_hc_pack-norms-test
+reference: moe_hc_pack
+elements: 64
+tolerance: 1.2e-7
+loose: "the GPU's reciprocal square root is at most one float off; the sum under it is exact here, see moe_hc_pack-gate-one.yaml"
+buffers:
+  x: {bytes: 2097152, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  packed: {bytes: 2097152}
+  norms: {bytes: 1032}
+  shared: {bytes: 524288, fill: noise}
+  low: {bytes: 66560, words: [0]}
+  gate: {bytes: 4096, words: [0]}
+  experts: {bytes: 4194304, fill: noise}
+  routes: {bytes: 4096, fill: noise}
+stages:
+  - kernel: moe_hc_pack
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, shared, low, gate, experts, routes, 0.000001]
+    variants:
+      fused: {grid: [64, 1, 1], group: [128, 1, 1]}
+      grf256:           {grid: [64, 1, 1], group: [128, 1, 1]}
+      grf256-stateless: {grid: [64, 1, 1], group: [128, 1, 1]}
+      pack-always:      {grid: [64, 1, 1], group: [128, 1, 1]}
+# x is changed in place: listing it resets it before every variant.
+outputs: [x, norms]

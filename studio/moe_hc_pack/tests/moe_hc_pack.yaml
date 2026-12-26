@@ -1,8 +1,12 @@
 # moe_hc_pack, small, for ctest: 3 live tokens (12 streams) in buffers for 4 tokens, so the last token's rows are
-# not written. x keeps its input there, and packed and norms must stay zero past the live rows.
+# not written: x keeps its input there, and norms must stay zero past the live rows. Both gates are live here. What
+# can be exact is held exact in moe_hc_pack-gate-one.yaml, and the norms to one float in moe_hc_pack-norms.yaml.
 name: moe_hc_pack-test
 reference: moe_hc_pack
 elements: 3
+tolerance: 4e-7
+absolute: 8e-6
+loose: "the GPU's two gates round differently (exp, and a reciprocal in place of the divide); x and packed are exact without them, see moe_hc_pack-gate-one.yaml"
 buffers:
   x: {bytes: 131072, fill: noise}
   w: {bytes: 32768, fill: noise}
@@ -23,4 +27,4 @@ stages:
       grf256:           {grid: [3, 1, 1], group: [128, 1, 1]}
       grf256-stateless: {grid: [3, 1, 1], group: [128, 1, 1]}
       pack-always:      {grid: [3, 1, 1], group: [128, 1, 1]}
-outputs: [x, packed, norms]
+outputs: [x, norms]

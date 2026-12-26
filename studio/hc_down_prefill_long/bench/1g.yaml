@@ -1,0 +1,26 @@
+# A full prompt piece: 1,024 tokens, 32 MB of residual.
+name: hc_down_prefill_long-1024
+reference: hc_down_prefill_long
+elements: 266240
+tolerance: 4e-7
+loose: SiLU rounds differently (3.6e-07 at most over a billion values); the sums are exact, see the gate case
+buffers:
+  residual: {bytes: 33554432, fill: noise}
+  norms: {bytes: 16384, fill: noise}
+  words: {bytes: 2129920, fill: bits}
+  scales: {bytes: 133120, fill: fp16}
+  y: {bytes: 1065984}
+  w: {bytes: 32768, fill: noise}
+stages:
+  - kernel: hc_down_prefill_long
+    grid: [1, 32, 1]
+    group: [256, 1, 1]
+    args: [residual, norms, words, scales, y, 1024, y, 0, w]
+    variants:
+      block-input:                {grid: [1, 32, 1], group: [256, 1, 1]}
+      residual-input:             {grid: [1, 32, 1], group: [256, 1, 1]}
+      residual-input-unpack-first: {grid: [1, 32, 1], group: [256, 1, 1]}
+      residual-input-x-cached:    {grid: [1, 32, 1], group: [256, 1, 1]}
+      residual-input-x-default:   {grid: [1, 32, 1], group: [256, 1, 1]}
+      partials-every-2:           {grid: [1, 32, 1], group: [256, 1, 1], numerics: own}
+outputs: [y]
