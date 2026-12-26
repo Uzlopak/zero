@@ -15,14 +15,26 @@ Streaming requires Intel's experimental Level Zero command-list jump functions.
 The resident mode has no such dependency.
 
 Use `--expert-cache-idle-timeout SEC` to set the idle timeout in whole seconds for
-any of the three commands. The default is 300 seconds. A value of 0 disables
-idle eviction while keeping normal replacement and memory-pressure eviction
-active. These cache settings have no effect on resident loading.
+any of the three commands. The default is 0, which disables idle eviction: cached
+experts stay while idle, as memory pressure already releases them when something
+else needs the room. Normal replacement and memory-pressure eviction stay active.
+These cache settings have no effect on resident loading.
 
-`--expert-cache-idle-core N` keeps the N most used experts of each layer at the
-idle timeout, and `--expert-cache-core-idle-timeout SEC` (default 3600) releases
-them later. The default of 0 releases everything at the idle timeout. Memory
-pressure releases slots too, the least used experts first.
+With an idle timeout, `--expert-cache-idle-core N` keeps the N most used experts
+of each layer at the timeout, and `--expert-cache-core-idle-timeout SEC` (default
+3600) releases them later. The default of 0 releases everything at the timeout.
+Memory pressure releases slots too, the least used experts first.
+
+While missed experts are read, a prompt computes the experts already in their slots
+and the shared expert, then the ones that arrive.
+
+`zero serve` keeps a list of the cached experts and loads them again when it next
+starts. The list is `experts.bin.resident` beside the packed experts, or
+`MODEL.gguf.resident` without them. It is written when the cache has rested for
+5 seconds. At start the listed experts are read, the most used first, after the
+server has allocated everything else and only as far as the memory reserve
+allows. The list names experts and no weights, so an old or damaged one costs
+reads and cannot change the output. Delete it for a cold start.
 
 `--expert-cache-memory-reserve-mib N` sets the target for available system
 memory. It defaults to 2048 MiB. A value of 0 disables pressure eviction.

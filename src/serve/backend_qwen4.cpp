@@ -55,6 +55,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.core_idle_seconds = parsed.core_idle_seconds;
   gpu.expert_cache_memory_reserve_mib = parsed.expert_cache_memory_reserve_mib;
   gpu.expert_cache_read_threads = parsed.expert_cache_read_threads;
+  gpu.remember_experts = true;
   if (!options.parallel||options.parallel>8) return failure("--parallel must be from 1 to 8");
   gpu.vision_server=engine.vision;
   gpu.paged_state=options.parallel>1;
@@ -111,6 +112,8 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   engine.info["eviction_idle_seconds"]=std::to_string(parsed.eviction_idle_seconds);
   engine.info["expert_cache_memory_reserve_mib"]=std::to_string(parsed.expert_cache_memory_reserve_mib);
   engine.info["expert_cache_read_threads"]=std::to_string(parsed.expert_cache_read_threads);
+  // Last, so that the experts take only the memory nothing else here needs.
+  ZERO_CHECK(runner->restore_experts());
   engine.model = std::make_unique<RunnerModel<Qwen4Ze>>(keep, std::move(runner), step_drafts(parsed), &*files->tokenizer);
   ZERO_CHECK(configure_chatml(engine, files));
   return engine;

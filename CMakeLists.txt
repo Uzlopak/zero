@@ -1129,7 +1129,7 @@ foreach(name ple head screen)
 endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
-add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file.cpp src/runner/expert_scatter.cpp src/runner/expert_split.cpp src/runner/expert_reclaim.cpp
+add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file.cpp src/runner/expert_scatter.cpp src/runner/expert_split.cpp src/runner/expert_reclaim.cpp src/runner/expert_resident.cpp src/runner/expert_restore.cpp
   src/runner/penalties.cpp
     src/runner/expert_cache.cpp src/runner/expert_place.cpp src/runner/expert_reader.cpp src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/paired_prompt.cpp src/runner/state.cpp src/runner/checkpoints.cpp
     src/runner/checkpoint_registry.cpp src/runner/prefix_index.cpp

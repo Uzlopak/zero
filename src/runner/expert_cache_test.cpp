@@ -4,9 +4,12 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <fstream>
 #include <functional>
 #include <semaphore>
 #include <thread>
+#include <unistd.h>
 using namespace zero;
 namespace {
 // The monitor, not the next request, drops an idle cache.
@@ -67,7 +70,7 @@ int main(int argc,char** argv) {
   std::atomic<uint64_t> free_bytes=8ull<<30;
   std::binary_semaphore checked(0);
   ExpertCachePolicy policy;
-  test_require(policy.eviction_idle_seconds==300,"wrong default idle timeout");
+  test_require(policy.eviction_idle_seconds==0,"wrong default idle timeout");
   test_require(policy.memory_reserve_mib==2048,"wrong default memory reserve");
   policy.memory_reserve_mib=4096;
   policy.eviction_idle_seconds=15;
@@ -167,7 +170,7 @@ int main(int argc,char** argv) {
     auto cache=test_value(ExpertCache::create(*ctx,argv[1],c,2,3,fill,disabled,place));
     test_require(cache->direct()==direct,"unexpected placement mode");
     auto routes=test_value(ZeBuffer::create(*ctx,64));
-    auto counts=test_value(ZeBuffer::create(*ctx,128));
+    auto counts=test_value(ZeBuffer::create(*ctx,256));  // 16 experts, four arrays (expert_lists)
     auto starts=test_value(ZeBuffer::create(*ctx,128));
     auto order=test_value(ZeBuffer::create(*ctx,128*8));
     for (uint32_t i=0;i<16;++i) {
@@ -226,6 +229,9 @@ int main(int argc,char** argv) {
       auto e=order.data<uint32_t>()[8*(16+s)];
       test_require(e<16 && !counts.data<uint32_t>()[e] && starts.data<uint32_t>()[16+s]==8*e &&
                    counts.data<uint32_t>()[16+s]==(e==15?8u:1u),"wrong remapped list");
+      // The three slots held their experts already: the hits list repeats them and the loading list is empty.
+      test_require(counts.data<uint32_t>()[32+s]==counts.data<uint32_t>()[16+s] && !counts.data<uint32_t>()[48+s],
+                   "a cached expert listed as loading");
       test_require(saved_plan.data<uint32_t>()[e]==s+1,"missing slot mapping for activity");
       check(0,e,s,true);
     }
@@ -247,6 +253,7 @@ int main(int argc,char** argv) {
     test_ok(minimal->record(single,0,counts,0));
     test_ok(minimal->split(single,counts,starts,order,8));
     test_ok(single.prepare());
+    std::array<uint32_t,2> held{UINT32_MAX,UINT32_MAX};
     for (uint32_t other:{11u,7u,7u}) {
       auto* lists=counts.data<uint32_t>();
       std::fill_n(lists,16,0u);
@@ -257,6 +264,13 @@ int main(int argc,char** argv) {
       const auto* slots=order.data<uint32_t>()+16*8;
       test_require((slots[0]==2 && slots[8]==other) || (slots[0]==other && slots[8]==2),
                    "single row lost a cached route");
+      // Cached lists again by whether the slot held that expert before this row.
+      for (uint32_t s=0;s<2;++s) {
+        const uint32_t e=slots[8*s];
+        const bool hit=e==held[0] || e==held[1];
+        test_require(lists[32+s]==(hit?1u:0u) && lists[48+s]==(hit?0u:1u),"hits and loading lists not told apart");
+      }
+      held={slots[0],slots[8]};
     }
     // Rank the most recent row first, breaking ties by frequency. Even with
     // two slots the earlier active expert must still reach overflow scratch.
@@ -286,7 +300,7 @@ int main(int argc,char** argv) {
     auto steps=test_value(ExpertCache::create(*ctx,argv[1],c,1,3,fill,disabled));
     auto pieces=test_value(ExpertCache::create(*ctx,argv[1],c,1,3,fill,disabled));
     auto routes=test_value(ZeBuffer::create(*ctx,64));
-    auto counts=test_value(ZeBuffer::create(*ctx,128));
+    auto counts=test_value(ZeBuffer::create(*ctx,256));  // 16 experts, four arrays (expert_lists)
     auto step=test_value(ZeBatch::create(*ctx,4,true));
     auto step_after=test_value(ZeBatch::create(*ctx,4,true));
     auto piece=test_value(ZeBatch::create(*ctx,4,true));
@@ -409,6 +423,75 @@ int main(int argc,char** argv) {
     if (core) test_require(use(40)==0,"the drop lost the expert it moved");
     for (const uint32_t first:{8u,16u,24u,32u,40u}) use(first);
     test_require(cache->committed_bytes()==whole,"the cache did not regrow");
+  }
+  // The experts held are listed in a file, when the cache ends and while it rests, and a new cache loads them again.
+  {
+    constexpr size_t gu_big=4096*136,dn_big=4096*144;
+    const std::string list="/tmp/zero-resident-test-"+std::to_string(::getpid());
+    (void)std::remove(list.c_str());
+    ExpertCachePolicy keeping;
+    keeping.now=policy.now;
+    keeping.eviction_idle_seconds=0;
+    keeping.memory_reserve_mib=0;
+    keeping.resident_path=list;
+    auto picks=test_value(ZeBuffer::create(*ctx,64));
+    // Runs one row on experts `first` to first+7 and checks their weights; returns how many were read.
+    const auto use=[&](ExpertCache& cache,ZeBatch& row,uint32_t first) {
+      for (uint32_t j=0;j<8;++j) picks.data<uint32_t>()[j]=first+j;
+      const auto before=cache.reads().experts;
+      test_ok(row.run());
+      std::array<uint32_t,8> slots;
+      test_ok(ctx->copy(slots.data(),cache.slots().mapped(),sizeof slots));
+      const auto planes=cache.planes(0,true);
+      for (uint32_t j=0;j<8;++j) {
+        uint8_t ends[2]{};
+        test_ok(ctx->copy(ends,planes.gate->data<uint8_t>()+slots[j]*size_t(gu_big),1));
+        test_ok(ctx->copy(ends+1,planes.down->data<uint8_t>()+(slots[j]+1)*size_t(dn_big)-1,1));
+        test_require(ends[0]==first+j+1 && ends[1]==first+j+1,"a slot holds another expert's weights");
+      }
+      return cache.reads().experts-before;
+    };
+    const auto recorded=[&](ExpertCache& cache) {
+      auto row=test_value(ZeBatch::create(*ctx,2,true));
+      test_ok(cache.record(row,0,picks,1));
+      test_ok(row.prepare());
+      return row;
+    };
+    {
+      auto cache=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill,keeping));
+      auto row=recorded(*cache);
+      (void)use(*cache,row,0);
+      for (int i=0;i<4;++i) (void)use(*cache,row,8);  // the better score
+    }
+    test_require(std::ifstream(list).good(),"the ending cache listed nothing");
+    {
+      auto cache=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill,keeping));
+      test_ok(cache->restore());
+      test_require(cache->load_metrics()->loaded==16 && !cache->reads().experts,"the listed experts were not loaded");
+      auto row=recorded(*cache);
+      test_require(!use(*cache,row,0) && !use(*cache,row,8),"a loaded expert was read again");
+      // At rest the list is written without the cache ending.
+      (void)std::remove(list.c_str());
+      seconds+=6;
+      for (int i=0;i<500 && !std::ifstream(list).good();++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      test_require(std::ifstream(list).good(),"the resting cache listed nothing");
+    }
+    // A smaller cache takes the experts with the better scores.
+    {
+      auto cache=test_value(ExpertCache::create(*ctx,argv[1],big,1,8,big_fill,keeping));
+      test_ok(cache->restore());
+      test_require(cache->load_metrics()->loaded==8,"a smaller cache loaded the wrong number");
+      auto row=recorded(*cache);
+      test_require(!use(*cache,row,8),"a smaller cache did not take the better experts");
+    }
+    // A list for another shape of model, or a broken one, is left alone.
+    for (const char* text:{"zero-experts 1 3 128\n0 0 1\n","zero-experts 1 1 128\n0 200 1\n","nonsense"}) {
+      std::ofstream(list)<<text;
+      auto cache=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill,keeping));
+      test_ok(cache->restore());
+      test_require(!cache->load_metrics()->loaded,"an unusable list was loaded");
+    }
+    (void)std::remove(list.c_str());
   }
   // One row's routes come apart into those already cached and those being loaded, for the two expert passes.
   auto routed=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill));

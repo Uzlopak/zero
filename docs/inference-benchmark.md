@@ -69,7 +69,7 @@ independent tests too. Both values in `-pg` must be positive.
 | `--seed` | unsigned 64-bit synthetic input seed | 0 |
 | `--expert-cache-max-slots N` | [disk-backed experts](expert-streaming.md) with up to N slots per trunk layer | 0 (resident) |
 | `--expert-cache-unpacked-path DIR` | Create packed experts in a new or empty directory before timing, or reuse a matching file. Requires a positive slot limit. | `MODEL.experts/` beside the GGUF |
-| `--expert-cache-idle-timeout SEC` | Idle timeout for disk-backed experts in whole seconds. Set to 0 to disable only idle eviction. | 300 |
+| `--expert-cache-idle-timeout SEC` | Idle timeout for disk-backed experts in whole seconds. 0 keeps them while idle; memory pressure still releases them. | 0 |
 | `--expert-cache-memory-reserve-mib N` | Target available system memory in MiB. Set to 0 to disable pressure eviction. | 2048 |
 | `--expert-cache-read-threads N` | Number of workers for expert reads and packing, from 1 to 768. | 16 |
 | `--draft` | maintain MTP caches during prefill and fixed-input decode; no speculative generation | off |

@@ -3,6 +3,7 @@
 #include "layers/attn_policy.hpp"
 #include "runner/prefill.hpp"
 #include "runner/hc_prefill.hpp"
+#include "runner/prefill_scratch.hpp"
 #include "layers/moe.hpp"
 #include "layers/dense.hpp"
 #include <bit>
@@ -525,31 +526,25 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       ZERO_CHECK(add("moe_group",{1,1,1},n,{routes,counts,buffer("order"),buffer("starts"),ZeArg(step,4),u(used),
           u(m)}));
       const auto* plan=cache && w_.captures_experts() && !capture_routes?&logical:nullptr;
-      if (cache) {
-        // The last text rows predict the next experts better than frequency
-        // across image patches. Only the planner sees scores. Reuse the dead
-        // router logits so packing, activity and split keep the true counts.
-        const bool recent=vision_ && kernels_.contains("vision_expert_rank");
-        if (recent) ZERO_CHECK(add("vision_expert_rank",{n,1,1},8,
-            {counts,buffer("order"),buffer("logits"),u(m),u(uint32_t(std::countr_zero(used)))}));
-        ZERO_CHECK(cache->record(batch,i,recent?buffer("logits"):counts,0,plan));
-      }
-      // Reuse the shared expert pack for layer zero. Rounding this input to FP16 can
-      // change the top-eight cutoff in later layers. Both paths write the same down tiles.
-      ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
-      const std::array<uint32_t,3> lists{n,(m+7)/8,1};
-      spread({.axis=1,.per=8});
-      if (i==0) {
-        ZERO_CHECK(add("moe_tile_a16",lists,64,{tiles,counts,buffer("order"),buffer("starts"),
-            buffer("x16_tiles"),u(hidden),u(m),u(used)}));
-      } else {
-        ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("mixed"),buffer("mixed"),counts,buffer("order"),
-            buffer("starts"),buffer("x16_tiles"),u(hidden),u(m),u(used),u(0)}));
-      }
+      const auto tile=[&]()->Status {
+        // Reuse the shared expert pack for layer zero. Rounding this input to FP16 can
+        // change the top-eight cutoff in later layers. Both paths write the same down tiles.
+        ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
+        const std::array<uint32_t,3> lists{n,(m+7)/8,1};
+        spread({.axis=1,.per=8});
+        if (i==0)
+          return add("moe_tile_a16",lists,64,{tiles,counts,buffer("order"),buffer("starts"),
+              buffer("x16_tiles"),u(hidden),u(m),u(used)});
+        return add("moe_tile_f16",lists,64,{buffer("mixed"),buffer("mixed"),counts,buffer("order"),
+            buffer("starts"),buffer("x16_tiles"),u(hidden),u(m),u(used),u(0)});
+      };
       // Each pass writes the token/slot pairs from its own lists, with unchanged
       // tile indices and arithmetic. Cached weights stay in their device slots.
-      auto gate_up=[&](ExpertPlanes weights,uint32_t bound,size_t offset)->Status {
-        const ZeArg lengths(counts,offset),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
+      // `which` is the array of counts with the lengths (expert_lists): 0 the lists by expert, else one of the
+      // cached ones, whose starts and order are in the second half.
+      auto gate_up=[&](ExpertPlanes weights,uint32_t bound,uint32_t which)->Status {
+        const size_t offset=which?n*4:0;
+        const ZeArg lengths(counts,size_t(which)*n*4),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
         const uint32_t entries=i==0?32:64, rows=i==0?64:32;
         // For resident weights a route directly names the expert. Its first occurrence
         // processes the entire eight-entry tile, including any repeated routes.
@@ -559,27 +554,57 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
                u(hidden),u(w),u(m),order}));
         } else {
           spread({.axis=0,.per=entries});
-          ZERO_CHECK(add(i==0?"moe_iq4xs_a16":"moe_iq4xs_joint",{(m+entries-1)/entries,w/rows,bound},rows,
+          const char* kernel=i==0?"moe_iq4xs_a16":"moe_iq4xs_joint";
+          ZERO_CHECK(batch.add(std::string(kernel)+expert_list_suffix[which],kernels_.at(kernel).kernel,
+              {(m+entries-1)/entries,w/rows,bound},{rows,1,1},
               {buffer("x16_tiles"),*weights.gate,lengths,*weights.up,starts,buffer("slot_tiles"),u(hidden),u(w),u(m)}));
         }
         return Status{};
       };
-      auto down_lists=[&](ExpertPlanes weights,uint32_t bound,size_t offset)->Status {
-        const ZeArg lengths(counts,offset),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
+      auto down_lists=[&](ExpertPlanes weights,uint32_t bound,uint32_t which)->Status {
+        const size_t offset=which?n*4:0;
+        const ZeArg lengths(counts,size_t(which)*n*4),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
         spread({.axis=0,.per=32,.rows=64});
-        return add("moe_q4k_f16",{qwen4_q4k_f16_groups(live),hidden/256,bound},64,
+        return batch.add(std::string("moe_q4k_f16")+expert_list_suffix[which],kernels_.at("moe_q4k_f16").kernel,
+            {qwen4_q4k_f16_groups(live),hidden/256,bound},{64,1,1},
             {buffer("slot_tiles"),*weights.down,lengths,order,starts,buffer("outputs"),u(w),u(hidden),u(m)});
       };
-      if (cache) ZERO_CHECK(cache->split(batch,counts,buffer("starts"),buffer("order"),m,plan));
+      if (!cache) {
+        ZERO_CHECK(tile());
+        ZERO_CHECK(gate_up(planes,n,0));
+        ZERO_CHECK(down_lists(planes,n,0));
+        return shared_expert();
+      }
+      // The last text rows predict the next experts better than frequency
+      // across image patches. Only the planner sees scores. Reuse the dead
+      // router logits so packing, activity and split keep the true counts.
+      const bool recent=vision_ && kernels_.contains("vision_expert_rank");
+      if (recent) ZERO_CHECK(add("vision_expert_rank",{n,1,1},8,
+          {counts,buffer("order"),buffer("logits"),u(m),u(uint32_t(std::countr_zero(used)))}));
       // Reclaim keeps at least 'used' slots per layer. For one live row all
       // selected experts fit, so split leaves every overflow list empty.
-      const bool overflow=!cache || live>1;
-      // A paired chunk's tiles share memory with its outputs: both lists' gate and up run before either down.
-      if (overflow) ZERO_CHECK(gate_up(planes,n,0));
-      if (overflow && !half) ZERO_CHECK(down_lists(planes,n,0));
-      if (cache) ZERO_CHECK(gate_up(cache->planes(i,true),cache->list_bound(),n*4));
-      if (overflow && half) ZERO_CHECK(down_lists(planes,n,0));
-      if (cache) ZERO_CHECK(down_lists(cache->planes(i,true),cache->list_bound(),n*4));
+      const bool overflow=live>1;
+      const auto held=cache->planes(i,true);
+      const uint32_t bound=cache->list_bound();
+      // While the missing experts are read, those in their slots and the shared expert compute. A paired chunk's
+      // tiles share memory with its outputs, so there every list's gate and up run before any down.
+      ZERO_CHECK(cache->record(batch,i,recent?buffer("logits"):counts,0,plan,
+          [&]()->Status {
+            ZERO_CHECK(tile());
+            ZERO_CHECK(cache->split(batch,counts,buffer("starts"),buffer("order"),m,plan));
+            ZERO_CHECK(gate_up(held,bound,2));
+            if (!half) ZERO_CHECK(down_lists(held,bound,2));
+            return shared_expert();
+          }));
+      // The passes for the missed experts are not recorded as record()'s `after`, which is jumped over without a
+      // miss: these kernels leave another register mode than the one before the jump. Their lists are empty then.
+      ZERO_CHECK(gate_up(held,bound,3));
+      if (!half) ZERO_CHECK(down_lists(held,bound,3));
+      if (overflow) {
+        ZERO_CHECK(gate_up(planes,n,0));
+        ZERO_CHECK(down_lists(planes,n,0));
+      }
+      return half?down_lists(held,bound,1):Status{};
     }
     return shared_expert();
   };

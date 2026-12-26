@@ -4,7 +4,8 @@
 #include <cstdint>
 
 namespace zero {
-inline constexpr uint32_t default_eviction_idle_seconds=300;
+// 0 keeps cached experts when idle: memory pressure already releases them when something else needs the room.
+inline constexpr uint32_t default_eviction_idle_seconds=0;
 inline constexpr uint32_t default_expert_cache_core_idle_seconds=3600;
 inline constexpr uint32_t default_expert_cache_memory_reserve_mib=2048;
 inline constexpr uint32_t default_expert_cache_read_threads=16;

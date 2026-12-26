@@ -86,6 +86,7 @@ struct Qwen4ZeOptions {
   uint32_t core_idle_seconds=default_expert_cache_core_idle_seconds;
   uint32_t expert_cache_memory_reserve_mib=default_expert_cache_memory_reserve_mib;
   uint32_t expert_cache_read_threads=default_expert_cache_read_threads;
+  bool remember_experts=false;  // keep a list of the cached experts beside the model, for restore_experts()
 };
 class Qwen4Ze {
  public:
@@ -109,6 +110,11 @@ class Qwen4Ze {
     return std::make_shared<ExpertLoadMetrics>(uint64_t(layers_)*c_.experts);
   }
   std::string expert_cache_file() const;
+  // Loads the experts the list kept by remember_experts names. Call once the engine has all its sequences.
+  [[nodiscard]] Status restore_experts() {
+    auto* cache=weights_->experts();
+    return cache?cache->restore():Status{};
+  }
   size_t expert_cache_bytes() const {
     return weights_->experts()?weights_->experts()->committed_bytes():0;
   }

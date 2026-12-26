@@ -2,6 +2,7 @@
 #include "runner/state_rows.hpp"
 #include "core/startup_trace.hpp"
 #include "runner/ze.hpp"
+#include "runner/expert_file.hpp"
 #include "runner/expert_reader.hpp"
 #include "runner/shared.hpp"
 #include "runner/model_sampler.hpp"
@@ -144,10 +145,13 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     ExpertCache::Fill fill=[source](auto layer,auto ids,auto out) { return source->read(layer,ids,out); };
     ExpertCache::Place place;
     if (expert_file_) place=[source](auto layer,auto ids,auto out) { return source->place(layer,ids,out); };
-    const ExpertCachePolicy policy{.eviction_idle_seconds=options_.eviction_idle_seconds,
+    ExpertCachePolicy policy{.eviction_idle_seconds=options_.eviction_idle_seconds,
                                    .memory_reserve_mib=options_.expert_cache_memory_reserve_mib,
                                    .idle_core_slots=options_.idle_core_slots,
                                    .core_idle_seconds=options_.core_idle_seconds};
+    // The list sits beside the packed experts, or beside the model without them.
+    if (options_.remember_experts)
+      policy.resident_path=(expert_file_?expert_file_->path():options_.model_path)+".resident";
     auto cache=ExpertCache::create(*context_,directory,c_,layers_,options_.max_expert_cache,fill,policy,place);
     if (!cache && place && cache.error().code==ErrorCode::unsupported) {
       std::cerr<<"Direct expert placement unavailable ("<<cache.error().message<<"). Using host staging.\n";

@@ -145,7 +145,7 @@ void qwen_options() {
   const auto tuned=parse({"-m","m","--expert-cache-memory-reserve-mib","0","--expert-cache-read-threads","3"});
   test_require(defaults.expert_cache_memory_reserve_mib==2048 && defaults.expert_cache_read_threads==16 &&
                tuned.expert_cache_memory_reserve_mib==0 && tuned.expert_cache_read_threads==3,"expert settings");
-  test_require(defaults.eviction_idle_seconds==300 &&
+  test_require(defaults.eviction_idle_seconds==0 &&
                parse({"-m","m","--expert-cache-idle-timeout","0"}).eviction_idle_seconds==0 &&
                parse({"-m","m","--expert-cache-idle-timeout","15"}).eviction_idle_seconds==15,"idle timeout lost");
   for (const auto& args:{std::vector<std::string_view>{"-m","m","--expert-cache-max-slots"},

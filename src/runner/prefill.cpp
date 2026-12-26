@@ -214,7 +214,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   p->batches_.reserve(together?(p->midpoint_?2:1):layers);
   // All before recording: a paired chunk's layer zero uses the row past the last layer.
   if (per_layer) for (uint32_t i=0;i<layers+(adjacent && stream?1u:0u);++i) {
-    const size_t bytes=lists*4;
+    const size_t bytes=prefill_count_words(config,lists)*4;
     ZERO_ASSIGN(view,ZeBuffer::view(*p->buffers_.at("counts"),i*bytes,bytes));
     p->layer_counts_.push_back(std::move(view));
   }
@@ -385,19 +385,29 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     }
     uint64_t listed=c_.experts_used;
     uint32_t bound=single && w_.experts()?w_.experts()->list_bound():c_.experts;
-    bool cached=false;
+    // Each batch of a cache is one layer, with its own arrays of counts.
+    if (counts && w_.experts() && !layer_counts_.empty())
+      counts=counts_.data<uint32_t>()+layer*prefill_count_words(c_,2*size_t(c_.experts));
     for (size_t i=0;i<times.dispatch_ms.size();++i) {
       const std::string& name=batch.name(i);
       uint64_t bytes=times.dispatch_weight_bytes[i];
-      const bool joint=name=="moe_iq4xs_row" || name=="moe_iq4xs_joint" ||
-                       name=="moe_iq4xs_verify" || name=="moe_iq4xs_a16";
-      if (joint && counts) {
-        bound=cached?w_.experts()->list_bound():c_.experts;
-        if (w_.experts()) cached=!cached;
+      const size_t mark=std::min(name.find('.'),name.size());
+      const std::string_view kernel=std::string_view(name).substr(0,mark),suffix=std::string_view(name).substr(mark);
+      const bool joint=kernel=="moe_iq4xs_row" || kernel=="moe_iq4xs_joint" ||
+                       kernel=="moe_iq4xs_verify" || kernel=="moe_iq4xs_a16";
+      const bool down=kernel=="moe_q4k_f16" || kernel=="moe_q4k_row";
+      if (counts && w_.experts() && (joint || down)) {
+        // A cache's lists are told apart by their labels.
+        size_t which=0;
+        while (which+1<std::size(expert_list_suffix) && suffix!=expert_list_suffix[which]) ++which;
+        const uint32_t* list=counts+which*c_.experts;
+        listed=uint64_t(c_.experts-std::count(list,list+c_.experts,0u));
+        bound=which?w_.experts()->list_bound():c_.experts;
+      } else if (counts && joint) {
         listed=uint64_t(c_.experts-std::count(counts,counts+c_.experts,0u));
         counts+=c_.experts;
       }
-      if (joint || name=="moe_q4k_f16" || name=="moe_q4k_row") bytes=bytes*listed/bound;
+      if (joint || down) bytes=bytes*listed/bound;
       ZeCost& cost=(*profile)[name];
       cost.ms+=times.dispatch_ms[i];
       cost.weight_bytes+=bytes;

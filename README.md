@@ -163,7 +163,7 @@ pack the weights once into GPU-ready records. This optional step uses another
 ```
 
 Disk-backed runs automatically detect `MODEL.experts/experts.bin` beside
-`MODEL.gguf`. The defaults are 16 disk readers, a 300-second idle timeout,
+`MODEL.gguf`. The defaults are 16 disk readers, no idle timeout,
 and a 2,048 MiB available-memory target. See the [expert loading guide](docs/expert-streaming.md)
 for custom paths, eviction controls, and measurements.
 

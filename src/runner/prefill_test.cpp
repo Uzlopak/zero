@@ -115,7 +115,8 @@ void check_adjacent_streamed_scratch(const Qwen4Config& model) {
     if (std::string_view(v.name)=="order")
       test_require(v.words==size_t(adjacent_width)*2*n,"order holds both lists of every row");
   }
-  test_require(words("counts")->words==2*n*(model.layers+1) && words("starts")->words==2*n,"streamed list sizes");
+  // counts: the two lists, and the cached one again as hits and as loading.
+  test_require(words("counts")->words==4*n*(model.layers+1) && words("starts")->words==2*n,"streamed list sizes");
 }
 }
 
@@ -173,7 +174,7 @@ int main() {
     separate({"shared","outputs","slot_tiles","x16_tiles","counts","cells","ple_normed"});
     separate({"key","embedding","value","residual","ple_gated"});
     separate({"ple_gated","ple_normed","residual"});
-    test_require(layout[owner("counts")].capacity==2*config.experts*config.layers,"per-layer count views");
+    test_require(layout[owner("counts")].capacity==4*config.experts*config.layers,"per-layer count views");
   }
   const auto accepted=[&](uint32_t layers, uint32_t positions, uint32_t width) {
     return bool(Qwen4ZePrefill::check(config,layers,positions,width,nullptr));

@@ -120,8 +120,8 @@ select the recommended setup; the command-line defaults are unchanged.
 Use `--expert-cache-max-slots 128 --expert-cache-idle-timeout 60` to
 cache up to 128 [disk-backed experts](expert-streaming.md) per layer and release
 cached weights after 60 idle seconds. All parallel requests share this
-capacity and the reader pool. The timeout defaults to 300 seconds.
-Setting it to 0 disables idle eviction and leaves memory-pressure eviction active.
+capacity and the reader pool. The timeout defaults to 0, which disables idle
+eviction and leaves memory-pressure eviction active.
 Use `--expert-cache-memory-reserve-mib` to adjust the available-memory target
 (default 2048 MiB, 0 disables pressure eviction) and `--expert-cache-read-threads`
 to set the number of disk readers (default 16). With caching enabled, startup

@@ -164,7 +164,7 @@ ExpertPlanes ExpertCache::planes(uint32_t layer,bool scalar) const {
 Status ExpertCache::split(ZeBatch& batch,const ZeBuffer& counts,const ZeBuffer& starts,
                           const ZeBuffer& order,uint32_t rows,const ZeBuffer* saved_plan) {
   const auto& plan=saved_plan?*saved_plan:plan_;
-  if (!rows || plan.size()<plan_bytes || counts.size()<n_*8 || starts.size()<n_*8 || order.size()<size_t(n_)*8*rows)
+  if (!rows || plan.size()<plan_bytes || counts.size()<n_*16 || starts.size()<n_*8 || order.size()<size_t(n_)*8*rows)
     return failure("Qwen4: undersized expert list buffers");
   return batch.add("expert_lists",lists_.kernel,{1,1,1},{256,1,1},
                    {plan,counts,starts,order,ZeArg::u32(n_),ZeArg::u32(rows),ZeArg::u32(pooled_)});

@@ -16,6 +16,14 @@ constexpr bool shared_prefill_owner(std::string_view name) {
          name=="block" || name=="mixed" || name=="x16" || name=="x16lo" || name=="wide16";
 }
 
+// With a cache, `lists` is two arrays of n experts: overflow by expert and the cached lists. counts has two more, the
+// cached lengths again by whether the weights are in place or being loaded (expert_lists).
+constexpr size_t prefill_count_words(const Qwen4Config& config,size_t lists) {
+  return lists>config.experts?2*lists:lists;
+}
+// How a dispatch label names the array of counts a kernel reads its lengths from, by that array.
+inline constexpr const char* expert_list_suffix[]{"",".cached",".hit",".load"};
+
 struct PrefillBuffer {
   const char* name;
   size_t words;
@@ -64,7 +72,7 @@ inline auto prefill_scratch(const Qwen4Config& config,size_t m,size_t stride,siz
       {"index_q",m*qwen4_qsa_heads*qwen4_qsa_width},{"index_k",m*qwen4_qsa_width},
       {"cells",m*qwen4_qsa_row(config.indexer_top_k/config.pool)},
       {"logits",m*config.experts},{"routes",m*2*config.experts_used},
-      {"gate_sum",m*16},{"counts",lists*count_rows},{"order",lists*m},
+      {"gate_sum",m*16},{"counts",prefill_count_words(config,lists)*count_rows},{"order",lists*m},
       {"s_gate",m*config.shared_width},{"s_up",m*config.shared_width},
       {"key_normed",m*wide,reuse_partials?attention:separate,0,0,normalized_at},
       {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"starts",lists},{"wide16",m*wide/2}});

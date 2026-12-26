@@ -30,6 +30,9 @@ struct ExpertCachePolicy {
   std::function<Result<uint64_t>()> available=available_memory;
   // Called after each step of an idle drop, a copied expert or a released mapping, under the cache's lock. For tests.
   std::function<void()> dropping;
+  // When set, the experts held are listed in this file while the cache rests and when it ends, and a new cache
+  // loads them again.
+  std::string resident_path;
 };
 
 // All serialized sibling graphs reuse the mailbox, route remap and overflow
@@ -51,11 +54,16 @@ class ExpertCache final : private ZeBatchResource {
   // Otherwise input contains rows of [ids, weights].
   // `during` records work that runs while missing experts are loaded, on the cached() routes among it, and
   // `after` the work that runs once they are, on the missed() routes; `after` is skipped without a miss.
+  // The driver writes the register mode into a command list only where it changes between recorded dispatches. So
+  // `after` must end in the mode of the dispatch before the jump (expert_fill, 128 registers), or the dispatches
+  // behind it run in the wrong mode and compute garbage.
   [[nodiscard]] Status record(ZeBatch&,uint32_t layer,const ZeBuffer& input,uint32_t rows,
                               const ZeBuffer* saved_plan=nullptr,std::function<Status()> during={},
                               std::function<Status()> after={});
-  // After tiling, put cached lists in the second half of these buffers, in slot order, or with pooled slots at
-  // their experts' numbers (expert_lists). Leave only overflow in the first half, in logical order.
+  // After tiling, put cached lists in the second half of starts, order and counts, in slot order, or with pooled
+  // slots at their experts' numbers (expert_lists). Leave only overflow in the first half, in logical order. counts
+  // has two more arrays of a word an expert: the cached lengths again, for the experts whose weights are in place
+  // and for those being loaded.
   [[nodiscard]] Status split(ZeBatch&,const ZeBuffer& counts,const ZeBuffer& starts,
                              const ZeBuffer& order,uint32_t rows,const ZeBuffer* saved_plan=nullptr);
   ExpertPlanes planes(uint32_t layer,bool scalar) const;
@@ -67,6 +75,9 @@ class ExpertCache final : private ZeBatchResource {
   uint32_t plane_slots(uint32_t layer=0) const { return slots_in(store(layer),capacity_); }
   // The expert in each slot of a layer's planes, as layer*experts+expert, -1 for none. Read from the device.
   [[nodiscard]] Result<std::vector<int64_t>> owners(uint32_t layer);
+  // Loads the experts the list at policy.resident_path names, best score first, as far as slots and memory
+  // allow. Call before the first batch, once everything else the process keeps has been allocated.
+  [[nodiscard]] Status restore();
   const ZeBuffer& slots() const { return slots_; }
   ZeArg cached() const { return ZeArg(slots_,route_words*sizeof(uint32_t)); }
   ZeArg missed() const { return ZeArg(slots_,2*route_words*sizeof(uint32_t)); }
@@ -97,6 +108,10 @@ class ExpertCache final : private ZeBatchResource {
   uint32_t requested_slots() const;
   bool needs_growth(uint32_t layer) const;
   [[nodiscard]] Status service(uint32_t layer);
+  // Writes the experts held to the list, and reads experts of one layer into slots of its store.
+  [[nodiscard]] Status remember();
+  void list();
+  [[nodiscard]] Status load(Store&,uint32_t layer,std::span<const uint32_t> ids,std::span<const uint32_t> slots);
   [[nodiscard]] Status place(uint32_t layer,std::span<const uint32_t> ids);
   [[nodiscard]] Status allocate_planes(Store&,uint32_t capacity,bool scratch);
   std::vector<Store> stores_;
@@ -129,7 +144,8 @@ class ExpertCache final : private ZeBatchResource {
   mutable std::mutex mutex_;
   std::condition_variable wake_;
   pthread_t worker_{};
-  bool monitoring_=false,stop_=false,active_=false,cored_=false;
+  // unlisted_: used since the list was last written.
+  bool monitoring_=false,stop_=false,active_=false,cored_=false,unlisted_=false;
   std::atomic<bool> waiting_=false;
   std::optional<ExpertCachePolicy::Clock::time_point> last_use_,last_check_;
   uint32_t limit_=0,published_=0;

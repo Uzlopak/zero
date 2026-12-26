@@ -1,0 +1,1 @@
+Writes the cached lengths once, as counts[n..2n). The prompt path now also needs them split into loaded (counts[2n+x]) and loading (counts[3n+x]), which the reference checks. Last commit where it was the shipped kernel: 2e8e73da. 2026-12-26.

@@ -5,13 +5,17 @@
 
 namespace zero {
 using namespace std::chrono_literals;
+namespace {
+// How long a cache rests before the list of its experts is written.
+constexpr uint32_t list_rest_seconds=5;
+}
 
 Status ExpertCache::monitor(ExpertCachePolicy policy) {
   if (!policy.now || !policy.available) return failure("missing expert cache clock or memory source");
   policy_=std::move(policy);
   published_=limit_=capacity_;
   for (auto& store:stores_) store.valid=slots_in(store,capacity_);
-  if (!policy_.eviction_idle_seconds && !policy_.memory_reserve_mib) return {};
+  if (!policy_.eviction_idle_seconds && !policy_.memory_reserve_mib && policy_.resident_path.empty()) return {};
   const int error=pthread_create(&worker_,nullptr,[](void* arg)->void* {
     auto& cache=*static_cast<ExpertCache*>(arg);
     std::unique_lock lock(cache.mutex_);
@@ -32,6 +36,7 @@ ExpertCache::~ExpertCache() {
   { std::lock_guard lock(mutex_); stop_=true; }
   wake_.notify_one();
   (void)pthread_join(worker_,nullptr);
+  if (unlisted_) list();
 }
 
 void ExpertCache::invalidate(Store& store,uint32_t slots) {
@@ -105,6 +110,10 @@ Status ExpertCache::keep_best(uint32_t keep,bool each,bool yield) {
 
 Status ExpertCache::maintain(bool idle) {
   const auto now=policy_.now();
+  // Before the idle drop releases any, also when its timeout is shorter than the rest.
+  const uint32_t rest=policy_.eviction_idle_seconds?std::min(list_rest_seconds,policy_.eviction_idle_seconds)
+                                                   :list_rest_seconds;
+  if (idle && unlisted_ && last_use_ && now-*last_use_>=std::chrono::seconds(rest)) list();
   if (idle && policy_.eviction_idle_seconds && last_use_ &&
       now-*last_use_>=std::chrono::seconds(policy_.eviction_idle_seconds)) {
     if (!policy_.idle_core_slots || now-*last_use_>=std::chrono::seconds(policy_.core_idle_seconds)) {
@@ -178,5 +187,6 @@ void ExpertCache::release() {
   last_use_=policy_.now();
   active_=false;
   cored_=false;
+  unlisted_=!policy_.resident_path.empty();
 }
 }

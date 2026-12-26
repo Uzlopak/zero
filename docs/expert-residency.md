@@ -17,9 +17,10 @@ With the default of 0 slots every expert is resident and none of this applies.
 | Event | Behaviour |
 | --- | --- |
 | A miss with no free slot ([planner](../studio/expert_plan/expert_plan.cl)) | The expert with the lowest [score](#score) goes, one cache per layer. Experts of the current call are pinned. Misses picked by more rows get slots first; the rest run from scratch. |
-| 300 s without use ([monitor](../src/runner/expert_reclaim.cpp)) | The whole cache is dropped, or all but a [core](#retention) of each layer. |
+| `--expert-cache-idle-timeout` without use, off by default ([monitor](../src/runner/expert_reclaim.cpp)) | The whole cache is dropped, or all but a [core](#retention) of each layer. |
 | Memory pressure | The highest-numbered slots of every layer are released, after the best-scored experts are copied below them. |
 | A decoded layer with a miss | With NVFP4, the GPU computes the cached experts while the host reads ([stage 1](#compute-during-the-read)). With f32, and in layer 0, it waits first. |
+| `zero serve` starts again | The experts the last run held are loaded, the best-scored first, as far as slots and memory allow ([list](expert-streaming.md)). |
 
 See [expert streaming](expert-streaming.md) for loading and mapping.
 

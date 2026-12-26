@@ -1,6 +1,7 @@
 // A full dense prefix can share expert weights without doubling the causal graph's tiles.
 #include "runner/prefill.hpp"
 #include "runner/hc_prefill.hpp"
+#include "runner/prefill_scratch.hpp"
 #include "layers/dense.hpp"
 
 namespace zero {
@@ -104,23 +105,45 @@ Status Qwen4ZePrefill::record_adjacent(ZeBatch& batch,uint32_t layer,uint32_t la
       {b("routes"),counts,b("order"),b("starts"),ZeArg(step_,size_t(2*adjacent_steps-1)*16+4),u(used),u(m)}));
   // One plan for both chunks, so an expert they share is read once. Every overflow expert fits in the scratch.
   const auto* plan=cache && w_.captures_experts()?&w_.expert_buffer(layer,b("counts")):nullptr;
-  if (cache) ZERO_CHECK(cache->record(batch,layer,counts,0,plan));
-  ZERO_CHECK(batch.add("moe_tile_f16",kernels_.at("moe_tile_f16").kernel,{n,m/8,1},{64,1,1},
-      {b("mixed"),b("mixed"),counts,b("order"),b("starts"),b("x16_tiles"),u(k),u(m),u(used),u(0)}));
-  if (cache) ZERO_CHECK(cache->split(batch,counts,b("starts"),b("order"),m,plan));
-  // Resident experts are one list by expert. A cache gives two: the overflow, then the cached ones by slot.
-  struct Lists { ExpertPlanes weights; uint32_t bound; size_t offset; };
-  std::vector<Lists> lists{{ex,n,0}};
-  if (cache) lists.push_back({cache->planes(layer,true),cache->list_bound(),n*4});
-  // The tiles and the outputs share memory, so every list's gate and up runs before the first down writes.
-  for (const auto& list:lists)
-    ZERO_CHECK(batch.add("moe_iq4xs_joint",kernels_.at("moe_iq4xs_joint").kernel,{m/64,w/32,list.bound},{32,1,1},
-        {b("x16_tiles"),*list.weights.gate,ZeArg(counts,list.offset),*list.weights.up,ZeArg(b("starts"),list.offset),
-         b("slot_tiles"),u(k),u(w),u(m)}));
-  for (const auto& list:lists)
-    ZERO_CHECK(batch.add("moe_q4k_f16",kernels_.at("moe_q4k_f16").kernel,{qwen4_q4k_f16_groups(m),k/256,list.bound},
-        {64,1,1},{b("slot_tiles"),*list.weights.down,ZeArg(counts,list.offset),ZeArg(b("order"),list.offset*m),
-         ZeArg(b("starts"),list.offset),b("outputs"),u(w),u(k),u(m)}));
+  const auto tile=[&]()->Status {
+    return batch.add("moe_tile_f16",kernels_.at("moe_tile_f16").kernel,{n,m/8,1},{64,1,1},
+        {b("mixed"),b("mixed"),counts,b("order"),b("starts"),b("x16_tiles"),u(k),u(m),u(used),u(0)});
+  };
+  // `which` is the array of counts with the lengths (expert_lists): 0 the lists by expert, 1 to 3 cached ones.
+  const auto gate_up=[&](ExpertPlanes weights,uint32_t bound,uint32_t which)->Status {
+    return batch.add(std::string("moe_iq4xs_joint")+expert_list_suffix[which],kernels_.at("moe_iq4xs_joint").kernel,
+        {m/64,w/32,bound},{32,1,1},{b("x16_tiles"),*weights.gate,ZeArg(counts,size_t(which)*n*4),*weights.up,
+         ZeArg(b("starts"),which?n*4:0),b("slot_tiles"),u(k),u(w),u(m)});
+  };
+  const auto down=[&](ExpertPlanes weights,uint32_t bound,uint32_t which)->Status {
+    const size_t offset=which?n*4:0;
+    return batch.add(std::string("moe_q4k_f16")+expert_list_suffix[which],kernels_.at("moe_q4k_f16").kernel,
+        {qwen4_q4k_f16_groups(m),k/256,bound},{64,1,1},{b("slot_tiles"),*weights.down,
+         ZeArg(counts,size_t(which)*n*4),ZeArg(b("order"),offset*m),ZeArg(b("starts"),offset),b("outputs"),
+         u(w),u(k),u(m)});
+  };
+  // Resident experts are one list by expert. A cache gives the overflow and the cached lists, and computes those
+  // whose weights are in place while the others are read. The tiles and the outputs share memory, so every list's
+  // gate and up runs before the first down writes.
+  if (!cache) {
+    ZERO_CHECK(tile());
+    ZERO_CHECK(gate_up(ex,n,0));
+    ZERO_CHECK(down(ex,n,0));
+  } else {
+    const auto held=cache->planes(layer,true);
+    const uint32_t bound=cache->list_bound();
+    ZERO_CHECK(cache->record(batch,layer,counts,0,plan,
+        [&]()->Status {
+          ZERO_CHECK(tile());
+          ZERO_CHECK(cache->split(batch,counts,b("starts"),b("order"),m,plan));
+          return gate_up(held,bound,2);
+        }));
+    // Recorded unskipped, as in record_layer. Without a miss these lists are empty.
+    ZERO_CHECK(gate_up(held,bound,3));
+    ZERO_CHECK(gate_up(ex,n,0));
+    ZERO_CHECK(down(ex,n,0));
+    ZERO_CHECK(down(held,bound,1));
+  }
   for (const auto& half:adjacent_->halves) {
     const HcPrefill hc{batch,kernels_,half.buffers,adjacent_chunk,c_.epsilon,layers,c_.ple.layer};
     ZERO_CHECK(hc.finish_experts(w_,hc.next_attention(layer),adjacent_chunk,used,true,*half.buffers.at("routes")));

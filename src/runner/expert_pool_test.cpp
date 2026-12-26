@@ -181,7 +181,7 @@ int main(int argc,char** argv) {
     test_require(f.cache->pooled() && f.cache->list_bound()==experts && f.cache->plane_slots()==2*slots,
                  "two pools of two layers");
     for (uint32_t l=0;l<layers;++l) {
-      f.routes[l]=buffer(*ctx,64);f.counts[l]=buffer(*ctx,experts*8);f.starts[l]=buffer(*ctx,experts*8);
+      f.routes[l]=buffer(*ctx,64);f.counts[l]=buffer(*ctx,experts*16);f.starts[l]=buffer(*ctx,experts*8);
       f.order[l]=buffer(*ctx,experts*8*8);f.plan[l]=buffer(*ctx,ExpertCache::plan_bytes);
       for (auto* batch:{&f.decode[l],&f.verify[l],&f.prompt[l]})
         *batch=std::make_unique<ZeBatch>(test_value(ZeBatch::create(*ctx,4,true)));
@@ -213,7 +213,7 @@ int main(int argc,char** argv) {
         const uint64_t before=f.cache->reads().experts;
         if (kind==3) {
           auto* counts=f.counts[l]->data<uint32_t>();
-          std::fill_n(counts,2*experts,0u);
+          std::fill_n(counts,4*experts,0u);
           for (uint32_t e=0;e<experts;++e) {
             counts[e]=picked[e];
             f.starts[l]->data<uint32_t>()[e]=8*e;
@@ -224,6 +224,8 @@ int main(int argc,char** argv) {
           std::ranges::copy(routes,f.routes[l]->data<uint32_t>());
           test_ok((kind==2?f.verify[l]:f.decode[l])->run());
         }
+        // A copy: what was cached before this step.
+        const std::vector<int64_t> held(rule.owners(l).begin(),rule.owners(l).end());
         const uint32_t misses=rule.step(l,picked,kind!=3,rows);
         test_require(f.cache->reads().experts-before==misses,"the pooled planner read other experts than the rule");
         compare(f,rule,l,step);
@@ -237,7 +239,11 @@ int main(int argc,char** argv) {
             const bool cached=picked[e] && at!=owners.end();
             const uint32_t slot=cached?uint32_t(at-owners.begin()):0;
             test_require(counts[e]==(cached?0u:picked[e]),"wrong overflow list");
-            test_require(counts[experts+e]==(cached?uint32_t(picked[e])|((slot-e)<<16):0u),"wrong cached length");
+            const uint32_t length=cached?uint32_t(picked[e])|((slot-e)<<16):0u;
+            test_require(counts[experts+e]==length,"wrong cached length");
+            const bool hit=cached && std::ranges::find(held,int64_t(l*experts+e))!=held.end();
+            test_require(counts[2*experts+e]==(hit?length:0u) && counts[3*experts+e]==(cached && !hit?length:0u),
+                         "hits and loading lists not told apart");
             if (cached) test_require(f.starts[l]->data<uint32_t>()[experts+e]==8*e &&
                                      f.order[l]->data<uint32_t>()[8*(experts+e)]==100+e,"wrong cached list");
           }

@@ -1,4 +1,5 @@
 #include "runner/ze.hpp"
+#include <cstring>
 
 namespace zero {
 // A sequence completes one trunk pass before reusing its slices. The adjacent
@@ -14,7 +15,7 @@ Status Qwen4Ze::prepare_experts() {
   // through the whole trunk, goes past the last layer's spill.
   const size_t second=layers_-1+(view_bytes+bytes-1)/bytes;
   ZERO_ASSIGN(device,ZeBuffer::create(*context_,second*bytes+view_bytes,ZeMemory::device));
-  ZERO_ASSIGN(host,ZeBuffer::create(*context_,slices*bytes*(streamed?3:1),ZeMemory::host));
+  ZERO_ASSIGN(host,ZeBuffer::create(*context_,slices*bytes*(streamed?5:1),ZeMemory::host));
   weights_->expert_device_=std::move(device);
   expert_host_=std::move(host);
   for (size_t layer=0;layer<slices;++layer) {
@@ -36,14 +37,17 @@ Status Qwen4Ze::collect_prompt(const Qwen4ZePrefill& graph) {
   if (weights_->experts()) {
     // A paired prompt planned layer zero once per chunk. The second chunk's is one more slice.
     const size_t slices=layers_+size_t(graph.width==adjacent_width);
-    const size_t plans=slices*expert_stride,lists=slices*c_.experts*2;
-    if (!histograms || lists*4>histograms->size() || (plans+lists)*4>expert_host_.size())
+    // The graph holds four arrays of counts a layer and the readback takes the first two, the others repeating them.
+    const size_t plans=slices*expert_stride,lists=slices*c_.experts*2,held=lists*2;
+    if (!histograms || held*4>histograms->size() || (plans+held)*4>expert_host_.size())
       return failure("undersized streamed expert histogram",ErrorCode::internal);
     auto* words=expert_host_.data<uint32_t>();
     ZERO_CHECK(context_->copy(words,weights_->expert_device_.mapped(),layers_*expert_stride*4));
     if (slices>layers_)
       ZERO_CHECK(context_->copy(words+layers_*expert_stride,weights_->expert_layers_[layers_].mapped(),expert_stride*4));
-    ZERO_CHECK(context_->copy(words+plans,histograms->mapped(),lists*4));
+    ZERO_CHECK(context_->copy(words+plans,histograms->mapped(),held*4));
+    for (size_t s=1;s<slices;++s)
+      std::memmove(words+plans+s*c_.experts*2,words+plans+s*c_.experts*4,c_.experts*2*sizeof(uint32_t));
     return activity_->streamed({words,plans},expert_stride,{words+plans,lists},graph.width,
                                weights_->experts()->pooled());
   }

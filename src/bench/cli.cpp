@@ -31,7 +31,7 @@ std::string text(const GgufFile& file,const char* key) {
         "  --ple FILE            Qwen4 Q8_0 or BF16 engram table (1024-token physical chunks)\n"
         "  --expert-cache-max-slots N       cache up to N experts per layer (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
         "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
-        "  --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"
+        "  --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 0, which never does)\n"
         "  --expert-cache-idle-core N       keep the N most used experts per layer at the idle timeout (default 0)\n"
         "  --expert-cache-core-idle-timeout SEC  release the idle core after SEC seconds (default 3600)\n"
         "  --expert-cache-memory-reserve-mib N  target available memory in MiB (default 2048, 0 disables pressure eviction)\n"

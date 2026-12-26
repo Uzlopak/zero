@@ -72,7 +72,7 @@ int main() {
   test_require(!parse({"--model","m","--ple","e","--expert-cache-unpacked-path","dir"}),"resident unpack");
   test_require(!parse({"--model","m","--ple","e","--expert-cache-max-slots","8","--expert-cache-unpacked-path",""}),
                "empty expert directory");
-  test_require(plain.eviction_idle_seconds==300,"default expert eviction timeout");
+  test_require(plain.eviction_idle_seconds==0,"default expert eviction timeout");
   test_require(plain.expert_cache_memory_reserve_mib==2048 && plain.expert_cache_read_threads==16,
                "expert cache tuning defaults");
   const auto tuned=test_value(parse({"--model","m","--ple","e","--expert-cache-max-slots","64",
