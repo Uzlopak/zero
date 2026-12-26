@@ -1,5 +1,6 @@
 // The whole attention layer past the point of selection, against the CPU reference: a budget of four blocks, so
 // tokens select from position 19 on and attn_qsa reads the listed cells. Then what record() refuses and leaves behind.
+#include "runner/test_support.hpp"
 #include "format/q8_codec.hpp"
 #include "format/gguf_decode.hpp"
 #include "layers/attn.hpp"
@@ -19,32 +20,6 @@ constexpr float epsilon=1e-6f, base=1e7f;
 const Qwen4ZeAttnShape s{2048,16,2,rope};
 const Qwen4QsaShape shape{ih,iw,P,budget,rope,base,epsilon};
 
-void close(const std::string& what, std::span<const float> got, std::span<const float> want, double tolerance) {
-  double largest=0, scale=0;
-  for (size_t i=0;i<want.size();++i) {
-    largest=std::max(largest,std::abs(double(got[i])-want[i]));
-    scale=std::max(scale,std::abs(double(want[i])));
-  }
-  test_require(scale>0 && largest<=tolerance*scale,
-      what+": differs by "+std::to_string(largest)+" at scale "+std::to_string(scale));
-}
-template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& values) {
-  auto buffer=test_value(ZeBuffer::create(context,values.size()*sizeof(T)));
-  std::memcpy(buffer.mapped(),values.data(),values.size()*sizeof(T));
-  return buffer;
-}
-// y = W x over n rows of GGUF Q8_0 blocks, or of BF16 values.
-std::vector<float> mul(std::span<const uint8_t> w, std::span<const float> x, size_t n) {
-  const size_t bytes=test_value(gguf_row_bytes(GgufType::Q8_0,x.size()));
-  std::vector<float> row(x.size()), y(n);
-  for (size_t r=0;r<n;++r) {
-    test_ok(gguf_decode_row(GgufType::Q8_0,w.subspan(r*bytes,bytes),row));
-    double sum=0;
-    for (size_t i=0;i<x.size();++i) sum+=double(row[i])*x[i];
-    y[r]=float(sum);
-  }
-  return y;
-}
 std::vector<float> mul_bf16(std::span<const uint16_t> w, std::span<const float> x, size_t n) {
   std::vector<float> y(n);
   for (size_t r=0;r<n;++r) {
@@ -89,26 +64,27 @@ int main(int argc, char** argv) {
   auto q_norm=noise(d,.5f), k_norm=noise(d,.5f), iq_norm=noise(iw,.5f), ik_norm=noise(iw,.5f);
   for (auto* norm:{&q_norm,&k_norm,&iq_norm,&ik_norm}) for (float& x:*norm) x+=1.f;
   const auto words=[&](const std::vector<uint8_t>& raw, size_t width) {
-    return upload(*context,test_value(pack_q8_tiles(raw,width)).payload); };
+    return qwen4_test_upload(*context,test_value(pack_q8_tiles(raw,width)).payload); };
   const auto scales=[&](const std::vector<uint8_t>& raw, size_t width) {
-    return upload(*context,test_value(pack_q8_tiles(raw,width)).scales); };
+    return qwen4_test_upload(*context,test_value(pack_q8_tiles(raw,width)).scales); };
   const auto qw=words(wq,s.hidden), qs=scales(wq,s.hidden), kw=words(wk,s.hidden), ks=scales(wk,s.hidden),
       vw=words(wv,s.hidden), vs=scales(wv,s.hidden), ow=words(wo,d*s.heads), os=scales(wo,d*s.heads);
-  const auto qn=upload(*context,q_norm), kn=upload(*context,k_norm), iqn=upload(*context,iq_norm),
-      ikn=upload(*context,ik_norm);
-  const auto index_q=upload(*context,iq_w), index_k=upload(*context,ik_w);
-  const auto zeros=[&](size_t n) { return upload(*context,std::vector<float>(n)); };
+  const auto qn=qwen4_test_upload(*context,q_norm), kn=qwen4_test_upload(*context,k_norm), iqn=qwen4_test_upload(*context,iq_norm),
+      ikn=qwen4_test_upload(*context,ik_norm);
+  const auto index_q=qwen4_test_upload(*context,iq_w), index_k=qwen4_test_upload(*context,ik_w);
+  const auto zeros=[&](size_t n) { return qwen4_test_upload(*context,std::vector<float>(n)); };
   const auto keys=zeros(size_t(positions)*s.kv_heads*d), values=zeros(size_t(positions)*s.kv_heads*d);
   const auto qg=zeros(2*d*s.heads), k=zeros(d*s.kv_heads), v=zeros(d*s.kv_heads), q=zeros(d*s.heads),
       partials=zeros(size_t(s.heads)*qwen4_attn_segments*(d+2)), out=zeros(d*s.heads);
   const auto x_b=zeros(s.hidden), y_b=zeros(s.hidden), raw=zeros(size_t(positions)*iw),
       pooled=zeros(size_t(positions)/P*iw), iq=zeros(ih*iw), ik=zeros(iw), scores=zeros(positions/P),
       cells=zeros(qwen4_qsa_row(budget));
-  const auto step=upload(*context,std::vector<uint32_t>{0,1,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)});
+  const auto step=qwen4_test_upload(*context,std::vector<uint32_t>{0,1,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)});
   auto dense_gate=test_value(ZeGate::create(*context)),
        sparse_gate=test_value(ZeGate::create(*context,false,qwen4_qsa_gate_slots));
   const auto record=[&](ZeBatch& batch, const Qwen4ZeAttnShape& shaped, uint32_t stride, ZeGate& sparse) {
-    return attention.record(batch,shaped,x_b,y_b,{{qw,qs},{kw,ks},{vw,vs},{ow,os},qn,kn},{keys,values},
+    return attention.record(batch,shaped,x_b,y_b,{Qwen4ZeMatrix::q8(qw,qs),Qwen4ZeMatrix::q8(kw,ks),
+         Qwen4ZeMatrix::q8(vw,vs),Qwen4ZeMatrix::q8(ow,os),qn,kn},{keys,values},
         {qg,k,v,q,partials,out},{index_q,index_k,iqn,ikn,raw,pooled,iq,ik,scores,cells,budget,stride,&dense_gate,&sparse},
         step);
   };
@@ -138,9 +114,9 @@ int main(int argc, char** argv) {
     *step.data<uint32_t>()=p;
     test_ok(qwen4_qsa_open(dense_gate,sparse_gate,p,budget));
     test_ok(batch.run());
-    const auto queries=mul(wq,x,2*d*s.heads);
-    auto new_keys=mul(wk,x,d*s.kv_heads);
-    const auto new_values=mul(wv,x,d*s.kv_heads);
+    const auto queries=qwen4_test_mul(GgufType::Q8_0,wq,x,2*d*s.heads);
+    auto new_keys=qwen4_test_mul(GgufType::Q8_0,wk,x,d*s.kv_heads);
+    const auto new_values=qwen4_test_mul(GgufType::Q8_0,wv,x,d*s.kv_heads);
     std::vector<float> normed(d*s.heads);
     for (uint32_t h=0;h<s.heads;++h) {
       const auto head=std::span(normed).subspan(h*d,d);
@@ -170,7 +146,7 @@ int main(int argc, char** argv) {
       std::vector<float> want((p+1)/P);
       test_ok(qwen4_qsa_scores(query,std::span<const float>(pooled_keys).first(want.size()*iw),shape,want));
       const std::span<const float> got(scores.data<float>(),want.size());
-      close("scores"+at,got,want,1e-3);
+      qwen4_test_close("scores"+at,got,want,1e-3);
       list=test_value(qwen4_qsa_cells(got,p,shape));
       const uint32_t* cell=cells.data<uint32_t>();
       test_require(cell[0]==list.size() && std::equal(list.begin(),list.end(),cell+1),"cells"+at);
@@ -187,9 +163,9 @@ int main(int argc, char** argv) {
     }
     test_ok(ref_attend(normed,gathered_keys,gathered_values,s.heads,s.kv_heads,d,attended));
     for (size_t i=0;i<attended.size();++i) attended[i]/=1.f+std::exp(-queries[2*(i/d)*d+d+i%d]);
-    close("attended"+at,{out.data<float>(),attended.size()},attended,2e-4);
-    const auto y=mul(wo,attended,s.hidden);
-    close("output"+at,{y_b.data<float>(),y.size()},y,2e-4);
+    qwen4_test_close("attended"+at,{out.data<float>(),attended.size()},attended,2e-4);
+    const auto y=qwen4_test_mul(GgufType::Q8_0,wo,attended,s.hidden);
+    qwen4_test_close("output"+at,{y_b.data<float>(),y.size()},y,2e-4);
   }
   test_require(left_out>20,"the selecting tokens leave cells out");
 }

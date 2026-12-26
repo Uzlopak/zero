@@ -187,3 +187,38 @@ No use of `throw`, `try`, `catch`, `<stdexcept>`, `.at()` or `std::sto*` was fou
 2. B3 and B4: small, local checks.
 3. B2: one shared size-check helper, applied layer by layer.
 4. B5 to B8, and the smells as the files are next touched.
+
+## Status
+
+All findings were fixed on 2026-12-26, on `3d3549e8`. The line numbers above are those of the reviewed sources.
+
+### Bugs
+
+| # | Fix |
+|---|-----|
+| B1 | One `qwen4_test_close` in `runner/test_support.hpp`, which refuses values that are not finite and sizes that differ. The inline comparisons of `group_experts_test.cpp` check the difference. All tests still passed, so the hole had hidden no failure. |
+| B2 | Every `record()`, `record_cache()`, `mix()`, `combine()`, `finish()` and `pack()` checks the bytes of its buffers first (`layers/need.hpp`; matrices through `Qwen4ZeMatrix::holds`). |
+| B3 | `Qwen4ZeHc::check` holds everything `mix` refuses; `head.record` calls it before `head_choice`. The comment in `moe.cpp` now names `prepare()` as the exception. |
+| B4 | Q5_K matrices need whole 256-value blocks in `attn` and `moe`; attention refuses a hidden size of 0; `hc` refuses an epsilon that is not positive and finite. |
+| B5 | The full-rows `record` takes a `shared_ptr` and retains it. |
+| B6 | `qwen4_ze_head_test` depends on `dense_q5k` and `hc_low`. |
+| B7, B8 | The guard check copies the output it reads; `qsa_pair_test` converts the words without `memcpy`. |
+
+### Code smells
+
+- `attn`, `gdn`, `hc`, `head`, `moe`, `ple` and `screen` hold their kernels in a vector indexed by an enum, loaded by
+  `qwen4_load_kernels`, and each asserts that the name list has one name per entry. `split_kv` keeps named members.
+- A matrix is a `Qwen4ZeMatrix` (Q8_0, Q5_K or Q6_K), which replaces the flags, the nullable scales and the dummy
+  buffers. `moe` keeps its `q5k` flag, since the experts are plain buffers; the shared matrices must agree with it.
+- The prompt paths' attention policy moved to `layers/attn_policy.hpp`.
+- The per-file items of the table are done as described.
+
+### Tests
+
+The gaps of the table are closed: refusal cases for the new checks, `record_cache` against `record`, the screen's
+`score_pair` and `finish` against its `record`, the unpaired head path, and the expert cache's slots. The IQ4_XS
+layout check of `moe_test` went, its refusals to `dense_test`. `group_experts_test` is split into one function per
+part, and the four decode tests use `test_require`.
+
+Checked with the full ctest (540 of 540) and by breaking 18 of the new checks one at a time, each of which a test
+caught. The real model's greedy answers were unchanged with FP32 and NVFP4 KV, the MTP block with both, and DFlash 2.

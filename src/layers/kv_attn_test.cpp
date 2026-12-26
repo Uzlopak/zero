@@ -1,6 +1,7 @@
 // Eight consecutive token positions exercise every remainder of the eight-row value loop.
 // Compare merged results with CPU attention over decoded KV and vision partials
 // with FP32 attention over the same rounded rows, including empty runs.
+#include "runner/test_support.hpp"
 #include "reference/base/ops.hpp"
 #include "reference/kv_nvfp4.hpp"
 #include "runner/kernel.hpp"
@@ -19,24 +20,6 @@ using namespace zero;
 constexpr uint32_t kv=2, heads=16, d=256, positions=152, tokens=8, runs=8, row=1+positions;
 constexpr size_t partial=size_t(heads)*runs*(d+2), row_bytes=qwen4_nvfp4_bytes(d);
 
-template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& values) {
-  auto buffer=test_value(ZeBuffer::create(context,values.size()*sizeof(T)));
-  std::memcpy(buffer.mapped(),values.data(),values.size()*sizeof(T));
-  return buffer;
-}
-ZeBuffer zeros(ZeContext& context, size_t bytes) {
-  auto buffer=test_value(ZeBuffer::create(context,bytes));
-  std::memset(buffer.mapped(),0,bytes);
-  return buffer;
-}
-void close(const std::string& what, std::span<const float> got, std::span<const float> want, double tolerance) {
-  double largest=0, scale=1;
-  for (size_t i=0;i<want.size();++i) {
-    largest=std::max(largest,std::abs(double(got[i])-want[i]));
-    scale=std::max(scale,std::abs(double(want[i])));
-  }
-  test_require(largest<=tolerance*scale,what+": differs by "+std::to_string(largest));
-}
 // One token's attention output from its runs' partials, joined as attn_merge does (without its gate).
 std::vector<float> merged(const float* partials) {
   std::vector<float> out(size_t(heads)*d);
@@ -70,13 +53,13 @@ void exhaustive_decode(ZeContext& context, const char* directory) {
     std::fill_n(key_rows.data()+h*row_bytes+d/2,d/16,uint8_t(0x38));
     test_ok(qwen4_nvfp4_load(std::span<const uint8_t>(bytes,row_bytes),std::span(want).subspan(h*d,d)));
   }
-  const auto q=zeros(context,size_t(all)*d*4), step=zeros(context,16);
-  const auto k=upload(context,key_rows), v=upload(context,value_rows), poison=upload(context,unused);
-  const auto cells=upload(context,std::vector<uint32_t>{1,0});
+  const auto q=qwen4_test_zeros(context,size_t(all)*d*4), step=qwen4_test_zeros(context,16);
+  const auto k=qwen4_test_upload(context,key_rows), v=qwen4_test_upload(context,value_rows), poison=qwen4_test_upload(context,unused);
+  const auto cells=qwen4_test_upload(context,std::vector<uint32_t>{1,0});
   const auto u=[](uint32_t x) { return ZeArg::u32(x); };
   const auto check=[&](const std::string& name, uint32_t boundary, bool dual, bool listed) {
     auto kernel=test_value(Qwen4ZeKernel::load(context,directory,name.c_str()));
-    auto partials=zeros(context,size_t(all)*runs*(d+2)*4);
+    auto partials=qwen4_test_zeros(context,size_t(all)*runs*(d+2)*4);
     const auto& pk=dual && !boundary?poison:k;
     const auto& pv=dual && !boundary?poison:v;
     const auto& tk=boundary?poison:k;
@@ -137,10 +120,10 @@ int main(int argc, char** argv) {
     }
   std::vector<float> query(size_t(tokens)*heads*d);
   for (float& x:query) x=4*unit(rng);
-  const auto q=upload(*context,query), k=upload(*context,packed_keys), v=upload(*context,packed_values);
+  const auto q=qwen4_test_upload(*context,query), k=qwen4_test_upload(*context,packed_keys), v=qwen4_test_upload(*context,packed_values);
   std::vector<uint32_t> steps;
   for (uint32_t t=0;t<tokens;++t) steps.insert(steps.end(),{positions-tokens+t,1,0,0});
-  const auto step=upload(*context,steps);
+  const auto step=qwen4_test_upload(*context,steps);
   // Cell rows: first every position up to the token, then every third position and a growing contiguous tail.
   std::vector<uint32_t> every(size_t(tokens)*row), sparse(size_t(tokens)*row);
   std::vector<std::vector<uint32_t>> picked(tokens);
@@ -152,9 +135,9 @@ int main(int argc, char** argv) {
     sparse[t*row]=uint32_t(picked[t].size());
     std::copy(picked[t].begin(),picked[t].end(),sparse.begin()+t*row+1);
   }
-  const auto all_cells=upload(*context,every), some_cells=upload(*context,sparse);
-  auto plain=zeros(*context,tokens*partial*4), over_all=zeros(*context,tokens*partial*4),
-       over_some=zeros(*context,tokens*partial*4);
+  const auto all_cells=qwen4_test_upload(*context,every), some_cells=qwen4_test_upload(*context,sparse);
+  auto plain=qwen4_test_zeros(*context,tokens*partial*4), over_all=qwen4_test_zeros(*context,tokens*partial*4),
+       over_some=qwen4_test_zeros(*context,tokens*partial*4);
   const auto u=[](uint32_t x) { return ZeArg::u32(x); };
   auto batch=test_value(ZeBatch::create(*context,3));
   test_ok(batch.add("attn_g8_nvfp4",dense.kernel,{kv,tokens,runs},{128,1,1},{q,plain,k,v,step,u(kv)}));
@@ -169,7 +152,7 @@ int main(int argc, char** argv) {
   for (uint32_t live : {1u,3u,7u}) {
     std::vector<float> guarded(tokens*partial,-777.f);
     std::fill_n(guarded.data(),size_t(live)*partial,0.f);
-    auto shorter=upload(*context,guarded);
+    auto shorter=qwen4_test_upload(*context,guarded);
     auto check=test_value(ZeBatch::create(*context,1));
     test_ok(check.add("attn_g8_nvfp4",dense.kernel,{kv,live,runs},{128,1,1},{q,shorter,k,v,step,u(kv)}));
     test_ok(check.prepare());
@@ -181,7 +164,7 @@ int main(int argc, char** argv) {
   }
   // The vision decoder preserves the FP32 dot-product order after KV rounding.
   // Compare all partials, including the empty runs and the last short chunk.
-  const auto full_k=upload(*context,keys), full_v=upload(*context,values);
+  const auto full_k=qwen4_test_upload(*context,keys), full_v=qwen4_test_upload(*context,values);
   for (bool sparse_mode:{false,true}) {
     auto fp=test_value(Qwen4ZeKernel::load(*context,argv[1],sparse_mode?"attn_qsa":"attn_g8"));
     auto vision=test_value(Qwen4ZeKernel::load(*context,argv[1],
@@ -189,7 +172,7 @@ int main(int argc, char** argv) {
     const auto& info=vision.kernel.info();
     test_require(info.registers==128 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,
                  "packed vision attention needs SIMD8 and no scratch");
-    auto expected=zeros(*context,tokens*partial*4), actual=zeros(*context,tokens*partial*4);
+    auto expected=qwen4_test_zeros(*context,tokens*partial*4), actual=qwen4_test_zeros(*context,tokens*partial*4);
     auto compare=test_value(ZeBatch::create(*context,2));
     for (bool packed:{false,true}) {
       auto& kernel=packed?vision.kernel:fp.kernel;
@@ -213,13 +196,13 @@ int main(int argc, char** argv) {
     std::vector<float> out(size_t(heads)*d);
     test_ok(ref_attend(token_query,std::span<const float>(keys).first((p+1)*width),
         std::span<const float>(values).first((p+1)*width),heads,kv,d,out));
-    close("dense attention at position "+std::to_string(p),merged(plain.data<float>()+t*partial),out,2e-4);
+    qwen4_test_close("dense attention at position "+std::to_string(p),merged(plain.data<float>()+t*partial),out,2e-4,1);
     std::vector<float> chosen_keys, chosen_values;
     for (const uint32_t c:picked[t]) {
       chosen_keys.insert(chosen_keys.end(),keys.begin()+ptrdiff_t(c*width),keys.begin()+ptrdiff_t((c+1)*width));
       chosen_values.insert(chosen_values.end(),values.begin()+ptrdiff_t(c*width),values.begin()+ptrdiff_t((c+1)*width));
     }
     test_ok(ref_attend(token_query,chosen_keys,chosen_values,heads,kv,d,out));
-    close("sparse attention at position "+std::to_string(p),merged(over_some.data<float>()+t*partial),out,2e-4);
+    qwen4_test_close("sparse attention at position "+std::to_string(p),merged(over_some.data<float>()+t*partial),out,2e-4,1);
   }
 }

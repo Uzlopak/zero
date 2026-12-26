@@ -1,4 +1,5 @@
 // Creation and execution of the batched prompt graph.
+#include "layers/attn_policy.hpp"
 #include "runner/prefill.hpp"
 #include "runner/prefill_scratch.hpp"
 #include "layers/ple.hpp"

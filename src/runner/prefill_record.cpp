@@ -1,5 +1,6 @@
 // One layer of the batched prompt graph. The engram computes its pointwise stages over the chunk,
 // then its causal convolution reads the prior history and the chunk's inputs before committing history.
+#include "layers/attn_policy.hpp"
 #include "runner/prefill.hpp"
 #include "runner/hc_prefill.hpp"
 #include "layers/moe.hpp"

@@ -7,6 +7,7 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace zero {
 class Qwen4ZeHead {
@@ -21,8 +22,9 @@ class Qwen4ZeHead {
   [[nodiscard]] Status record(ZeBatch&, const Qwen4ZeHc&, const Qwen4ZeHcShape&, const ZeBuffer& residual,
                               const Qwen4ZeHc::Weights&, const Qwen4ZeHc::State&, const Output&, uint32_t vocab) const;
  private:
-  Qwen4ZeHead(Qwen4ZeKernel e, Qwen4ZeKernel d, Qwen4ZeKernel paired, Qwen4ZeKernel g, Qwen4ZeKernel c)
-      : embed_(std::move(e)), dense_(std::move(d)), paired_(std::move(paired)), greedy_(std::move(g)), choice_(std::move(c)) {}
-  Qwen4ZeKernel embed_, dense_, paired_, greedy_, choice_;
+  enum Kernel : uint8_t { embedding, dense, paired, greedy, choice, count };
+  explicit Qwen4ZeHead(std::vector<Qwen4ZeKernel> kernels) : k_(std::move(kernels)) {}
+  const ZeKernel& kernel(Kernel k) const { return k_[k].kernel; }
+  std::vector<Qwen4ZeKernel> k_;  // by Kernel
 };
 }

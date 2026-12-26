@@ -7,7 +7,7 @@
 // runs the head on the last residual of a prompt chunk.
 #include "model/config.hpp"
 #include "model/engram.hpp"
-#include "layers/attn.hpp"
+#include "layers/attn_policy.hpp"
 #include "runner/kernel.hpp"
 #include "runner/prefill_adjacent.hpp"
 #include "speculation/taps.hpp"

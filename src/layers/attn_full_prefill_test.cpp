@@ -1,5 +1,5 @@
 // Dense prompt attention in one kernel must write the scales and tiles of attn_g8_nvfp4 followed by attn_merge_q16_compact.
-#include "layers/attn.hpp"
+#include "layers/attn_policy.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"

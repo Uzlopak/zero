@@ -8,6 +8,7 @@
 #include "format/screen_codec.hpp"
 #include "ze/batch.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
@@ -49,14 +50,17 @@ class Qwen4ZeScreen {
   static size_t scratch_bytes(uint32_t rows,uint32_t width);
 
  private:
-  Qwen4ZeScreen(Qwen4ZeKernel p, Qwen4ZeKernel s, Qwen4ZeKernel c, Qwen4ZeKernel r)
-      : pack_(std::move(p)), screen_(std::move(s)), choice_(std::move(c)), rescore_(std::move(r)) {}
+  enum Kernel : uint8_t { activations, score, choice, rescore, count };
+  explicit Qwen4ZeScreen(std::vector<Qwen4ZeKernel> kernels) : k_(std::move(kernels)) {}
+  const ZeKernel& kernel(Kernel k) const { return k_[k].kernel; }
   uint32_t rows_=0, width_=0;
-  Qwen4ZeKernel pack_, screen_, choice_, rescore_;
+  std::vector<Qwen4ZeKernel> k_;  // by Kernel
   std::shared_ptr<const Table> table_;
+  [[nodiscard]] Status check(const Buffers&) const;
   [[nodiscard]] Status choose(ZeBatch&,const ZeArg& key,const ZeBuffer& token) const;
-  // best_: the screen's choice, then at kKeys the best score of the screen and of the rescored rows (head_choice).
-  static constexpr size_t kKeys=8, kBestBytes=24;
+  // best_: the screen's choice, then the best score of the screen and, at kRescoreKey, of the rescored rows
+  // (head_choice), 8 bytes each.
+  static constexpr size_t kScreenKey=8, kRescoreKey=16, kBestBytes=24;
   ZeBuffer activation_, scores_, best_;
 };
 }

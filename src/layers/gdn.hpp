@@ -5,6 +5,7 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace zero {
 struct Qwen4ZeGdnShape { uint32_t hidden, key_heads, value_heads; };
@@ -28,10 +29,9 @@ class Qwen4ZeGdn {
                               const Weights&, const State&, const Scratch&, const ZeBuffer& step,
                               const ZeBuffer* low=nullptr) const;
  private:
-  Qwen4ZeGdn(Qwen4ZeKernel q5, Qwen4ZeKernel q8, Qwen4ZeKernel inputs, Qwen4ZeKernel c, Qwen4ZeKernel g,
-             Qwen4ZeKernel paired, Qwen4ZeKernel o, Qwen4ZeKernel proj)
-      : q5_(std::move(q5)), q8_(std::move(q8)), inputs_(std::move(inputs)), conv_(std::move(c)),
-        gdn_(std::move(g)), paired_(std::move(paired)), out_(std::move(o)), proj_(std::move(proj)) {}
-  Qwen4ZeKernel q5_, q8_, inputs_, conv_, gdn_, paired_, out_, proj_;
+  enum Kernel : uint8_t { q5k_verify, q8, q5k_inputs, conv, update, paired, out, project, count };
+  explicit Qwen4ZeGdn(std::vector<Qwen4ZeKernel> kernels) : k_(std::move(kernels)) {}
+  const ZeKernel& kernel(Kernel k) const { return k_[k].kernel; }
+  std::vector<Qwen4ZeKernel> k_;  // by Kernel
 };
 }

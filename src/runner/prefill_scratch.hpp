@@ -1,6 +1,6 @@
 #pragma once
 
-#include "layers/attn.hpp"
+#include "layers/attn_policy.hpp"
 #include "model/config.hpp"
 
 #include <algorithm>

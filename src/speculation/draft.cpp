@@ -149,7 +149,7 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
     ZERO_ASSIGN(norm,w.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(down,q5k(prefix+"_down_inject.weight",c_.hc_rank+c_.hc_count,wide));
     ZERO_ASSIGN(up,q5k(prefix+"_up.weight",wide,c_.hc_rank));
-    ZERO_CHECK(hc_->mix(batch,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
+    ZERO_CHECK(hc_->mix(batch,shape,*s.draft_residual,{*norm,Qwen4ZeMatrix::q5k(*down),Qwen4ZeMatrix::q5k(*up)},
         {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},true));
     ZERO_CHECK(block());
     return hc_->combine(batch,shape,*s.draft_residual,*s.block,*s.low);
@@ -167,7 +167,8 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
     // Its indexer runs the sparse path every draft: a chained draft is behind the chain's GPU gate already.
     ZERO_ASSIGN(qsa,indexer(p,false));
     return attn_->record(batch,{hidden,c_.heads,c_.kv_heads,c_.rope_dims},*s.mixed,*s.block,
-        {{*q,*q,true},{*k,*k,true},{*v,*v,true},{*out,*out,true},*qn,*kn},{*keys,*values},
+        {Qwen4ZeMatrix::q5k(*q),Qwen4ZeMatrix::q5k(*k),Qwen4ZeMatrix::q5k(*v),Qwen4ZeMatrix::q5k(*out),*qn,*kn},
+        {*keys,*values},
         {*s.qg,*s.k,*s.v,*s.q,*s.partials,*s.attended},qsa,*io.step);
   };
   const auto experts=[&]()->Status {
@@ -181,7 +182,8 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
     ZERO_ASSIGN(su,q5k(p+"ffn_up_shexp.weight",c_.shared_width,hidden));
     ZERO_ASSIGN(sd,q5k(p+"ffn_down_shexp.weight",hidden,c_.shared_width));
     return moe_->record(batch,{hidden,c_.experts,c_.experts_used,c_.expert_width,c_.shared_width},*s.mixed,
-        *s.block,{*router,*shared_row,*gate,*up,*down,{*sg,*sg},{*su,*su},{*sd,*sd},true},
+        *s.block,{*router,*shared_row,*gate,*up,*down,Qwen4ZeMatrix::q5k(*sg),Qwen4ZeMatrix::q5k(*su),
+         Qwen4ZeMatrix::q5k(*sd),true},
         {*s.logits,*s.routes,*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},*io.step);
   };
   ZERO_CHECK(connect(p+"hc_attn",attention));
@@ -194,12 +196,12 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
   ZERO_ASSIGN(down,q5k(p+"nextn.hc_head_down.weight",c_.hc_rank,wide));
   ZERO_ASSIGN(up,q5k(p+"nextn.hc_head_up.weight",wide,c_.hc_rank));
   if (screen_) {
-    ZERO_CHECK(hc_->mix(batch,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
+    ZERO_CHECK(hc_->mix(batch,shape,*s.draft_residual,{*norm,Qwen4ZeMatrix::q5k(*down),Qwen4ZeMatrix::q5k(*up)},
         {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},false));
     if (defer_screen) return screen_->pack(batch,*s.mixed);
     return screen_->record(batch,{*s.mixed,*s.output,*s.draft_logits,*io.state});
   }
-  return head_->record(batch,*hc_,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
+  return head_->record(batch,*hc_,shape,*s.draft_residual,{*norm,Qwen4ZeMatrix::q5k(*down),Qwen4ZeMatrix::q5k(*up)},
       {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},{*s.output,*s.draft_logits,*s.draft_partials,*io.state},
       c_.vocab);
 }

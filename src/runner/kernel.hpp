@@ -2,7 +2,9 @@
 #include "core/startup_trace.hpp"
 #include "ze/module.hpp"
 
+#include <span>
 #include <string>
+#include <vector>
 
 namespace zero {
 // One kernel with the module that owns it.
@@ -19,4 +21,15 @@ struct Qwen4ZeKernel {
     return Qwen4ZeKernel{std::move(module),std::move(kernel)};
   }
 };
+// The kernels of a layer that indexes them by an enum: `names` in the enum's order.
+[[nodiscard]] inline Result<std::vector<Qwen4ZeKernel>> qwen4_load_kernels(ZeContext& context,
+    const std::string& directory, std::span<const char* const> names) {
+  std::vector<Qwen4ZeKernel> kernels;
+  kernels.reserve(names.size());
+  for (const char* name:names) {
+    ZERO_ASSIGN(loaded,Qwen4ZeKernel::load(context,directory,name));
+    kernels.push_back(std::move(loaded));
+  }
+  return kernels;
+}
 }

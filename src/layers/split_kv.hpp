@@ -1,7 +1,9 @@
 #pragma once
-#include <optional>
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
+
+#include <memory>
+#include <optional>
 
 namespace zero {
 // A layer's address-stable device allocations. Charge the full capacity, including unused rows.
@@ -49,7 +51,8 @@ class Nvfp4Attention {
   [[nodiscard]] Status prepare(ZeBatch&,const SplitKv&,const ZeBuffer& qg,const ZeBuffer& qw,
       const ZeBuffer& kw,const ZeBuffer& q,const ZeBuffer& k,const ZeBuffer& v,const ZeBuffer& step,
       uint32_t tokens,uint32_t rope) const;
-  [[nodiscard]] Status record(ZeBatch&,const Nvfp4Rows&,const ZeBuffer& q,const ZeBuffer& partials,
+  // Both keep their rows alive for as long as the batch.
+  [[nodiscard]] Status record(ZeBatch&,std::shared_ptr<const Nvfp4Rows>,const ZeBuffer& q,const ZeBuffer& partials,
       const ZeBuffer& index,uint32_t width,uint32_t tokens,uint32_t runs) const;
   [[nodiscard]] Status record(ZeBatch&,const SplitKv&,const ZeBuffer& q,const ZeBuffer& partials,
       const ZeBuffer& index,uint32_t width,uint32_t tokens,uint32_t runs,uint32_t valid) const;

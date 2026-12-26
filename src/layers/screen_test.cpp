@@ -271,6 +271,39 @@ int main(int argc, char** argv) {
   test_require(kept>1 && kept<rows/4,"the margin keeps some rows");
   const auto top=std::ranges::max_element(exact)-exact.begin();
   test_require(token.data<int32_t>()[0]==int32_t(top),"screened greedy token differs from the full head's");
+  // The MTP pair: both pack, one paired screen scores them, then each finishes. The bits of record(), for x
+  // and, on the second screen, for its negation.
+  auto negated=x;
+  for (float& v:negated) v=-v;
+  const auto negated_b=upload(negated), logits_a=upload(std::vector<float>(rows)), logits_b=upload(std::vector<float>(rows)),
+      alone=upload(std::vector<float>(rows)), token_a=upload(std::vector<int32_t>{-1}),
+      token_b=upload(std::vector<int32_t>{-1}), token_alone=upload(std::vector<int32_t>{-1}), little=upload(std::vector<float>(4));
+  const auto pair=test_value(Qwen4ZeKernel::load(*context,argv[1],"screen_pair"));
+  auto one=test_value(ZeBatch::create(*context,8));
+  test_ok(screen.record(one,{negated_b,output,alone,token_alone}));
+  test_ok(one.prepare());
+  test_ok(one.run());
+  auto both=test_value(ZeBatch::create(*context,16));
+  test_ok(screen.pack(both,x_b));
+  test_ok(sibling.pack(both,negated_b));
+  test_ok(screen.score_pair(both,pair.kernel,sibling,nullptr,nullptr));
+  test_ok(screen.finish(both,{x_b,output,logits_a,token_a}));
+  test_ok(sibling.finish(both,{negated_b,output,logits_b,token_b}));
+  test_ok(both.prepare());
+  test_ok(both.run());
+  test_require(std::memcmp(logits_a.mapped(),logits.mapped(),rows*4)==0 &&
+               token_a.data<int32_t>()[0]==token.data<int32_t>()[0],"the first of the pair differs from record()");
+  test_require(std::memcmp(logits_b.mapped(),alone.mapped(),rows*4)==0 &&
+               token_b.data<int32_t>()[0]==token_alone.data<int32_t>()[0],"the second of the pair differs from record()");
+  auto refused=test_value(ZeBatch::create(*context,8));
+  test_require(!screen.score_pair(refused,pair.kernel,screen,nullptr,nullptr),"paired a screen with itself");
+  for (const Qwen4ZeScreen::Buffers& bad:{Qwen4ZeScreen::Buffers{little,output,logits,token},
+       {x_b,little,logits,token},{x_b,output,little,token}}) {
+    test_require(!screen.record(refused,bad),"screened a short buffer");
+    test_require(!screen.finish(refused,bad),"finished with a short buffer");
+  }
+  test_require(!screen.pack(refused,qwen4_test_zeros(*context,4)),"packed a short input");
+  test_require(refused.size()==0,"a refused call recorded dispatches");
   // Again with much lower scores, all within the margin: the best scores of the first run must be gone.
   for (uint32_t i=0;i<width;++i) x_b.data<float>()[i]*=-1e-3f;
   test_ok(batch.run());

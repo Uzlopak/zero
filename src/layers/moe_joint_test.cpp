@@ -247,6 +247,7 @@ int main(int argc, char** argv) {
       test_ok(context->copy(parts_down.data(),got_down.mapped(),got_down.size()));
       test_require(parts==whole && parts_down==whole_down,"two passes differ from one");
     }
+    test_ok(context->copy(readback.mapped(),got_down.mapped(),got_down.size()));
     const size_t active=size_t(tokens)*used*hidden;
     for (size_t i=0;i<active;++i)
       test_require(std::isfinite(readback.data<float>()[i]),"non-finite joint down output");

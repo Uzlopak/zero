@@ -35,13 +35,7 @@ int main(int argc,char** argv) {
     test_ok(context->copy(buffer.mapped(),values.data(),buffer.size()));
     return buffer;
   };
-  const auto read=[&](const ZeBuffer& buffer) {
-    auto shared=test_value(ZeBuffer::create(*context,buffer.size()));
-    test_ok(context->copy(shared.mapped(),buffer.mapped(),buffer.size()));
-    std::vector<uint32_t> bits(buffer.size()/4);
-    std::memcpy(bits.data(),shared.mapped(),buffer.size());
-    return bits;
-  };
+  const auto read=[&](const ZeBuffer& buffer) { return qwen4_test_read(*context,buffer); };
   const auto filled=[&](size_t words) { return upload(std::vector<uint32_t>(words,sentinel)); };
   const auto residual_values=qwen4_test_noise(rng,size_t(capacity)*wide,2.f);
   const auto scale=qwen4_test_noise(rng,wide,1.5f);

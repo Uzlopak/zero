@@ -1,5 +1,5 @@
 // Compare contiguous and split KV, or two split kernels on the same logical rows.
-#include "layers/attn.hpp"
+#include "layers/attn_policy.hpp"
 #include "layers/split_kv.hpp"
 #include <bit>
 #include <chrono>
@@ -146,6 +146,7 @@ template<class Check>
     ZERO_CHECK(copy(*tail,size_t(boundary)*stride));
   }
   ZERO_ASSIGN(fork,SplitKv::attach(std::move(prefix),boundary,std::move(tail)));
+  const std::shared_ptr<const Nvfp4Rows> whole=std::move(full);
   std::vector<float> query(size_t(tokens)*heads*256);
   for (size_t i=0;i<query.size();++i) query[i]=float(int(i%113)-56)/127.f;
   ZERO_ASSIGN(q,ZeBuffer::create(*ctx,query.size()*4,ZeMemory::device_unfilled));
@@ -170,7 +171,7 @@ template<class Check>
   ZERO_ASSIGN(b,ZeBatch::create(*ctx,repeats));
   for (uint32_t i=0;i<repeats;++i) {
     if (prior) ZERO_CHECK(prior->record(a,fork,q,before,index,width,tokens,runs,length));
-    else ZERO_CHECK(kernels.record(a,*full,q,before,index,width,tokens,runs));
+    else ZERO_CHECK(kernels.record(a,whole,q,before,index,width,tokens,runs));
     ZERO_CHECK(kernels.record(b,fork,q,after,index,width,tokens,runs,length));
   }
   const auto check=[&]() -> Status {

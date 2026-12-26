@@ -27,11 +27,7 @@ int main(int argc,char** argv) {
     test_ok(context->copy(b.mapped(),values.data(),b.size()));
     return b;
   };
-  const auto read=[&](const ZeBuffer& b) {
-    std::vector<uint32_t> result(b.size()/4);
-    test_ok(context->copy(result.data(),b.mapped(),b.size()));
-    return result;
-  };
+  const auto read=[&](const ZeBuffer& b) { return qwen4_test_read(*context,b); };
   const auto filled=[&](size_t words) { return upload(std::vector<uint32_t>(offset/4+words+32,guard)); };
   const auto u=ZeArg::u32;
   for(const uint32_t m:{0u,1u,7u,8u,13u,47u,48u,49u,63u,64u,65u,70u,95u,96u,97u,127u,128u,129u,512u})

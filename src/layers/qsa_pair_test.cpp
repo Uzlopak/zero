@@ -2,8 +2,11 @@
 #include "reference/kv_nvfp4.hpp"
 #include "reference/qsa.hpp"
 #include "core/test_support.hpp"
+#include <algorithm>
+#include <bit>
 #include <cstring>
 #include <random>
+#include <span>
 
 using namespace zero;
 namespace {
@@ -64,7 +67,8 @@ void check(ZeContext& ze, Qwen4ZeKernel& scalar, Qwen4ZeKernel& pair, Qwen4ZeKer
   for (uint32_t t=0;t<m;++t) {
     const uint32_t p=steps.data<uint32_t>()[t*4], visible=(p+1)/4;
     std::vector<float> scores(visible);
-    std::memcpy(scores.data(),got.data()+size_t(t)*stride,size_t(visible)*4);
+    std::ranges::transform(std::span(got).subspan(size_t(t)*stride,visible),scores.begin(),
+        [](uint32_t word){return std::bit_cast<float>(word);});
     const auto expected=test_value(qwen4_qsa_cells(scores,p,shape));
     const auto* cells=bc.data()+size_t(t)*row;
     test_require(cells[0]==expected.size() && std::equal(expected.begin(),expected.end(),cells+1),

@@ -33,37 +33,41 @@ int main(int argc, char** argv) {
   const auto residual=zeros(wide), normed=zeros(wide), low=zeros(s.rank+16), gate=zeros(wide), mixed=zeros(s.width),
       norms=zeros(16), logits=zeros(vocab), partials=zeros((vocab+1023)/1024*2), token=zeros(1);
   auto embed=test_value(ZeBatch::create(*context,2));
+  const Qwen4ZeHc::Weights weights{norm_b,Qwen4ZeMatrix::q8(dw,ds),Qwen4ZeMatrix::q8(uw,us)};
+  const Qwen4ZeHc::State state{normed,low,gate,mixed,norms};
   // Shapes and buffers the kernels would run past are refused before anything is recorded.
   {
     auto refused=test_value(ZeBatch::create(*context,10));
     test_require(!head.embed(refused,ids,table_b,residual,s.width,s.streams,0),"an empty vocabulary was accepted");
     test_require(!head.embed(refused,ids,table_b,residual,0,s.streams,vocab),"a width of nothing was accepted");
     test_require(!head.embed(refused,ids,table_b,residual,s.width,s.streams,vocab+1),"a short table was accepted");
-    const auto record=[&](const Qwen4ZeHead::Output& to) {
-      return head.record(refused,hc,s,residual,{norm_b,dw,ds,uw,&us},{normed,low,gate,mixed,norms},to,vocab);
+    const auto record=[&](const Qwen4ZeHead::Output& to, const Qwen4ZeHcShape& shape) {
+      return head.record(refused,hc,shape,residual,weights,state,to,vocab);
     };
     const auto little=zeros(1);
-    test_require(!record({little,logits,partials,token}),"a short output matrix was accepted");
-    test_require(!record({out_b,little,partials,token}),"a short logits buffer was accepted");
-    test_require(!record({out_b,logits,little,token}),"a short partials buffer was accepted");
+    test_require(!record({little,logits,partials,token},s),"a short output matrix was accepted");
+    test_require(!record({out_b,little,partials,token},s),"a short logits buffer was accepted");
+    test_require(!record({out_b,logits,little,token},s),"a short partials buffer was accepted");
+    // The mixer refuses this rank: nothing of the head may be recorded ahead of it.
+    test_require(!record({out_b,logits,partials,token},{s.width,s.streams,128,s.epsilon}),"a bad mixer was accepted");
+    test_require(refused.size()==0,"a refused call recorded dispatches");
   }
   test_ok(head.embed(embed,ids,table_b,residual,s.width,s.streams,vocab));
   test_ok(embed.prepare());
   auto tail=test_value(ZeBatch::create(*context,10));
-  test_ok(head.record(tail,hc,s,residual,{norm_b,dw,ds,uw,&us},{normed,low,gate,mixed,norms},
-      {out_b,logits,partials,token},vocab));
+  test_ok(head.record(tail,hc,s,residual,weights,state,{out_b,logits,partials,token},vocab));
   // The paired head keeps its best score itself: cleared ahead of the mixer, read after the head, and no scan of the logits.
   test_require(tail.size()>=3 && tail.name(0)=="head_choice" && tail.name(tail.size()-2)=="dense_q6k_head" &&
                tail.name(tail.size()-1)=="head_choice","expected paired Q6_K blocks that keep the best score");
   auto uneven=test_value(ZeBatch::create(*context,10));
-  test_ok(head.record(uneven,hc,s,residual,{norm_b,dw,ds,uw,&us},{normed,low,gate,mixed,norms},
-      {out_b,logits,partials,token},vocab-1));
+  test_ok(head.record(uneven,hc,s,residual,weights,state,{out_b,logits,partials,token},vocab-1));
   test_require(uneven.size()>=3 && uneven.name(uneven.size()-3)=="dense_q6k","expected a masked last group");
   auto paired=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q6k_head"));
   const auto& info=paired.kernel.info();
   test_require(info.subgroup_size==8 && info.registers==256 && !info.spill_bytes && !info.private_bytes &&
                !info.local_bytes,"unexpected Q6_K head resources");
   test_ok(tail.prepare());
+  test_ok(uneven.prepare());
   // Compare the same mixed input on both GPU paths. The CPU reference tolerates rounding differences.
   auto generic=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q6k"));
   const auto original=zeros(vocab);
@@ -92,15 +96,27 @@ int main(int argc, char** argv) {
     const std::span<const float> got(logits.data<float>(),vocab);
     const auto best=std::ranges::max_element(got);
     test_require(token.data<uint32_t>()[0]==uint32_t(best-got.begin()),"greedy token differs");
+    // The path for other vocabularies: the generic head, then the greedy scan over one row fewer.
+    std::fill_n(logits.data<float>(),vocab,0.f);
+    *token.data<uint32_t>()=UINT32_MAX;
+    test_ok(uneven.run());
+    test_require(std::memcmp(logits.mapped(),original.mapped(),(vocab-1)*4)==0,"masked head logits changed");
+    const auto first=std::ranges::max_element(got.first(vocab-1));
+    test_require(token.data<uint32_t>()[0]==uint32_t(first-got.begin()),"scanned greedy token differs");
   }
   // Equal scores give the lowest id. The earlier runs' higher scores must be gone.
   const std::vector<float> kept(norm_b.data<float>(),norm_b.data<float>()+wide);
   std::fill_n(norm_b.data<float>(),wide,0.f);
   test_ok(tail.run());
   test_require(token.data<uint32_t>()[0]==0,"equal logits must give the lowest id");
+  test_ok(uneven.run());
+  test_require(token.data<uint32_t>()[0]==0,"equal logits must give the lowest id of the scan");
   std::copy(kept.begin(),kept.end(),norm_b.data<float>());
   // A logit that is not a number leaves no choice.
   norm_b.data<float>()[0]=std::numeric_limits<float>::quiet_NaN();
   test_ok(tail.run());
   test_require(token.data<uint32_t>()[0]==UINT32_MAX,"a token was chosen from unusable logits");
+  *token.data<uint32_t>()=0;
+  test_ok(uneven.run());
+  test_require(token.data<uint32_t>()[0]==UINT32_MAX,"the scan chose from unusable logits");
 }

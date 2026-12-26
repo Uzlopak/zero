@@ -33,6 +33,13 @@ void refuses_bad_buffers() {
                  !qwen4_ze_interleave_q5k(raw,rows,blocks*256,raw),"Q5_K interleave took an unusable shape");
   }
   test_require(!qwen4_ze_interleave_iq4xs({},size_t(1)<<61,256,{}),"IQ4_XS interleave took a wrapping row count");
+  {
+    std::vector<uint8_t> raw(16*2*136),mixed(raw.size());
+    const size_t twelve=12*2*136;
+    test_require(!qwen4_ze_interleave_iq4xs(raw,8,512,mixed) && !qwen4_ze_interleave_iq4xs(raw,16,512+32,mixed) &&
+                 !qwen4_ze_interleave_iq4xs(std::span(raw).first(twelve),12,512,std::span(mixed).first(twelve)),
+                 "IQ4_XS interleave took an unusable shape");
+  }
   std::vector<uint8_t> q4(8*144+1), iq(8*136+1), q6(210+212);
   const std::span<uint8_t> a(q4), b(iq), c(q6);
   for (const size_t shift:{size_t(0),size_t(1)}) {

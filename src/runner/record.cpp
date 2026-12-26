@@ -35,7 +35,8 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(norm,w.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(down,w.q8(prefix+"_down_inject.weight",c_.hc_rank+c_.hc_count,wide));
     ZERO_ASSIGN(up,w.packed(prefix+"_up.weight",GgufType::Q6_K,wide,c_.hc_rank));
-    ZERO_CHECK(hc_->mix(batch,shape,*s.residual,{*norm,*down.words,*down.scales,*up},
+    ZERO_CHECK(hc_->mix(batch,shape,*s.residual,
+        {*norm,Qwen4ZeMatrix::q8(*down.words,*down.scales),Qwen4ZeMatrix::q6k(*up)},
         {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},true));
     if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,*s.mixed,step_,1));
     ZERO_CHECK(block());
@@ -73,7 +74,8 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(values,w.state(p+"values",size_t(positions_)*c_.kv_heads*qwen4_kv_row_bytes(options_.nvfp4_kv)));
     ZERO_ASSIGN(qsa,indexer(p,true));
     return attn_->record(batch,{c_.hidden,c_.heads,c_.kv_heads,c_.rope_dims},*s.mixed,*s.block,
-        {{*q.words,*q.scales},{*k.words,*k.scales},{*v.words,*v.scales},{*out.words,*out.scales},*qn,*kn},
+        {Qwen4ZeMatrix::q8(*q.words,*q.scales),Qwen4ZeMatrix::q8(*k.words,*k.scales),
+         Qwen4ZeMatrix::q8(*v.words,*v.scales),Qwen4ZeMatrix::q8(*out.words,*out.scales),*qn,*kn},
         {*keys,*values},{*s.qg,*s.k,*s.v,*s.q,*s.partials,*s.attended},qsa,step_);
   };
   const auto experts=[&]()->Status {
@@ -87,7 +89,8 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(sd,w.q8_tiled(p+"ffn_down_shexp.weight",c_.hidden,c_.shared_width));
     return moe_->record(batch,{c_.hidden,c_.experts,c_.experts_used,c_.expert_width,c_.shared_width},*s.mixed,*s.block,
         {*router,*shared_row,*planes.gate,*planes.up,*planes.down,
-         {*sg.words,*sg.scales},{*su.words,*su.scales},{*sd.words,*sd.scales},false,
+         Qwen4ZeMatrix::q8(*sg.words,*sg.scales),Qwen4ZeMatrix::q8(*su.words,*su.scales),
+         Qwen4ZeMatrix::q8(*sd.words,*sd.scales),false,
          cache?&cache->slots():nullptr,cache?cache->plane_slots(i):0,
          [&]{return cache->record(batch,i,routes,1);}},
         {*s.logits,routes,*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},
@@ -121,7 +124,8 @@ Status Qwen4Ze::record_logits(ZeBatch& batch) {
   ZERO_ASSIGN(down,w.q8("output_hc_down.weight",c_.hc_rank,wide));
   ZERO_ASSIGN(up,w.q8_tiled("output_hc_up.weight",wide,c_.hc_rank));
   ZERO_CHECK(head_->record(batch,*hc_,{c_.hidden,c_.hc_count,c_.hc_rank,c_.epsilon},*s.residual,
-      {*norm,*down.words,*down.scales,*up.words,up.scales},{*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},
+      {*norm,Qwen4ZeMatrix::q8(*down.words,*down.scales),Qwen4ZeMatrix::q8(*up.words,*up.scales)},
+      {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},
       {*s.output,*s.vocab_logits,*s.vocab_partials,state_},c_.vocab));
   return {};
 }

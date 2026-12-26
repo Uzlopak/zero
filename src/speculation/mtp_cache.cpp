@@ -79,7 +79,7 @@ Status Qwen4ZeMtpCache::record(ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer
   ZERO_ASSIGN(index_kn,w_.plain(p+"indexer.k_norm.weight",GgufType::F32,1,qwen4_qsa_width));
   ZERO_ASSIGN(raw,w_.cache(p+"index_keys")); ZERO_ASSIGN(pooled,w_.cache(p+"index_pooled"));
   // Query-only bindings are valid buffers but unused by record_cache (zero query heads).
-  const Qwen4ZeAttn::Matrix k{*key,*key,true},v{*value,*value,true};
+  const auto k=Qwen4ZeMatrix::q5k(*key),v=Qwen4ZeMatrix::q5k(*value);
   const auto& ignored=b("embedding");
   return attn_.record_cache(batch,{h,c_.heads,c_.kv_heads,c_.rope_dims},b("mixed"),{k,k,v,k,*kn,*kn},
       {*keys,*values},{ignored,b("k"),b("v"),ignored,ignored,ignored},

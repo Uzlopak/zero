@@ -7,6 +7,16 @@
 
 namespace zero {
 namespace {
+// Each dense kernel, with the rows of one workgroup: one subgroup per row, sixteen of 8 for dense_q5k and
+// dense_q6k, eight of 16 for the others.
+struct DenseKernel { GgufType type; const char* name; uint32_t rows; };
+constexpr DenseKernel dense_kernels[]={{GgufType::IQ4_XS,"dense_iq4xs",8},{GgufType::Q4_K,"dense_q4k",8},
+    {GgufType::Q5_K,"dense_q5k",16},{GgufType::Q6_K,"dense_q6k",16}};
+// The word transposes below are AVX2.
+[[nodiscard]] Status need_avx2() {
+  if (!__builtin_cpu_supports("avx2")) return failure("Qwen4: this CPU has no AVX2",ErrorCode::unsupported);
+  return {};
+}
 // Four 8x8 transposes. Each panel contains eight words per row, stored at
 // panel + 32*word + 4*lane so a SIMD8 block read gets one word from each row.
 template<bool pair_indices=false>
@@ -73,29 +83,32 @@ Status qwen4_ze_pack(GgufType type, std::span<const uint8_t> raw, std::span<uint
 
 Status qwen4_ze_interleave_q4k(std::span<const uint8_t> raw, size_t rows, size_t width, std::span<uint8_t> out) {
   const size_t blocks=width/256;
-  if (!interleave_shape(raw,rows,width,144,out)) return failure("Qwen4: unsupported Q4_K interleave shape");
+  ZERO_ASSIGN(block,gguf_row_bytes(GgufType::Q4_K,256));
+  if (!interleave_shape(raw,rows,width,block,out)) return failure("Qwen4: unsupported Q4_K interleave shape");
+  ZERO_CHECK(need_avx2());
   for (size_t group=0;group<rows/8;++group)
     for (size_t b=0;b<blocks;++b) {
-      uint8_t* to=out.data()+(group*blocks+b)*1152;
+      uint8_t* to=out.data()+(group*blocks+b)*8*block;
       for (size_t lane=0;lane<8;++lane) {
-        const uint8_t* from=raw.data()+((group*8+lane)*blocks+b)*144;
+        const uint8_t* from=raw.data()+((group*8+lane)*blocks+b)*block;
         std::memcpy(to+2*lane,from,2);          // d
         std::memcpy(to+16+2*lane,from+2,2);     // dmin
         for (size_t w=0;w<3;++w) std::memcpy(to+32+32*w+4*lane,from+4+4*w,4);
       }
-      interleave_words(raw.data()+(group*8*blocks+b)*144+16,blocks*144,to+128);
+      interleave_words(raw.data()+(group*8*blocks+b)*block+16,blocks*block,to+128);
     }
   return {};
 }
 
 Status qwen4_ze_interleave_q5k(std::span<const uint8_t> raw, size_t rows, size_t width, std::span<uint8_t> out) {
   const size_t blocks=width/256;
-  if (!interleave_shape(raw,rows,width,176,out)) return failure("Qwen4: unsupported Q5_K interleave shape");
+  ZERO_ASSIGN(block,gguf_row_bytes(GgufType::Q5_K,256));
+  if (!interleave_shape(raw,rows,width,block,out)) return failure("Qwen4: unsupported Q5_K interleave shape");
   for (size_t row=0;row<rows;++row)
     for (size_t b=0;b<blocks;++b) {
       const size_t lane=row%8;
-      const uint8_t* from=raw.data()+(row*blocks+b)*176;
-      uint8_t* to=out.data()+(row/8*blocks+b)*1408;
+      const uint8_t* from=raw.data()+(row*blocks+b)*block;
+      uint8_t* to=out.data()+(row/8*blocks+b)*8*block;
       std::memcpy(to+16*lane,from,16);
       std::memcpy(to+128+32*lane,from+16,32);
       for (size_t piece=0;piece<4;++piece) std::memcpy(to+384+256*piece+32*lane,from+48+32*piece,32);
@@ -111,9 +124,11 @@ Status qwen4_ze_interleave_iq4xs(std::span<const uint8_t> raw, size_t rows, size
 Status qwen4_ze_iq4xs_slice(std::span<const uint8_t> raw, size_t rows, size_t width,
                            size_t offset, std::span<uint8_t> out) {
   const size_t blocks=width/256;
-  if (!rows || rows%8 || !blocks || width%256 || raw.size()%rows || raw.size()/rows!=blocks*136 ||
+  ZERO_ASSIGN(block,gguf_row_bytes(GgufType::IQ4_XS,256));
+  if (!rows || rows%8 || !blocks || width%256 || raw.size()%rows || raw.size()/rows!=blocks*block ||
       offset%1088 || out.empty() || out.size()%1088 || offset>raw.size() || out.size()>raw.size()-offset ||
       overlaps(raw,out)) return failure("Qwen4: unsupported IQ4_XS interleave slice");
+  ZERO_CHECK(need_avx2());
   while (!out.empty()) {
     const size_t index=offset/1088, strip=index/(4*blocks)*4;
     const size_t groups=std::min(size_t(4),rows/8-strip), local=index-strip*blocks;
@@ -126,12 +141,12 @@ Status qwen4_ze_iq4xs_slice(std::span<const uint8_t> raw, size_t rows, size_t wi
       const size_t group=strip+h;
       uint8_t* to=dst+64*h;
       for (size_t lane=0;lane<8;++lane) {
-        const uint8_t* from=raw.data()+((group*8+lane)*blocks+b)*136;
+        const uint8_t* from=raw.data()+((group*8+lane)*blocks+b)*block;
         std::memcpy(to+2*lane,from,2);        // d
         std::memcpy(to+16+2*lane,from+2,2);   // high scale bits
         std::memcpy(to+32+4*lane,from+4,4);   // low scale nibbles
       }
-      interleave_words<true>(raw.data()+(group*8*blocks+b)*136+8,blocks*136,dst+64*groups+256*h,256*groups);
+      interleave_words<true>(raw.data()+(group*8*blocks+b)*block+8,blocks*block,dst+64*groups+256*h,256*groups);
     }
     if (dst==partial) std::memcpy(out.data(),partial+skip,count);
     offset+=count;
@@ -141,23 +156,18 @@ Status qwen4_ze_iq4xs_slice(std::span<const uint8_t> raw, size_t rows, size_t wi
 }
 
 Result<const char*> qwen4_ze_kernel(GgufType type) {
-  switch (type) {
-    case GgufType::IQ4_XS: return "dense_iq4xs";
-    case GgufType::Q4_K: return "dense_q4k";
-    case GgufType::Q5_K: return "dense_q5k";
-    case GgufType::Q6_K: return "dense_q6k";
-    default: return failure("Qwen4: no Level Zero kernel for this format",ErrorCode::unsupported);
-  }
+  for (const auto& dense:dense_kernels)
+    if (dense.type==type) return dense.name;
+  return failure("Qwen4: no Level Zero kernel for this format",ErrorCode::unsupported);
 }
 
 Status qwen4_ze_dense(ZeBatch& batch, const ZeKernel& kernel, const ZeArg& x, const ZeArg& weights, const ZeArg& y,
                       uint32_t k, uint32_t n) {
   if (!k || k%256 || !n) return failure("Qwen4: matrix width must be a multiple of 256");
-  // One subgroup per row: sixteen of 8 per workgroup for dense_q5k and dense_q6k, eight of 16 for the others.
   const std::string& name=kernel.info().name;
-  const bool wide=name=="dense_q5k" || name=="dense_q6k";
-  if (!wide && name!="dense_q4k" && name!="dense_iq4xs") return failure("Qwen4: "+name+" is not a dense kernel");
-  const uint32_t rows=wide?16:8;
-  return batch.add(name,kernel,{(n+rows-1)/rows,1,1},{128,1,1},{x,weights,y,ZeArg::u32(k),ZeArg::u32(n)});
+  for (const auto& dense:dense_kernels)
+    if (name==dense.name)
+      return batch.add(name,kernel,{(n-1)/dense.rows+1,1,1},{128,1,1},{x,weights,y,ZeArg::u32(k),ZeArg::u32(n)});
+  return failure("Qwen4: "+name+" is not a dense kernel");
 }
 }

@@ -1,4 +1,5 @@
 #include "layers/ple.hpp"
+#include "layers/need.hpp"
 
 #include <array>
 #include <cmath>
@@ -7,17 +8,17 @@ namespace zero {
 namespace {
 enum Kernel { decode, bf16, gate, conv, count };
 std::array<const char*,count> names(GgufType type) {
-  return {qwen4_ple_decoder(type),"dense_bf16_decode","ple_gate","ple_conv_decode"};
+  const char* const chosen[]={qwen4_ple_decoder(type),"dense_bf16_decode","ple_gate","ple_conv_decode"};  // by Kernel
+  static_assert(std::size(chosen)==count);
+  return std::to_array(chosen);
 }
 }
 Result<Qwen4ZePle> Qwen4ZePle::create(ZeContext& context, const std::string& directory, GgufType type) {
   if (type!=GgufType::Q8_0 && type!=GgufType::BF16) return failure("Qwen4: unsupported engram format");
   Qwen4ZePle ple;
   ple.type_=type;
-  for (const char* name:names(type)) {
-    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
-    ple.kernels_.push_back(std::move(kernel));
-  }
+  ZERO_ASSIGN(kernels,qwen4_load_kernels(context,directory,names(type)));
+  ple.kernels_=std::move(kernels);
   return ple;
 }
 
@@ -30,6 +31,12 @@ Status Qwen4ZePle::record(ZeBatch& batch, const Qwen4ZePleShape& s, const ZeBuff
   if (rows.size()!=bytes) return failure("Qwen4: engram row buffer size mismatch");
   const auto labels=names(type_);
   const uint32_t wide=s.hidden*s.streams;
+  const uint64_t h=s.hidden, w4=uint64_t(wide)*4;
+  ZERO_CHECK(qwen4_ze_need("engram",{{"residual",residual,w4},{"key matrix",w.key,qwen4_ze_bytes(wide,h,2)},
+      {"value matrix",w.value,qwen4_ze_bytes(h,h,2)},{"key norm",w.norm_key,w4},{"query norm",w.norm_query,w4},
+      {"conv norm",w.norm_conv,w4},{"conv",w.conv,qwen4_ze_bytes(wide,s.taps,4)},
+      {"history",history,qwen4_ze_bytes(uint64_t(s.taps-1)*s.dilation,w4)},{"embedding",t.embedding,h*4},
+      {"key",t.key,w4},{"value",t.value,h*4},{"gated",t.gated,w4},{"normed",t.normed,w4}}));
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   const auto add=[&](Kernel k, uint32_t groups, std::initializer_list<ZeArg> args, bool wait=true) {
     return batch.add(labels[k],kernels_[k].kernel,{groups,1,1},{128,1,1},args,wait);

@@ -20,19 +20,10 @@ int main(int argc,char** argv) {
     test_ok(context->copy(b.mapped(),values.data(),b.size()));
     return b;
   };
-  const auto read=[&](const ZeBuffer& b) {
-    std::vector<uint32_t> words(b.size()/4);
-    test_ok(context->copy(words.data(),b.mapped(),b.size()));
-    return words;
-  };
+  const auto read=[&](const ZeBuffer& b) { return qwen4_test_read(*context,b); };
   for(const uint32_t segments:{1u,7u,16u,32u})for(const uint32_t tokens:{1u,3u,17u,256u}) {
     const size_t queries=size_t(tokens)*heads,stride=width+2;
-    auto partial=qwen4_test_noise(rng,queries*segments*stride,2.f);
-    for(size_t query=0;query<queries;++query)for(uint32_t s=0;s<segments;++s) {
-      const size_t at=(query*segments+s)*stride;
-      partial[at+width]=-float(s%7);
-      partial[at+width+1]=float(1+rng()%17);
-    }
+    std::vector<float> partial(queries*segments*stride);  // each pattern below fills it
     auto partials=upload(partial),qg=upload(qwen4_test_noise(rng,queries*2*width,4.f));
     auto step=upload(std::vector<uint32_t>{1024,tokens,0,0});
     const std::vector<uint32_t> initial(queries*width+32,guard);

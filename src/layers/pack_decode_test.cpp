@@ -5,9 +5,7 @@
 
 #include <algorithm>
 #include <bit>
-#include <chrono>
-#include <cstdio>
-#include <cstring>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <vector>
@@ -17,14 +15,9 @@ constexpr uint32_t K=2048, blocks=K/32, guard=64, M=8;  // M: the rows the engin
 constexpr size_t tiles_words=M*size_t(blocks)+size_t(blocks)*128, x16_words=K/2;
 
 ZeBuffer device(ZeContext& c,const std::vector<uint32_t>& values) {
-  auto b=test_value(ZeBuffer::create(c,values.size()*4,ZeMemory::device));
+  auto b=qwen4_test_device(c,values.size()*4);
   test_ok(c.copy(b.data<char>(),values.data(),values.size()*4));
   return b;
-}
-std::vector<uint32_t> read(ZeContext& c,const ZeBuffer& b,size_t words) {
-  std::vector<uint32_t> out(words);
-  test_ok(c.copy(out.data(),b.data<char>(),words*4));
-  return out;
 }
 std::vector<uint32_t> input(std::mt19937& rng,int special) {
   std::vector<uint32_t> bits(size_t(K)*M+guard);
@@ -49,13 +42,9 @@ std::vector<uint32_t> input(std::mt19937& rng,int special) {
   return bits;
 }
 void same(const char* what,const std::vector<uint32_t>& old_bits,const std::vector<uint32_t>& new_bits,int special) {
-  size_t count=0;
-  for (size_t i=0;i<old_bits.size();++i)
-    if (old_bits[i]!=new_bits[i]) {
-      if (count<8) std::printf("DIFF %s case %d at word %zu: old %08x new %08x\n",what,special,i,old_bits[i],new_bits[i]);
-      ++count;
-    }
-  if (count) { std::printf("%zu words of %s differ\n",count,what); std::exit(1); }
+  const auto at=std::ranges::mismatch(old_bits,new_bits);
+  test_require(old_bits.size()==new_bits.size() && at.in1==old_bits.end(),std::string(what)+" differ in case "+
+      std::to_string(special)+" from word "+std::to_string(size_t(at.in1-old_bits.begin())));
 }
 }
 int main(int argc,char** argv) {
@@ -92,7 +81,7 @@ int main(int argc,char** argv) {
       test_ok(old_batch.run());
       test_ok(new_batch.run());
       // q16_pack also packs row 1, which q8_xmx_row never reads: pack_decode must leave those words as they were.
-      auto want=read(c,o.tiles,tiles_words+guard);
+      auto want=qwen4_test_read(c,o.tiles);
       for (size_t block=0;block<blocks;++block) {
         want[block*M+1]=tiles[block*M+1];
         for (size_t at=M*size_t(blocks)+block*128+8;at<M*size_t(blocks)+block*128+16;++at) {
@@ -100,9 +89,7 @@ int main(int argc,char** argv) {
           want[at+64]=tiles[at+64];
         }
       }
-      same("tiles",want,read(c,f.tiles,tiles_words+guard),special);
-      same("x16",read(c,o.x16,x16_words+guard),read(c,f.x16,x16_words+guard),special);
+      same("tiles",want,qwen4_test_read(c,f.tiles),special);
+      same("x16",qwen4_test_read(c,o.x16),qwen4_test_read(c,f.x16),special);
     }
-  std::printf("row 0 of the tiles and x16 bit identical in 9 cases, the rest untouched\n");
-  std::fflush(stdout);
 }

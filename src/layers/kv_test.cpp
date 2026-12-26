@@ -1,3 +1,4 @@
+#include "runner/test_support.hpp"
 #include "layers/attn.hpp"
 // attn_prep_nvfp4 against attn_prep and the CPU store of kv_nvfp4.hpp: the same nine tokens at position 5.
 // Its queries equal attn_prep's bit for bit; each key and value row it stores is, byte for byte, attn_prep's FP32
@@ -21,16 +22,6 @@ using namespace zero;
 constexpr uint32_t kv=2, heads=16, width=256, rope=64, position=5, tokens=9, rows=(position+tokens)*kv;
 constexpr size_t row_bytes=qwen4_nvfp4_bytes(width);
 
-template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& values) {
-  auto buffer=test_value(ZeBuffer::create(context,values.size()*sizeof(T)));
-  std::memcpy(buffer.mapped(),values.data(),values.size()*sizeof(T));
-  return buffer;
-}
-ZeBuffer zeros(ZeContext& context, size_t bytes) {
-  auto buffer=test_value(ZeBuffer::create(context,bytes));
-  std::memset(buffer.mapped(),0,bytes);
-  return buffer;
-}
 
 // The leading value groups are edge cases, then every rounding boundary of the format: for each pair of neighbouring
 // E4M3 scales a largest magnitude on their tie, and for each scale the seven code midpoints under a largest
@@ -82,15 +73,15 @@ int main(int argc, char** argv) {
     for (float& f:x) f=mean+spread*normal(rng);
     return x;
   };
-  const auto qg=upload(*context,noise(size_t(tokens)*heads*2*width,0,1));
-  const auto q_w=upload(*context,noise(width,1,.2f)), k_w=upload(*context,noise(width,1,.2f));
-  const auto k=upload(*context,noise(size_t(tokens)*kv*width,0,3));
-  const auto v=upload(*context,values(rng));
-  auto step=upload(*context,std::vector<uint32_t>{position,tokens,std::bit_cast<uint32_t>(1e-6f),
+  const auto qg=qwen4_test_upload(*context,noise(size_t(tokens)*heads*2*width,0,1));
+  const auto q_w=qwen4_test_upload(*context,noise(width,1,.2f)), k_w=qwen4_test_upload(*context,noise(width,1,.2f));
+  const auto k=qwen4_test_upload(*context,noise(size_t(tokens)*kv*width,0,3));
+  const auto v=qwen4_test_upload(*context,values(rng));
+  auto step=qwen4_test_upload(*context,std::vector<uint32_t>{position,tokens,std::bit_cast<uint32_t>(1e-6f),
                                                   std::bit_cast<uint32_t>(1e7f)});
-  auto q=zeros(*context,size_t(tokens)*heads*width*4), q4=zeros(*context,size_t(tokens)*heads*width*4);
-  auto keys=zeros(*context,size_t(rows)*width*4), vals=zeros(*context,size_t(rows)*width*4);
-  auto keys4=zeros(*context,size_t(rows)*row_bytes), vals4=zeros(*context,size_t(rows)*row_bytes);
+  auto q=qwen4_test_zeros(*context,size_t(tokens)*heads*width*4), q4=qwen4_test_zeros(*context,size_t(tokens)*heads*width*4);
+  auto keys=qwen4_test_zeros(*context,size_t(rows)*width*4), vals=qwen4_test_zeros(*context,size_t(rows)*width*4);
+  auto keys4=qwen4_test_zeros(*context,size_t(rows)*row_bytes), vals4=qwen4_test_zeros(*context,size_t(rows)*row_bytes);
   const auto u=[](uint32_t x) { return ZeArg::u32(x); };
   auto batch=test_value(ZeBatch::create(*context,2));
   test_ok(batch.add("attn_prep",plain.kernel,{heads+kv,tokens,1},{128,1,1},
@@ -131,7 +122,7 @@ int main(int argc, char** argv) {
   test_require(qwen4_split_query_tile(7)==1 && qwen4_split_query_tile(8)==8,"group eight query heads for prefill");
   for (uint32_t count:{1u,7u,8u,tokens}) {
     step.data<uint32_t>()[1]=count;
-    auto split_q=zeros(*context,q.size());
+    auto split_q=qwen4_test_zeros(*context,q.size());
     auto append=test_value(ZeBatch::create(*context,1));
     test_ok(split.prepare(append,fork,qg,q_w,k_w,split_q,k,v,step,count,rope));
     test_ok(append.prepare());

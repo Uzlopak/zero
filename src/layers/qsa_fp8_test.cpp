@@ -3,6 +3,7 @@
 // with float queries. Keys: runs of one to four tokens over 76 positions, as the FP32 test: the raw key exact; the
 // query and the pooled key within one E4M3 step of the CPU's (the GPU's float math differs from the CPU's in the last
 // bits, which can flip a rounding), nearly all identical; then the GPU's scores over its own stored query and keys.
+#include "runner/test_support.hpp"
 #include "layers/attn.hpp"
 #include "reference/kv_nvfp4.hpp"
 #include "reference/qsa.hpp"
@@ -22,16 +23,6 @@ constexpr uint32_t W=128, H=4, P=4, budget=4, rope=64, positions=76, most=positi
 constexpr float epsilon=1e-6f, base=1e7f;
 const Qwen4QsaShape shape{H,W,P,budget,rope,base,epsilon};
 
-template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& values) {
-  auto buffer=test_value(ZeBuffer::create(context,values.size()*sizeof(T)));
-  std::memcpy(buffer.mapped(),values.data(),values.size()*sizeof(T));
-  return buffer;
-}
-ZeBuffer zeros(ZeContext& context, size_t bytes) {
-  auto buffer=test_value(ZeBuffer::create(context,bytes));
-  std::memset(buffer.mapped(),0,bytes);
-  return buffer;
-}
 // Run entry {position, tokens, epsilon, base}, then one entry per token.
 void steps(ZeBuffer& step, uint32_t position, uint32_t tokens) {
   auto* s=step.data<uint32_t>();
@@ -41,14 +32,6 @@ void steps(ZeBuffer& step, uint32_t position, uint32_t tokens) {
     s[t*4+2]=std::bit_cast<uint32_t>(epsilon);
     s[t*4+3]=std::bit_cast<uint32_t>(base);
   }
-}
-void close(const std::string& what, std::span<const float> got, std::span<const float> want, double tolerance) {
-  double largest=0, scale=1;
-  for (size_t i=0;i<want.size();++i) {
-    largest=std::max(largest,std::abs(double(got[i])-want[i]));
-    scale=std::max(scale,std::abs(double(want[i])));
-  }
-  test_require(largest<=tolerance*scale,what+": differs by "+std::to_string(largest));
 }
 // A stored value against the CPU's: the same E4M3 code, or a neighbour of it. Counts the ones that differ.
 void neighbours(const std::string& what, float got, float want, uint32_t& differing) {
@@ -86,10 +69,10 @@ int main(int argc, char** argv) {
     }
     for (uint32_t i=0;i<W;++i) bytes[W+i]=bytes[W-1-i];
     for (uint32_t i=0;i<2*W;++i) decoded[i]=qwen4_e4m3(bytes[i]);
-    auto pooled=upload(*context,bytes);
-    auto step=zeros(*context,32), scores=zeros(*context,2*4);
+    auto pooled=qwen4_test_upload(*context,bytes);
+    auto step=qwen4_test_zeros(*context,32), scores=qwen4_test_zeros(*context,2*4);
     const auto query=noise(H*W,-1,1);
-    auto q=upload(*context,query);
+    auto q=qwen4_test_upload(*context,query);
     steps(step,7,1);   // position 7 sees 2 blocks, more than the 1 kept
     auto batch=test_value(ZeBatch::create(*context,2));
     test_ok(batch.add("qsa_score_e4m3",score_kernel.kernel,{1,1,1},{128,1,1},
@@ -99,15 +82,15 @@ int main(int argc, char** argv) {
     std::vector<float> want(2);
     test_ok(qwen4_qsa_scores(query,decoded,shape,want));
     test_require(want[0]!=0 || want[1]!=0,"the window scores something");
-    close("scores of E4M3 window "+std::to_string(window),{scores.data<float>(),2},want,1e-5);
+    qwen4_test_close("scores of E4M3 window "+std::to_string(window),{scores.data<float>(),2},want,1e-5,1);
   }
 
   // Keys. Two dimensions carry norm weights that take their values past E4M3's 448, where it saturates.
-  auto q_norm=upload(*context,noise(W,.5f,1.5f)), k_norm=upload(*context,noise(W,.5f,1.5f));
+  auto q_norm=qwen4_test_upload(*context,noise(W,.5f,1.5f)), k_norm=qwen4_test_upload(*context,noise(W,.5f,1.5f));
   for (auto* weights:{q_norm.data<float>(),k_norm.data<float>()}) weights[0]=weights[1]=3000.f;
   const auto q_weights=std::span<const float>(q_norm.data<float>(),W), k_weights=std::span<const float>(k_norm.data<float>(),W);
-  auto q=zeros(*context,4*H*W*4), k=zeros(*context,4*W*4), keys=zeros(*context,positions*W*4),
-       pooled=zeros(*context,most*W), step=zeros(*context,5*16), scores=zeros(*context,4*most*4);
+  auto q=qwen4_test_zeros(*context,4*H*W*4), k=qwen4_test_zeros(*context,4*W*4), keys=qwen4_test_zeros(*context,positions*W*4),
+       pooled=qwen4_test_zeros(*context,most*W), step=qwen4_test_zeros(*context,5*16), scores=qwen4_test_zeros(*context,4*most*4);
   std::deque<ZeBatch> runs;
   for (uint32_t m=1;m<=4;++m) {
     auto& batch=runs.emplace_back(test_value(ZeBatch::create(*context,4)));
@@ -155,7 +138,7 @@ int main(int argc, char** argv) {
       std::vector<float> stored(size_t(visible)*W), expected(visible);
       for (size_t i=0;i<stored.size();++i) stored[i]=qwen4_e4m3(pooled.data<uint8_t>()[i]);
       test_ok(qwen4_qsa_scores({q.data<float>()+size_t(t)*H*W,H*W},stored,shape,expected));
-      close("scores"+at,{scores.data<float>()+size_t(t)*most,visible},expected,1e-5);
+      qwen4_test_close("scores"+at,{scores.data<float>()+size_t(t)*most,visible},expected,1e-5,1);
     }
     // The first run sees no whole block: nothing is scored.
     if (!run)

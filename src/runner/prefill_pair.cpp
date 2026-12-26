@@ -1,3 +1,4 @@
+#include "layers/attn_policy.hpp"
 #include "runner/prefill.hpp"
 
 namespace zero {

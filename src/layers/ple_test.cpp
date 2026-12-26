@@ -42,7 +42,26 @@ int main(int argc, char** argv) {
            {2048,4,4,3,std::numeric_limits<float>::quiet_NaN()}})
         test_require(!ple.record(refused,bad,residual,rows_b,{key_b,value_b,nk,nq,nc,conv_b},history,
             {embedding,k,v,gated,normed}),"recorded an unusable engram shape");
-      test_require(refused.size()==0,"a refused shape recorded dispatches");
+      // Every operand, one short at a time.
+      const auto one=upload(std::vector<float>(1));
+      const auto refuses=[&](const std::string& what, const ZeBuffer& to, const Qwen4ZePle::Weights& w,
+          const ZeBuffer& past, const Qwen4ZePle::Scratch& t) {
+        test_require(!ple.record(refused,s,to,rows_b,w,past,t),"accepted a short "+what);
+      };
+      const Qwen4ZePle::Weights weights{key_b,value_b,nk,nq,nc,conv_b};
+      const Qwen4ZePle::Scratch scratch{embedding,k,v,gated,normed};
+      refuses("residual",one,weights,history,scratch);
+      refuses("key matrix",residual,{one,value_b,nk,nq,nc,conv_b},history,scratch);
+      refuses("value matrix",residual,{key_b,one,nk,nq,nc,conv_b},history,scratch);
+      refuses("key norm",residual,{key_b,value_b,one,nq,nc,conv_b},history,scratch);
+      refuses("query norm",residual,{key_b,value_b,nk,one,nc,conv_b},history,scratch);
+      refuses("conv norm",residual,{key_b,value_b,nk,nq,one,conv_b},history,scratch);
+      refuses("conv",residual,{key_b,value_b,nk,nq,nc,one},history,scratch);
+      refuses("history",residual,weights,one,scratch);
+      for (const Qwen4ZePle::Scratch& bad:{Qwen4ZePle::Scratch{one,k,v,gated,normed},{embedding,one,v,gated,normed},
+           {embedding,k,one,gated,normed},{embedding,k,v,one,normed},{embedding,k,v,gated,one}})
+        refuses("scratch buffer",residual,weights,history,bad);
+      test_require(refused.size()==0,"a refused call recorded dispatches");
     }
     auto batch=test_value(ZeBatch::create(*context,16));
     test_ok(ple.record(batch,s,residual,rows_b,{key_b,value_b,nk,nq,nc,conv_b},history,

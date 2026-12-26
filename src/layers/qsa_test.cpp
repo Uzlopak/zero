@@ -2,6 +2,7 @@
 // one to four tokens over 76 positions with a budget of four blocks, so tokens select from position 19 on. The
 // cells are compared exactly, from the GPU's own scores; while no token of a run selects, attn_qsa's partials
 // equal attn_g8's bit for bit. Then blocks with equal scores, and a selection over three chunks of 128 blocks.
+#include "runner/test_support.hpp"
 #include "reference/base/ops.hpp"
 #include "reference/qsa.hpp"
 #include "runner/kernel.hpp"
@@ -21,24 +22,6 @@ constexpr uint32_t kv=2, heads=16, d=256, segments=32, row=1+budget*P+P-1, parti
 constexpr float epsilon=1e-6f, base=1e7f;
 const Qwen4QsaShape shape{H,W,P,budget,rope,base,epsilon};
 
-void close(const std::string& what, std::span<const float> got, std::span<const float> want, double tolerance) {
-  double largest=0, scale=1;
-  for (size_t i=0;i<want.size();++i) {
-    largest=std::max(largest,std::abs(double(got[i])-want[i]));
-    scale=std::max(scale,std::abs(double(want[i])));
-  }
-  test_require(largest<=tolerance*scale,what+": differs by "+std::to_string(largest));
-}
-template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& values) {
-  auto buffer=test_value(ZeBuffer::create(context,values.size()*sizeof(T)));
-  std::memcpy(buffer.mapped(),values.data(),values.size()*sizeof(T));
-  return buffer;
-}
-ZeBuffer zeros(ZeContext& context, size_t bytes) {
-  auto buffer=test_value(ZeBuffer::create(context,bytes));
-  std::memset(buffer.mapped(),0,bytes);
-  return buffer;
-}
 // Run entry {position, tokens, epsilon, base}, then one entry per token.
 void steps(ZeBuffer& step, uint32_t position, uint32_t tokens) {
   auto* s=step.data<uint32_t>();
@@ -69,8 +52,8 @@ void rank_boundaries(ZeContext& ctx, ZeKernel& selector) {
     expected[t*stride]=uint32_t(selected.size());
     std::copy(selected.begin(),selected.end(),expected.data()+t*stride+1);
   }
-  auto x=upload(ctx,scores), s=upload(ctx,entries);
-  auto y=upload(ctx,std::vector<uint32_t>(expected.size(),guard));
+  auto x=qwen4_test_upload(ctx,scores), s=qwen4_test_upload(ctx,entries);
+  auto y=qwen4_test_upload(ctx,std::vector<uint32_t>(expected.size(),guard));
   auto batch=test_value(ZeBatch::create(ctx,1));
   test_ok(batch.add("qsa_select",selector,{rows,1,1},{128,1,1},
       {x,y,s,ZeArg::u32(keep),ZeArg::u32(count),ZeArg::u32(stride)}));
@@ -117,12 +100,12 @@ void check(ZeContext& ctx, const std::string& directory, const char* selector) {
   };
   const auto q_norm=noise(W,.5f,1.5f), k_norm=noise(W,.5f,1.5f);
   const auto cache_keys=noise(size_t(positions)*kv*d,-1,1), cache_values=noise(size_t(positions)*kv*d,-1,1);
-  auto qn=upload(*context,q_norm), kn=upload(*context,k_norm), ck=upload(*context,cache_keys),
-       cv=upload(*context,cache_values);
-  auto q=zeros(*context,4*H*W*4), k=zeros(*context,4*W*4), keys=zeros(*context,positions*W*4),
-       pooled=zeros(*context,most*W*4), step=zeros(*context,5*16), scores=zeros(*context,4*most*4),
-       cells=zeros(*context,4*row*4), aq=zeros(*context,4*heads*d*4), partials=zeros(*context,4*partial*4),
-       plain=zeros(*context,4*partial*4);
+  auto qn=qwen4_test_upload(*context,q_norm), kn=qwen4_test_upload(*context,k_norm), ck=qwen4_test_upload(*context,cache_keys),
+       cv=qwen4_test_upload(*context,cache_values);
+  auto q=qwen4_test_zeros(*context,4*H*W*4), k=qwen4_test_zeros(*context,4*W*4), keys=qwen4_test_zeros(*context,positions*W*4),
+       pooled=qwen4_test_zeros(*context,most*W*4), step=qwen4_test_zeros(*context,5*16), scores=qwen4_test_zeros(*context,4*most*4),
+       cells=qwen4_test_zeros(*context,4*row*4), aq=qwen4_test_zeros(*context,4*heads*d*4), partials=qwen4_test_zeros(*context,4*partial*4),
+       plain=qwen4_test_zeros(*context,4*partial*4);
   const auto u=ZeArg::u32;
   // One batch per run length m; the score and selection pair alone for the equal-score check.
   std::deque<ZeBatch> runs;
@@ -166,20 +149,20 @@ void check(ZeContext& ctx, const std::string& directory, const char* selector) {
         std::vector<float> want(W);
         test_ok(qwen4_qsa_pool(std::span<const float>(raw_keys).subspan(size_t(p+1-P)*W,P*W),k_norm,p+1-P,shape,want));
         pooled_keys.insert(pooled_keys.end(),want.begin(),want.end());
-        close("pooled key"+at,{pooled.data<float>()+size_t(p/P)*W,W},want,1e-5);
+        qwen4_test_close("pooled key"+at,{pooled.data<float>()+size_t(p/P)*W,W},want,1e-5,1);
       }
       std::vector<uint32_t> list;
       if (qwen4_qsa_selects(p,shape)) {
         std::vector<float> want(query.begin()+t*H*W,query.begin()+(t+1)*H*W);
         test_ok(qwen4_qsa_query(want,q_norm,p,shape));
-        close("query"+at,{q.data<float>()+size_t(t)*H*W,H*W},want,1e-5);
+        qwen4_test_close("query"+at,{q.data<float>()+size_t(t)*H*W,H*W},want,1e-5,1);
         any=true;
         ++selected;
         const uint32_t visible=(p+1)/P;
         std::vector<float> expected(visible);
         test_ok(qwen4_qsa_scores(want,std::span<const float>(pooled_keys).first(size_t(visible)*W),shape,expected));
         const std::span<const float> got(scores.data<float>()+size_t(t)*most,visible);
-        close("scores"+at,got,expected,1e-5);
+        qwen4_test_close("scores"+at,got,expected,1e-5,1);
         list=test_value(qwen4_qsa_cells(got,p,shape));
       } else {
         list=test_value(qwen4_qsa_cells({},p,shape));
@@ -194,7 +177,7 @@ void check(ZeContext& ctx, const std::string& directory, const char* selector) {
       }
       test_ok(ref_attend(std::span<const float>(attention).subspan(size_t(t)*heads*d,heads*d),gathered_keys,
           gathered_values,heads,kv,d,out));
-      close("attention"+at,merged(partials.data<float>()+size_t(t)*partial),out,2e-4);
+      qwen4_test_close("attention"+at,merged(partials.data<float>()+size_t(t)*partial),out,2e-4,1);
     }
     if (!any)
       test_require(std::memcmp(partials.mapped(),plain.mapped(),size_t(m)*partial*4)==0,
@@ -230,12 +213,12 @@ void check(ZeContext& ctx, const std::string& directory, const char* selector) {
   for (uint32_t b=0;b<many;++b) spread[b]=b%10==3 ? 9.f : b%10==7 ? 7.f : float(b%17)*.1f;
   spread[200]=NAN;
   spread[201]=-0.f;
-  auto far_scores=upload(*context,spread);
+  auto far_scores=qwen4_test_upload(*context,spread);
   steps(step,far,1);
   for (const uint32_t keep:{45u,70u}) {
     const Qwen4QsaShape wide{H,W,P,keep,rope,base,epsilon};
     const uint32_t width=1+keep*P+P-1;
-    auto far_cells=zeros(*context,width*4);
+    auto far_cells=qwen4_test_zeros(*context,width*4);
     auto select=test_value(ZeBatch::create(*context,1));
     test_ok(select.add("qsa_select",select_kernel.kernel,{1,1,1},{128,1,1},
         {far_scores,far_cells,ZeArg(step,16),u(keep),u(many),u(width)}));
@@ -254,11 +237,11 @@ void check(ZeContext& ctx, const std::string& directory, const char* selector) {
     run_scores[b]=b/128%8==6 ? 0.125f : (b%13==0 ? 2.f : 1.f);
   run_scores[128]=NAN;
   run_scores[257]=-0.f;
-  auto runs_input=upload(*context,run_scores);
+  auto runs_input=qwen4_test_upload(*context,run_scores);
   steps(step,runs_position,1);
   const Qwen4QsaShape runs_shape{H,W,P,70,rope,base,epsilon};
   const uint32_t runs_width=1+70*P+P-1;
-  auto runs_cells=zeros(*context,runs_width*4);
+  auto runs_cells=qwen4_test_zeros(*context,runs_width*4);
   auto runs_batch=test_value(ZeBatch::create(*context,1));
   test_ok(runs_batch.add("qsa_select",select_kernel.kernel,{1,1,1},{128,1,1},
       {runs_input,runs_cells,ZeArg(step,16),u(70),u(runs_count),u(runs_width)}));

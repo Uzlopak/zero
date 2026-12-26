@@ -21,7 +21,7 @@ Bytes read(ZeContext& ctx,const ZeBuffer& buf) {
 std::weak_ptr<const Nvfp4Rows> exercise(const std::shared_ptr<ZeContext>& ctx,const std::shared_ptr<const void>& group,
                                        const Nvfp4Attention& kernels,uint32_t boundary) {
   auto allocate=[&](uint32_t n) {return test_value(Nvfp4Rows::create(ctx,group,heads,n));};
-  auto full=allocate(length);
+  const std::shared_ptr<const Nvfp4Rows> full=allocate(length);
   auto source=allocate(boundary+1);
   test_require(source->bytes()==2*(boundary+1)*stride,"charge pinned slack");
   Bytes keys(full->keys().size()),values(keys.size());
@@ -72,11 +72,22 @@ std::weak_ptr<const Nvfp4Rows> exercise(const std::shared_ptr<ZeContext>& ctx,co
                    "reject overlong private span");
       test_require(!kernels.record(batch,fork,q,actual[i],index,s?width:0,queries,UINT32_MAX,length),
                    "reject overflowing output");
-      test_ok(kernels.record(control,*full,q,expected[i],index,s?width:0,queries,runs));
+      test_ok(kernels.record(control,full,q,expected[i],index,s?width:0,queries,runs));
       test_ok(kernels.record(batch,fork,q,actual[i],index,s?width:0,queries,runs,length));
     }
     test_ok(control.prepare());
     test_ok(control.run());
+  }
+  { // A batch keeps the full rows it reads alive too.
+    std::shared_ptr<const Nvfp4Rows> rows=allocate(length);
+    const std::weak_ptr<const Nvfp4Rows> kept=rows;
+    {
+      auto held=test_value(ZeBatch::create(*ctx,1));
+      test_require(!kernels.record(held,nullptr,q,expected[0],step,0,queries,runs),"refuse missing rows");
+      test_ok(kernels.record(held,std::move(rows),q,expected[0],step,0,queries,runs));
+      test_require(!kept.expired(),"recorded graph must pin the rows it reads");
+    }
+    test_require(kept.expired(),"released batch must drop its pins");
   }
   prefix.reset();
   test_require(!life.expired(),"recorded graph must pin shared rows after eviction");

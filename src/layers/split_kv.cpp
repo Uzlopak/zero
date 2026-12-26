@@ -5,14 +5,17 @@ namespace zero {
 namespace {
 constexpr uint32_t row_bytes=qwen4_kv_row_bytes(true);
 constexpr std::array<uint32_t,3> group_size{128,1,1};
+// A run's partial sums for a head: 256 values, then the peak and the total.
+constexpr uint32_t partial_floats=256+2;
 auto u(uint32_t n) { return ZeArg::u32(n); }
 
 [[nodiscard]] Status validate(uint32_t heads,const ZeBuffer& q,const ZeBuffer& partials,
                               const ZeBuffer& index,uint32_t width,uint32_t tokens,uint32_t runs) {
   const uint64_t rows=uint64_t(tokens)*heads;
-  if (!tokens || !runs || width==1 || rows>UINT32_MAX/(8*258*4) ||
-      runs>UINT32_MAX/(rows*8*258*4) || q.size()<rows*8*256*4 ||
-      partials.size()<rows*8*runs*258*4 || (width?width:4)>UINT32_MAX/4/tokens ||
+  // A QSA cell row is its count and then at least one cell, so one dword is no row; zero selects step records.
+  if (!tokens || !runs || width==1 || rows>UINT32_MAX/(8*partial_floats*4) ||
+      runs>UINT32_MAX/(rows*8*partial_floats*4) || q.size()<rows*8*256*4 ||
+      partials.size()<rows*8*runs*partial_floats*4 || (width?width:4)>UINT32_MAX/4/tokens ||
       index.size()<size_t(tokens)*(width?width:4)*4)
     return failure("invalid NVFP4 attention dimensions or buffers");
   return {};
@@ -90,15 +93,17 @@ Status Nvfp4Attention::prepare(ZeBatch& batch,const SplitKv& fork,const ZeBuffer
       {qg,qw,kw,q,k,v,tail.keys(),tail.values(),step,u(heads),u(kv),u(256),u(rope),u(fork.boundary_),u(tail.capacity())});
 }
 
-Status Nvfp4Attention::record(ZeBatch& batch,const Nvfp4Rows& full,const ZeBuffer& q,const ZeBuffer& partials,
+Status Nvfp4Attention::record(ZeBatch& batch,std::shared_ptr<const Nvfp4Rows> full,const ZeBuffer& q,
+    const ZeBuffer& partials,
     const ZeBuffer& index,uint32_t width,uint32_t tokens,uint32_t runs) const {
-  if (ctx_!=full.ctx_.get()) return failure("foreign NVFP4 storage");
-  const uint32_t kv=full.heads();
+  if (!full || ctx_!=full->ctx_.get()) return failure("foreign NVFP4 storage");
+  const uint32_t kv=full->heads();
   ZERO_CHECK(validate(kv,q,partials,index,width,tokens,runs));
+  ZERO_CHECK(batch.retain(*ctx_,full));
   if (width) return batch.add("attention",sparse_.kernel,{kv,tokens,runs},group_size,
-      {q,partials,full.keys(),full.values(),index,u(width),u(kv)});
+      {q,partials,full->keys(),full->values(),index,u(width),u(kv)});
   return batch.add("attention",dense_.kernel,{kv,tokens,runs},group_size,
-      {q,partials,full.keys(),full.values(),index,u(kv)});
+      {q,partials,full->keys(),full->values(),index,u(kv)});
 }
 
 Status Nvfp4Attention::record(ZeBatch& batch,const SplitKv& fork,const ZeBuffer& q,const ZeBuffer& partials,

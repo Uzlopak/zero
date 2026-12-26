@@ -1,9 +1,11 @@
 #pragma once
 // Qwen4 mixture of experts on Level Zero for one token. Routing happens on the
 // GPU; the expert kernels read the chosen expert from the route buffer.
+#include "layers/matrix.hpp"
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -16,13 +18,12 @@ struct Qwen4ZeMoeShape { uint32_t hidden, experts, used, width, shared_width; };
 class Qwen4ZeMoe {
  public:
   [[nodiscard]] static Result<Qwen4ZeMoe> create(ZeContext&, const std::string& kernel_directory);
-  struct Matrix { const ZeBuffer &words, &scales; };  // Q8_0
   struct Weights {
     const ZeBuffer &router, &shared_gate_row;   // FP32 matrices, each optionally stored as high words
     const ZeBuffer &gate, &up, &down;           // experts: IQ4_XS, IQ4_XS, Q4_K, packed
-    Matrix shared_gate, shared_up, shared_down;
+    Qwen4ZeMatrix shared_gate, shared_up, shared_down;  // Q8_0, or Q5_K with q5k
     // Every matrix Q5_K, packed by qwen4_ze_pack (the MTP block): the experts then run gate, up, SwiGLU and
-    // down as separate products (moe_q5k), the shared matrices as dense_q5k with their `words` (scales unused).
+    // down as separate products (moe_q5k), the shared matrices as dense_q5k.
     bool q5k=false;
     // Optional cache remap. The sum still uses the original routing weights.
     const ZeBuffer* slots=nullptr;

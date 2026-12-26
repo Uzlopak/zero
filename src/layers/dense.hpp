@@ -3,6 +3,7 @@
 #include "format/gguf.hpp"
 #include "ze/batch.hpp"
 
+#include <cstdint>
 #include <span>
 
 namespace zero {
