@@ -3,7 +3,8 @@
 Called `hc_pack_f32` until 2026-12-23.
 
 Runs in the prompt path, before every `hc_down_prefill` that `moe_hc_pack` does not already serve: once a layer after attention, and at the start of layers 0 and 1. It adds the attention
-output to the residual (`combine`), writes residual x norm weight in a rearranged copy (`packed`), and writes one norm per stream.
+output to the residual (`combine`) and writes one norm per stream. Until 2026-12-26 it also wrote residual x norm weight in a
+rearranged copy (`packed`); the sections below from before then describe that kernel.
 
 ## At the memory limit (2026-12-23): nothing shipped
 
@@ -51,8 +52,8 @@ Gates of 0 and 2 (inputs below -105 and above 60) match exactly.
 
 | Case | Checks | Limit |
 |---|---|---|
-| `hc_pack-plain` | packed values without combine | exact |
-| `hc_pack-gate-one` | x + block, packed values and their places, with a gate of exactly 1 | exact |
+| `hc_pack-plain` | x is left alone without combine | exact |
+| `hc_pack-gate-one` | x + block with a gate of exactly 1 | exact |
 | `hc_pack-norms` | norms of 64 streams | 1.2e-07 relative |
 | `hc_pack` | the real gate | 4e-07 relative + 4e-07, as x + block x gate can cancel out |
 
@@ -69,3 +70,26 @@ no longer compare `packed`.
 `below-128/check.cpp`, m = 1, 7, 8, 32, 64, 127, 128, 129, 200 and 1,024, with and without combine, launched directly and with the group count read
 from memory: residual and norms have the bits of `pack-always`; packed has them below 128 tokens and stays untouched from there on. The same for
 `moe_hc_pack`. `qwen4_ze_hc_tiled` requires both.
+
+## No packed copy at any count (2026-12-26): shipped
+
+Since `a85d1dc3` the short down kernel reads the residual too (`studio/hc_down_prefill_xmx`), so nothing read the copy below 128 tokens
+either. The shipped kernel no longer loads the norm weights, multiplies or stores the copy; `w` and `packed` are still arguments, unused.
+`shipped-copy-below-128` is the kernel before. The norm's four groups of four squares, until now interleaved with the products, are four
+accumulator chains side by side, added in turn: the same order of additions. The same change is in `moe_hc_pack`.
+
+Bits: every case here and in `moe_hc_pack` says `same` for the residual and norms, as do both `.cl` baselines. `below-128/check.cpp` at
+m = 1, 7, 8, 32, 64, 127, 128, 129, 200 and 1,024, with and without combine, direct and indirect: residual and norms as `pack-always`,
+packed untouched. Not soaked in the model yet.
+
+`hc_pack` + `moe_hc_pack`, one pair a layer, 20 layers a batch on the same buffers (median of 60 runs, six passes):
+
+| tokens | copy below 128 | no copy |
+|---:|---:|---:|
+| 8 | 8.8-10.0 us | 7.1-8.1 us |
+| 40 | 31.0-31.3 us | 23.8-24.2 us |
+| 64 | 103-108 us | 35-45 us |
+| 120 | 463-465 us | 200-203 us |
+
+From 64 tokens this loop's buffers fall out of the 8 MB L2 with the copy and not without it, so those rows overstate what the model gains.
+The copy is m x 32 KB a kernel: 4.2 MB a layer at 64 tokens, about 2 ms over 40 layers at the memory limit (arithmetic, not measured).

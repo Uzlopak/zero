@@ -28,8 +28,6 @@ int main(int argc,char** argv) {
   const auto combine=load("hc_combine"),scalar=load("hc_down_decode");
   constexpr uint32_t capacity=136,width=2048,streams=4,wide=width*streams,n=260,rank=256;
   constexpr uint32_t sentinel=0x7fc0cd00u;
-  // hc_pack and moe_hc_pack write the product x*w below this many tokens. The down kernels read the residual.
-  constexpr uint32_t copy_below=128;
   std::mt19937 rng(193);
   const auto device=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,bytes,ZeMemory::device)); };
   const auto upload=[&]<class T>(const std::vector<T>& values) {
@@ -78,6 +76,7 @@ int main(int argc,char** argv) {
   for (uint32_t m:{1u,8u,17u,127u,128u}) {
     auto x=upload(initial),ref=upload(initial);
     auto norms=filled(capacity*streams),want_norms=filled(capacity*streams);
+    // Neither kernel writes a packed copy any more: what it is given stays as it was.
     auto products=filled(capacity*wide),want_products=filled(capacity*wide);
     auto intermediate=filled(capacity*width);
     auto batch=test_value(ZeBatch::create(*context,3));
@@ -91,13 +90,11 @@ int main(int argc,char** argv) {
     test_ok(batch.run());
     const auto at=" for "+std::to_string(m)+" tokens";
     test_require(read(x)==read(ref),"MoE residual or guard changed"+at);
-    const auto copy=read(products);
-    test_require(copy==read(want_products),"MoE products or guard changed"+at);
-    test_require((copy==std::vector<uint32_t>(capacity*wide,sentinel))==(m>=copy_below),"MoE packed copy"+at);
+    const std::vector<uint32_t> untouched(capacity*wide,sentinel);
+    test_require(read(products)==untouched && read(want_products)==untouched,"a packed copy was written"+at);
     test_require(read(norms)==read(want_norms),"MoE norms or guard changed"+at);
   }
   for (uint32_t m:{8u,16u,24u,32u,40u,48u,56u,64u,72u,120u,128u,136u}) {
-    const bool copies=m<copy_below;
     auto x=upload(residual_values),ref=upload(residual_values);
     auto norms=filled(capacity*streams),want_norms=filled(capacity*streams);
     auto low=filled(capacity*n),want_low=filled(capacity*n),gate_rows=filled(capacity*n),tiles=filled(capacity*rank);
@@ -121,20 +118,11 @@ int main(int argc,char** argv) {
     test_ok(batch.prepare());
     test_ok(batch.run());
     const auto at=" for "+std::to_string(m)+" tokens";
-    const auto combined=read(x),packed_bits=read(products);
-    test_require(combined==read(ref),"combined residual changed"+at);
-    test_require(packed_bits==read(want_products),"packed products changed"+at);
+    test_require(read(x)==read(ref),"combined residual changed"+at);
+    const std::vector<uint32_t> untouched(capacity*wide,sentinel);
+    test_require(read(products)==untouched && read(want_products)==untouched,"a packed copy was written"+at);
+    // want_norms is what hc_down_decode wrote last: its own sum of the same squares.
     test_require(read(norms)==read(want_norms),"norms changed"+at);
-    if (!copies) {
-      test_require(packed_bits==std::vector<uint32_t>(capacity*wide,sentinel),"HC pack wrote a packed copy"+at);
-    } else {
-      for (uint32_t i=0;i<m*wide;++i) {
-        const uint32_t slot=(i/128)*128+(i%16)*8+(i/16)%8;
-        const float weighted=std::bit_cast<float>(combined[i])*scale[i%wide];
-        test_require(packed_bits[slot]==std::bit_cast<uint32_t>(weighted),"HC pack changed an FP32 product");
-      }
-      test_require(packed_bits[m*wide]==sentinel,"HC pack wrote an inactive token"+at);
-    }
     const auto got=read(low),expected=read(want_low);
     for (uint32_t t=0;t<m;++t)
       for (uint32_t r=rank;r<n;++r)

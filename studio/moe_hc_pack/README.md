@@ -48,9 +48,13 @@ The cases asked for equal bits, so every version was WRONG, the kernel before to
 
 All of it comes from the two gates: the GPU's `exp` rounds differently, and the kernel multiplies by a reciprocal where the reference divides. So:
 
-- `tests/moe_hc_pack-gate-one.yaml` (`x`, `packed`): exact.
+- `tests/moe_hc_pack-gate-one.yaml` (`x`): exact.
 - `tests/moe_hc_pack-norms.yaml`: `tolerance: 1.2e-7`.
 - `tests/moe_hc_pack.yaml` and `bench/`: `tolerance: 4e-7`, `absolute: 8e-6`. `x` needed 3.7e-6 (3 tokens), 7.4e-6 (7,680) and 6.4e-6 (1,024) beside 4e-7.
 
 Wrong kernels in the shipped one's place: another expert's route weight on 1 channel in 16, and the injection's 2.0 as 2.000001, are WRONG in all five
 cases. Two experts added in the other order on 1 channel in 16 are WRONG only in the gate-one and norms cases: the limits of the gated cases miss it.
+
+## No packed copy at any count (2026-12-26): shipped
+
+The same change as in `hc_pack`, with its bits and timings (`studio/hc_pack/README.md`). `shipped-copy-below-128` is the kernel before.

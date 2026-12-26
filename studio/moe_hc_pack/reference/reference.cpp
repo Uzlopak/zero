@@ -2,6 +2,7 @@
 // then for expert s < 8, mixed = fma(experts[t][s][c], routes[16t + 8 + s], mixed) in that order. For each stream s < 4, row
 // r = 4t + s: injection = 2 / (1 + exp(-low[260t + 256 + s])) and x[r][c] = fma(mixed[c], injection, x[r][c]), written back.
 // packed[r] holds x[r][c] * w[s][c], transposed within each 128-channel part: channel 128p + 16l + j goes to 128p + 8j + l.
+// The shipped kernel writes no packed copy, so the cases do not compare packed: the variant pack-always writes it.
 // norms[r] is 1 / sqrt(mean square of x[r] + epsilon), the squares summed in the kernel's order (see lane_square).
 // Bytes past the live tokens stay zero; x keeps its input bytes there.
 #include "studio/reference.hpp"

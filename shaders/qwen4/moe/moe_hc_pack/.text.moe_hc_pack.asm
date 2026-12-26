@@ -295,21 +295,13 @@ L0:
 (W)     mad (8|M0) r95.0<1>:f r95.0<1;0>:f r63.0<1;0>:f r107.7<0>:f
 (W)     shl (1|M0) r24.0<1>:ud r0.1<0;1,0>:ud 2:w
         sync.nop null {A@1}
-// r4.5 is the number of groups, one a live token. From 128 tokens hc_down_prefill_long reads the residual itself,
-// so the packed copy is only written for shorter prompts, whose hc_down_prefill reads it.
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r4.5<0;1,0>:ud 128:uw
-// Match hc_pack reduction order. Each stream writes an 8x16 transpose
-// and one sum per part, with a single barrier after all four streams.
+// Match hc_pack reduction order. Each stream adds into the residual and writes one sum per part, with a single barrier
+// after all four streams. No packed copy of x*w is written: every hc_down kernel reads the residual itself. The norm
+// weights (a0.1) and the packed pointer (a0.2) are unused.
 Lstream:
-(W)     and (1|M0) r4.1<1>:ud r24.0<0;1,0>:ud 3:uw
-(W)     shl (1|M0) r4.2<1>:ud r24.0<0;1,0>:ud 13:w
-(W)     shl (1|M0) r4.1<1>:ud r4.1<0;1,0>:ud 13:w {I@2}
-(W)     add (8|M0) r8.0<1>:ud r6.0<1;1,0>:ud r4.1<0;1,0>:ud {I@1}
-(W)     add (8|M0) r9.0<1>:ud r8.0<1;1,0>:ud 32:ud {I@1}
+(W)     shl (1|M0) r4.2<1>:ud r24.0<0;1,0>:ud 13:w {A@1}
 (W)     add (8|M0) r18.0<1>:ud r6.0<1;1,0>:ud r4.2<0;1,0>:ud {A@1}
 (W)     add (8|M0) r19.0<1>:ud r18.0<1;1,0>:ud 32:ud {I@1}
-(W)     send.ugm (8|M0) r32 r8 null:0 a0.1 0x22804500 {ExBSO,A@1,$0}
-(W)     send.ugm (8|M0) r40 r9 null:0 a0.1 0x22804500 {ExBSO,A@1,$1}
 (W)     send.ugm (8|M0) r48 r18 null:0 a0.0 0x22804500 {ExBSO,A@1,$2}
 (W)     send.ugm (8|M0) r56 r19 null:0 a0.0 0x22804500 {ExBSO,A@1,$3}
 (W)     shr (1|M0) r14.0<1>:ud r24.0<0;1,0>:ud 2:w
@@ -369,45 +361,28 @@ Lstream:
         sync.allrd null
 Lpack:
         sync.allwr null
-(W)     mul (8|M0) r64.0<1>:f r48.0<1;1,0>:f r32.0<1;1,0>:f
-(W)     mul (8|M0) acc0.0<1>:f r51.0<1;1,0>:f r51.0<1;1,0>:f
-(W)     mul (8|M0) r65.0<1>:f r49.0<1;1,0>:f r33.0<1;1,0>:f
-(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r50.0<1;0>:f r50.0<1>:f
-(W)     mul (8|M0) r66.0<1>:f r50.0<1;1,0>:f r34.0<1;1,0>:f
-(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r49.0<1;0>:f r49.0<1>:f
-(W)     mul (8|M0) r67.0<1>:f r51.0<1;1,0>:f r35.0<1;1,0>:f
-(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r48.0<1;0>:f r48.0<1>:f
-(W)     mul (8|M0) r68.0<1>:f r52.0<1;1,0>:f r36.0<1;1,0>:f
+// Sum of squares: four chains side by side, then added in turn, which is the order of one chain after the other.
+// An accumulator read waits for its chain; {A@1} also waits for the residual's mads above.
+(W)     mul (8|M0) acc0.0<1>:f r51.0<1;1,0>:f r51.0<1;1,0>:f {A@1}
 (W)     mul (8|M0) acc1.0<1>:f r55.0<1;1,0>:f r55.0<1;1,0>:f
-(W)     mul (8|M0) r69.0<1>:f r53.0<1;1,0>:f r37.0<1;1,0>:f
-(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r54.0<1;0>:f r54.0<1>:f
-(W)     mul (8|M0) r70.0<1>:f r54.0<1;1,0>:f r38.0<1;1,0>:f
-(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r53.0<1;0>:f r53.0<1>:f
-(W)     mul (8|M0) r71.0<1>:f r55.0<1;1,0>:f r39.0<1;1,0>:f
-(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r52.0<1;0>:f r52.0<1>:f
-(W)     mul (8|M0) r72.0<1>:f r56.0<1;1,0>:f r40.0<1;1,0>:f
-(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f acc1.0<1;1,0>:f
-(W)     mul (8|M0) r73.0<1>:f r57.0<1;1,0>:f r41.0<1;1,0>:f
-(W)     mul (8|M0) acc1.0<1>:f r59.0<1;1,0>:f r59.0<1;1,0>:f
-(W)     mul (8|M0) r74.0<1>:f r58.0<1;1,0>:f r42.0<1;1,0>:f
-(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r58.0<1;0>:f r58.0<1>:f
-(W)     mul (8|M0) r75.0<1>:f r59.0<1;1,0>:f r43.0<1;1,0>:f
-(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r57.0<1;0>:f r57.0<1>:f
-(W)     mul (8|M0) r76.0<1>:f r60.0<1;1,0>:f r44.0<1;1,0>:f
-(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r56.0<1;0>:f r56.0<1>:f
-(W)     mul (8|M0) r77.0<1>:f r61.0<1;1,0>:f r45.0<1;1,0>:f
-(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f acc1.0<1;1,0>:f
-(W)     mul (8|M0) r78.0<1>:f r62.0<1;1,0>:f r46.0<1;1,0>:f
-(W)     mul (8|M0) acc1.0<1>:f r63.0<1;1,0>:f r63.0<1;1,0>:f
-(W)     mul (8|M0) r79.0<1>:f r63.0<1;1,0>:f r47.0<1;1,0>:f
-(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r62.0<1;0>:f r62.0<1>:f
-(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r61.0<1;0>:f r61.0<1>:f
-(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r60.0<1;0>:f r60.0<1>:f
-(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f acc1.0<1;1,0>:f
-(W)     mov (8|M0) r108.0<1>:f acc0.0<1;1,0>:f
-(W)     add (1|M0) r19.0<1>:ud r18.0<0;1,0>:ud 256:uw
-(W&f1.1) send.ugm (1|M0) null r18 r64:8 a0.2 0x2200F504 {ExBSO,A@1,$0}
-(W&f1.1) send.ugm (1|M0) null r19 r72:8 a0.2 0x2200F504 {ExBSO,A@1,$1}
+(W)     mul (8|M0) acc2.0<1>:f r59.0<1;1,0>:f r59.0<1;1,0>:f
+(W)     mul (8|M0) acc3.0<1>:f r63.0<1;1,0>:f r63.0<1;1,0>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r50.0<1;0>:f r50.0<1>:f {F@4}
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r54.0<1;0>:f r54.0<1>:f {F@4}
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r58.0<1;0>:f r58.0<1>:f {F@4}
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r62.0<1;0>:f r62.0<1>:f {F@4}
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r49.0<1;0>:f r49.0<1>:f {F@4}
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r53.0<1;0>:f r53.0<1>:f {F@4}
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r57.0<1;0>:f r57.0<1>:f {F@4}
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r61.0<1;0>:f r61.0<1>:f {F@4}
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r48.0<1;0>:f r48.0<1>:f {F@4}
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r52.0<1;0>:f r52.0<1>:f {F@4}
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r56.0<1;0>:f r56.0<1>:f {F@4}
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r60.0<1;0>:f r60.0<1>:f {F@4}
+(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f acc1.0<1;1,0>:f {F@3}
+(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f acc2.0<1;1,0>:f {F@1}
+(W)     add (8|M0) acc0.0<1>:f acc0.0<1;1,0>:f acc3.0<1;1,0>:f {F@1}
+(W)     mov (8|M0) r108.0<1>:f acc0.0<1;1,0>:f {F@1}
 (W)     shr (1|M0) r10.0<1>:ud r4.0<0;1,0>:ud 7:w
 (W)     shl (1|M0) r24.2<1>:ud r14.1<0;1,0>:ud 6:w
 (W)     add (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud r24.2<0;1,0>:ud {I@1}

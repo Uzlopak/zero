@@ -3,7 +3,8 @@
 // the new x is written back. packed[s] then holds x * w at each channel, transposed within its 128-channel part:
 // channel 128 p + 16 l + j goes to 128 p + 8 j + l, with w taken at stream s % 4. norms[s] is 1 / sqrt(mean square
 // of x[s] + epsilon), the mean square summed in the kernel's order (see dot4, lane_square). Bytes past the live
-// streams stay zero; an output that is also an input (x) keeps its input bytes beyond the live streams.
+// streams stay zero; an output that is also an input (x) keeps its input bytes beyond the live streams. The shipped
+// kernel writes no packed copy, so the cases do not compare packed: it is what the variant pack-always writes.
 #include "studio/reference.hpp"
 #include <cmath>
 #include <cstring>

@@ -1,5 +1,5 @@
-# hc_pack with combine where low is 0, so every gate is exactly 1: x + block, the packed values and the place of every
-# value must be exact. The gate itself is in hc_pack.yaml.
+# hc_pack with combine where low is 0, so every gate is exactly 1: x + block must be exact. The gate itself is in
+# hc_pack.yaml. packed is not compared: the kernel writes none (the variant pack-always does).
 name: hc_pack-gate-one-test
 reference: hc_pack
 elements: 12288
@@ -22,4 +22,4 @@ stages:
       sq-interleave:   {grid: [6, 1, 1], group: [128, 1, 1]}
       sq-mid:          {grid: [6, 1, 1], group: [128, 1, 1]}
       pack-always:     {grid: [6, 1, 1], group: [128, 1, 1]}
-outputs: [x, packed]
+outputs: [x]

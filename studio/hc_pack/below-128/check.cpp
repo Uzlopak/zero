@@ -1,5 +1,6 @@
-// hc_pack and moe_hc_pack as shipped, which write the packed rows only below 128 tokens, against their pack-always variants.
-// Residual and norms must have the same bits; packed too below 128 tokens, and stay untouched from there on.
+// hc_pack and moe_hc_pack as shipped, which write no packed copy, against their pack-always variants. Residual and norms
+// must have the same bits at every count, and the packed buffer must keep what it held. (The folder is named after the
+// version that still wrote the copy below 128 tokens.)
 // Each count is launched twice: directly, and with the group count read from memory (the engine's recordings for any length).
 // Assemble first, from the repository root (ocloc returns 0 on a rejected instruction: read what it prints):
 //   for k in hc_pack moe_hc_pack; do mkdir -p build/always/$k; cp -R studio/$k/variants/pack-always/. build/always/$k/
@@ -75,10 +76,9 @@ int main() {
       for(bool indirect:{false,true}) {
         const auto now=run(true,indirect);
         const bool state=std::memcmp(old.data(),now.data(),head)==0;
-        const bool rows=m<128 ? std::memcmp(old.data()+head,now.data()+head,vp.size()*4)==0
-                              : std::memcmp(now.data()+head,vp.data(),vp.size()*4)==0;
-        printf("m=%-5u %-18s %-8s residual+norms %s, packed %s (%s)%s\n",m,kind==0?"hc_pack":kind==1?"hc_pack combine":"moe_hc_pack",
-               indirect?"indirect":"direct",state?"same":"DIFFER",rows?"ok":"WRONG",m<128?"as before":"untouched",
+        const bool rows=std::memcmp(now.data()+head,vp.data(),vp.size()*4)==0;
+        printf("m=%-5u %-18s %-8s residual+norms %s, packed %s%s\n",m,kind==0?"hc_pack":kind==1?"hc_pack combine":"moe_hc_pack",
+               indirect?"indirect":"direct",state?"same":"DIFFER",rows?"untouched":"WRITTEN",
                old_wrote?"":"  pack-always wrote nothing?");
         failures+=!state+!rows+!old_wrote;
       }

@@ -10,9 +10,8 @@ namespace zero {
 // The down projections of both lengths run on the matrix unit. RMS scaling follows the dot.
 struct HcPrefill {
   static constexpr uint32_t hidden=2048, streams=4, rank=256, rows=rank+streams;
-  // From this many tokens on the long kernel is faster.
-  // hc_pack and moe_hc_pack hold the same count: below it they also write the FP32 product x*w into the PLE key
-  // scratch, which no kernel reads.
+  // From this many tokens on the long kernel is faster. hc_pack and moe_hc_pack still take the norm weights and
+  // key_normed as arguments, and use neither: every down kernel reads the residual itself.
   static constexpr uint32_t long_from=128;
 
   ZeBatch& batch;
