@@ -1,6 +1,7 @@
 #include "serve/api.hpp"
 #include "serve/fake.hpp"
 #include "serve/json.hpp"
+#include "serve/reply_call.hpp"
 #include "core/test_support.hpp"
 
 #include <iostream>
@@ -90,6 +91,45 @@ void checked_calls() {
   }
 }
 
+// Two malformed forms Qwen4 can write: a parameter name without its `>`, and `</parameter=` for `</parameter>`.
+void repaired_calls() {
+  const auto arguments = [](std::string_view parameters) {
+    const auto parsed = parse_tagged_call("<function=write>\n" + std::string(parameters) + "</function>\n", {});
+    test_require(parsed.has_value(), "a call with a known malformed tag is repaired");
+    return parsed->arguments;
+  };
+  const std::string both = R"({"path":"a.txt","content":"x > y"})";
+  test_require(arguments("<parameter=path\na.txt\n</parameter>\n<parameter=content>\nx > y\n</parameter>\n") == both,
+      "a name without > ends at its newline");
+  test_require(arguments("<parameter=path>\na.txt\n</parameter=\n<parameter=content>\nx > y\n</parameter>\n") == both,
+      "</parameter= before the next parameter closes a value");
+  test_require(arguments("<parameter=path\na.txt\n</parameter=\n<parameter=content\nx > y\n</parameter=\n") == both,
+      "both forms in one call, the last before </function>");
+  test_require(arguments("<parameter=content\n\nx\n</parameter>\n") == R"({"content":"\nx"})",
+      "a repaired name keeps the value's leading empty line");
+  test_require(arguments("<parameter=content>\nfind(\"</parameter=\");\n</parameter=\nrest\n</parameter>\n") ==
+      R"({"content":"find(\"</parameter=\");\n</parameter=\nrest"})",
+      "</parameter= followed by other text is part of the value");
+  for (const auto* parameters : {"<parameter=two words\nx\n</parameter>\n", "<parameter=a<b\nx\n</parameter>\n",
+       "<parameter=\nx\n</parameter>\n", "<parameter=path x</parameter\n",
+       "<parameter=path>\nx\n</parameter=\nrest\n"})
+    test_require(!parse_tagged_call("<function=write>\n" + std::string(parameters) + "</function>\n", {}),
+        "other malformed parameters are still rejected");
+
+  // A repaired call is checked against its schema like any other.
+  for (const bool stream : {false, true}) {
+    ServeApi api(fake_engine(), {});
+    const auto good = complete(api, call("<parameter=count\n2\n</parameter=\n<parameter=mode>\nread\n</parameter=\n"),
+        tools, stream);
+    test_require(good.status == 200 && text(good).find(R"("finish_reason":"tool_calls")") != std::string::npos &&
+        text(good).find(R"(\"count\":2)") != std::string::npos, "a repaired call is delivered with typed arguments");
+    const auto bad = complete(api, call("<parameter=count\n0\n</parameter=\n<parameter=mode>\nread\n</parameter>\n"),
+        tools, stream);
+    test_require(text(bad).find("\"error\"") != std::string::npos &&
+        text(bad).find("\"tool_calls\"") == std::string::npos, "a repaired call that breaks its schema is rejected");
+  }
+}
+
 void referenced_parameters() {
   const std::string definitions = R"([{"function":{"name":"run","parameters":{
     "$defs":{"number":{"type":"integer"},"text":{"type":"string"}},
@@ -131,6 +171,7 @@ void rejected_definitions() {
 
 int main() {
   checked_calls();
+  repaired_calls();
   referenced_parameters();
   rejected_definitions();
   std::cout << "tool validation tests passed\n";

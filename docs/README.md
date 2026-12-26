@@ -51,6 +51,7 @@
 | [jinja.md](jinja.md) | Hugging Face chat templates and the Rust MiniJinja engine |
 | [task.md](task.md) | Milestone details, used only when a milestone is declared active |
 | [others.md](others.md) | Ideas from other engines for Qwen4, ranked |
+| [colibri-new.md](colibri-new.md) | colibri ideas: tool-call parsing, an n-gram lookup guard, reloading cached experts |
 | [llama-cpp-roadmap.md](llama-cpp-roadmap.md) | llama.cpp feature comparison, implementation status and remaining work |
 | [expert-streaming.md](expert-streaming.md) | Disk-backed Qwen4 experts, cache sizing, conditional jumps and benchmarks |
 | [expert-residency.md](expert-residency.md) | Which experts stay resident and how to wait less for the others; plan, stages 1 to 6 built |
