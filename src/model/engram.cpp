@@ -1,5 +1,5 @@
 #include "model/engram.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 
 #include <utility>
 
@@ -12,7 +12,7 @@ Result<Qwen4Engram> Qwen4Engram::open(const std::string& path, const Qwen4Config
       return failure("--ple: the engram table must be Q8_0 or BF16",ErrorCode::unsupported);
     if (!c.ple.width || c.ple.width%32 || tensor.shape.size()!=2 || tensor.shape[0]!=c.ple.width || tensor.shape[1]<c.ple.rows())
       return failure("--ple: the engram table does not match the model",ErrorCode::validation);
-    ZERO_ASSIGN(row_bytes,qwen4_row_bytes(tensor.type,c.ple.width));
+    ZERO_ASSIGN(row_bytes,gguf_row_bytes(tensor.type,c.ple.width));
     if (row_bytes>UINT32_MAX)
       return failure("--ple: the engram row byte size exceeds 32 bits",ErrorCode::unsupported);
     Qwen4Engram engram;

@@ -7,6 +7,8 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <sstream>
+#include <sys/stat.h>
 #include <string_view>
 #include <unistd.h>
 #include <vector>
@@ -102,43 +104,111 @@ std::vector<uint8_t> header(uint64_t tensors = 0, uint64_t metadata = 0) {
   return b;
 }
 
-void check_invalid_files() {
-  const auto rejected = [](const std::vector<uint8_t>& bytes, std::string_view reason) {
-    const auto result = open_fixture(bytes);
-    test_require(!result, reason);
-    test_require(!result.error().message.empty(), "GGUF failure includes context");
-  };
-  auto b = header(); b[0] = 0; rejected(b, "GGUF accepted incorrect magic");
-  b = header(); b[4] = 2; rejected(b, "GGUF accepted unsupported version");
-  b = header(); b.resize(20); rejected(b, "GGUF accepted truncated header");
-  b = header(0, 1); u64(b, UINT64_MAX); rejected(b, "GGUF accepted overflowing string length");
+// Each fixture breaks one rule; the message pins the refusal to that rule, not to a later truncation.
+void rejected(const std::vector<uint8_t>& bytes, std::string_view message, ErrorCode code = ErrorCode::validation) {
+  const auto result = open_fixture(bytes);
+  test_require(!result && result.error().code == code && result.error().message.find(message) != std::string::npos,
+               "GGUF refusal: " + std::string(message) + " / " + (result ? "accepted" : result.error().message));
+}
+
+void pad(std::vector<uint8_t>& b, size_t data = 0) {
+  while (b.size() % 32) b.push_back(0);
+  b.resize(b.size() + data);
+}
+
+// A tensor directory entry: name, shape, type, offset.
+void entry(std::vector<uint8_t>& b, std::string_view name, std::initializer_list<uint64_t> shape, uint32_t type,
+           uint64_t offset) {
+  str(b, name); u32(b, uint32_t(shape.size()));
+  for (const uint64_t d : shape) u64(b, d);
+  u32(b, type); u64(b, offset);
+}
+
+void check_invalid_headers_and_metadata() {
+  auto b = header(); b[0] = 0; rejected(b, "bad GGUF magic");
+  b = header(); b[4] = 2; rejected(b, "unsupported GGUF version", ErrorCode::unsupported);
+  b = header(); b.resize(20); rejected(b, "invalid GGUF file size");
+  b = header(0, 1); u64(b, UINT64_MAX); rejected(b, "invalid GGUF string length");
   b = header(0, 1); str(b, "bool"); u32(b, 7); b.push_back(2);
-  rejected(b, "GGUF accepted invalid boolean");
+  rejected(b, "invalid GGUF boolean");
   b = header(0, 1); array(b, "bools", 7, 1); b.push_back(2);
-  rejected(b, "GGUF accepted invalid boolean array");
-  b = header(0, 1); array(b, "array", 5, UINT64_MAX);
-  rejected(b, "GGUF accepted overflowing array length");
-  b = header(0, 1); str(b, "unknown"); u32(b, 99);
-  rejected(b, "GGUF accepted unknown metadata type");
+  rejected(b, "invalid GGUF boolean array element");
+  b = header(0, 1); array(b, "array", 5, UINT64_MAX); u32(b, 1);
+  rejected(b, "invalid GGUF array length");
+  b = header(0, 1); array(b, "array", 99, 0); u32(b, 0);
+  rejected(b, "unknown GGUF array element type");
+  b = header(0, 1); array(b, "strings", 8, (1u << 24) + 1); u64(b, 0);
+  rejected(b, "GGUF string array too long");
+  b = header(0, 1); array(b, "deep", 9, 1);
+  for (unsigned i = 0; i < 70; ++i) { u32(b, 9); u64(b, 1); }
+  u32(b, 4); u64(b, 0);
+  rejected(b, "nesting too deep");
+  b = header(0, 1); str(b, "unknown"); u32(b, 99); u64(b, 0);
+  rejected(b, "unknown GGUF metadata type");
   b = header(0, 2);
   for (unsigned i = 0; i < 2; ++i) { str(b, "duplicate"); u32(b, 4); u32(b, i); }
-  rejected(b, "GGUF accepted duplicate metadata keys");
-  b = header(2);
-  for (unsigned i = 0; i < 2; ++i) { str(b, "twice"); u32(b, 1); u64(b, 1); u32(b, 0); u64(b, 0); }
-  while (b.size() % 32) b.push_back(0);
-  b.resize(b.size() + 4);
-  rejected(b, "GGUF accepted two tensors of one name");
+  rejected(b, "duplicate GGUF metadata key");
   for (uint32_t alignment : {0u, 4u, 7u, 24u}) {
     b = header(0, 1); str(b, "general.alignment"); u32(b, 4); u32(b, alignment);
-    rejected(b, "GGUF accepted invalid alignment");
+    pad(b);
+    rejected(b, "invalid GGUF general.alignment");
   }
+}
+
+void check_invalid_tensors() {
+  constexpr uint32_t f32 = 0;
+  auto b = header(2);
+  entry(b, "twice", {1}, f32, 0); entry(b, "twice", {1}, f32, 32);
+  pad(b, 64);
+  rejected(b, "duplicate GGUF tensor name");
   b = header(1); str(b, "rank"); u32(b, 65);
-  rejected(b, "GGUF accepted excessive tensor rank");
-  b = header(1); str(b, "overflow"); u32(b, 2); u64(b, UINT64_MAX); u64(b, 2);
-  rejected(b, "GGUF accepted overflowing tensor size");
-  b = header(1); str(b, "outside"); u32(b, 1); u64(b, 1); u32(b, 0); u64(b, UINT64_MAX);
-  while (b.size() % 32) b.push_back(0);
-  rejected(b, "GGUF accepted tensor offset outside mapping");
+  for (unsigned i = 0; i < 65; ++i) u64(b, 1);
+  u32(b, f32); u64(b, 0); pad(b, 4);
+  rejected(b, "invalid GGUF tensor rank");
+  b = header(1); entry(b, "overflow", {uint64_t(1) << 32, uint64_t(1) << 32}, f32, 0); pad(b, 4);
+  rejected(b, "GGUF tensor size overflow");
+  b = header(1); entry(b, "bytes", {uint64_t(1) << 62}, f32, 0); pad(b, 4);
+  rejected(b, "GGUF tensor size overflow");
+  b = header(1); entry(b, "outside", {1}, f32, uint64_t(1) << 40); pad(b);
+  rejected(b, "GGUF tensor offset outside file");
+  b = header(1); entry(b, "long", {9}, f32, 0); pad(b, 32);
+  rejected(b, "GGUF tensor size outside file");
+  b = header(1); entry(b, "cut", {1}, f32, 0);
+  rejected(b, "GGUF tensor data starts outside file");
+  b = header(1); entry(b, "odd", {1}, f32, 1); pad(b, 64);
+  rejected(b, "GGUF tensor offset not aligned");
+  // 16 floats are 64 bytes; a second tensor at 32 lies inside them, in either order.
+  for (const bool first : {true, false}) {
+    b = header(2);
+    if (first) entry(b, "wide", {16}, f32, 0);
+    entry(b, "inside", {1}, f32, 32);
+    if (!first) entry(b, "wide", {16}, f32, 0);
+    pad(b, 64);
+    rejected(b, "GGUF tensors overlap");
+  }
+}
+
+// A zero dimension makes a tensor empty, wherever it stands; a type the reader does not know keeps size 0.
+void check_tensor_sizes() {
+  constexpr uint64_t huge = uint64_t(1) << 32;
+  auto b = header(4);
+  entry(b, "zero.first", {0, huge, huge}, 0, 0);
+  entry(b, "zero.last", {huge, huge, 0}, 0, 0);
+  entry(b, "unknown", {7}, 99, 0);
+  entry(b, "data", {2}, 0, 0);
+  pad(b, 8);
+  const auto file = test_value(open_fixture(b));
+  const auto& t = file.tensors();
+  test_require(t.size() == 4 && !t[0].byte_size && !t[1].byte_size && t[3].byte_size == 8, "empty tensors");
+  test_require(t[2].type == GgufType::Unknown && t[2].raw_type == 99 && !t[2].byte_size, "an unknown tensor type");
+}
+
+// Gaps between tensors and a directory out of offset order are both fine.
+void check_tensor_order() {
+  auto b = header(2);
+  entry(b, "second", {1}, 0, 96); entry(b, "first", {8}, 0, 0);
+  pad(b, 100);
+  test_require(test_value(open_fixture(b)).tensors().size() == 2, "tensors in any order, with gaps");
 }
 
 // Arrays of arrays stay serialized in the mapping, to a bounded depth; read_into copies file bytes.
@@ -148,14 +218,8 @@ void check_nested_arrays_and_reads() {
   for (uint32_t value : {7u, 8u}) { u32(b, 4); u64(b, 1); u32(b, value); }
   const auto file = test_value(open_fixture(b));
   const auto found = file.metadata().find("nested");
-  test_require(found != file.metadata().end() && found->second.array_type == 9 && found->second.array_size == 2 &&
-               found->second.array_bytes.size() == 32, "nested array payload");
-
-  b = header(0, 1);
-  array(b, "deep", 9, 1);
-  for (unsigned i = 0; i < 70; ++i) { u32(b, 9); u64(b, 1); }
-  u32(b, 4); u64(b, 0);
-  test_require(!open_fixture(b), "accepted arrays nested past the limit");
+  test_require(found != file.metadata().end() && found->second.array_type == GgufMetadata::Array &&
+               found->second.array_size == 2 && found->second.array_bytes.size() == 32, "nested array payload");
 
   std::vector<uint8_t> copied(8);
   test_ok(file.read_into(0, copied));
@@ -164,10 +228,53 @@ void check_nested_arrays_and_reads() {
                "read_into past the file");
 }
 
-void check_directory() {
-  const auto directory = GgufFile::open("/tmp");
-  test_require(!directory && directory.error().message.find("not a regular file") != std::string::npos,
-               "a directory is named as such");
+// Neither a directory nor a pipe is opened as a file; opening a pipe must not wait for a writer.
+void check_not_regular() {
+  std::error_code error;
+  const auto temporary = std::filesystem::temp_directory_path(error);
+  test_require(!error, "temporary directory");
+  std::string directory = (temporary / "zero-gguf-test-XXXXXX").string();
+  test_require(mkdtemp(directory.data()) != nullptr, "temporary directory for a pipe");
+  const std::string pipe = directory + "/pipe";
+  test_require(!mkfifo(pipe.c_str(), 0600), "make a pipe");
+  alarm(10);
+  for (const auto& path : {directory, pipe}) {
+    const auto opened = GgufFile::open(path);
+    test_require(!opened && opened.error().message.find("not a regular file") != std::string::npos,
+                 "what is not a file is named as such");
+  }
+  alarm(0);
+  unlink(pipe.c_str());
+  rmdir(directory.c_str());
+}
+
+// Keys and names come from the file: none of their control characters reaches the terminal.
+void check_inspection() {
+  auto b = header(1, 2);
+  str(b, "general.architecture"); u32(b, 8); str(b, "a\x1b[2J\xc2\x9b");
+  str(b, "qwen4exp.\x1b]0;x\x07"); u32(b, 4); u32(b, 3);
+  entry(b, "blk.0.\x1b[31m\nname", {2}, 0, 0);
+  pad(b, 8);
+  std::error_code error;
+  const auto temporary = std::filesystem::temp_directory_path(error);
+  std::string path = (temporary / "zero-gguf-test-XXXXXX").string();
+  const int fd = mkstemp(path.data());
+  test_require(!error && fd >= 0 && write(fd, b.data(), b.size()) == ssize_t(b.size()), "inspection fixture");
+  std::ostringstream out;
+  auto* console = std::cout.rdbuf(out.rdbuf());
+  const Status status = inspect_gguf(path);
+  std::cout.rdbuf(console);
+  close(fd);
+  unlink(path.c_str());
+  test_ok(status);
+  const std::string text = out.str();
+  test_require(text.find('\x1b') == std::string::npos && text.find('\x07') == std::string::npos &&
+               text.find("\xc2\x9b") == std::string::npos, "control characters are escaped");
+  test_require(text.find("qwen4exp.\\u001b]0;x\\u0007 type=4 value=3\n") != std::string::npos &&
+               text.find("blk.0.\\u001b[31m\\nname shape=2 ") != std::string::npos &&
+               text.find("\"a\\u001b[2J\\u009b\"") != std::string::npos &&
+               text.find(" bytes=8 type=F32 raw_type=0 aligned=1 relative_offset=0\n") != std::string::npos,
+               "inspection text");
 }
 
 void check_quantized_rows() {
@@ -192,13 +299,14 @@ void check_quantized_rows() {
   }
 }
 }
+bool run_gguf_tests();
 bool run_gguf_tests(){
   std::vector<uint8_t> b;u32(b,0x46554747u);u32(b,3);u64(b,2);u64(b,13);
   str(b,"general.alignment");u32(b,4);u32(b,64);
   str(b,"test.string");u32(b,8);str(b,"3");
   append_metadata(b);
   str(b,"blk.0.ffn_gate");u32(b,2);u64(b,256);u64(b,768);u32(b,12);u64(b,0);
-  str(b,"blk.6.ffn_down");u32(b,2);u64(b,768);u64(b,2048);u32(b,12);u64(b,144);
+  str(b,"blk.6.ffn_down");u32(b,2);u64(b,768);u64(b,2048);u32(b,12);u64(b,110592);
   while(b.size()%64)b.push_back(0);
   b.resize(b.size()+((256ull*768+255)/256)*144+((768ull*2048+255)/256)*144,0);
   auto original = test_value(open_fixture(b));
@@ -211,9 +319,13 @@ bool run_gguf_tests(){
       f.tensors().size() == 2 && f.tensors()[0].byte_offset % 64 == 0 &&
       f.tensors()[0].type == GgufType::Q4_K && f.tensors()[1].byte_size == ((768ull * 2048 + 255) / 256) * 144 &&
       check_metadata(f);
-  check_invalid_files();
+  check_invalid_headers_and_metadata();
+  check_invalid_tensors();
+  check_tensor_sizes();
+  check_tensor_order();
+  check_not_regular();
+  check_inspection();
   check_nested_arrays_and_reads();
-  check_directory();
   check_quantized_rows();
   test_ok(f.prefetch(4098,17003));
   test_require(!f.prefetch(f.mapped_size()-16,17),"GGUF prefetch accepted a range past the file");

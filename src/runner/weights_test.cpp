@@ -1,6 +1,6 @@
 // Qwen4ZeWeights over a small generated GGUF: what it uploads, keeps and refuses. Needs the GPU, not any kernel.
 #include "format/q8_codec.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "layers/dense.hpp"
 #include "runner/weights.hpp"
 #include "core/test_support.hpp"
@@ -141,7 +141,7 @@ void chunked(ZeContext& context) {
     test_require(holds(context,*done(weights,weights.plain("big",GgufType::F32,1,big.size()/4)),big.data(),big.size()),
                  "a chunked plain tensor differs");
     std::vector<float> values(halves.size()/2);
-    test_ok(qwen4_decode_row(GgufType::F16,span_of(halves),values));
+    test_ok(gguf_decode_row(GgufType::F16,span_of(halves),values));
     test_require(holds(context,*done(weights,weights.widened("half",1,values.size())),values.data(),values.size()*4),
                  "chunked FP16 widening differs");
   }

@@ -26,7 +26,7 @@ Status Qwen4ZePle::record(ZeBatch& batch, const Qwen4ZePleShape& s, const ZeBuff
   if (!s.hidden || s.hidden%128 || !s.streams || s.streams>UINT32_MAX/s.hidden || s.taps<2 || !s.dilation ||
       !(s.epsilon>0.f) || !std::isfinite(s.epsilon))
     return failure("Qwen4: unsupported engram shape");
-  ZERO_ASSIGN(bytes,qwen4_row_bytes(type_,s.hidden));
+  ZERO_ASSIGN(bytes,gguf_row_bytes(type_,s.hidden));
   if (rows.size()!=bytes) return failure("Qwen4: engram row buffer size mismatch");
   const auto labels=names(type_);
   const uint32_t wide=s.hidden*s.streams;

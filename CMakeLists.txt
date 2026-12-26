@@ -65,7 +65,7 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fstack-usage>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wstack-usage=32768>)
 add_library(zero_core src/core/grammar_stack.cpp src/core/advanced.cpp src/model/state_file.cpp src/runner/expert_activity.cpp src/runner/expert_compaction.cpp src/core/yaml.cpp src/format/gguf.cpp
-  src/format/qwen4_decode.cpp src/format/screen_codec.cpp)
+  src/format/gguf_parse.cpp src/format/gguf_inspect.cpp src/format/gguf_decode.cpp src/format/screen_codec.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 add_custom_target(source_identity
   COMMAND ${CMAKE_COMMAND} -DSOURCE_ROOT=${CMAKE_SOURCE_DIR}
@@ -91,14 +91,14 @@ target_link_libraries(yaml_test PRIVATE zero_core Threads::Threads)
 add_test(NAME yaml COMMAND yaml_test)
 
 # CPU ops shared by the reference and the kernel tests.
-add_library(reference_ops STATIC src/reference/base/ops.cpp src/reference/base/grammar.cpp)
+add_library(reference_ops STATIC src/reference/base/ops.cpp src/reference/base/grammar.cpp src/reference/base/screen.cpp)
 target_link_libraries(reference_ops PUBLIC zero_core Threads::Threads)
 add_dependencies(reference_ops no_exceptions_policy)
 add_executable(reference_ops_test src/reference/base/ops_test.cpp)
 target_link_libraries(reference_ops_test PRIVATE reference_ops)
 add_test(NAME reference_ops COMMAND reference_ops_test)
 add_executable(screen_codec_test src/format/screen_codec_test.cpp)
-target_link_libraries(screen_codec_test PRIVATE zero_core)
+target_link_libraries(screen_codec_test PRIVATE reference_ops)
 add_test(NAME screen_codec COMMAND screen_codec_test)
 # Qwen-Image 2.1: model files and host steps, and the FP32 CPU reference.
 add_library(qwen_image STATIC src/qwen-image/config.cpp src/qwen-image/schedule.cpp
@@ -636,9 +636,9 @@ add_library(qwen4_reference STATIC src/reference/ops.cpp src/reference/reference
 target_include_directories(qwen4_reference PUBLIC src)
 target_link_libraries(qwen4_reference PUBLIC reference_ops zero_core)
 add_dependencies(qwen4_reference no_exceptions_policy)
-add_executable(qwen4_decode_test src/format/qwen4_decode_test.cpp)
-target_link_libraries(qwen4_decode_test PRIVATE zero_core)
-add_test(NAME qwen4_decode COMMAND qwen4_decode_test)
+add_executable(gguf_decode_test src/format/gguf_decode_test.cpp)
+target_link_libraries(gguf_decode_test PRIVATE zero_core)
+add_test(NAME gguf_decode COMMAND gguf_decode_test)
 add_executable(qwen4_ops_test src/reference/ops_test.cpp)
 target_link_libraries(qwen4_ops_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_ops COMMAND qwen4_ops_test)

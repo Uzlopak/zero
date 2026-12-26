@@ -1,8 +1,10 @@
 #include "core/file_read.hpp"
 #include <algorithm>
 #include <cerrno>
+#include <fcntl.h>
 #include <istream>
 #include <limits>
+#include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
 
@@ -14,6 +16,20 @@ Result<std::string> read_text(std::istream& input, std::string_view description)
   if (input.bad() || !input.eof()) return failure("cannot read " + std::string(description), ErrorCode::io);
   text.append(chunk, size_t(input.gcount()));
   return text;
+}
+
+Result<OpenFile> open_regular_file(const std::string& path) {
+  const auto refused=[&](const char* what) {
+    const int error=errno;
+    return failure(std::string(what)+" "+path+": "+std::generic_category().message(error),ErrorCode::io,error);
+  };
+  // O_NONBLOCK changes nothing for a regular file.
+  UniqueFd fd(::open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NONBLOCK));
+  if (fd.get()<0) return refused("cannot open");
+  struct stat status{};
+  if (fstat(fd.get(),&status)!=0) return refused("cannot stat");
+  if (!S_ISREG(status.st_mode)) return failure("not a regular file: "+path,ErrorCode::io);
+  return OpenFile{std::move(fd),uint64_t(status.st_size)};
 }
 
 Status pread_exact(int fd,uint64_t offset,std::span<uint8_t> destination,ReadAt reader) {

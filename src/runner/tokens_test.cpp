@@ -47,7 +47,7 @@ void dense(ZeContext& context, const std::string& directory, GgufType type, std:
   const size_t scale=type==GgufType::Q6_K?208:0;
   const bool q5k=type==GgufType::Q5_K;
   for (const auto& [k,n]:{std::pair{256u,19u},{768u,33u},{2048u,64u}}) {
-    const size_t raw_row=test_value(qwen4_row_bytes(type,k));
+    const size_t raw_row=test_value(gguf_row_bytes(type,k));
     const auto raw=qwen4_test_blocks(rng,n*(k/256),raw_row/(k/256),{scale},0.001f);
     // Exercise a dword-aligned weight view whose byte offset crosses a page.
     const size_t prefix=q5k && n==33?4100:0;

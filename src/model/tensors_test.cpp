@@ -1,7 +1,7 @@
 // What the trunk's tensor check requires of a file, on the small fixture model.
 #include "model/tensors.hpp"
 #include "model/test_support.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 
 namespace {
 using namespace zero;
@@ -62,9 +62,9 @@ void formats(const Qwen4Config& config) {
     }
   }
   // Known storage does not promise that a chosen backend can decode it.
-  test_require(!qwen4_row_bytes(GgufType::NVFP4,128),"reference accepted unsupported NVFP4 weights");
+  test_require(!gguf_row_bytes(GgufType::NVFP4,128),"reference accepted unsupported NVFP4 weights");
   for (const auto type:{GgufType::F32,GgufType::F16,GgufType::BF16,GgufType::Q8_0})
-    test_require(bool(qwen4_row_bytes(type,128)),"reference rejected a supported weight format");
+    test_require(bool(gguf_row_bytes(type,128)),"reference rejected a supported weight format");
 }
 
 void parser_boundary() {

@@ -1,6 +1,6 @@
 #include "runner/expert_reader.hpp"
 #include "runner/expert_file.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "format/read_ahead.hpp"
 #include "layers/dense.hpp"
 #include "model/config.hpp"
@@ -95,8 +95,8 @@ Result<std::unique_ptr<ExpertReader>> ExpertReader::create(const GgufFile& file,
   ZERO_CHECK(check_expert_read_threads(threads));
   if (!layers || layers>c.layers || layers>file.tensors().size()/3 || !c.experts || !c.hidden || !c.expert_width)
     return failure("Qwen4: invalid expert reader dimensions");
-  ZERO_ASSIGN(gate_row,qwen4_row_bytes(GgufType::IQ4_XS,c.hidden));
-  ZERO_ASSIGN(down_row,qwen4_row_bytes(GgufType::Q4_K,c.expert_width));
+  ZERO_ASSIGN(gate_row,gguf_row_bytes(GgufType::IQ4_XS,c.hidden));
+  ZERO_ASSIGN(down_row,gguf_row_bytes(GgufType::Q4_K,c.expert_width));
   if (gate_row>SIZE_MAX/c.expert_width || down_row>SIZE_MAX/c.hidden)
     return failure("Qwen4: expert projection size overflow");
   auto reader=std::unique_ptr<ExpertReader>(new ExpertReader);

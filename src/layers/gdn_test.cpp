@@ -2,7 +2,7 @@
 // several tokens so that the convolution history and the state are carried.
 #include "format/q8_codec.hpp"
 #include "reference/base/ops.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "layers/dense.hpp"
 #include "layers/gdn.hpp"
 #include "core/test_support.hpp"
@@ -30,10 +30,10 @@ template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& valu
 }
 // y = W x for a quantized W with rows x.size() wide.
 std::vector<float> mul(GgufType type, std::span<const uint8_t> w, std::span<const float> x, size_t n) {
-  const size_t bytes=test_value(qwen4_row_bytes(type,x.size()));
+  const size_t bytes=test_value(gguf_row_bytes(type,x.size()));
   std::vector<float> row(x.size()), y(n);
   for (size_t r=0;r<n;++r) {
-    test_ok(qwen4_decode_row(type,w.subspan(r*bytes,bytes),row));
+    test_ok(gguf_decode_row(type,w.subspan(r*bytes,bytes),row));
     double sum=0;
     for (size_t i=0;i<x.size();++i) sum+=double(row[i])*x[i];
     y[r]=float(sum);

@@ -82,12 +82,12 @@ int main(int argc, char** argv) {
         for (const float v:embedded) test_require(v==initial.front(),"an invalid token wrote an embedding");
       } else {
         std::vector<float> row(hidden), expected;
-        test_ok(qwen4_decode_row(GgufType::Q5_K,std::span(raw).subspan(size_t(ids[t+1])*176,176),row));
+        test_ok(gguf_decode_row(GgufType::Q5_K,std::span(raw).subspan(size_t(ids[t+1])*176,176),row));
         for (uint32_t s=0;s<streams;++s) expected.insert(expected.end(),row.begin(),row.end());
         qwen4_test_close("batched embedding",embedded,expected);
       }
       std::vector<float> expected(ple_hidden);
-      test_ok(qwen4_decode_row(GgufType::Q8_0,std::span(rows).subspan(size_t(t)*row_bytes,row_bytes),expected));
+      test_ok(gguf_decode_row(GgufType::Q8_0,std::span(rows).subspan(size_t(t)*row_bytes,row_bytes),expected));
       qwen4_test_close("batched PLE decode",{got+ple_at+size_t(t)*ple_hidden,ple_hidden},expected);
     }
   }

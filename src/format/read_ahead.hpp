@@ -2,6 +2,7 @@
 // Reads a large file past the page cache (O_DIRECT), a set of ranges ahead of its use. The loader reads the
 // whole model once, more than the cache can hold beside the GPU's copy of it, and filling the cache cost the
 // loading thread more CPU time than anything else.
+// A reader serves one thread at a time: ahead() and get() are not safe to call concurrently.
 #include "core/status.hpp"
 
 #include <cstdint>
@@ -14,8 +15,9 @@ namespace zero {
 struct FileRange {
   uint64_t offset=0, bytes=0;
 };
-// A descriptor for create() of a file by name.
-[[nodiscard]] Result<int> open_read_only(const std::string& path);
+// How many threads read a model's tensors. Two are enough for the drive: an 8.7 GB file took 1.8 s with 2 or 4 of
+// them and 2.7 s with 16.
+inline constexpr size_t kModelReadWorkers=2;
 
 class ReadAhead {
  public:
@@ -25,10 +27,12 @@ class ReadAhead {
   ~ReadAhead();
   ReadAhead(ReadAhead&&) noexcept;
   ReadAhead& operator=(ReadAhead&&) noexcept;
-  // Starts reading the ranges in the background. The two latest sets are kept: this one takes the buffer of the
-  // one before the last, whose spans end here.
+  // Starts reading the ranges in the background, or reads them before returning where no thread can be had. The two
+  // latest sets are kept: this one takes the buffer of the one before the last, whose spans end here. No ranges are
+  // no set, and change nothing.
   [[nodiscard]] Status ahead(const std::vector<FileRange>&);
-  // The bytes of a range: from a set read ahead, else read now into a buffer that the next such call reuses.
+  // The bytes of a range: from a set read ahead if it asked for exactly this range, else read now into a buffer that
+  // the next such call reuses.
   [[nodiscard]] Result<std::span<const uint8_t>> get(FileRange);
 
  private:

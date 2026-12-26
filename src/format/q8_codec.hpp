@@ -8,6 +8,9 @@
 
 namespace zero {
 
+// A Q8_0 block: a little-endian FP16 scale, then 32 signed bytes.
+inline constexpr std::size_t kQ8BlockValues=32, kQ8ScaleBytes=2, kQ8BlockBytes=kQ8ScaleBytes+kQ8BlockValues;
+
 struct Q8PackedRows {
   std::vector<uint32_t> payload;
   std::vector<uint32_t> scales;

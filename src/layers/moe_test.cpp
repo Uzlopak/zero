@@ -1,7 +1,7 @@
 // The Level Zero mixture of experts against the CPU reference operations, for
 // several inputs so that different experts are routed.
 #include "format/q8_codec.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "reference/ops.hpp"
 #include "layers/dense.hpp"
 #include "layers/moe.hpp"
@@ -31,10 +31,10 @@ template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& valu
 }
 // Rows [first, first+n) of a quantized matrix times x.
 std::vector<float> mul(GgufType type, std::span<const uint8_t> w, std::span<const float> x, size_t n, size_t first=0) {
-  const size_t bytes=test_value(qwen4_row_bytes(type,x.size()));
+  const size_t bytes=test_value(gguf_row_bytes(type,x.size()));
   std::vector<float> row(x.size()), y(n);
   for (size_t r=0;r<n;++r) {
-    test_ok(qwen4_decode_row(type,w.subspan((first+r)*bytes,bytes),row));
+    test_ok(gguf_decode_row(type,w.subspan((first+r)*bytes,bytes),row));
     double sum=0;
     for (size_t i=0;i<x.size();++i) sum+=double(row[i])*x[i];
     y[r]=float(sum);

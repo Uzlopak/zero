@@ -1,5 +1,7 @@
 // Block layouts follow ggml. K-quant blocks hold 256 values.
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
+#include "format/fp16.hpp"
+#include "format/q8_codec.hpp"
 
 #include <bit>
 #include <cstring>
@@ -7,9 +9,9 @@
 namespace zero {
 namespace {
 float half(const uint8_t* p) {
-  _Float16 value;
-  std::memcpy(&value,p,2);
-  return float(value);
+  uint16_t bits;
+  std::memcpy(&bits,p,2);
+  return fp16_value(bits);
 }
 // Q4_K/Q5_K block of 256 weights, byte offsets: FP16 d at 0, FP16 dmin at 2, 12 packed scale bytes at 4, then at 16
 // the q bytes (Q4_K: 128) or 32 bytes of fifth bits followed by the q bytes (Q5_K). j is a sub-block of 32 weights and
@@ -21,9 +23,10 @@ void scale_min(unsigned j, const uint8_t* q, unsigned& scale, unsigned& minimum)
   scale=(q[j+4]&0xfu)|((q[j-4]>>6u)<<4u);
   minimum=(q[j+4]>>4u)|((q[j]>>6u)<<4u);
 }
-void k45(const uint8_t* block, bool five, float* y) {
+// `high` holds Q5_K's fifth bits and is null for Q4_K.
+void k45(const uint8_t* block, const uint8_t* high, const uint8_t* low, float* y) {
   const float d=half(block), dmin=half(block+2);
-  const uint8_t *scales=block+4, *high=block+16, *low=block+(five?48:16);
+  const uint8_t* scales=block+4;
   for (unsigned j=0;j<8;++j) {
     unsigned scale=0, minimum=0;
     scale_min(j,scales,scale,minimum);
@@ -31,11 +34,13 @@ void k45(const uint8_t* block, bool five, float* y) {
     for (unsigned l=0;l<32;++l) {
       const unsigned byte=low[(j/2)*32+l];
       unsigned q=j%2?byte>>4u:byte&0xfu;
-      if (five && (high[l]&(1u<<j))) q+=16;
+      if (high && (high[l]&(1u<<j))) q+=16;
       y[j*32+l]=step*float(q)-floor;
     }
   }
 }
+void q4k(const uint8_t* block, float* y) { k45(block,nullptr,block+16,y); }
+void q5k(const uint8_t* block, float* y) { k45(block,block+16,block+48,y); }
 // Q6_K: 4 low bits in ql, 2 high bits in qh, one int8 scale per 16 values.
 void k6(const uint8_t* block, float* y) {
   const uint8_t *low=block, *high=block+128, *scales=block+192;
@@ -65,43 +70,50 @@ void iq4(const uint8_t* block, float* y) {
     }
   }
 }
-struct Layout { size_t values, bytes; };
-Layout layout(GgufType type) {
+void q8(const uint8_t* block, float* y) {
+  const float d=half(block);
+  for (size_t l=0;l<kQ8BlockValues;++l) y[l]=d*float(std::bit_cast<int8_t>(block[kQ8ScaleBytes+l]));
+}
+// The formats decoded here: NVFP4 rows are not.
+bool decodable(GgufType type) {
   switch (type) {
-    case GgufType::F32: return {1,4};
-    case GgufType::F16: case GgufType::BF16: return {1,2};
-    case GgufType::Q8_0: return {32,34};
-    case GgufType::Q4_K: return {256,144};
-    case GgufType::Q5_K: return {256,176};
-    case GgufType::Q6_K: return {256,210};
-    case GgufType::IQ4_XS: return {256,136};
-    default: return {0,0};
+    case GgufType::F32: case GgufType::F16: case GgufType::BF16: case GgufType::Q8_0: case GgufType::Q4_K:
+    case GgufType::Q5_K: case GgufType::Q6_K: case GgufType::IQ4_XS: return true;
+    case GgufType::NVFP4: case GgufType::Unknown: return false;
   }
+  return false;
+}
+// `decode` over the blocks of a row, each with the values it holds.
+template <class Decode>
+void each_block(std::span<const uint8_t> raw, std::span<float> out, GgufBlock block, Decode decode) {
+  for (size_t i=0;i<out.size()/block.values;++i) decode(raw.data()+i*block.bytes,out.data()+i*block.values);
 }
 }
 
-Result<size_t> qwen4_row_bytes(GgufType type, size_t values) {
-  const auto block=layout(type);
-  if (!block.values || !values || values%block.values) return failure("Qwen4: unsupported row format or width");
-  return values/block.values*block.bytes;
+Result<size_t> gguf_row_bytes(GgufType type, size_t values) {
+  const auto block=gguf_block(type);
+  if (!decodable(type) || !block || !values || values%block->values) return failure("unsupported row format or width");
+  return values/block->values*block->bytes;
 }
 
-Status qwen4_decode_row(GgufType type, std::span<const uint8_t> raw, std::span<float> out) {
-  ZERO_ASSIGN(bytes,qwen4_row_bytes(type,out.size()));
-  if (raw.size()!=bytes) return failure("Qwen4: row size mismatch");
-  const auto block=layout(type);
-  for (size_t i=0;i<out.size()/block.values;++i) {
-    const uint8_t* in=raw.data()+i*block.bytes;
-    float* y=out.data()+i*block.values;
-    if (type==GgufType::F32) std::memcpy(y,in,4);
-    else if (type==GgufType::F16) *y=half(in);
-    else if (type==GgufType::BF16) *y=std::bit_cast<float>(uint32_t(in[0])<<16u|uint32_t(in[1])<<24u);
-    else if (type==GgufType::Q8_0)
-      for (unsigned l=0;l<32;++l) y[l]=half(in)*float(std::bit_cast<int8_t>(in[2+l]));
-    else if (type==GgufType::Q4_K) k45(in,false,y);
-    else if (type==GgufType::Q5_K) k45(in,true,y);
-    else if (type==GgufType::Q6_K) k6(in,y);
-    else iq4(in,y);
+Status gguf_decode_row(GgufType type, std::span<const uint8_t> raw, std::span<float> out) {
+  ZERO_ASSIGN(bytes,gguf_row_bytes(type,out.size()));
+  if (raw.size()!=bytes) return failure("row size mismatch");
+  const GgufBlock block=*gguf_block(type);
+  switch (type) {
+    case GgufType::F32: std::memcpy(out.data(),raw.data(),bytes); break;
+    case GgufType::F16: each_block(raw,out,block,[](const uint8_t* in, float* y) { *y=half(in); }); break;
+    case GgufType::BF16:
+      each_block(raw,out,block,[](const uint8_t* in, float* y) {
+        *y=std::bit_cast<float>(uint32_t(in[0])<<16u|uint32_t(in[1])<<24u);
+      });
+      break;
+    case GgufType::Q8_0: each_block(raw,out,block,q8); break;
+    case GgufType::Q4_K: each_block(raw,out,block,q4k); break;
+    case GgufType::Q5_K: each_block(raw,out,block,q5k); break;
+    case GgufType::Q6_K: each_block(raw,out,block,k6); break;
+    case GgufType::IQ4_XS: each_block(raw,out,block,iq4); break;
+    case GgufType::NVFP4: case GgufType::Unknown: break;  // refused above
   }
   return {};
 }

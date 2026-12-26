@@ -1,5 +1,5 @@
 // Each kernel against the CPU decoders on random blocks.
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "layers/dense.hpp"
 #include "core/test_support.hpp"
 #include "ze/module.hpp"
@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
     auto kernel=test_value(module.kernel(name));
     test_require(kernel.info().spill_bytes==0,name+" spills");
     for (const auto& [k,n]:{std::pair{256u,1u},{512u,19u},{2048u,64u}}) {
-      const size_t raw_row=test_value(qwen4_row_bytes(type,k)), blocks=k/256, block=raw_row/blocks;
+      const size_t raw_row=test_value(gguf_row_bytes(type,k)), blocks=k/256, block=raw_row/blocks;
       std::vector<uint8_t> raw(raw_row*(n+1));
       for (auto& byte:raw) byte=uint8_t(rng());
       // The FP16 block scales must be small finite numbers.
@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
       test_ok(batch.run());
       std::vector<float> row(k);
       for (uint32_t r=0;r<n;++r) {
-        test_ok(qwen4_decode_row(type,std::span(raw).subspan((r+1)*raw_row,raw_row),row));
+        test_ok(gguf_decode_row(type,std::span(raw).subspan((r+1)*raw_row,raw_row),row));
         double sum=0, magnitude=0;
         for (uint32_t i=0;i<k;++i) { sum+=double(row[i])*x.data<float>()[i]; magnitude+=std::abs(double(row[i])*x.data<float>()[i]); }
         test_require(std::abs(sum-y.data<float>()[r])<=2e-6*magnitude+1e-6,

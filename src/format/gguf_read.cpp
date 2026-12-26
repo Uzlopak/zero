@@ -13,8 +13,8 @@ Status GgufFile::read_into(uint64_t offset,std::span<uint8_t> destination) const
   const auto page=static_cast<uint64_t>(page_size);
   // The destination owns a completed copy. Release full consumed file pages
   // before the GPU uses staging; retain border pages shared with another span.
-  const auto first=(offset+page-1)/uint64_t(page)*uint64_t(page);
-  const auto end=(offset+destination.size())/uint64_t(page)*uint64_t(page);
+  const auto first=(offset+page-1)/page*page;
+  const auto end=(offset+destination.size())/page*page;
   if (end>first) {
     const int error=posix_fadvise(fd_,off_t(first),off_t(end-first),POSIX_FADV_DONTNEED);
     if (error) return failure("pread cache release failed: "+std::to_string(error),ErrorCode::io);

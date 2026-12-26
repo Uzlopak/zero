@@ -125,7 +125,7 @@ Result<std::shared_ptr<Projector>> open_mtmd_projector(const std::string& path,c
   if(meta("general.architecture").text!="clip" || meta("general.type").text!="mmproj" ||
       meta("clip.projector_type").text!="qwen3vl_merger" || !meta("clip.has_vision_encoder").boolean ||
       meta("clip.vision.projection_dim").integer!=c.hidden || output==proj.tensors().end() ||
-      output->shape!=std::vector<uint64_t>{c.hidden} || deep.array_type!=7 ||
+      output->shape!=std::vector<uint64_t>{c.hidden} || deep.array_type!=GgufMetadata::Bool ||
       deep.array_size!=meta("clip.vision.block_count").integer ||
       std::ranges::any_of(deep.array_bytes,[](auto x){return x!=0;}))
     return failure("expected a matching Qwen3-VL merger without DeepStack",ErrorCode::unsupported);

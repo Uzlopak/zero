@@ -1,7 +1,7 @@
 // The whole attention layer past the point of selection, against the CPU reference: a budget of four blocks, so
 // tokens select from position 19 on and attn_qsa reads the listed cells. Then what record() refuses and leaves behind.
 #include "format/q8_codec.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "layers/attn.hpp"
 #include "reference/base/ops.hpp"
 #include "reference/qsa.hpp"
@@ -35,10 +35,10 @@ template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& valu
 }
 // y = W x over n rows of GGUF Q8_0 blocks, or of BF16 values.
 std::vector<float> mul(std::span<const uint8_t> w, std::span<const float> x, size_t n) {
-  const size_t bytes=test_value(qwen4_row_bytes(GgufType::Q8_0,x.size()));
+  const size_t bytes=test_value(gguf_row_bytes(GgufType::Q8_0,x.size()));
   std::vector<float> row(x.size()), y(n);
   for (size_t r=0;r<n;++r) {
-    test_ok(qwen4_decode_row(GgufType::Q8_0,w.subspan(r*bytes,bytes),row));
+    test_ok(gguf_decode_row(GgufType::Q8_0,w.subspan(r*bytes,bytes),row));
     double sum=0;
     for (size_t i=0;i<x.size();++i) sum+=double(row[i])*x[i];
     y[r]=float(sum);

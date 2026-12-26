@@ -1,6 +1,7 @@
 // The 2-bit draft screen: fit, code layout and approximate row scores.
 #include "format/screen_codec.hpp"
 #include "format/q8_codec.hpp"
+#include "reference/base/screen.hpp"
 #include "core/test_support.hpp"
 
 #include <cmath>
@@ -62,7 +63,7 @@ void scores_rank() {
   for (float& v:x) v=uniform(rng);
   for (uint32_t i=0;i<k;++i) raw[size_t(hit)*(k/32*34)+i/32*34+2+i%32]=uint8_t(int8_t(std::nearbyint(x[i]*127.f)));
   std::vector<float> scores(rows);
-  test_value(screen_scores(raw,x,scores));
+  test_ok(screen_scores(raw,x,scores));
   const size_t row_bytes=k/32*34;
   const float best=test_value(q8_dot_row(std::span<const uint8_t>(raw).subspan(hit*row_bytes,row_bytes),x));
   test_require(std::fabs(scores[hit]-best)<0.15f*std::fabs(best),"screen score far from exact");
@@ -72,7 +73,8 @@ void scores_rank() {
 
 // Weights past what an FP16 step can span take the largest finite step rather than an all-zero block.
 void large_weights() {
-  for (const float magnitude:{1e5f,1e8f}) {
+  // At 1e20 the squared error of every step overflows FP32.
+  for (const float magnitude:{1e5f,1e8f,1e20f,std::numeric_limits<float>::max()}) {
     std::array<float,32> w{};
     w.fill(magnitude);
     w[0]=-magnitude;
@@ -111,6 +113,31 @@ void zero_activation() {
   test_require(out[0]==0.f && out[1]==0.f,"a zero activation scores zero");
 }
 
+// An activation too small for a finite 127 / peak is quantized as screen_pack does it: the zeros saturate to -127.
+void tiny_activation() {
+  std::mt19937 rng(5);
+  const auto raw=q8_rows(rng,1,32);
+  std::vector<float> x(32), out(1), row(32);
+  x[0]=1e-37f;
+  test_ok(screen_scores(raw,x,out));
+  test_ok(q8_decode_row(raw,row));
+  const auto block=test_value(screen_fit(std::span<const float,32>(row.data(),32)));
+  int dot=screen_level(block,0)*127;
+  for (uint32_t i=1;i<32;++i) dot+=screen_level(block,i)*-127;
+  test_require(out[0]==float(dot)*(0.5f*screen_step(block)*(1e-37f/127.f)),"screen score of a tiny activation");
+}
+
+// A weight that is not finite fails the call before any score is written.
+void failure_writes_nothing() {
+  std::mt19937 rng(9);
+  auto raw=q8_rows(rng,2,32);
+  const uint16_t infinite=0x7c00;
+  std::memcpy(raw.data()+34,&infinite,2);
+  std::vector<float> x(32,1.f), out(2,123.f);
+  test_require(!screen_scores(raw,x,out),"accepted a row that is not finite");
+  test_require(out[0]==123.f && out[1]==123.f,"a failed call wrote scores");
+}
+
 void rejects_shapes() {
   std::vector<float> x(33), whole(32), out(1), none;
   std::vector<uint8_t> raw(34), two(68);
@@ -123,6 +150,6 @@ void rejects_shapes() {
 
 int main() {
   levels_round_trip(); code_layout(); zero_block(); scores_rank(); large_weights(); rejects_non_finite();
-  weight_index_wraps(); zero_activation(); rejects_shapes();
+  weight_index_wraps(); zero_activation(); tiny_activation(); failure_writes_nothing(); rejects_shapes();
   return 0;
 }

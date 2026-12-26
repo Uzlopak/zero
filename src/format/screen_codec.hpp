@@ -1,6 +1,6 @@
 #pragma once
-// The draft screen: a 2-bit copy of Q8_0 output rows that ranks draft tokens.
-// CPU reference of the draft screen kernels (studio/screen*/screen*.cl).
+// The draft screen: a 2-bit copy of Q8_0 output rows that ranks draft tokens. The layout of one group and its fit;
+// the CPU reference of the scoring is reference/base/screen.hpp.
 #include "core/status.hpp"
 
 #include <array>
@@ -20,8 +20,4 @@ struct ScreenBlock {
 [[nodiscard]] Result<ScreenBlock> screen_fit(std::span<const float,32> weights);
 float screen_step(const ScreenBlock&);
 int screen_level(const ScreenBlock&, uint32_t weight);  // weight % 32: -3, -1, 1, 3
-// Approximate dot of every Q8_0 row of `raw` (output.size() rows of x.size()
-// values) with x: 2-bit weights, int8 activations per 32.
-[[nodiscard]] Status screen_scores(std::span<const uint8_t> raw, std::span<const float> x,
-    std::span<float> output);
 }

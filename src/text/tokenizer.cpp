@@ -14,8 +14,6 @@ namespace zero {
 namespace {
 
 constexpr int32_t kNormal = 1, kUnknown = 2, kControl = 3, kUserDefined = 4, kByte = 6;
-constexpr uint32_t kU32 = 4, kI32 = 5, kF32 = 6, kBool = 7, kString = 8,
-                   kArray = 9, kU64 = 10, kI64 = 11;
 constexpr auto kNoSymbol = std::numeric_limits<size_t>::max();
 constexpr std::string_view kSpaceMarker = "▁";
 
@@ -222,23 +220,23 @@ Status Tokenizer::initialize(const GgufFile& file) {
     return it == metadata.end() ? nullptr : &it->second;
   };
   const auto* model = find("tokenizer.ggml.model");
-  if (!model || model->type != kString) return failure("missing GGUF tokenizer model");
+  if (!model || model->type != GgufMetadata::String) return failure("missing GGUF tokenizer model");
   bpe_ = model->text == "gpt2";
   if (!bpe_ && model->text != "llama")
     return failure("unsupported GGUF tokenizer model: " + std::string(model->text));
   if (const auto* pre = find("tokenizer.ggml.pre")) {
-    if (pre->type != kString) return failure("invalid GGUF pre-tokenizer type");
+    if (pre->type != GgufMetadata::String) return failure("invalid GGUF pre-tokenizer type");
     pre_ = pre->text;
   }
   if (bpe_) { ZERO_CHECK(tokenizer_pretokenize({}, pre_)); }
   const auto* tokens = find("tokenizer.ggml.tokens");
-  if (!tokens || tokens->type != kArray || tokens->array_type != kString || tokens->strings.empty() ||
+  if (!tokens || tokens->type != GgufMetadata::Array || tokens->array_type != GgufMetadata::String || tokens->strings.empty() ||
       tokens->strings.size() > size_t(std::numeric_limits<int32_t>::max()))
     return failure("invalid GGUF tokenizer vocabulary");
   tokens_ = tokens->strings;
   types_.assign(tokens_.size(), kNormal);
   if (const auto* types = find("tokenizer.ggml.token_type")) {
-    if (types->type != kArray || types->array_type != kI32 || types->array_size != tokens_.size())
+    if (types->type != GgufMetadata::Array || types->array_type != GgufMetadata::I32 || types->array_size != tokens_.size())
       return failure("invalid GGUF tokenizer token types");
     for (size_t i = 0; i < types_.size(); ++i) {
       ZERO_ASSIGN(type, types->int32_at(i));
@@ -262,8 +260,8 @@ Status Tokenizer::initialize(const GgufFile& file) {
   std::optional<int32_t> sep, cls, mask;
   for (const auto& [key, value] : metadata) {
     if (!key.starts_with("tokenizer.ggml.") || !key.ends_with("_token_id")) continue;
-    const bool unsigned_id = value.type == kU32 || value.type == kU64;
-    const bool signed_id = value.type == kI32 || value.type == kI64;
+    const bool unsigned_id = value.type == GgufMetadata::U32 || value.type == GgufMetadata::U64;
+    const bool signed_id = value.type == GgufMetadata::I32 || value.type == GgufMetadata::I64;
     if ((!unsigned_id && !signed_id) || (signed_id && value.signed_integer < 0))
       return failure("invalid GGUF tokenizer ID: " + key);
     const auto raw = unsigned_id ? value.integer : uint64_t(value.signed_integer);
@@ -296,7 +294,7 @@ Status Tokenizer::initialize(const GgufFile& file) {
       if (id >= 0) byte_ids_[byte] = id;
     }
     const auto* merges = find("tokenizer.ggml.merges");
-    if (!merges || merges->type != kArray || merges->array_type != kString ||
+    if (!merges || merges->type != GgufMetadata::Array || merges->array_type != GgufMetadata::String ||
         merges->strings.size() > std::numeric_limits<uint32_t>::max())
       return failure("missing or invalid GGUF tokenizer merges");
     merges_.reserve(merges->strings.size());
@@ -317,7 +315,7 @@ Status Tokenizer::initialize(const GgufFile& file) {
     }
   } else {
     const auto* scores = find("tokenizer.ggml.scores");
-    if (!scores || scores->type != kArray || scores->array_type != kF32 ||
+    if (!scores || scores->type != GgufMetadata::Array || scores->array_type != GgufMetadata::F32 ||
         scores->array_size != tokens_.size())
       return failure("missing or invalid GGUF SentencePiece scores");
     scores_.reserve(tokens_.size());
@@ -327,7 +325,7 @@ Status Tokenizer::initialize(const GgufFile& file) {
       scores_.push_back(score);
     }
     const auto* prefix = find("tokenizer.ggml.add_space_prefix");
-    if (prefix && prefix->type != kBool) return failure("invalid GGUF SentencePiece space prefix");
+    if (prefix && prefix->type != GgufMetadata::Bool) return failure("invalid GGUF SentencePiece space prefix");
     add_space_prefix_ = !prefix || prefix->boolean;
     std::stable_sort(user_defined_.begin(), user_defined_.end(), [&](int32_t a, int32_t b) {
       return tokens_[size_t(a)].size() > tokens_[size_t(b)].size();

@@ -12,7 +12,7 @@ namespace zero {
 namespace {
 std::string text(const GgufFile& file,const char* key) {
   const auto found=file.metadata().find(key);
-  return found!=file.metadata().end() && found->second.type==8 ? std::string(found->second.text) : "unknown";
+  return found!=file.metadata().end() && found->second.type==GgufMetadata::String ? std::string(found->second.text) : "unknown";
 }
 [[nodiscard]] Result<int> run(int argc,char** argv) {
   std::vector<std::string_view> args(argv+1,argv+argc);

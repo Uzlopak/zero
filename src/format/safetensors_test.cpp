@@ -3,7 +3,8 @@
 
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
+#include <filesystem>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace zero {
@@ -12,6 +13,8 @@ namespace {
 struct TempFile {
   std::FILE* file = std::tmpfile();
   std::string path;
+  TempFile(const TempFile&) = delete;
+  TempFile& operator=(const TempFile&) = delete;
   explicit TempFile(std::span<const uint8_t> bytes) {
     test_require(file != nullptr, "temporary file");
     test_require(std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size() &&
@@ -76,11 +79,13 @@ void check_empty_tensor_order() {
 void check_shapes() {
   const TempFile temp(image(
       "{\"s\":{\"dtype\":\"F32\",\"shape\":[],\"data_offsets\":[0,4]},"
+      "\"y\":{\"dtype\":\"F32\",\"shape\":[4294967296,4294967296,0],\"data_offsets\":[4,4]},"
       "\"z\":{\"dtype\":\"F32\",\"shape\":[0,4294967296,4294967296],\"data_offsets\":[4,4]}}", 4));
   const auto file=test_value(SafeTensorsFile::open(temp.path));
   const auto* scalar=test_value(file.find("s"));
   test_require(scalar->shape.empty() && scalar->elements()==1 && scalar->bytes.size()==4,"scalar tensor");
-  test_require(test_value(file.find("z"))->elements()==0,"elements past a zero dimension");
+  for (const auto* name:{"y","z"})
+    test_require(test_value(file.find(name))->elements()==0,"elements with a zero dimension");
 }
 
 void check_move_assignment() {
@@ -97,6 +102,24 @@ void check_rejected(std::string_view name, const std::vector<uint8_t>& bytes) {
   const auto result = SafeTensorsFile::open(temp.path);
   test_require(!result && result.error().code == ErrorCode::validation,
                "bad file accepted: " + std::string(name));
+}
+
+// Neither a directory nor a pipe is opened as a file; opening a pipe must not wait for a writer.
+void check_not_regular() {
+  std::error_code error;
+  std::string directory = (std::filesystem::temp_directory_path(error) / "zero-safetensors-XXXXXX").string();
+  test_require(!error && mkdtemp(directory.data()), "temporary directory");
+  const std::string pipe = directory + "/pipe";
+  test_require(!mkfifo(pipe.c_str(), 0600), "make a pipe");
+  alarm(10);
+  for (const auto& path : {directory, pipe}) {
+    const auto opened = SafeTensorsFile::open(path);
+    test_require(!opened && opened.error().message.find("not a regular file") != std::string::npos,
+                 "what is not a file is named as such");
+  }
+  alarm(0);
+  unlink(pipe.c_str());
+  rmdir(directory.c_str());
 }
 
 void check_bad_files() {
@@ -139,9 +162,11 @@ void check_bad_files() {
       "\"a\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[4,8]}}", 8));
   const auto missing = SafeTensorsFile::open("/zero-no-such-directory/fixture.safetensors");
   test_require(!missing && missing.error().code == ErrorCode::io, "missing file");
+  check_not_regular();
 }
 }
 
+bool run_safetensors_tests();
 bool run_safetensors_tests() {
   check_good_file();
   check_native_fp8();
@@ -149,7 +174,6 @@ bool run_safetensors_tests() {
   check_shapes();
   check_move_assignment();
   check_bad_files();
-  std::cout << "PASS safetensors\n";
   return true;
 }
 }

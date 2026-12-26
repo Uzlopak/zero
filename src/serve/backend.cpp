@@ -12,7 +12,7 @@ Result<ServeEngine> load_engine(const BackendOptions& options) {
   // The architecture first: a model that cannot run is refused before its vocabulary is read.
   const auto& meta = files->file.metadata();
   const auto found = meta.find("general.architecture");
-  if (found == meta.end() || found->second.type != 8)   // 8: a GGUF string
+  if (found == meta.end() || found->second.type != GgufMetadata::String)
     return failure("the GGUF names no model architecture", ErrorCode::unsupported);
   const std::string_view architecture = found->second.text;
   if (architecture != "qwen4exp")

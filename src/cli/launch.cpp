@@ -86,7 +86,12 @@ class Estimate {
     ZERO_ASSIGN(file,GgufFile::open(paths_.model_dir+"/mmproj-F16.gguf"));
     ZERO_ASSIGN(tower,vl::plan_tower({32,32}));
     uint64_t bytes=tower.total_bytes;
-    for (const auto& tensor:file.tensors()) bytes+=tensor.byte_size;
+    for (const auto& tensor:file.tensors()) {
+      // A tensor of unknown type has no size here: the estimate would leave it out.
+      if (tensor.type==GgufType::Unknown)
+        return failure("unsupported tensor type in the image projector: "+tensor.name,ErrorCode::unsupported);
+      bytes+=tensor.byte_size;
+    }
     return bytes;
   }
   [[nodiscard]] Result<FitSizes> compute(const LaunchSettings& settings) {

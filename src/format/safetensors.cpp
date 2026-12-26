@@ -1,14 +1,12 @@
 #include "format/safetensors.hpp"
+#include "core/file_read.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstring>
-#include <fcntl.h>
 #include <simdjson.h>
 #include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <utility>
 
 namespace zero {
@@ -37,13 +35,16 @@ Result<SafeTensor> tensor_view(std::string name, simdjson::dom::element entry,
     return invalid(name + " lacks dtype, shape or data_offsets");
   SafeTensor tensor{std::move(name), std::string(dtype), {}, {}};
   ZERO_ASSIGN(width, dtype_bytes(tensor.dtype));
-  uint64_t bytes = width;
   for (const auto item : shape) {
     uint64_t size = 0;
     if (item.get_uint64().get(size)) return invalid(tensor.name + " has a non-integer shape");
-    if (size && bytes > UINT64_MAX / size) return invalid(tensor.name + " shape overflows");
-    bytes *= size;
     tensor.shape.push_back(size);
+  }
+  // A zero dimension empties the tensor wherever it stands, so it is looked for before a product can overflow.
+  uint64_t bytes = std::ranges::contains(tensor.shape, uint64_t(0)) ? 0 : width;
+  for (size_t i = 0; bytes && i < tensor.shape.size(); ++i) {
+    if (bytes > UINT64_MAX / tensor.shape[i]) return invalid(tensor.name + " shape overflows");
+    bytes *= tensor.shape[i];
   }
   std::array<uint64_t, 2> range{};
   size_t count = 0;
@@ -86,24 +87,17 @@ void SafeTensorsFile::release() noexcept {
 }
 
 Result<SafeTensorsFile> SafeTensorsFile::open(const std::string& path) {
-  const int descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-  if (descriptor < 0) return failure("cannot open " + path, ErrorCode::io);
-  struct stat info{};
-  if (fstat(descriptor, &info) != 0 || !S_ISREG(info.st_mode)) {
-    ::close(descriptor);
-    return failure("cannot stat " + path, ErrorCode::io);
-  }
-  if (info.st_size < 8) {
-    ::close(descriptor);
-    return invalid("shorter than its header length");
-  }
-  void* mapping = mmap(nullptr, size_t(info.st_size), PROT_READ, MAP_PRIVATE, descriptor, 0);
-  ::close(descriptor);
+  auto opened = open_regular_file(path);
+  if (!opened) return std::unexpected(opened.error());
+  if (opened->size < 8) return invalid("shorter than its header length");
+  const size_t size = size_t(opened->size);
+  // The mapping outlives the descriptor, which closes on return.
+  void* mapping = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, opened->fd.get(), 0);
   if (mapping == MAP_FAILED) return failure("cannot map " + path, ErrorCode::io);
   // The owner releases the mapping on every later failure.
   SafeTensorsFile file;
   file.mapping_ = mapping;
-  file.size_ = size_t(info.st_size);
+  file.size_ = size;
   ZERO_CHECK(file.parse());
   return file;
 }

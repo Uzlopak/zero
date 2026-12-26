@@ -1,4 +1,4 @@
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "core/test_support.hpp"
 #include <vector>
 
@@ -7,7 +7,7 @@ using namespace zero;
 constexpr uint8_t one_lo=0x00, one_hi=0x3c;  // FP16 1.0
 std::vector<float> decode(GgufType type, const std::vector<uint8_t>& raw, size_t values) {
   std::vector<float> out(values);
-  test_ok(qwen4_decode_row(type,raw,out));
+  test_ok(gguf_decode_row(type,raw,out));
   return out;
 }
 }
@@ -53,8 +53,27 @@ int main() {
     test_require(decode(GgufType::BF16,{0x80,0x3f},1)[0]==1,"BF16");
     test_require(decode(GgufType::F16,{one_lo,one_hi},1)[0]==1,"F16");
   }
+  {  // Each block of a row has its own place and scale.
+    std::vector<uint8_t> raw(68,0); raw[1]=one_hi; raw[2]=5; raw[35]=0x40; raw[36]=7;  // second scale 2.0
+    const auto v=decode(GgufType::Q8_0,raw,64);
+    test_require(v[0]==5 && v[32]==14 && v[33]==0,"two Q8_0 blocks");
+    std::vector<uint8_t> k4(288,0); k4[1]=one_hi; k4[4]=2; k4[16]=7;
+    for (size_t i=0;i<144;++i) k4[144+i]=k4[i];
+    k4[145]=0x40;
+    const auto w=decode(GgufType::Q4_K,k4,512);
+    test_require(w[0]==14 && w[256]==28,"two Q4_K blocks");
+    test_require(decode(GgufType::F32,{0,0,0x80,0x3f,0,0,0,0x40},2)[1]==2,"an F32 row");
+    test_require(decode(GgufType::BF16,{0x80,0x3f,0x00,0x40},2)[1]==2,"a BF16 row");
+    test_require(decode(GgufType::F16,{one_lo,one_hi,0,0x40},2)[1]==2,"an F16 row");
+  }
+  {  // The second half of a Q6_K block has its own low bits, high bits and scales.
+    std::vector<uint8_t> raw(210,0); raw[64]=0x21; raw[128+32]=0x39; raw[192+8]=4; raw[192+12]=5;
+    raw[208]=one_lo; raw[209]=one_hi;
+    const auto v=decode(GgufType::Q6_K,raw,256);
+    test_require(v[128]==4*(17-32) && v[192]==5*(50-32) && v[0]==0,"Q6_K second half");
+  }
   std::vector<float> out(256);
   std::vector<uint8_t> shorter(135);
-  test_require(!qwen4_decode_row(GgufType::IQ4_XS,shorter,out),"accepted a short row");
-  test_require(!qwen4_row_bytes(GgufType::Q4_K,100) && !qwen4_row_bytes(GgufType::Unknown,32),"accepted a bad row");
+  test_require(!gguf_decode_row(GgufType::IQ4_XS,shorter,out),"accepted a short row");
+  test_require(!gguf_row_bytes(GgufType::Q4_K,100) && !gguf_row_bytes(GgufType::Unknown,32),"accepted a bad row");
 }

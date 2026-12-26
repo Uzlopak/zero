@@ -18,7 +18,8 @@ struct SafeTensor {
 };
 
 // Read-only mmap of one SafeTensors file: an 8-byte header length, a JSON
-// header and the tensor data. data_offsets count bytes from the end of the header.
+// header and the tensor data. data_offsets count bytes from the end of the header. The file must not shrink while
+// it is open: reading a mapped page past its new end raises SIGBUS.
 class SafeTensorsFile {
  public:
   SafeTensorsFile() = default;
@@ -41,6 +42,4 @@ class SafeTensorsFile {
   size_t size_ = 0;
   std::vector<SafeTensor> tensors_;
 };
-
-bool run_safetensors_tests();
 }

@@ -1,6 +1,6 @@
 #pragma once
 // Fixtures shared by the Qwen4 Level Zero tests.
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "core/test_support.hpp"
 #include "ze/buffer.hpp"
 
@@ -47,10 +47,10 @@ inline std::vector<uint8_t> qwen4_test_blocks(std::mt19937& rng, size_t count, s
 }
 // Rows [0, n) of a quantized matrix times x.
 inline std::vector<float> qwen4_test_mul(GgufType type, std::span<const uint8_t> w, std::span<const float> x, size_t n) {
-  const size_t bytes=test_value(qwen4_row_bytes(type,x.size()));
+  const size_t bytes=test_value(gguf_row_bytes(type,x.size()));
   std::vector<float> row(x.size()), y(n);
   for (size_t r=0;r<n;++r) {
-    test_ok(qwen4_decode_row(type,w.subspan(r*bytes,bytes),row));
+    test_ok(gguf_decode_row(type,w.subspan(r*bytes,bytes),row));
     double sum=0;
     for (size_t i=0;i<x.size();++i) sum+=double(row[i])*x[i];
     y[r]=float(sum);

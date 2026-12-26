@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
     auto ple=test_value(Qwen4ZePle::create(*context,argv[1],type));
     const auto history=zeros(size_t(wide)*(s.taps-1)*s.dilation), residual=zeros(wide), embedding=zeros(s.hidden),
         k=zeros(wide), v=zeros(s.hidden), gated=zeros(wide), normed=zeros(wide);
-    const auto rows_b=upload(std::vector<uint8_t>(test_value(qwen4_row_bytes(type,s.hidden))));
+    const auto rows_b=upload(std::vector<uint8_t>(test_value(gguf_row_bytes(type,s.hidden))));
     {  // Shapes record() refuses: no hidden values, a width past 32 bits, an unusable epsilon.
       auto refused=test_value(ZeBatch::create(*context,16));
       const auto short_rows=upload(std::vector<uint8_t>(rows_b.size()-1));
@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
       test_ok(batch.run());
 
       std::vector<float> emb(s.hidden), g(wide), n(wide), c(wide);
-      test_ok(qwen4_decode_row(type,rows,emb));
+      test_ok(gguf_decode_row(type,rows,emb));
       auto keys=mul(key,emb,wide);
       const auto values=mul(value,emb,s.hidden);
       auto query=in;

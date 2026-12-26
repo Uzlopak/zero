@@ -1,6 +1,6 @@
 // The Level Zero hyper-connection chain against the CPU reference operations.
 #include "format/q8_codec.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "reference/ops.hpp"
 #include "layers/dense.hpp"
 #include "layers/hc.hpp"
@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     const uint32_t rows=s.rank+(inject?s.streams:0);
     const auto residual=noise(wide,2.f), norm=noise(wide,1.5f), block=noise(s.width,1.f);
     const GgufType down_type=q5k?GgufType::Q5_K:GgufType::Q8_0, up_type=q5k?GgufType::Q5_K:GgufType::Q6_K;
-    const size_t down_row=test_value(qwen4_row_bytes(down_type,wide)), up_row=test_value(qwen4_row_bytes(up_type,s.rank));
+    const size_t down_row=test_value(gguf_row_bytes(down_type,wide)), up_row=test_value(gguf_row_bytes(up_type,s.rank));
     std::vector<uint8_t> down(rows*down_row), up(wide*up_row);
     for (auto& b:down) b=uint8_t(rng());
     for (auto& b:up) b=uint8_t(rng());
@@ -102,14 +102,14 @@ int main(int argc, char** argv) {
       rms[t]=float(1/std::sqrt(sum/s.width+s.epsilon));
     }
     for (uint32_t r=0;r<rows;++r) {
-      test_ok(qwen4_decode_row(down_type,std::span(down).subspan(r*down_row,down_row),row));
+      test_ok(gguf_decode_row(down_type,std::span(down).subspan(r*down_row,down_row),row));
       double sum=0;
       for (uint32_t i=0;i<wide;++i) sum+=double(row[i])*n[i];
       l[r]=float(sum)/float(s.streams);
       if (r<s.rank) l[r]/=1.f+std::exp(-l[r]);
     }
     for (uint32_t r=0;r<wide;++r) {
-      test_ok(qwen4_decode_row(up_type,std::span(up).subspan(r*up_row,up_row),narrow));
+      test_ok(gguf_decode_row(up_type,std::span(up).subspan(r*up_row,up_row),narrow));
       double sum=0;
       for (uint32_t i=0;i<s.rank;++i) sum+=double(narrow[i])*l[i];
       g[r]=float(sum);

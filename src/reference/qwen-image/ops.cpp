@@ -1,6 +1,6 @@
 #include "reference/qwen-image/ops.hpp"
 #include "core/parallel.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -9,14 +9,14 @@
 namespace zero::qwen_image {
 Result<std::vector<float>> linear(const Matrix& w, std::span<const float> input) {
   if (!w.columns || !w.rows || input.size()%w.columns) return failure("Qwen-Image: input width differs from the weight");
-  ZERO_ASSIGN(row_bytes,qwen4_row_bytes(w.type,w.columns));
+  ZERO_ASSIGN(row_bytes,gguf_row_bytes(w.type,w.columns));
   if (w.raw.size()!=row_bytes*w.rows) return failure("Qwen-Image: weight size mismatch",ErrorCode::validation);
   const size_t tokens=input.size()/w.columns;
   std::vector<float> out(tokens*w.rows);
   ZERO_CHECK(parallel_ranges(w.rows,8,[&](size_t first,size_t last)->Status {
     std::vector<float> row(w.columns);
     for (size_t r=first;r<last;++r) {
-      ZERO_CHECK(qwen4_decode_row(w.type,w.raw.subspan(r*row_bytes,row_bytes),row));
+      ZERO_CHECK(gguf_decode_row(w.type,w.raw.subspan(r*row_bytes,row_bytes),row));
       for (size_t t=0;t<tokens;++t) {
         float sum=0;
         for (size_t c=0;c<w.columns;++c) sum+=row[c]*input[t*w.columns+c];
@@ -31,7 +31,7 @@ Result<std::vector<float>> linear(const Matrix& w, std::span<const float> input)
 Result<std::vector<float>> decode_vector(const Matrix& w) {
   if (w.rows!=1) return failure("Qwen-Image: expected a vector");
   std::vector<float> out(w.columns);
-  ZERO_CHECK(qwen4_decode_row(w.type,w.raw,out));
+  ZERO_CHECK(gguf_decode_row(w.type,w.raw,out));
   return out;
 }
 

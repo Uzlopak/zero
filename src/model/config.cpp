@@ -13,8 +13,9 @@ namespace {
   return &found->second;
 }
 [[nodiscard]] Result<uint32_t> integer(const GgufMetadata& m, std::string_view key, uint32_t minimum) {
-  const bool is_signed=m.type==1 || m.type==3 || m.type==5 || m.type==11;
-  const bool is_unsigned=m.type==0 || m.type==2 || m.type==4 || m.type==10;
+  using M=GgufMetadata;
+  const bool is_signed=m.type==M::I8 || m.type==M::I16 || m.type==M::I32 || m.type==M::I64;
+  const bool is_unsigned=m.type==M::U8 || m.type==M::U16 || m.type==M::U32 || m.type==M::U64;
   const uint64_t value=is_signed?uint64_t(m.signed_integer):m.integer;
   if ((!is_signed && !is_unsigned) || (is_signed && m.signed_integer<0) || value<minimum || value>UINT32_MAX)
     return failure("Qwen4 GGUF: invalid integer "+std::string(key));
@@ -26,7 +27,7 @@ namespace {
 }
 [[nodiscard]] Result<float> real(const GgufFile& file, std::string_view key) {
   ZERO_ASSIGN(m,entry(file,key));
-  if ((m->type!=6 && m->type!=12) || !std::isfinite(m->real) || !(m->real>0) ||
+  if ((m->type!=GgufMetadata::F32 && m->type!=GgufMetadata::F64) || !std::isfinite(m->real) || !(m->real>0) ||
       m->real>std::numeric_limits<float>::max())
     return failure("Qwen4 GGUF: expected a positive real "+std::string(key));
   const auto value=float(m->real);
@@ -37,16 +38,18 @@ namespace {
 [[nodiscard]] Result<std::vector<uint64_t>> list(const GgufFile& file, std::string_view key) {
   ZERO_ASSIGN(m,entry(file,key));
   const uint32_t t=m->array_type;
-  const size_t width=t<=1||t==7?1:t<=3?2:t<=5?4:t==10||t==11?8:0;
-  if (m->type!=9 || !width || m->array_bytes.size()/width<m->array_size)
+  using M=GgufMetadata;
+  const bool is_signed=t==M::I8 || t==M::I16 || t==M::I32 || t==M::I64;
+  const size_t width=t==M::U8||t==M::I8||t==M::Bool?1:t==M::U16||t==M::I16?2:t==M::U32||t==M::I32?4:t==M::U64||t==M::I64?8:0;
+  if (m->type!=M::Array || !width || m->array_bytes.size()/width<m->array_size)
     return failure("Qwen4 GGUF: invalid array "+std::string(key));
   std::vector<uint64_t> values(m->array_size,0);
   for (size_t i=0;i<values.size();++i) {
     for (size_t byte=0;byte<width;++byte)
       values[i]|=uint64_t(m->array_bytes[i*width+byte])<<(byte*8);
-    if ((t==1 || t==3 || t==5 || t==11) && (values[i]>>(width*8-1)))
+    if (is_signed && (values[i]>>(width*8-1)))
       return failure("Qwen4 GGUF: negative value in "+std::string(key));
-    if (t==7 && values[i]>1) return failure("Qwen4 GGUF: invalid boolean in "+std::string(key));
+    if (t==M::Bool && values[i]>1) return failure("Qwen4 GGUF: invalid boolean in "+std::string(key));
   }
   return values;
 }
@@ -116,7 +119,7 @@ Result<Qwen4Config> Qwen4Config::create(const GgufFile& file) {
   ZERO_ASSIGN(base,real(file,"rope.freq_base")); c.rope_base=base;
   ZERO_ASSIGN(value_dim,integer(file,"attention.value_length"));
   const auto tokens=file.metadata().find("tokenizer.ggml.tokens");
-  if (tokens==file.metadata().end() || tokens->second.type!=9 || tokens->second.array_type!=8 ||
+  if (tokens==file.metadata().end() || tokens->second.type!=GgufMetadata::Array || tokens->second.array_type!=GgufMetadata::String ||
       !tokens->second.array_size || tokens->second.array_size>UINT32_MAX)
     return failure("Qwen4 GGUF: missing vocabulary");
   c.vocab=uint32_t(tokens->second.array_size);

@@ -28,7 +28,7 @@ zero::Result<int> run_model_command(int argc, char** argv) {
   if (mode == "split-experts") return zero::run_split_experts(argc, argv);
   if (mode == "--inspect-model") {
     if (argc != 4 || std::string_view(argv[2]) != "--model") return zero::failure("usage: zero --inspect-model --model FILE");
-    ZERO_CHECK(zero::inspect_gguf(argv[3], true));
+    ZERO_CHECK(zero::inspect_gguf(argv[3]));
     return 0;
   }
   return zero::run_cli(argc, argv);

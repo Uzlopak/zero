@@ -1,7 +1,7 @@
 #pragma once
 // Qwen4's n-gram embedding input on Level Zero for one token. The CPU only reads
 // the selected table rows from disk into `rows`.
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
 

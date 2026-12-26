@@ -1,5 +1,5 @@
 // Weights and activation buffers on the device.
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "qwen-image/dit_gpu_state.hpp"
 #include <algorithm>
 #include <array>
@@ -8,11 +8,11 @@
 namespace zero::qwen_image {
 namespace {
 [[nodiscard]] Result<std::vector<float>> decode(const Matrix& w) {
-  ZERO_ASSIGN(row_bytes,qwen4_row_bytes(w.type,w.columns));
+  ZERO_ASSIGN(row_bytes,gguf_row_bytes(w.type,w.columns));
   if (!w.rows || w.raw.size()!=row_bytes*w.rows) return failure("Qwen-Image: weight size mismatch",ErrorCode::validation);
   std::vector<float> out(size_t(w.rows)*w.columns);
   for (size_t r=0;r<w.rows;++r)
-    ZERO_CHECK(qwen4_decode_row(w.type,w.raw.subspan(r*row_bytes,row_bytes),std::span(out).subspan(r*w.columns,w.columns)));
+    ZERO_CHECK(gguf_decode_row(w.type,w.raw.subspan(r*row_bytes,row_bytes),std::span(out).subspan(r*w.columns,w.columns)));
   return out;
 }
 }

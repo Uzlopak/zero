@@ -6,6 +6,28 @@ No source file was changed.
 "Reproduced" means a small program built from the current sources with ASan and UBSan showed the behaviour.
 Everything else comes from reading the code.
 
+## Status
+
+Fixed on 2026-12-26, after this review. The text below describes the code as it was, and its line numbers are those
+of `405bc548`.
+
+| Finding | Now |
+|---------|-----|
+| B1 | `read_npy` opens with `open_regular_file` and reads with `pread_exact`, so a directory, a pipe or a read error is returned. |
+| B2 | `screen_scores` clamps with `fmin(fmax())`, as the screen_pack kernel does: a NaN becomes -127 on both. A failed call leaves the output unchanged. |
+| B3 | Kept: a file with an unknown type still opens. `GgufTensor` says so, and the projector size estimate in `cli/launch.cpp` now fails instead of counting it as nothing. |
+| B4 | An offset that is not a multiple of the alignment is refused, and so are overlapping tensors. Gaps and any directory order stay allowed. The 20 local GGUF files open. |
+| B5 | All three readers look for a zero dimension before multiplying. |
+| B6 | The first candidate step is taken even when its error is infinite. No other result changes. |
+| B7 | The test makes a directory of its own with `mkdtemp`. |
+| B8 | Each rejection is checked by its message and error code. |
+| `gguf.cpp` | Split into `gguf.cpp`, `gguf_parse.cpp` and `gguf_inspect.cpp`. The metadata types are `GgufMetadata::Type`; the callers use the names. |
+| `qwen4_decode` | Now `gguf_decode`, with the block sizes of `gguf_block`. |
+| `screen_scores` | Moved to `reference/base/screen.cpp`, out of `zero_core`. |
+| Shared code | `core/unique_fd.hpp`, `open_regular_file` in `core/file_read.hpp` (used by all three readers and `ReadAhead`), `format/fp16.hpp`. |
+| Found while fixing | If the buffer for `ReadAhead::ahead` could not be allocated, a later `get` of one of its ranges waited forever. Fixed, with a test. |
+| Not covered | The buffered fallback of `ReadAhead` has no test: every local file system, tmpfs included, accepts `O_DIRECT`. |
+
 ## Summary
 
 No defect found that affects a normal model load. The Q8_0 packers and the Q4_K, Q5_K, Q6_K and IQ4_XS

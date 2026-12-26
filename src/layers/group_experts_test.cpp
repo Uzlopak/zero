@@ -18,13 +18,13 @@ float half_of(float v) { return float(_Float16(v)); }
 // y[id] = W[expert of id] a(id) for every routed slot id below `slots`.
 std::vector<float> reference(GgufType type, std::span<const uint8_t> weights, std::span<const uint32_t> routes,
     std::span<const float> x, uint32_t slots, uint32_t used, uint32_t k, uint32_t n, bool per_token, size_t size) {
-  const size_t row_bytes=test_value(qwen4_row_bytes(type,k));
+  const size_t row_bytes=test_value(gguf_row_bytes(type,k));
   std::vector<float> row(k), want(size,0.f);
   for (uint32_t id=0;id<slots;++id) {
     const float* a=x.data()+size_t(per_token?id/used:id)*k;
     const size_t expert=routes[(id/used)*2*used+id%used];
     for (uint32_t r=0;r<n;++r) {
-      test_ok(qwen4_decode_row(type,weights.subspan((expert*n+r)*row_bytes,row_bytes),row));
+      test_ok(gguf_decode_row(type,weights.subspan((expert*n+r)*row_bytes,row_bytes),row));
       double sum=0;
       for (uint32_t i=0;i<k;++i) sum+=double(half_of(a[i]))*row[i];
       want[size_t(id)*n+r]=float(sum);
@@ -152,10 +152,10 @@ int main(int argc, char** argv) {
       {qpacked,zero,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(third.prepare());
   test_ok(third.run());
-  const size_t qrow=test_value(qwen4_row_bytes(GgufType::Q5_K,qk));
+  const size_t qrow=test_value(gguf_row_bytes(GgufType::Q5_K,qk));
   std::vector<float> row(qk), want(size_t(m+1)*qn,0.f);
   for (uint32_t r=0;r<qn;++r) {
-    test_ok(qwen4_decode_row(GgufType::Q5_K,std::span<const uint8_t>(qw).subspan(r*qrow,qrow),row));
+    test_ok(gguf_decode_row(GgufType::Q5_K,std::span<const uint8_t>(qw).subspan(r*qrow,qrow),row));
     for (uint32_t t=0;t<m;++t) {
       double sum=0;
       for (uint32_t i=0;i<qk;++i) sum+=double(half_of(qx[size_t(t)*qk+i]))*row[i];
@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
   test_ok(split.run());
   double largest=0, magnitude=0;
   for (uint32_t r=0;r<qn;++r) {
-    test_ok(qwen4_decode_row(GgufType::Q5_K,std::span<const uint8_t>(qw).subspan(r*qrow,qrow),row));
+    test_ok(gguf_decode_row(GgufType::Q5_K,std::span<const uint8_t>(qw).subspan(r*qrow,qrow),row));
     for (uint32_t t=0;t<m;++t) {
       double sum=0;
       for (uint32_t i=0;i<qk;++i) sum+=double(qx[size_t(t)*qk+i])*row[i];

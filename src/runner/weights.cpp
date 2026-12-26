@@ -1,7 +1,7 @@
 #include "runner/weights.hpp"
 #include "core/loading_progress.hpp"
 #include "format/q8_codec.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "layers/dense.hpp"
 
 #include <algorithm>
@@ -25,7 +25,7 @@ Result<std::span<const uint8_t>> Qwen4ZeWeights::source(const std::string& name,
   const auto found=tensors_.find(name);
   if (found==tensors_.end()) return failure("Qwen4: missing tensor "+name);
   const auto& t=*found->second;
-  ZERO_ASSIGN(row,qwen4_row_bytes(type,width));
+  ZERO_ASSIGN(row,gguf_row_bytes(type,width));
   if (t.type!=type || (row && rows>SIZE_MAX/row) || t.byte_size!=rows*row || t.byte_offset>file_.mapped_size() ||
       t.byte_size>file_.mapped_size()-t.byte_offset)
     return failure("Qwen4: unsupported format or size of "+name,ErrorCode::unsupported);
@@ -36,7 +36,7 @@ Result<std::span<const uint8_t>> Qwen4ZeWeights::source(const std::string& name,
 Status Qwen4ZeWeights::open_reader() {
   if (reader_) return {};
   // Large resident tensors already queue many SSD requests per 4 MiB read.
-  ZERO_ASSIGN(reader,ReadAhead::create(file_.descriptor(),experts()?0:2));
+  ZERO_ASSIGN(reader,ReadAhead::create(file_.descriptor(),experts()?0:kModelReadWorkers));
   reader_.emplace(std::move(reader));
   return {};
 }
@@ -105,7 +105,7 @@ Result<const ZeBuffer*> Qwen4ZeWeights::grouped(const std::string& name, GgufTyp
   if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   if (type!=GgufType::Q4_K && type!=GgufType::IQ4_XS) return failure("Qwen4: no grouped layout for "+name);
   ZERO_ASSIGN(raw,source(name,type,rows,width));
-  ZERO_ASSIGN(block,qwen4_row_bytes(type,256));
+  ZERO_ASSIGN(block,gguf_row_bytes(type,256));
   const size_t row_bytes=width/256*block;
   if (!row_bytes || width%256 || rows%8) return failure("Qwen4: unsupported interleave shape of "+name);
   const size_t unit=type==GgufType::IQ4_XS?1088:row_bytes*8;
@@ -134,7 +134,7 @@ Result<const ZeBuffer*> Qwen4ZeWeights::interleaved(const std::string& name, siz
 Result<const ZeBuffer*> Qwen4ZeWeights::packed(const std::string& name, GgufType type, size_t rows, size_t width) {
   if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   ZERO_ASSIGN(raw,source(name,type,rows,width));
-  ZERO_ASSIGN(from,qwen4_row_bytes(type,256));
+  ZERO_ASSIGN(from,gguf_row_bytes(type,256));
   ZERO_ASSIGN(to,qwen4_ze_block_bytes(type));
   const ZeBuffer* buffer=nullptr;
   if (from==to) {
@@ -201,7 +201,7 @@ Result<const ZeBuffer*> Qwen4ZeWeights::widened(const std::string& name, size_t 
   ZERO_ASSIGN(raw,source(name,GgufType::F16,rows,width));
   ZERO_ASSIGN(buffer,upload(rows*width*4,4,[&](size_t at,std::span<uint8_t> out) {
     // Slots are 64-byte aligned and the ranges start on whole values.
-    return qwen4_decode_row(GgufType::F16,raw.subspan(at/2,out.size()/2),
+    return gguf_decode_row(GgufType::F16,raw.subspan(at/2,out.size()/2),
                             {reinterpret_cast<float*>(out.data()),out.size()/4});
   }));
   LoadingProgress::advance(raw.size());

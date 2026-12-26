@@ -1,12 +1,12 @@
 #include "layers/screen.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 
 #include <algorithm>
 #include <thread>
 
 namespace zero {
 Result<Qwen4ScreenPack> qwen4_screen_pack(std::span<const uint8_t> raw, uint32_t rows, uint32_t width) {
-  ZERO_ASSIGN(row_bytes,qwen4_row_bytes(GgufType::Q6_K,width));
+  ZERO_ASSIGN(row_bytes,gguf_row_bytes(GgufType::Q6_K,width));
   if (!rows || raw.size()!=size_t(rows)*row_bytes) return failure("Qwen4 screen: the matrix is not whole Q6_K rows");
   const uint32_t blocks=width/32, tiles=(rows+15)/16;
   Qwen4ScreenPack pack{std::vector<uint32_t>(size_t(tiles)*blocks*16*2),std::vector<uint16_t>(size_t(tiles)*blocks*16)};
@@ -19,7 +19,7 @@ Result<Qwen4ScreenPack> qwen4_screen_pack(std::span<const uint8_t> raw, uint32_t
       threads.emplace_back([&,w] {
         std::vector<float> values(width);
         for (size_t row=w*per;row<std::min<size_t>((w+1)*per,rows);++row) {
-          if (!qwen4_decode_row(GgufType::Q6_K,raw.subspan(row*row_bytes,row_bytes),values)) { failed[w]=1; return; }
+          if (!gguf_decode_row(GgufType::Q6_K,raw.subspan(row*row_bytes,row_bytes),values)) { failed[w]=1; return; }
           for (uint32_t b=0;b<blocks;++b) {
             const auto fitted=screen_fit(std::span<const float,32>(values.data()+size_t(b)*32,32));
             if (!fitted) { failed[w]=1; return; }

@@ -92,9 +92,9 @@ int main(int argc, char** argv) {
       test_require(tiled_low.data<uint32_t>()[to]==low.data<uint32_t>()[from],"tiled FP16 error bits differ");
     }
     std::vector<float> row(k), want(size_t(m)*n);
-    const size_t row_bytes=test_value(qwen4_row_bytes(GgufType::Q5_K,k));
+    const size_t row_bytes=test_value(gguf_row_bytes(GgufType::Q5_K,k));
     for (uint32_t r=0;r<n;++r) {
-      test_ok(qwen4_decode_row(GgufType::Q5_K,std::span(weights).subspan(r*row_bytes,row_bytes),row));
+      test_ok(gguf_decode_row(GgufType::Q5_K,std::span(weights).subspan(r*row_bytes,row_bytes),row));
       for (uint32_t t=0;t<m;++t) {
         double sum=0;
         for (uint32_t c=0;c<k;++c) sum+=double(x[size_t(t)*k+c])*row[c];

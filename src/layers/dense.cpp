@@ -1,5 +1,5 @@
 #include "layers/dense.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -55,13 +55,13 @@ bool interleave_shape(std::span<const uint8_t> raw, size_t rows, size_t width, s
 Result<size_t> qwen4_ze_block_bytes(GgufType type) {
   if (type!=GgufType::IQ4_XS && type!=GgufType::Q4_K && type!=GgufType::Q5_K && type!=GgufType::Q6_K)
     return failure("Qwen4: no Level Zero kernel for this format",ErrorCode::unsupported);
-  ZERO_ASSIGN(bytes,qwen4_row_bytes(type,256));
+  ZERO_ASSIGN(bytes,gguf_row_bytes(type,256));
   return (bytes+3)/4*4;
 }
 
 Status qwen4_ze_pack(GgufType type, std::span<const uint8_t> raw, std::span<uint8_t> packed) {
   ZERO_ASSIGN(to,qwen4_ze_block_bytes(type));
-  ZERO_ASSIGN(from,qwen4_row_bytes(type,256));
+  ZERO_ASSIGN(from,gguf_row_bytes(type,256));
   if (raw.empty() || raw.size()%from || packed.size()!=raw.size()/from*to || overlaps(raw,packed))
     return failure("Qwen4: packed weight size mismatch or shared buffer");
   for (size_t block=0;block<raw.size()/from;++block) {

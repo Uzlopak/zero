@@ -1,4 +1,4 @@
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "reference/qwen-image/ops.hpp"
 #include "reference/qwen-image/text.hpp"
 #include <algorithm>
@@ -64,13 +64,13 @@ Result<std::vector<float>> encode_text(const TextWeights& w, std::span<const uin
                                        std::span<const TextImage> images, float rope_base) {
   const TextConfig& c=w.config;
   if (drop>=tokens.size()) return failure("Qwen-Image: no prompt tokens left");
-  ZERO_ASSIGN(row_bytes,qwen4_row_bytes(w.embedding.type,c.hidden));
+  ZERO_ASSIGN(row_bytes,gguf_row_bytes(w.embedding.type,c.hidden));
   if (w.embedding.raw.size()!=row_bytes*c.vocabulary)
     return failure("Qwen-Image: embedding size mismatch",ErrorCode::validation);
   std::vector<float> x(tokens.size()*c.hidden);
   for (size_t t=0;t<tokens.size();++t) {
     if (tokens[t]>=c.vocabulary) return failure("Qwen-Image: token outside the vocabulary");
-    ZERO_CHECK(qwen4_decode_row(w.embedding.type,w.embedding.raw.subspan(tokens[t]*row_bytes,row_bytes),
+    ZERO_CHECK(gguf_decode_row(w.embedding.type,w.embedding.raw.subspan(tokens[t]*row_bytes,row_bytes),
                                 std::span(x).subspan(t*c.hidden,c.hidden)));
   }
   ZERO_CHECK(check_images(images,c.hidden,c.layers));

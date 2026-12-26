@@ -1,6 +1,6 @@
 // Buffers, per-layer weight loading and the encoder's run.
 #include "core/parallel.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "qwen-image/dit_tiles.hpp"
 #include "qwen-image/text_gpu_state.hpp"
 #include <algorithm>
@@ -99,7 +99,7 @@ Status TextGpu::State::load_layer(const TextBlock& block, const Weights& w) {
       {w.q_norm,&block.q_norm},{w.k_norm,&block.k_norm}};
   for (const auto& [to,matrix]:vectors) {
     if (to->size()!=size_t(matrix->columns)*4) return differs();
-    ZERO_CHECK(qwen4_decode_row(matrix->type,matrix->raw,{to->data<float>(),matrix->columns}));
+    ZERO_CHECK(gguf_decode_row(matrix->type,matrix->raw,{to->data<float>(),matrix->columns}));
   }
   return {};
 }

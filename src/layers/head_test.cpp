@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
     *ids.data<uint32_t>()=id;
     test_ok(embed.run());
     std::vector<float> row(s.width), streams;
-    test_ok(qwen4_decode_row(GgufType::Q5_K,std::span(table).subspan(size_t(id)*8*176,8*176),row));
+    test_ok(gguf_decode_row(GgufType::Q5_K,std::span(table).subspan(size_t(id)*8*176,8*176),row));
     for (uint32_t i=0;i<s.streams;++i) streams.insert(streams.end(),row.begin(),row.end());
     qwen4_test_close("embedding",{residual.data<float>(),wide},streams);
     test_ok(tail.run());

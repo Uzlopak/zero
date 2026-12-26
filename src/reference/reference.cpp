@@ -2,7 +2,7 @@
 #include "reference/reference.hpp"
 #include "model/ple_hash.hpp"
 #include "model/tensors.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "reference/ops.hpp"
 
 #include <algorithm>
@@ -72,18 +72,18 @@ Result<std::vector<float>> Qwen4Reference::values(const std::string& name, size_
   ZERO_ASSIGN(t,tensor(name));
   const size_t width=t->shape.empty()?0:size_t(t->shape[0]);
   if (!width || count%width) return failure("Qwen4: unexpected size of "+name);
-  ZERO_ASSIGN(row,qwen4_row_bytes(t->type,width));
+  ZERO_ASSIGN(row,gguf_row_bytes(t->type,width));
   if (count/width*row!=t->byte_size) return failure("Qwen4: unexpected size of "+name);
   Vector out(count);
   for (size_t r=0;r<count/width;++r)
-    ZERO_CHECK(qwen4_decode_row(t->type,{file_->data()+t->byte_offset+r*row,row},std::span(out).subspan(r*width,width)));
+    ZERO_CHECK(gguf_decode_row(t->type,{file_->data()+t->byte_offset+r*row,row},std::span(out).subspan(r*width,width)));
   return out;
 }
 
 Result<std::vector<float>> Qwen4Reference::mul(const std::string& name, std::span<const float> x, size_t n,
     size_t first) const {
   ZERO_ASSIGN(t,tensor(name));
-  ZERO_ASSIGN(row,qwen4_row_bytes(t->type,x.size()));
+  ZERO_ASSIGN(row,gguf_row_bytes(t->type,x.size()));
   if (t->shape.empty() || t->shape[0]!=x.size() || !n || first+n>t->byte_size/row)
     return failure("Qwen4: matrix shape mismatch in "+name);
   const uint8_t* data=file_->data()+t->byte_offset+first*row;
@@ -92,7 +92,7 @@ Result<std::vector<float>> Qwen4Reference::mul(const std::string& name, std::spa
   const auto run=[&](size_t begin, size_t end) {
     Vector weights(x.size());
     for (size_t r=begin;r<end;++r) {
-      if (!qwen4_decode_row(t->type,{data+r*row,row},weights)) { failed=true; return; }
+      if (!gguf_decode_row(t->type,{data+r*row,row},weights)) { failed=true; return; }
       float sum=0;
       for (size_t i=0;i<x.size();++i) sum+=weights[i]*x[i];
       y[r]=sum;
@@ -111,9 +111,9 @@ Result<std::vector<float>> Qwen4Reference::mul(const std::string& name, std::spa
 
 Result<std::vector<float>> Qwen4Reference::embedding(uint32_t token) {
   ZERO_ASSIGN(t,tensor("token_embd.weight"));
-  ZERO_ASSIGN(row,qwen4_row_bytes(t->type,c_.hidden));
+  ZERO_ASSIGN(row,gguf_row_bytes(t->type,c_.hidden));
   Vector h(c_.hidden);
-  ZERO_CHECK(qwen4_decode_row(t->type,{file_->data()+t->byte_offset+token*row,row},h));
+  ZERO_CHECK(gguf_decode_row(t->type,{file_->data()+t->byte_offset+token*row,row},h));
   return h;
 }
 
@@ -170,7 +170,7 @@ Result<std::span<const float>> Qwen4Reference::forward(uint32_t token, bool logi
   ZERO_CHECK(engram_->read(rows,raw));
   ple_embedding_.assign(size_t(c_.ple.width)*rows.size(),0.f);
   for (size_t r=0;r<rows.size();++r)
-    ZERO_CHECK(qwen4_decode_row(engram_->type(),std::span(raw).subspan(r*engram_->row_bytes(),engram_->row_bytes()),
+    ZERO_CHECK(gguf_decode_row(engram_->type(),std::span(raw).subspan(r*engram_->row_bytes(),engram_->row_bytes()),
         std::span(ple_embedding_).subspan(r*c_.ple.width,c_.ple.width)));
   ZERO_ASSIGN(h,embedding(token));
   Vector residual;

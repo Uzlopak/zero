@@ -1,5 +1,5 @@
 #include "core/parallel.hpp"
-#include "format/qwen4_decode.hpp"
+#include "format/gguf_decode.hpp"
 #include "qwen-image/vae_config.hpp"
 #include <algorithm>
 #include <array>
@@ -46,7 +46,7 @@ class Source {
     ZERO_ASSIGN(bytes,read_tensor(file_,t->bytes));
     // A run of values a thread: a call for every value took 1.6 s for the decoder.
     ZERO_CHECK(parallel_ranges(count,size_t(1)<<16,[&](size_t first,size_t last)->Status {
-      return qwen4_decode_row(f32?GgufType::F32:GgufType::BF16,bytes.subspan(first*each,(last-first)*each),
+      return gguf_decode_row(f32?GgufType::F32:GgufType::BF16,bytes.subspan(first*each,(last-first)*each),
                               std::span(out).subspan(first,last-first));
     }));
     return out;
