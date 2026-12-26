@@ -12,7 +12,7 @@ the model.
 It takes `hc_down_verify`'s arguments. Grid `{17,1,1}` (`{16,1,1}` for 256 rows), groups of 128, weights and scales in the interleaved order of
 `check.cpp`'s `interleave()`.
 
-    check KERNELS_DIR NEW.bin [ROUNDS]
+    check KERNELS_DIR NEW.bin [ROUNDS [WORDS SCALES]]     # pieces of a row in bytes, default 32 2; SCALES 0: not interleaved
 
 ## How it works
 
@@ -40,3 +40,8 @@ order.
 | 2 | 52.3-56.7 | 45.8-48.2 |
 | 4 | 63.9-67.3 | 53.9-55.7 |
 | 8 | 88.0-94.7 | 69.0-71.9 |
+
+## Scales as before
+
+`variants/token-block-scales-as-before` leaves the scales where they are and only needs the words repacked. Same bits (`check ... 0 32 0`, the same
+768 runs), not timed.

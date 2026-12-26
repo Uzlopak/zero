@@ -125,11 +125,12 @@ with `compare/bits.cpp` (64 tokens, 20 runs, no value differs) and by the studio
 - (b): an input takes only the power of two of `norm * 32`, so it is rounded once less.
 - Not built: (b), and the gate sums starting anew (which needs 8 more registers).
 
-Variant `partials-every-2`: the flush at every second chunk, three lines of the shipped kernel. Its bits are this arithmetic's (`bits.cpp`, 64 tokens,
+`partials-every-2/`: the flush at every second chunk, three lines of the shipped kernel. Its bits are this arithmetic's (`bits.cpp`, 64 tokens,
 20 runs). Outputs on the GPU against the exact result, 512 tokens: rank rows 1.62e-7 to 1.50e-7 rms, worst 2.3e-6 to 1.7e-6 (of the rms value); gate
 rows unchanged. It flushes 16 times instead of 8 and costs nothing measurable: 0.99x (0.96-1.03) at 128, 256 and 1,024 tokens, 20 studio rounds alone
-on the GPU. At 128 tokens it matches its CPU arithmetic bit for bit (20 runs, rank, gate and past the end). The studio cases show it `WRONG` (2.5e-3
-at 128, 4.9e-3 at 1,024) because `reference/` states the shipped order and the tolerance is relative on rows that nearly cancel.
+on the GPU. At 128 tokens it matches its CPU arithmetic bit for bit (20 runs, rank, gate and past the end). The studio cases showed it `WRONG` (2.5e-3
+at 128, 4.9e-3 at 1,024) because `reference/` states the shipped order and the tolerance is relative on rows that nearly cancel. So it lies outside
+`variants/`: no case runs it, and `bits.cpp` takes it from a copy assembled by hand (`ocloc asm -file hc_down_prefill_long.bin -dump COPY -device arl-h`).
 
 Studio cases since this day: `reference/` states the arithmetic; `tests/` has 40, 36 and 1 tokens and the gate rows alone (exact), `bench/` 128, 256
 and 1,024. The variants that read the residual run in them; `packed-input` and `residual-input-no-weights` stay `BROKEN`.
@@ -169,3 +170,6 @@ Medians in us, range of three runs, alone on the GPU, eight weight matrices in t
 | 1,024 | 709-712 | 701-705 |
 
 Level at 40 and 128, 4 % slower at 256 in all three runs, about 1 % faster at 1,024. The loss at 256 is open.
+
+`weights-interleaved-64/`: pieces of 64 bytes a row instead of 32, to see whether the loss at 256 goes. Same bits
+(`check ... 0 64`, 1.5 million values), not timed.

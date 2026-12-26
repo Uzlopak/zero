@@ -1,5 +1,6 @@
-// hc_down_verify_xmx against the shipped kernels on random inputs: `check KERNELS_DIR NEW.bin [ROUNDS]`.
-// The new kernel gets its weights and scales in interleave()'s order.
+// hc_down_verify_xmx against the shipped kernels on random inputs: `check KERNELS_DIR NEW.bin [ROUNDS [WORDS SCALES]]`.
+// The new kernel gets its words and scales in interleave()'s order, with pieces of WORDS and SCALES bytes a row (default 32
+// and 2; SCALES 0: the scales as before).
 // - Rows: for every m of 1..8, each token t < m has the bits of hc_down_prefill_long's token t of eight, given hc_down_decode's
 //   norms of that token. Eight, because a group whose token count is no multiple of 8 keeps one sum instead of long's
 //   partial sums. The tokens from m on hold NaN, so a row that used one would show.
@@ -32,9 +33,10 @@ static std::vector<uint8_t> interleave(const void* rows,size_t bytes,size_t coun
 }
 
 int main(int argc,char** argv) {
-  test_require(argc>=3 && argc<=4,"check KERNELS_DIR NEW.bin [ROUNDS]");
+  test_require(argc>=3 && argc<=6 && argc!=5,"check KERNELS_DIR NEW.bin [ROUNDS [WORDS SCALES]]");
   constexpr size_t H=2048, K=4*H, N=260, RANK=256, T=8, W=8, GUARD=T*N+32, NORMS=T*4+32;
-  const size_t rounds=argc==4?std::stoul(argv[3]):160;
+  const size_t rounds=argc>=4?std::stoul(argv[3]):160;
+  const size_t words_unit=argc==6?std::stoul(argv[4]):32, scales_unit=argc==6?std::stoul(argv[5]):2;
   auto ctx=test_value(ZeContext::create());
   auto& c=*ctx;
   auto load=[&](const std::string& file,const char* kernel) {
@@ -100,7 +102,9 @@ int main(int argc,char** argv) {
     for (auto& v:s) v=uint16_t(0x1000+rng()%0x1800);
     put(x,xs.data(),xs.size()*4); put(w,ws.data(),ws.size()*4);
     put(words,q.data(),q.size()*4); put(scales,s.data(),s.size()*2);
-    put(words_new,interleave(q.data(),N*K,N,32).data(),N*K); put(scales_new,interleave(s.data(),N*256*2,N,2).data(),N*256*2);
+    put(words_new,interleave(q.data(),N*K,N,words_unit).data(),N*K);
+    if (scales_unit) put(scales_new,interleave(s.data(),N*256*2,N,scales_unit).data(),N*256*2);
+    else put(scales_new,s.data(),N*256*2);
     for (size_t t=0;t<T;++t) {
       put(x_one,&xs[t*K],K*4);
       test_ok(one.run());

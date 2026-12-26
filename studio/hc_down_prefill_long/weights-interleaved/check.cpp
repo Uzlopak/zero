@@ -1,5 +1,6 @@
-// The shipped hc_down_prefill_long against this folder's copy, which reads the words in interleaved order (the scales as
-// before): `check SHIPPED.bin NEW.bin [ROUNDS]`. Assemble the copy first, from the repository root:
+// The shipped hc_down_prefill_long against a copy that reads the words in interleaved order (the scales as before):
+// `check SHIPPED.bin NEW.bin [ROUNDS [UNIT]]`. UNIT is the bytes of one row's piece: 32 for this folder, 64 for
+// ../weights-interleaved-64. Assemble the copy first, from the repository root:
 //   cp -R studio/hc_down_prefill_long/weights-interleaved/. DIR && ocloc asm -file hc_down_prefill_long.bin -dump DIR -device arl-h
 // - Bits: rows and tiles at 8 to 1,024 tokens, both tiled settings, with guards.
 // - Time at each token count, eight weight matrices taking turns (ROUNDS = 0: no timing).
@@ -26,9 +27,9 @@ static std::vector<uint8_t> interleave(const void* rows,size_t bytes,size_t coun
 }
 
 int main(int argc,char** argv) {
-  test_require(argc>=3 && argc<=4,"check SHIPPED.bin NEW.bin [ROUNDS]");
+  test_require(argc>=3 && argc<=5,"check SHIPPED.bin NEW.bin [ROUNDS [UNIT]]");
   constexpr size_t H=2048, K=4*H, N=260, W=8, GUARD=64;
-  const size_t rounds=argc==4?std::stoul(argv[3]):64;
+  const size_t rounds=argc>=4?std::stoul(argv[3]):64, unit=argc>=5?std::stoul(argv[4]):32;
   auto ctx=test_value(ZeContext::create());
   auto& c=*ctx;
   auto load=[&](const std::string& file) {
@@ -56,7 +57,7 @@ int main(int argc,char** argv) {
   for (auto& v:q) v=rng();
   std::vector<uint16_t> s(N*256);
   for (auto& v:s) v=uint16_t(0x1000+rng()%0x1800);
-  const auto turned=interleave(q.data(),N*K,N,32);
+  const auto turned=interleave(q.data(),N*K,N,unit);
   // [kind][matrix]: kind 0 the shipped order, 1 interleaved.
   std::vector<ZeBuffer> words[2], scales;
   for (size_t i=0;i<W;++i) {

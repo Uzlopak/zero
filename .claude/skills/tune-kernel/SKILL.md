@@ -154,6 +154,7 @@ Beyond the pitfalls in the docs:
   then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `scripts/check_ze_carry.sh` on every variant and
   `build/ze_studio CASE --kernels DIR --boundary 1` on the winner.
 - Every variant folder runs in every case, listed or not, so all test shapes must fit all variants.
+  A variant moved or deleted leaves its binary in `build/studio/<kernel>/`, and that still runs: remove its folder there.
 - A kernel with other arguments is no variant. Give it its own folder with a check program (`studio/moe_q4k_f16/rounding-errors/`).
   - The build script skips it. Assemble a copy in `build/` with `ocloc asm -file <kernel>.bin -dump COPY -device arl-h`, which writes into COPY, and read what
     it prints: `ocloc` returns 0 and writes a file even when it rejected an instruction.
