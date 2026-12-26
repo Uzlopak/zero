@@ -72,3 +72,10 @@ Same bits in the test cases. Against the old kernel: 32 rows 1.025-1.029x, 4,096
 
 The three make `(FP16) byte` (bytes are at most 31). A `mov` to `:hf` does not do that: it reads the element at the start of each
 lane's dword (`studio/_opcodes`, "Integer to FP16"). `variants/byte-to-hf*` and `probe-*-mov-8` are wrong and marked `BROKEN`.
+
+## `bfe` for the scale and minimum fields (2026-12-27): no difference, not shipped
+
+`variants/bfe-fields` takes each 6-bit and 4-bit field with one `bfe` where the kernel does `shr` and `and`, and drops the shifts by
+0; a setup block of four instructions puts the offsets in `r88`, as `bfe` takes its offset from a register. Net 14 instructions and 6 `sync.nop` fewer.
+`bfe`'s scalar offset is written `r88.2<0;0>:ud`; `<0>` does not assemble. Same bits in the test case. Three rounds of 30 runs, 32 to
+49,152 rows: 0.995-1.005x.

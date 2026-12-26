@@ -361,7 +361,8 @@ Beyond the pitfalls in the docs:
 - Fewer instructions help only in the unit that is busy. Integer `mov`s run beside float work: dropping a tenth of all instructions gave 0-2 %.
 - Put in the lanes what is summed separately (output rows), not what is summed together (channels). Then the sum needs no moves between lanes.
 - Write SIMD8 first: it is the native width. Keep 16 lanes only when timed faster, and say so. A `(16|M0)` instruction runs as two halves, so eight
-  lanes save no arithmetic. For `dense_proj_q8` the rows that share one load of the activations and the early loads mattered more than the width:
+  lanes save no arithmetic. That holds for 32-bit data. 16-bit data (`:hf`, `:uw`) fills half a register at 8 lanes, so one `(W)` `(16|M0)`
+  instruction does the work of two: same bits, up to 1.03x in five kernels and 1.10x in the small case of `moe_q4k_f16` (2026-12-26). For `dense_proj_q8` the rows that share one load of the activations and the early loads mattered more than the width:
   one row a thread lost 6 %, two or four rows with early loads up to 5 %.
 - Count groups against the threads the GPU holds (512 with 256 registers, 1,024 with 128). One group too many runs alone: 33 groups of 16 threads
   were 10 % slower than 66 of half the length. Time every width the engine uses, not only the largest.
