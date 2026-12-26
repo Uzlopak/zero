@@ -1,6 +1,6 @@
 #pragma once
 #include "serve/cache_browser.hpp"
-#include "core/checkpoint_metrics.hpp"
+#include "runner/checkpoint_metrics.hpp"
 #include "text/jinja.hpp"
 #include "serve/generate.hpp"
 #include "serve/audio.hpp"

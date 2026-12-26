@@ -15,6 +15,18 @@ std::string mermaid_text(std::string_view text) {
   return out;
 }
 
+double occupancy_percent(const DispatchLaunch& launch, const DeviceThreads& device) {
+  const uint64_t lanes=uint64_t(launch.block[0])*launch.block[1]*launch.block[2];
+  const uint64_t groups=uint64_t(launch.grid[0])*launch.grid[1]*launch.grid[2];
+  if (launch.indirect || !lanes || !launch.subgroup || !launch.registers || !device.cores) return -1;
+  const uint64_t threads=uint64_t(device.threads_per_core)*128/launch.registers;
+  const uint64_t each=(lanes+launch.subgroup-1)/launch.subgroup;
+  uint64_t per_core=threads/each;
+  if (launch.slm_bytes) per_core=std::min<uint64_t>(per_core,device.slm_bytes/launch.slm_bytes);
+  if (!per_core) return -1;
+  return 100.0*double(std::min(groups,per_core*device.cores)*each)/double(threads*device.cores);
+}
+
 Status write_graph(const std::string& directory, std::string_view name, std::string_view text) {
   const std::string path=directory+"/"+std::string(name)+".mmd";
   std::ofstream file(path,std::ios::binary|std::ios::trunc);
@@ -106,9 +118,11 @@ std::string DispatchTrace::mermaid(std::string_view phase, size_t count, double 
   std::string out="flowchart TD\n  classDef hot fill:#f8a18b\n  classDef warm fill:#ffdc97\n";
   out+=std::format("  summary[\"{}: {} {}, {:.3f} s wall, {:.3f} s GPU<br/>times and weight MB are means per run; "
       "edges are execution order<br/>sg: logical subgroup; occ: theoretical share of hardware threads, not measured; "
-      "kernel sums may overlap<br/>weight_bw: weight bytes over time, of 69.5 GB/s (activations and KV not counted); "
-      "gap: idle before the start, in the profiled run<br/>MEM-BOUND: weight_bw of 70% or more; "
-      "else LATENCY/LAUNCH-BOUND: gap no shorter than the run{}\"]\n",mermaid_text(phase),count,mermaid_text(units),seconds,gpu/1000,
+      "kernel sums may overlap<br/>weight_bw: weight bytes over time, of {:.1f} GB/s (activations and KV not counted); "
+      "gap: idle before the start, in the profiled run<br/>MEM-BOUND: traffic at {:.0f}% of that or more "
+      "(all counted traffic where there are counters, else weight_bw); else COMPUTE-BOUND: compute or xmx of "
+      "{:.0f}% or more; else LATENCY/LAUNCH-BOUND: gap no shorter than the run{}\"]\n",mermaid_text(phase),count,
+      mermaid_text(units),seconds,gpu/1000,kPeakBytesPerMs/1e6,kMemoryBound,kComputeBound,
       note_.empty() ? std::string{} : "<br/>"+mermaid_text(note_));
   std::string edges;
   for (size_t b=0;b<batches_.size();++b) {

@@ -1,5 +1,5 @@
 #pragma once
-#include "core/growth_trace.hpp"
+#include "runner/growth_trace.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>

@@ -1,5 +1,5 @@
 #pragma once
-#include "core/cache_trace.hpp"
+#include "runner/cache_trace.hpp"
 #include "serve/generate.hpp"
 
 namespace zero::serve {

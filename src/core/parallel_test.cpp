@@ -3,7 +3,10 @@
 #include "core/test_support.hpp"
 #include <atomic>
 #include <set>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 int main() {
@@ -43,5 +46,17 @@ int main() {
     return first==0?failure("first range"):Status{};
   });
   test_require(!failed && failed.error().message=="first range","a failure was lost");
+  // With no thread to be had, the caller does all the work.
+  const pid_t child=fork();
+  test_require(child>=0,"fork");
+  if (!child) {
+    const rlimit one{1,1};
+    setrlimit(RLIMIT_NPROC,&one);
+    std::atomic<size_t> visited{0};
+    const Status all=parallel_ranges(1000,1,[&](size_t first,size_t last)->Status { visited+=last-first; return {}; });
+    _exit(all && visited==1000 ? 0 : 1);
+  }
+  int status=0;
+  test_require(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status),"no new thread");
   return 0;
 }

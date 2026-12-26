@@ -27,6 +27,14 @@ int main() {
   std::ofstream(cg+"/memory.current")<<"82000\n";
   m=test_value(read());
   test_require(m.available()==16304 && m.cgroup==16304,"tightest remaining budget across ancestors");
+  // File cache the kernel would reclaim is not counted as used.
+  std::ofstream(cg+"/memory.stat")<<"anon 5\ninactive_file 20000\n";
+  test_require(test_value(read()).cgroup==36304,"reclaimable file cache of an ancestor");
+  std::ofstream(cg+"/memory.stat")<<"inactive_file 90000\n";
+  test_require(test_value(read()).cgroup==39936,"more file cache than the current charge");
+  std::ofstream(cg+"/memory.stat")<<"inactive_file x\n";
+  test_require(!read(),"unreadable file cache size");
+  std::filesystem::remove(cg+"/memory.stat",ec);
   std::ofstream(child+"/memory.current")<<"81920\n";
   test_require(test_value(read()).available()==0,"overcommitted group underflow");
   std::ofstream(child+"/memory.current")<<"bad\n";
@@ -37,6 +45,13 @@ int main() {
   std::ofstream(child+"/memory.usage_in_bytes")<<"1024\n";
   m=test_value(read());
   test_require(m.available()==m.host && m.cgroup==101376,"host bound, v1 memory controller");
+  // Version 1 gives the cache of the group and its descendants as total_inactive_file.
+  std::ofstream(child+"/memory.stat")<<"inactive_file 5\ntotal_inactive_file 1024\n";
+  test_require(test_value(read()).cgroup==102400,"reclaimable file cache, v1");
+  // No such file means no control groups; a file that cannot be opened is an error.
+  test_require(!test_value(memory_budget(dir+"/meminfo",dir+"/none",dir+"/mountinfo")).cgroup,"no control groups");
+  test_require(!memory_budget(dir+"/meminfo",dir+"/meminfo/cgroup",dir+"/mountinfo") &&
+      !memory_budget(dir+"/meminfo",dir+"/cgroup",dir+"/meminfo/mountinfo"),"unreadable group files");
   std::ofstream(dir+"/meminfo")<<"MemTotal: 123 kB\n";
   test_require(!read(),"missing MemAvailable");
   std::ofstream(dir+"/meminfo")<<"MemAvailable: 18446744073709551615 kB\n";

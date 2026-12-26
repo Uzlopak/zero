@@ -5,7 +5,6 @@
 #include <optional>
 #include <ostream>
 #include <string>
-#include <string_view>
 
 namespace zero {
 struct LoadingUpdate {
@@ -25,7 +24,6 @@ class LoadingProgress {
   LoadingProgress& operator=(const LoadingProgress&)=delete;
   static void begin(uint64_t bytes);
   static void advance(uint64_t bytes);
-  static void stage(std::string_view);
   static void ready();
  private:
   void emit();

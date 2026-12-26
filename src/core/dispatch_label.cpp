@@ -5,11 +5,7 @@
 
 namespace zero {
 namespace {
-// What the Arc 140T streams at most, measured on mains power (bytes per millisecond).
-constexpr double kPeakBytesPerMs=69.5e6;
-constexpr double kMemoryBound=70;   // percent of the peak
 constexpr double kImplausible=110;  // above it, the counted weight bytes cannot all have been read
-constexpr double kComputeBound=70;  // percent of the time the vector or matrix engines are busy
 
 std::string count(uint32_t value) { return value ? std::to_string(value) : "N/A"; }
 std::string dimensions(const std::array<uint32_t,3>& size) { return std::format("({},{},{})",size[0],size[1],size[2]); }
@@ -69,17 +65,5 @@ std::string dispatch_label(const DispatchStats& stats, const DispatchLaunch& lau
   label+=launch_lines(launch)+counter_lines(stats.counters);
   if (launch.beside) label+="<br/>no counters: runs beside others";
   return label;
-}
-
-double occupancy_percent(const DispatchLaunch& launch, const DeviceThreads& device) {
-  const uint64_t lanes=uint64_t(launch.block[0])*launch.block[1]*launch.block[2];
-  const uint64_t groups=uint64_t(launch.grid[0])*launch.grid[1]*launch.grid[2];
-  if (launch.indirect || !lanes || !launch.subgroup || !launch.registers || !device.cores) return -1;
-  const uint64_t threads=uint64_t(device.threads_per_core)*128/launch.registers;
-  const uint64_t each=(lanes+launch.subgroup-1)/launch.subgroup;
-  uint64_t per_core=threads/each;
-  if (launch.slm_bytes) per_core=std::min<uint64_t>(per_core,device.slm_bytes/launch.slm_bytes);
-  if (!per_core) return -1;
-  return 100.0*double(std::min(groups,per_core*device.cores)*each)/double(threads*device.cores);
 }
 }

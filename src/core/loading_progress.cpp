@@ -20,10 +20,6 @@ void LoadingProgress::advance(uint64_t bytes) {
   auto& s=current_->state_;
   s.completed+=std::min(bytes,s.total-s.completed); current_->emit();
 }
-void LoadingProgress::stage(std::string_view phase) {
-  if (!current_ || current_->state_.ready) return;
-  current_->state_.phase=phase; current_->emit();
-}
 void LoadingProgress::ready() {
   if (!current_) return;
   auto& s=current_->state_;

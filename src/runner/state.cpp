@@ -1,4 +1,4 @@
-#include "core/cache_trace.hpp"
+#include "runner/cache_trace.hpp"
 // Sequence checkpoints can retain an immutable device prefix. Files contain host rows only.
 #include "core/memory.hpp"
 #include "runner/disk_cache.hpp"

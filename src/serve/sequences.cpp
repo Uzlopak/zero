@@ -1,4 +1,4 @@
-#include "core/cache_trace.hpp"
+#include "runner/cache_trace.hpp"
 #include "core/memory.hpp"
 #include "serve/sequences.hpp"
 #include "serve/prefill_flight.hpp"

@@ -1,11 +1,13 @@
 #pragma once
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 
 namespace zero {
@@ -27,8 +29,10 @@ inline std::unexpected<Error> failure(std::string message,
 template<class T> [[nodiscard]] Result<T> parse_number(std::string_view text, std::string_view name) {
   T value{};
   const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),value);
-  if (text.empty() || error!=std::errc{} || end!=text.data()+text.size())
-    return failure("invalid "+std::string(name)+": "+std::string(text));
+  bool valid=!text.empty() && error==std::errc{} && end==text.data()+text.size();
+  // from_chars also reads "nan" and "inf", which no setting takes.
+  if constexpr (std::is_floating_point_v<T>) valid=valid && std::isfinite(value);
+  if (!valid) return failure("invalid "+std::string(name)+": "+std::string(text));
   return value;
 }
 

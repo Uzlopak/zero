@@ -21,8 +21,6 @@ int main() {
     LoadingProgress::begin(1000);
     LoadingProgress::advance(400);
     test_require(updates.back().completed==400 && updates.back().percent()==38,"loading byte progress incorrect");
-    LoadingProgress::stage("Preparing graphs");
-    test_require(updates.back().phase=="Preparing graphs" && updates.back().percent()==38,"loading phase reset progress");
     {
       LoadingProgress inner([](LoadingUpdate){});
       LoadingProgress::begin(1); LoadingProgress::ready();
@@ -53,8 +51,6 @@ int main() {
     test_require(midway.str().find("[###########-------------] 47% Loading weights")!=std::string::npos,
         "a later update is not drawn");
     LoadingProgress::advance(50);
-    LoadingProgress::stage("Half");
-    test_require(midway.str().find("95% Half")!=std::string::npos,"a new phase is not drawn at once");
   }
   std::ostringstream empty;
   {

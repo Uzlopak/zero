@@ -1,7 +1,7 @@
 #include "serve/prefill_flight.hpp"
 #include "serve/sequences.hpp"
 #include "serve/waiting_prefix.hpp"
-#include "core/cache_trace.hpp"
+#include "runner/cache_trace.hpp"
 #include <algorithm>
 
 namespace zero::serve {

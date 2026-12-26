@@ -1,5 +1,5 @@
 #pragma once
-#include "core/growth_guard.hpp"
+#include "runner/growth_guard.hpp"
 #include "runner/checkpoint_budget.hpp"
 
 namespace zero {

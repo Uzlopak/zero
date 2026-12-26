@@ -1,6 +1,6 @@
 #pragma once
-#include "core/decode_batch.hpp"
-#include "core/restore_selector.hpp"
+#include "runner/decode_batch.hpp"
+#include "runner/restore_selector.hpp"
 // The Qwen4 trunk on Level Zero; FP32 or NVFP4 KV, independent sequence state.
 // The CPU reads engram rows and optional expert misses. Sampling runs on the GPU.
 #include "model/config.hpp"

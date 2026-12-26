@@ -8,7 +8,8 @@ int main() {
   test_require(!test_value(PenaltyParams::create(0.5,0,1,-1)).enabled(),"zero window disables all");
   test_require(test_value(PenaltyParams::create(0.5,-1,0,0)).enabled(),"reward repeated tokens");
   test_require(test_value(PenaltyParams::create(1,INT32_MAX,-2,2)).enabled(),"inclusive limits");
-  for (double r:{0.,-1.,1e-80,1e99,double(INFINITY),double(NAN)})
+  test_require(bool(PenaltyParams::create(double(std::numeric_limits<float>::min()),64,0,0)),"smallest multiplier");
+  for (double r:{0.,-1.,1e-80,1e-39,1e99,double(INFINITY),double(NAN)})
     test_require(!PenaltyParams::create(r,64,0,0),"invalid repeat multiplier");
   for (double n:{-2.,1.1,2147483648.,double(NAN)})
     test_require(!PenaltyParams::create(1,n,0,0),"invalid window");

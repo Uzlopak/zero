@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <pthread.h>
 #include <thread>
 #include <vector>
 
@@ -16,19 +17,25 @@ Status parallel_ranges(size_t count, size_t grain, const std::function<Status(si
   const size_t each=count/pieces, extra=count%pieces;
   std::vector<Status> results(pieces);
   std::atomic<size_t> next{0};
-  const auto work=[&] {
+  auto work=[&] {
     for (size_t p=next++;p<pieces;p=next++) {
       const size_t first=p*each+std::min(p,extra);
       results[p]=fn(first,first+each+(p<extra));
     }
   };
-  {
-    std::vector<std::jthread> threads;
-    const size_t workers=std::min({most,pieces,max_workers?max_workers:most});
-    threads.reserve(workers-1);
-    for (size_t w=1;w<workers;++w) threads.emplace_back(work);
-    work();
+  using Work=decltype(work);
+  const size_t workers=std::min({most,pieces,max_workers?max_workers:most});
+  std::vector<pthread_t> threads;
+  threads.reserve(workers-1);
+  // std::thread ends the process without exceptions when no thread can be had; here the others do its share.
+  for (size_t w=1;w<workers;++w) {
+    pthread_t thread{};
+    if (pthread_create(&thread,nullptr,[](void* shared)->void* { (*static_cast<Work*>(shared))(); return nullptr; },&work))
+      break;
+    threads.push_back(thread);
   }
+  work();
+  for (const pthread_t thread:threads) pthread_join(thread,nullptr);
   for (Status& result:results)
     if (!result) return std::move(result);
   return {};

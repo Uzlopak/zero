@@ -11,6 +11,7 @@ stages:
     grid: [8192, 1, 1]
     group: [128, 1, 1]
     args: [normed, history, step, 1048576, 4, 2]
+    variants:
       block-messages: {grid: [8192, 1, 1], group: [128, 1, 1]}
       running-address: {grid: [8192, 1, 1], group: [128, 1, 1]}
       shipped-local-ids: {grid: [8192, 1, 1], group: [128, 1, 1]}

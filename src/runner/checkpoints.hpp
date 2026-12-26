@@ -2,9 +2,9 @@
 // Each checkpoint holds a full recurrent snapshot. Append-only KV rows
 // can share host segments or a single immutable device prefix.
 #include "core/status.hpp"
-#include "core/restore_selector.hpp"
-#include "core/checkpoint_metrics.hpp"
-#include "core/checkpoint_retention.hpp"
+#include "runner/restore_selector.hpp"
+#include "runner/checkpoint_metrics.hpp"
+#include "runner/checkpoint_retention.hpp"
 
 #include <functional>
 #include <memory>

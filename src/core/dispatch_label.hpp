@@ -3,6 +3,11 @@
 #include "core/dispatch_trace.hpp"
 
 namespace zero {
+// What the Arc 140T streams at most, measured on mains power (bytes per millisecond).
+inline constexpr double kPeakBytesPerMs=69.5e6;
+inline constexpr double kMemoryBound=70;   // percent of the peak: [MEM-BOUND]
+inline constexpr double kComputeBound=70;  // percent of the time the vector or matrix engines are busy: [COMPUTE-BOUND]
+
 // Means per run.
 struct DispatchStats {
   double ms=0, share=0, weight_bytes=0;

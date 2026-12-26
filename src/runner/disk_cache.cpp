@@ -1,5 +1,5 @@
 #include "runner/disk_cache_files.hpp"
-#include "core/cache_trace.hpp"
+#include "runner/cache_trace.hpp"
 
 #include <algorithm>
 #include <chrono>

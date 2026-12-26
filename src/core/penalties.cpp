@@ -11,7 +11,8 @@ constexpr std::array<std::string_view,4> names{
 }
 
 Result<PenaltyParams> PenaltyParams::create(double repeat,double window,double presence,double frequency) {
-  if (!(repeat>0 && repeat<=std::numeric_limits<float>::max()) || float(repeat)==0)
+  // A normal number: the reciprocal of a smaller one overflows FP32.
+  if (!(repeat>=std::numeric_limits<float>::min() && repeat<=std::numeric_limits<float>::max()))
     return failure("repeat_penalty must be a positive finite FP32 number");
   if (!(window>=-1 && window<=INT32_MAX && std::trunc(window)==window))
     return failure("repeat_last_n must be an integer from -1 to 2147483647");

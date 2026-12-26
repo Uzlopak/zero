@@ -1,7 +1,7 @@
 #include "runner/disk_cache.hpp"
 #include "runner/checkpoint_stream.hpp"
 #include "core/test_support.hpp"
-#include "core/cache_trace.hpp"
+#include "runner/cache_trace.hpp"
 
 #include <algorithm>
 #include <cstring>

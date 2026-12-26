@@ -1,6 +1,6 @@
 #pragma once
-#include "core/growth_trace.hpp"
-#include "core/growth_guard.hpp"
+#include "runner/growth_trace.hpp"
+#include "runner/growth_guard.hpp"
 // Qwen4 tensors in Level Zero device memory, repacked once at load into the
 // layouts the kernels read. Owns every buffer it returns: views into one arena of 2 MiB-paged
 // device memory (see ze_arena.hpp).

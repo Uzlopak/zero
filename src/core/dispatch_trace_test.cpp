@@ -30,6 +30,10 @@ void graph() {
       costs.at("embed_q5k").weight_bytes==8'000'000,"dispatch totals across replays");
   at(trace.mermaid("asr",42,0.5,"frames"),"asr: 42 frames, 0.500 s wall, 0.200 s GPU");
   test_require(text.starts_with("flowchart TD\n"),"a flowchart");
+  // The legend gives the rule the tags follow.
+  at(text,"70% of that or more (all counted traffic where there are counters, else weight_bw)");
+  at(text,"else COMPUTE-BOUND: compute or xmx of 70% or more");
+  at(text,"else LATENCY/LAUNCH-BOUND: gap no shorter than the run");
   at(text,"decode: 5 tokens, 0.500 s wall, 0.200 s GPU");
   at(text,"subgraph b0[\"batch 0: 2 submissions\"]");
   at(text,"subgraph b0s1[\"layer 0\"]");

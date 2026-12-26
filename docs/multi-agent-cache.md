@@ -237,7 +237,7 @@ a performance gate. A disk **prompt** cache is a separate variable in row 10.
 - Count host-to-device, device-to-host and device-to-device bytes, map and
   unmap calls, fills, waits and page copies. Compare bytes saved with work
   added in the consumer. Collect detailed counters in separate runs. Use
-  existing [checkpoint metrics](../src/core/checkpoint_metrics.hpp) where
+  existing [checkpoint metrics](../src/runner/checkpoint_metrics.hpp) where
   possible. Keep identities, token data and unbounded per-agent labels out
   of public metrics.
 

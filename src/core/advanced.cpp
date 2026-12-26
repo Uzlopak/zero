@@ -8,20 +8,19 @@ namespace zero {
 namespace {
 constexpr std::array<std::string_view,10> flags{"--typical","--typical-p","--xtc-probability","--xtc-threshold",
   "--dry-multiplier","--dry-base","--dry-allowed-length","--dry-penalty-last-n","--dry-sequence-breaker","--samplers"};
-constexpr std::array<std::string_view,5> order{"dry","top_k","min_p","typical_p","xtc"};
 [[nodiscard]] Result<std::vector<std::string>> parse_order(std::string_view list) {
   std::vector<std::string> result;
   for (;;) {
     const auto at=list.find_first_of(",;");
     auto name=list.substr(0,at);
     if (name=="typical") name="typical_p";
-    if (!std::ranges::contains(order,name) || std::ranges::contains(result,name))
+    if (!std::ranges::contains(default_sampler_order,name) || std::ranges::contains(result,name))
       return failure("unknown or repeated sampler: "+std::string(name));
     result.emplace_back(name);
     if (at==list.npos) break;
     list.remove_prefix(at+1);
   }
-  for (const auto name:order) if (!std::ranges::contains(result,name)) result.emplace_back(name);
+  for (const auto name:default_sampler_order) if (!std::ranges::contains(result,name)) result.emplace_back(name);
   return result;
 }
 }
@@ -38,9 +37,9 @@ Status AdvancedSampling::validate() const {
   if (dry_sequence_breakers.size()>64) return failure("at most 64 DRY sequence breakers are supported");
   for (const auto& breaker:dry_sequence_breakers)
     if (breaker.empty() || breaker.size()>256) return failure("DRY breakers must contain 1..256 bytes");
-  for (const auto name:order) if (std::ranges::count(samplers,name)!=1)
+  for (const auto name:default_sampler_order) if (std::ranges::count(samplers,name)!=1)
     return failure("samplers must specify each filter exactly once");
-  if (samplers.size()!=order.size()) return failure("invalid sampler list");
+  if (samplers.size()!=default_sampler_order.size()) return failure("invalid sampler list");
   return {};
 }
 bool is_advanced_flag(std::string_view flag) { return std::ranges::contains(flags,flag); }

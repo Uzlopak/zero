@@ -23,5 +23,6 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/rapidyaml.cpp" CONTENT
   "#define RYML_SINGLE_HDR_DEFINE_NOW\n#include <ryml.hpp>\n" @ONLY)
 add_library(rapidyaml STATIC "${CMAKE_BINARY_DIR}/rapidyaml.cpp")
 target_include_directories(rapidyaml SYSTEM PUBLIC "${ZERO_RAPIDYAML_DIR}")
-# Accept YAML separation by tabs as well as spaces. Exceptions remain disabled.
-target_compile_definitions(rapidyaml PUBLIC RYML_WITH_TAB_TOKENS)
+# Accept YAML separation by tabs as well as spaces. Exceptions remain disabled. The assertions stay on in every
+# build type: without them malformed input writes past the parser's buffers instead of reporting an error.
+target_compile_definitions(rapidyaml PUBLIC RYML_WITH_TAB_TOKENS RYML_USE_ASSERT=1)
