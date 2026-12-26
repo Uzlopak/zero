@@ -25,6 +25,7 @@ void keep() {
   test_require(!qwen4_draft_keep(p,2,0.35f),"the joint chance decays below the threshold");
   test_require(qwen4_draft_keep(p,2,0.25f),"a lower threshold keeps it");
   test_require(qwen4_draft_keep(p,2,0.f),"threshold 0 keeps every draft");
+  test_require(!qwen4_draft_keep(std::span(p).first(1),1,0.f),"a draft that was not made does not stay");
   // A middling first draft (0.43) is proposed, a poor one (0.14) is not.
   test_require(qwen4_draft_keep(std::vector<float>{0.6f},0,0.35f),"a middling first draft stays");
   test_require(!qwen4_draft_keep(std::vector<float>{0.25f},0,0.35f),"a poor first draft goes");
@@ -51,6 +52,11 @@ void threshold() {
   test_require(little.value()==0.35f,"one unlikely draft is not evidence");
   good.reset();
   test_require(good.value()==0.35f,"reset returns to the base");
+  // Old windows fade: a good start is forgotten after 60 rejected windows. Counted in full, it would still
+  // hold the floor.
+  for (int i=0;i<50;++i) good.observe(middling,3);
+  for (int i=0;i<60;++i) good.observe(middling,0);
+  test_require(good.value()==0.35f,"old windows decay, "+std::to_string(good.value()));
 }
 }
 int main() {

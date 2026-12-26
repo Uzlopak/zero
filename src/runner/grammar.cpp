@@ -1,5 +1,5 @@
 #include "runner/grammar.hpp"
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 
 #include <array>
 #include <limits>

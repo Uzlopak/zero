@@ -1,5 +1,5 @@
 #include "cli/gbnf.hpp"
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 #include "core/test_support.hpp"
 #include "runner/grammar.hpp"
 

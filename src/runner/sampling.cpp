@@ -1,5 +1,5 @@
 #include "runner/sampling.hpp"
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 
 namespace zero {
 Status qwen4_record_sample(ZeBatch& batch,const ZeKernel& kernel,const Qwen4SampleBuffers& b,uint32_t vocab,

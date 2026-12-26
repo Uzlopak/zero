@@ -21,8 +21,10 @@ Status Qwen4ZeVerify::joint_attn(ZeBatch& batch,const std::string& p,const ZeBuf
     return ZeArg(*buffers_.at(name),size_t(s.first)*row*4);
   };
   for(auto& s:segments_) {
-    ZERO_ASSIGN(keys,s.weights->cache(p+"keys"));ZERO_ASSIGN(values,s.weights->cache(p+"values"));
-    ZERO_ASSIGN(raw,s.weights->cache(p+"index_keys"));ZERO_ASSIGN(pooled,s.weights->cache(p+"index_pooled"));
+    ZERO_ASSIGN(keys,s.weights->cache(p+"keys"));
+    ZERO_ASSIGN(values,s.weights->cache(p+"values"));
+    ZERO_ASSIGN(raw,s.weights->cache(p+"index_keys"));
+    ZERO_ASSIGN(pooled,s.weights->cache(p+"index_pooled"));
     caches[s.first]={keys,values,pooled};
     if (s.weights->prefix()) {
       ZERO_ASSIGN(binding,s.weights->bind_prefix(batch,p,*keys,*values,kv));

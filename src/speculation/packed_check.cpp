@@ -52,7 +52,10 @@ using namespace zero;
       return failure("different continuation logits at "+std::to_string(i+1));
     ++i;
   }
-  std::cout<<(options.draft?"MTP":"DFlash2")<<" packed continuation logits identical\n";
+  // Without an accepted draft only plain steps were compared.
+  if (!gpu->accepted()) return failure("no draft was accepted; nothing was checked",ErrorCode::validation);
+  std::cout<<(options.draft?"MTP":"DFlash2")<<" packed continuation logits identical, "<<gpu->accepted()<<" of "
+           <<gpu->drafted()<<" drafts accepted\n";
   return {};
 }
 }

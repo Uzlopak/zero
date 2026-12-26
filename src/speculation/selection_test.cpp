@@ -1,5 +1,5 @@
 // Token-grid selection must preserve every scalar row's state, partials and draw.
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"

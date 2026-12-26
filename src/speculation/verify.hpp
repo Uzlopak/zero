@@ -9,7 +9,7 @@
 // and delta-net states can advance in the trunk.
 // Attention writes every token's keys and values: a rejected token's are overwritten when its position
 // comes again.
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 #include "model/config.hpp"
 #include "model/engram.hpp"
 #include "runner/kernel.hpp"
@@ -71,7 +71,16 @@ class Qwen4ZeVerify {
   Qwen4ZeVerify(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
       : width(tokens), context_(context), w_(weights), c_(config) {}
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
+  [[nodiscard]] Status record_delta_net(ZeBatch&, uint32_t layer);
+  [[nodiscard]] Status record_attention(ZeBatch&, uint32_t layer);
+  [[nodiscard]] Status record_experts(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_head(ZeBatch&);
+  // One dispatch of a loaded kernel, 128 lanes a group; project() is the Q8_0 projection of all `width` rows.
+  [[nodiscard]] Status dispatch(ZeBatch&,const char* kernel,std::array<uint32_t,3> grid,std::initializer_list<ZeArg>,
+      bool wait=true);
+  [[nodiscard]] Status project(ZeBatch&,const char* name,const ZeArg& x,const ZeArg& words,const ZeArg& scales,
+      const ZeArg& y,uint32_t k,uint32_t n,bool wait=true);
+  const ZeBuffer& buffer(const char* name) const { return *buffers_.at(name); }
   [[nodiscard]] Status joint_ple(ZeBatch&,const std::string&,const ZeBuffer& conv);
   [[nodiscard]] Status defer_gdn(ZeBatch&,const std::string&,const ZeBuffer& input,const ZeBuffer& mixed,
       const ZeBuffer& alpha,const ZeBuffer& history,const ZeBuffer& memory,const ZeBuffer& dt,const ZeBuffer& a);
@@ -123,4 +132,13 @@ class Qwen4ZeVerify {
   const char* ple_decoder_=nullptr;
   bool ran_=false, sampling_=false, constrained_=false;
 };
+
+// The drafts that stand after run() or run_joint(): `tokens` were the rows from `first` on, the selected token
+// and its drafts. Row t's choice is the token after row t's token, so draft t + 1 stands while every row before
+// it agrees.
+inline uint32_t qwen4_accepted(const Qwen4ZeVerify& verify, std::span<const uint32_t> tokens, uint32_t first=0) {
+  uint32_t accepted=0;
+  while (accepted+1<tokens.size() && verify.pick(first+accepted)==int32_t(tokens[accepted+1])) ++accepted;
+  return accepted;
+}
 }

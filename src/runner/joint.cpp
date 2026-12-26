@@ -34,6 +34,8 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
     if(!s||s->group_!=first->group_||s->failed_||s->profiling_!=first->profiling_||s->options_.trace||s->layers_!=s->c_.layers||input.pending>=s->c_.vocab||s->tokens_.size()>=s->positions_)
       return failure("incompatible or invalid decode sequence");
     for(size_t j=0;j<i;++j)if(steps[j].sequence==s)return failure("duplicate decode sequence");
+    // options.drafts caps the n-gram drafts too, unlike in a single step, which fills the widest verify trunk: the
+    // eight rows are shared here.
     const auto cap=s->draft_||s->dflash_||s->ngram_batch_?std::min(input.maximum,s->options_.drafts):0u;
     const auto count=1+std::min<uint32_t>(cap,uint32_t(s->positions_-s->tokens_.size()-1));
     const auto position=s->tokens_.size();
@@ -147,7 +149,7 @@ Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
       if (runs[i].grammar && s.synthetic_) return failure("synthetic acceptance cannot run constrained verification");
       if(runs[i].grammar) {ZERO_ASSIGN(n,verify.constrained_acceptance(uint32_t(i)));p.accepted=n;}
       else if(s.synthetic_) p.accepted=s.synthetic_->data<uint8_t>()[size_t(p.position)*8+kept];
-      else while(p.accepted<kept&&verify.pick(p.first+p.accepted)==int32_t(p.proposal.tokens[p.accepted+1]))++p.accepted;
+      else p.accepted=qwen4_accepted(verify,p.proposal.tokens,p.first);
       if(p.accepted>kept) return failure("invalid synthetic prefix");
       const auto pick=verify.pick(p.first+p.accepted);
       if(pick<0||uint32_t(pick)>=s.c_.vocab)return failure("invalid joint selected token",ErrorCode::validation);

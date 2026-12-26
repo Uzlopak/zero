@@ -51,9 +51,13 @@ Result<double> compare(const Qwen4Ze& gpu, const std::vector<std::vector<float>>
     worst=std::max(worst,largest/scale);
     if (std::getenv("ZERO_TAPS_VERBOSE")) {
       std::cout<<"  position "<<p<<":";
-      for (uint32_t s=0;s<targets.size();++s) {
+      const size_t hidden=got.size()/targets.size();
+      for (size_t s=0;s<targets.size();++s) {
         double big=0, mag=0;
-        for (size_t i=size_t(s)*2048;i<size_t(s+1)*2048;++i) { big=std::max(big,std::abs(double(got[i])-want[p][i])); mag=std::max(mag,std::abs(double(want[p][i]))); }
+        for (size_t i=s*hidden;i<(s+1)*hidden;++i) {
+          big=std::max(big,std::abs(double(got[i])-want[p][i]));
+          mag=std::max(mag,std::abs(double(want[p][i])));
+        }
         std::cout<<" "<<big/mag;
       }
       std::cout<<'\n';

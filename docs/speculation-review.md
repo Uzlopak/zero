@@ -117,3 +117,42 @@ attention during speculation. These are correctness runs, not timing runs.
 
 The other kernel tests, image input, constrained output, penalties and shared or paged KV were not run. A review
 cannot show that no bug is left.
+
+## Status
+
+Fixed on 2026-12-26, on `f5907667`. Line numbers above are those of the reviewed commit.
+
+| # | Fix |
+|---|-----|
+| B1 | A drafter whose block is shorter than the drafts per step is refused before anything is loaded. |
+| B2 | A verify step that fails for any reason before its commit takes its drafts out of the sequence and ends it. |
+| B3 | `GENERATE` must be a whole number. |
+
+Test gaps:
+
+- `qwen4_ze_speculation` is a new `ctest` test. It runs the whole engine on a synthetic Qwen4 (real geometry and
+  formats, random weights, 16 experts, 2,048 tokens) and compares the MTP block, the block with `ngram`, and
+  batched speculation with one-token decoding, greedy, sampled and penalized.
+- `packed_check` fails when no draft is accepted, and `dflash_check` refuses `ROUNDS` 0.
+- The draft rule test covers the decay and the index bound.
+- DFlash 2 and constrained output are still not run by `ctest`: the synthetic model has no drafter and no
+  vocabulary of text. B2 has no test, as the grammar count only fails on a device fault.
+
+Code smells:
+
+- `verify.cpp`, `verify_record.cpp` and `draft.cpp` are split; `record_layer` is one function per mixer.
+- `model_sampler` moved from `src/cli` to `src/runner`.
+- `ngram_draft` clamps its limit to the ids its buffer holds (the new test drafts from a 30-token repeat).
+- The acceptance rule is one function, `qwen4_accepted`, and `joint.cpp` says why a batched step drafts fewer
+  `ngram` tokens.
+- A step refused before it runs gives the MTP block its position back.
+- `propose.cpp` and the joint verifier have one statement a line, `ZERO_TAPS_VERBOSE` takes the hidden size from
+  the taps, and only `ZERO_ZE_ROUTES=1` turns the route log on.
+- `docs/server.md` no longer says that a step is one submission; its paragraph also named two flags that no longer
+  exist.
+
+Not changed: **draft acceptance stays on the CPU**, open as noted above.
+
+Checked: the new test fails with each of B1, the `ngram` clamp, the penalty rewind, the returned draws or the
+acceptance rule broken. On the real model, `packed_check` (MTP and DFlash 2) and `qwen4_joint_check` (NVFP4; MTP
+with grammar and penalties, and DFlash 2) give identical tokens and logits.

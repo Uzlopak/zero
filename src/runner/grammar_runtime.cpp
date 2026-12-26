@@ -1,6 +1,6 @@
 #include "runner/ze.hpp"
 #include "runner/shared.hpp"
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 
 namespace zero {
 Status Qwen4Ze::set_filters(const SamplingFilters& filters,const Tokenizer* tokenizer) {

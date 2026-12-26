@@ -4,7 +4,7 @@
 #include "runner/ze.hpp"
 #include "runner/expert_reader.hpp"
 #include "runner/shared.hpp"
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 #include "runner/sampling.hpp"
 #include <iostream>
 

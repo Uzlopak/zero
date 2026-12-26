@@ -78,7 +78,7 @@ target_sources(zero_core PRIVATE
   src/core/loading_progress.cpp src/core/terminal.cpp src/core/file_read.cpp src/core/memory.cpp src/format/gguf_read.cpp
   src/core/startup_trace.cpp src/core/dispatch_trace.cpp src/core/dispatch_label.cpp src/text/tokenizer.cpp src/text/tokenizer_pretokenize.cpp src/text/jinja.cpp src/text/jinja_time.cpp
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
-  src/format/safetensors.cpp src/core/parallel.cpp src/format/read_ahead.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/preset.cpp src/cli/options.cpp src/cli/model_sampler.cpp
+  src/format/safetensors.cpp src/core/parallel.cpp src/format/read_ahead.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/preset.cpp src/cli/options.cpp src/runner/model_sampler.cpp
   src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp
   src/model/config.cpp src/model/vision.cpp src/model/vision_cache_identity.cpp src/model/projector.cpp
   src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
@@ -768,7 +768,7 @@ add_test(NAME chat_session COMMAND chat_session_test)
 add_executable(chat_turn_test src/cli/chat_turn_test.cpp src/cli/chat_session.cpp)
 target_link_libraries(chat_turn_test PRIVATE zero_core)
 add_test(NAME chat_turn COMMAND chat_turn_test)
-add_executable(model_sampler_test src/cli/model_sampler_test.cpp)
+add_executable(model_sampler_test src/runner/model_sampler_test.cpp)
 target_link_libraries(model_sampler_test PRIVATE zero_core)
 add_test(NAME model_sampler COMMAND model_sampler_test)
 add_executable(qwen4_sampling_test src/runner/sampling_test.cpp src/runner/sampling.cpp)
@@ -1138,9 +1138,9 @@ add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file
     src/runner/checkpoint_file.cpp src/runner/checkpoint_stream.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_pair.cpp src/runner/prefill_record.cpp
-  src/runner/prefill_adjacent.cpp src/speculation/draft.cpp
+  src/runner/prefill_adjacent.cpp src/speculation/draft.cpp src/speculation/draft_record.cpp
   src/speculation/mtp_prefill.cpp src/speculation/mtp_cache.cpp
-  src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/propose_joint.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/gdn_pending.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/speculation/follow.cpp src/layers/screen.cpp
+  src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/propose_joint.cpp src/speculation/verify.cpp src/speculation/verify_run.cpp src/speculation/verify_record.cpp src/speculation/verify_record_mix.cpp src/speculation/verify_record_experts.cpp src/speculation/verify_head.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/gdn_pending.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/speculation/follow.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 target_sources(qwen4_ze PRIVATE src/runner/fit.cpp src/runner/fit_model.cpp src/cli/fit.cpp)
@@ -1311,6 +1311,10 @@ add_executable(qwen4_ze_dflash_check src/speculation/dflash_check.cpp)
 target_link_libraries(qwen4_ze_dflash_check PRIVATE qwen4_ze zero_dflash2_reference qwen4_reference)
 add_executable(qwen4_ze_dflash_accept src/speculation/dflash_accept.cpp)
 target_link_libraries(qwen4_ze_dflash_accept PRIVATE qwen4_ze)
+zero_refuses(qwen4_ze_dflash_accept_generate "bad GENERATE"
+    qwen4_ze_dflash_accept /nonexistent /nonexistent /nonexistent /nonexistent 64x /nonexistent)
+zero_refuses(qwen4_ze_dflash_check_rounds "ROUNDS must be at least 1"
+    qwen4_ze_dflash_check /nonexistent /nonexistent /nonexistent /nonexistent 0 1)
 target_link_libraries(zero PRIVATE qwen4_ze)
 
 add_executable(ngram_ze_test src/speculation/ngram_ze_test.cpp)
@@ -1464,9 +1468,16 @@ endif()
 
 include(cmake/TestRuntime.cmake)
 
+# The whole engine on a synthetic model: every speculative path against one-token decoding.
+add_executable(qwen4_ze_speculation_test src/speculation/engine_test.cpp)
+target_link_libraries(qwen4_ze_speculation_test PRIVATE qwen4_ze)
+add_test(NAME qwen4_ze_speculation COMMAND qwen4_ze_speculation_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_speculation PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+
 # zero loads its kernels from ze/ next to it at run time: building it alone must assemble every runtime kernel.
 get_property(ze_kernels GLOBAL PROPERTY zero_ze_kernels)
 add_dependencies(zero ${ze_kernels})
+add_dependencies(qwen4_ze_speculation_test ${ze_kernels})
 foreach(tool IN ITEMS vision_check vision_quality_test vision_inference_bench vision_capture_decode
     vision_prepare_bench vision_codecs_test vision_native_handoff_test vision_native_handoff
     vision_native_handoff_pipeline vision_native_handoff_capture)

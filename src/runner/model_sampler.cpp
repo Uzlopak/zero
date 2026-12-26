@@ -1,4 +1,4 @@
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 
 #include <algorithm>
 #include <cmath>

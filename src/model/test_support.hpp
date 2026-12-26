@@ -1,13 +1,16 @@
 // Small GGUF files of a Qwen4, written for the config, tensor and engram tests.
 #pragma once
 #include "format/gguf.hpp"
+#include "format/gguf_decode.hpp"
 #include "core/test_support.hpp"
 
 #include <array>
 #include <bit>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
+#include <span>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -19,11 +22,16 @@ template<class T> void put(std::string& out, T value) {
 }
 inline void text(std::string& out, std::string_view s) { put(out,uint64_t(s.size())); out+=s; }
 struct Tensor { std::string name; std::vector<uint64_t> shape; uint32_t type=0; };
+// The payload's size in the tensor's format; a made-up format, or part of a block, takes four bytes a value.
 inline uint64_t bytes(const Tensor& t) {
   uint64_t n=1; for (auto d:t.shape) n*=d;
-  return t.type==8?n/32*34:n*4;
+  const auto packed=gguf_row_bytes(GgufType(t.type),n);
+  return packed?*packed:n*4;
 }
-inline std::string write(const std::string& metadata, uint64_t count, const std::vector<Tensor>& tensors) {
+// Fills a tensor's payload, which is otherwise zero.
+using TensorFill=std::function<void(const Tensor&, std::span<uint8_t>)>;
+inline std::string write(const std::string& metadata, uint64_t count, const std::vector<Tensor>& tensors,
+                         const TensorFill& fill={}) {
   std::string out="GGUF";
   put(out,uint32_t(3)); put(out,uint64_t(tensors.size())); put(out,count); out+=metadata;
   uint64_t at=0;
@@ -34,7 +42,12 @@ inline std::string write(const std::string& metadata, uint64_t count, const std:
     at+=(bytes(t)+31)/32*32;
   }
   out.resize((out.size()+31)/32*32,'\0');
+  size_t data=out.size();
   out.append(at,'\0');
+  for (const auto& t:tensors) {
+    if (fill) fill(t,{reinterpret_cast<uint8_t*>(out.data())+data,size_t(bytes(t))});
+    data+=(bytes(t)+31)/32*32;
+  }
   static int serial=0;
   const auto path="/tmp/zero-qwen4-"+std::to_string(getpid())+"-"+std::to_string(serial++)+".gguf";
   std::ofstream file(path,std::ios::binary);
@@ -103,7 +116,7 @@ inline MetadataValue metadata_real(uint32_t type, double value) {
 struct Model { std::map<std::string,uint32_t> changed{}; std::string arch="qwen4exp"; uint16_t shard=0; uint32_t shard_type=2;
     std::vector<uint64_t> head_sizes{11,13,17,19};
     std::map<std::string,MetadataValue> metadata{}; std::vector<std::string> omitted{}; };
-inline std::string model(const Model& m, const std::vector<Tensor>& tensors) {
+inline std::string model(const Model& m, const std::vector<Tensor>& tensors, const TensorFill& fill={}) {
   std::map<std::string,uint32_t> fields{{"embedding_length",128},{"block_count",5},{"nextn_predict_layers",1},
       {"context_length",1024},{"attention.head_count",2},{"attention.head_count_kv",1},{"attention.key_length",32},
       {"attention.value_length",32},{"rope.dimension_count",8},{"expert_count",4},{"expert_used_count",2},
@@ -131,6 +144,6 @@ inline std::string model(const Model& m, const std::vector<Tensor>& tensors) {
   for (const auto& name:m.omitted) metadata.erase(name);
   std::string out;
   for (const auto& [name,value]:metadata) { text(out,name); put(out,value.type); out+=value.bytes; }
-  return write(out,metadata.size(),tensors);
+  return write(out,metadata.size(),tensors,fill);
 }
 }

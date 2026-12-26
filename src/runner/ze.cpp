@@ -8,7 +8,7 @@
 #include "model/tensors.hpp"
 #include "dflash2/model.hpp"
 #include "core/loading_progress.hpp"
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 #include "runner/shared.hpp"
 
 #include <algorithm>
@@ -51,13 +51,17 @@ Qwen4Ze::Qwen4Ze(const GgufFile& file, const Qwen4Engram& engram, Qwen4Config co
 Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwen4Engram& engram,
     const std::string& directory, const Qwen4ZeOptions& requested) {
   Qwen4ZeOptions options=requested;
-  ZERO_ASSIGN(identity,checkpoint_source_identity(file.descriptor(),engram.file().descriptor(),options.dflash2));
   if (!options.dflash2.empty()) {   // the drafter names the layers whose taps it reads
     Dflash2Config drafter;
     ZERO_CHECK(dflash2_read_config(options.dflash2+"/config.json",drafter));
+    // Its path has block - 1 tokens, and a step takes up to options.drafts of them.
+    if (options.drafts>=drafter.block)
+      return failure("Qwen4: the DFlash 2 drafter drafts at most "+std::to_string(drafter.block?drafter.block-1:0)+
+          " tokens a step; lower --spec-draft-n-max",ErrorCode::unsupported);
     options.taps=drafter.targets;
     if (options.draft) return failure("Qwen4: the MTP block and the DFlash 2 drafter are exclusive");
   }
+  ZERO_ASSIGN(identity,checkpoint_source_identity(file.descriptor(),engram.file().descriptor(),options.dflash2));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_CHECK(qwen4_check_tensors(file,config));
   ZERO_ASSIGN(ple_bytes,gguf_row_bytes(engram.type(),config.hidden));

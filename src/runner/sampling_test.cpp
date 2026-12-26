@@ -1,7 +1,7 @@
 #include "runner/sampling.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 
 #include <algorithm>
 #include <bit>

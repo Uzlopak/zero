@@ -75,12 +75,14 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending,uint32_t maxim
     ZERO_ASSIGN(token,selected());
     return std::vector<uint32_t>{uint32_t(token)};
   }
-  return verify_drafts(row_tokens,position,chances);
+  auto known=verify_drafts(row_tokens,position,chances);
+  // A step refused before it ran leaves the sequence where it was: the block takes this position again.
+  if (!known && !failed_) draft_position_=uint32_t(position)-1;
+  return known;
 }
 
 Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>& row_tokens, size_t position,
                                                     const std::vector<float>& chances) {
-  const auto failed=[&](Status status) { failed_=!status; return status; };
   const uint32_t kept=uint32_t(row_tokens.size()-1), width=kept+1;
   ZERO_CHECK(weights_->prepare_write(position,position+width));
   auto* graph=verify_[width-2].get();
@@ -90,6 +92,8 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
   }
   Qwen4ZeVerify& verify=*graph;
   last_verify_=&verify;
+  Qwen4ZeGrammar* grammar=grammar_select_ && grammar_ && grammar_->enabled()?grammar_.get():nullptr;
+  if (grammar && synthetic_) return failure("synthetic acceptance cannot run constrained verification");
   // The draws of the rows, in sequence order.
   std::vector<SampleParams> draws;
   std::vector<double> row_draw;
@@ -99,6 +103,15 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
       ZERO_ASSIGN(params,sample_params(temperature_,top_p_,row_draw.back()));
       draws.push_back(params);
     }
+  // Until the commit the sequence holds drafts the model has not produced: a failure on the way takes them out
+  // again and ends the sequence.
+  struct Unverified {
+    std::vector<uint32_t>& tokens;
+    size_t position;
+    bool& failed;
+    bool committed=false;
+    ~Unverified() { if (!committed) { tokens.resize(position); failed=true; } }
+  } unverified{tokens_,position,failed_};
   tokens_.insert(tokens_.end(),row_tokens.begin(),row_tokens.end());
   // Each token's engram rows depend on the tokens before it; the host reads them while the GPU runs the
   // layers before the engram.
@@ -111,39 +124,27 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
     }
     return {};
   };
-  Qwen4ZeGrammar* grammar=grammar_select_ && grammar_ && grammar_->enabled()?grammar_.get():nullptr;
-  if (grammar && synthetic_) {
-    tokens_.resize(position);
-    return failure("synthetic acceptance cannot run constrained verification");
-  }
-  auto penalties=penalty_history(width);
-  if (!penalties) {
-    tokens_.resize(position);
-    ZERO_CHECK(failed(std::unexpected(penalties.error())));
-  }
-  if (const Status ran=verify.run(row_tokens,uint32_t(position),read_rows,draws,profiling_?&profile_:nullptr,grammar,*penalties);!ran) {
-    tokens_.resize(position);
-    ZERO_CHECK(failed(ran));
-  }
-  if (activity_) ZERO_CHECK(failed(collect_experts(width,0)));
+  ZERO_ASSIGN(penalties,penalty_history(width));
+  ZERO_CHECK(verify.run(row_tokens,uint32_t(position),read_rows,draws,profiling_?&profile_:nullptr,grammar,penalties));
+  if (activity_) ZERO_CHECK(collect_experts(width,0));
   // Row t's choice is the token after row t's token: draft t + 1 stands while every row before agrees.
   std::vector<uint32_t> picks;
   uint32_t accepted=0;
   if (grammar) {
     ZERO_ASSIGN(prefix,verify.constrained_acceptance()); accepted=prefix;
     const int32_t pick=verify.pick(accepted);
-    if (pick<0 || uint32_t(pick)>=c_.vocab) ZERO_CHECK(failed(failure("Qwen4: invalid constrained logits",ErrorCode::validation)));
+    if (pick<0 || uint32_t(pick)>=c_.vocab) return failure("Qwen4: invalid constrained logits",ErrorCode::validation);
     picks.resize(width); picks[accepted]=uint32_t(pick);
   } else {
     for (uint32_t t=0;t<width;++t) {
       const int32_t pick=verify.pick(t);
-      if (pick<0) ZERO_CHECK(failed(failure("Qwen4: invalid or empty logits",ErrorCode::validation)));
+      if (pick<0) return failure("Qwen4: invalid or empty logits",ErrorCode::validation);
       picks.push_back(uint32_t(pick));
     }
     // Benchmark-only GPU table indexed by absolute position and offered draft count.
     if (synthetic_) accepted=synthetic_->data<uint8_t>()[position*8+kept];
-    else while (accepted<kept && picks[accepted]==row_tokens[accepted+1]) ++accepted;
-    if (accepted>kept) ZERO_CHECK(failed(failure("invalid synthetic prefix",ErrorCode::validation)));
+    else accepted=qwen4_accepted(verify,row_tokens);
+    if (accepted>kept) return failure("invalid synthetic prefix",ErrorCode::validation);
   }
   drafts_+=kept;
   hits_+=accepted;
@@ -151,12 +152,18 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
   if (draft_block_) threshold_.observe(chances,accepted);
   // The rejected drafts leave the sequence; their rows' draws go to the next tokens, in order.
   tokens_.resize(position+1+accepted);
-  if (*penalties) (*penalties)->rewind(tokens_.size());
+  if (penalties) penalties->rewind(tokens_.size());
   // They go in front of any draws left over from a wider step: a narrower step may not have used them all.
   if (row_draw.size()>accepted+1) pending_draws_.insert(pending_draws_.begin(),row_draw.begin()+accepted+1,row_draw.end());
-  ZERO_CHECK(failed(verify.commit(accepted+1,profiling_?&profile_:nullptr)));
+  ZERO_CHECK(verify.commit(accepted+1,profiling_?&profile_:nullptr));
+  unverified.committed=true;
   // A rejected draft's keys and values stay in the block's caches until its position comes again.
-  if (draft_block_) ZERO_CHECK(failed(follow_accepted(std::span(row_tokens).subspan(1,accepted),verify,0)));
+  if (draft_block_) {
+    if (const Status followed=follow_accepted(std::span(row_tokens).subspan(1,accepted),verify,0);!followed) {
+      failed_=true;
+      return std::unexpected(followed.error());
+    }
+  }
   std::vector<uint32_t> known(row_tokens.begin()+1,row_tokens.begin()+1+accepted);
   known.push_back(picks[accepted]);
   *state_.data<int32_t>()=int32_t(known.back());

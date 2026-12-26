@@ -4,7 +4,7 @@
 #include "reference/base/grammar.hpp"
 #include "text/tokenizer.hpp"
 #include "format/gguf.hpp"
-#include "cli/model_sampler.hpp"
+#include "runner/model_sampler.hpp"
 #include "core/test_support.hpp"
 
 #include <algorithm>

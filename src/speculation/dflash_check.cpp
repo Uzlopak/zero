@@ -24,6 +24,7 @@ Result<uint32_t> number(const char* text) {
 Status run(int argc, char** argv) {
   if (argc<7) return failure("usage: qwen4_ze_dflash_check MODEL ENGRAM KERNEL_DIR DRAFTER_DIR ROUNDS TOKEN...");
   ZERO_ASSIGN(rounds,number(argv[5]));
+  if (!rounds) return failure("ROUNDS must be at least 1");
   std::vector<uint32_t> prompt;
   for (int i=6;i<argc;++i) { ZERO_ASSIGN(t,number(argv[i])); prompt.push_back(t); }
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));

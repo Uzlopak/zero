@@ -670,16 +670,16 @@ Schema compilation happens once per request on the CPU. Vocabulary masks and
 grammar-state updates run on the GPU, including accepted MTP prefixes; completed
 results receive a final CPU schema check.
 
-With `--draft`, proposing, checking, accepting and committing run in one GPU submission;
-the host reads the resulting tokens. It applies at every temperature: each checked position is
-selected as a plain step would select it, and the step stops at the first that differs from the
-guess. It pays off when many guesses are right, and can be slower than plain decoding otherwise.
-`--spec-draft-n-max N` sets the guesses per step, from 1 to 7 (default 3), as in llama.cpp.
-`--spec-draft-p-min P` (0 to 1, default 0) stops guessing before a token less probable than P,
-and `--spec-draft-n-min N` (default 0) discards fewer than N guesses. Both were slower than the
-defaults in tests on Arc 140T.
-Proposals come from a 2-bit copy of the output head whose close candidates are rescored
-exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
+With `--draft` the GPU guesses, then checks the guesses in one trunk pass and commits the
+accepted ones, each in its own submission. Between them the host compares the GPU's picks with
+the guesses (with a schema the GPU counts them). It applies at every temperature: each checked
+position is selected as a plain step would select it, and the step stops at the first that
+differs from the guess. It pays off when many guesses are right, and can be slower than plain
+decoding otherwise.
+`--spec-draft-n-max N` sets the guesses per step, as in llama.cpp: 1 to 3 (default 3) with the
+MTP block, 1 to 7 with `--model-draft`.
+The MTP block's proposals come from a 2-bit copy of the output head whose close candidates are
+rescored exactly; it takes about 0.17 GB of extra memory.
 
 ## Behaviour
 

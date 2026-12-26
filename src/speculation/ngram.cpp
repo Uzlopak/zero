@@ -35,6 +35,7 @@ Result<std::vector<uint32_t>> Qwen4Ze::ngram_draft(uint32_t pending, uint32_t li
   std::copy(tokens_.begin(),tokens_.end(),history);
   history[tokens_.size()]=pending;
   uint32_t* params=ngram_params_->data<uint32_t>();
+  limit=std::min(limit,Qwen4ZeVerify::max_width);   // the ids ngram_out_ holds
   params[0]=uint32_t(tokens_.size()+1), params[1]=options_.ngram, params[2]=limit;
   ZERO_CHECK(ngram_batch_->run());
   const uint32_t* out=ngram_out_->data<uint32_t>();
@@ -63,7 +64,12 @@ Result<std::optional<std::vector<uint32_t>>> Qwen4Ze::speculate_ngram(uint32_t p
   }
   std::vector<uint32_t> row_tokens{pending};
   row_tokens.insert(row_tokens.end(),found.begin(),found.end());
-  ZERO_ASSIGN(known,verify_drafts(row_tokens,position,{}));
-  return std::optional<std::vector<uint32_t>>{std::move(known)};
+  auto known=verify_drafts(row_tokens,position,{});
+  if (!known) {
+    // As in speculate(): a step refused before it ran gives the block its position back.
+    if (!failed_ && draft_block_) draft_position_=uint32_t(position)-1;
+    return std::unexpected(known.error());
+  }
+  return std::optional<std::vector<uint32_t>>{std::move(*known)};
 }
 }

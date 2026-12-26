@@ -31,7 +31,8 @@ Status run(int argc, char** argv) {
   if (argc<7) return failure("usage: qwen4_ze_dflash_accept MODEL ENGRAM KERNEL_DIR DRAFTER_DIR GENERATE PROMPT_FILE...");
   uint32_t generate=0;
   const std::string_view count=argv[5];
-  if (std::from_chars(count.data(),count.data()+count.size(),generate).ec!=std::errc{} || generate<8) return failure("bad GENERATE");
+  const auto [end,error]=std::from_chars(count.data(),count.data()+count.size(),generate);
+  if (error!=std::errc{} || end!=count.data()+count.size() || generate<8) return failure("bad GENERATE");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
@@ -63,6 +64,7 @@ Status run(int argc, char** argv) {
       std::vector<uint32_t> path;
       std::vector<float> confidence;
       ZERO_CHECK(gpu->dflash_path(tokens[i],path,confidence));
+      if (path.size()<drafts) return failure("this study needs a drafter block of at least 8");
       uint32_t prefix=0;
       while (prefix<drafts && path[prefix]==tokens[i+1+prefix]) ++prefix;
       for (uint32_t w=1;w<=drafts+1;++w) sum[w]+=std::min(prefix,w-1)+1;
