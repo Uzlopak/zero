@@ -112,9 +112,10 @@ if(ZERO_BUILD_QWEN_VL_TESTS)
 endif()
 
 include(cmake/QwenAsr.cmake)
+# The WAV reader needs no model or GPU, so it is tested in every build.
+zero_media_test(qwen_asr_wav_file audio/wav_file qwen_asr_validation)
+zero_media_test(qwen_asr_wav audio/wav qwen_asr_validation)
 if(ZERO_BUILD_QWEN_ASR_TESTS)
-  zero_media_test(qwen_asr_wav_file audio/wav_file qwen_asr_validation)
-  zero_media_test(qwen_asr_wav audio/wav qwen_asr_validation)
   zero_media_test(qwen_asr_cli cli/asr qwen_asr_validation)
   foreach(check IN ITEMS config weights feature_constants feature_compare stem_layout tokenizer output chunks stream stream_windows)
     zero_media_test(qwen_asr_${check} qwen-asr/${check} qwen_asr_validation)

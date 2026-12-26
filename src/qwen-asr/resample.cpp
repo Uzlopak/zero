@@ -28,8 +28,7 @@ int16_t sample_at(std::span<const uint8_t> bytes, size_t index) {
 }
 }
 Status resample_pcm16_into(const audio::Pcm16View& input, std::span<float> output, size_t block_frames) {
-  if (input.sample_rate < 8000 || input.sample_rate > 192000 ||
-      (input.channels != 1 && input.channels != 2) || input.stride != input.channels * 2 ||
+  if (!audio::supported_pcm(input.sample_rate, input.channels) || input.stride != input.channels * 2 ||
       !input.frames || !block_frames || size_t(input.frames) > input.bytes.size() / input.stride ||
       size_t(input.frames) * input.stride != input.bytes.size())
     return failure("invalid PCM16 resampling input", ErrorCode::validation);
@@ -95,8 +94,8 @@ Status resample_pcm16_into(const audio::Pcm16View& input, std::span<float> outpu
 }
 Result<std::vector<float>> resample_pcm16(const audio::Pcm16View& input, size_t max_output_samples,
                                           size_t block_frames) {
-  if(input.sample_rate<8000 || input.sample_rate>192000 || !input.frames || !block_frames ||
-     (input.channels!=1 && input.channels!=2) || input.stride!=input.channels*2 ||
+  if(!audio::supported_pcm(input.sample_rate,input.channels) || !input.frames || !block_frames ||
+     input.stride!=input.channels*2 ||
      size_t(input.frames)>input.bytes.size()/input.stride || size_t(input.frames)*input.stride!=input.bytes.size())
     return failure("invalid PCM16 resampling input",ErrorCode::validation);
   const uint64_t count=(uint64_t(input.frames)*16000+input.sample_rate-1)/input.sample_rate;
