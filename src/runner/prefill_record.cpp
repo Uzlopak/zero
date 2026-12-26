@@ -56,8 +56,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
 
   constexpr uint32_t high_words=0x80000000u;
   // BF16 y = W x over the chunk, 64 rows by four tokens per group.
-  // Its slices stay in order, so each keeps its activations cached; `wait` is for the last.
-  const auto project=[&](const ZeArg& x, const ZeBuffer& weight, const ZeBuffer& y, uint32_t n, bool wait=true)->Status {
+  // Its slices stay in order, so each keeps its activations cached; `wait` is for the last. In a recording that serves
+  // any length the slices run from `from` live tokens on.
+  const auto project=[&](const ZeArg& x, const ZeBuffer& weight, const ZeBuffer& y, uint32_t n, bool wait=true,
+                         uint32_t from=0)->Status {
     // The compact router reads BF16 directly and matches the prompt kernel's SIMD16 reduction.
     if (live==1 && hidden%128==0)
       return add("moe_router_block",{(n+15)/16,1,1},128,{x,weight,y,u(hidden),u(n|high_words)},wait);
@@ -65,7 +67,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     // A slice's activations (FP32) and one row tile of the weights stay cached while the slice runs.
     for (uint32_t at=0;at<m;at+=512u) {
       const uint32_t slice=std::min<uint32_t>(m-at,512u);
-      spread({.axis=0,.per=4,.at=at,.rows=512});
+      spread({.axis=0,.per=4,.at=at,.rows=512,.from=from});
       ZERO_CHECK(add("dense_bf16_prefill",{(slice+3)/4,(n+63)/64,1},64,{ZeArg(*x.buffer(),x.offset()+size_t(at)*hidden*4),weight,
           ZeArg(y,size_t(at)*n*4),u(slice),u(hidden),u(n)},wait || at+slice<m));
     }
@@ -457,9 +459,17 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       ZERO_CHECK(add("moe_router_decode",{17,1,1},128,
           {buffer("mixed"),*router,*shared_row,buffer("logits"),buffer("gate_sum")}));
     } else {
-      spread({.axis=1,.per=8});
-      ZERO_CHECK(add("moe_router_batch",{(n+15)/16,m/8,1},128,
-          {buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(router_rows),u(n)},false));
+      // On 16-bit router rows the prompt projection adds in moe_router_batch's order. From 16 tokens it is the faster
+      // one, about twice from 64. A recording that serves any length holds both, and the live tokens start one of them.
+      constexpr uint32_t dense_router_from=16;
+      const bool dense_router=(router_rows&high_words) && hidden%64==0;
+      if (!dense_router || (live>1 && live<dense_router_from) || batch.follows_rows()) {
+        spread({.axis=1,.per=8,.below=dense_router?dense_router_from:UINT32_MAX});
+        ZERO_CHECK(add("moe_router_batch",{(n+15)/16,m/8,1},128,
+            {buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(router_rows),u(n)},false));
+      }
+      if (dense_router && (live==1 || live>=dense_router_from))
+        ZERO_CHECK(project(buffer("mixed"),*router,buffer("logits"),n,false,dense_router_from));
       // One row per token with a stride of 16 floats, as moe_sum reads it.
       spread({.axis=1,.per=8});
       ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,

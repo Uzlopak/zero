@@ -35,7 +35,7 @@ experts, no drafting and one sequence, as recorded by
 | # | Kernel | Purpose |
 |---:|---|---|
 | 1 | `hc_pack` | RMS norms of the residual; below 128 tokens also x·w, packed for `hc_down_prefill`. Only layers 0 and 1: later layers get this from the end of the previous layer |
-| 2 | `hc_down_prefill`, from 128 tokens `hc_down_prefill_long` | Hyper-connection down projection. The long one reads the residual and the norm weights itself |
+| 2 | `hc_down_prefill`, from 128 tokens `hc_down_prefill_long` | Hyper-connection down projection. Both read the residual and the norm weights themselves |
 
 ### DeltaNet, 30 layers (all except 3, 7, 11 … 39)
 
@@ -73,10 +73,10 @@ token.
 
 | # | Kernel | Purpose |
 |---:|---|---|
-| 1 | `hc_pack` | Add the attention output to the residual, RMS norms; packed below 128 tokens only |
-| 2 | `hc_down_prefill`, from 128 tokens `hc_down_prefill_long` | Hyper-connection down projection. The long one reads the residual and the norm weights itself |
+| 1 | `hc_pack` | Add the attention output to the residual, RMS norms |
+| 2 | `hc_down_prefill`, from 128 tokens `hc_down_prefill_long` | Hyper-connection down projection. Both read the residual and the norm weights themselves |
 | 3 | `hc_up_mix_batch16` | Up projection and stream mix |
-| 4 | `moe_router_batch` ×2 | Router logits, then the shared expert's gate |
+| 4 | `dense_bf16_prefill` (below 16 tokens `moe_router_batch`), then `moe_router_batch` | Router logits, then the shared expert's gate |
 | 5 | `moe_top` | Pick 8 of 256 experts per token |
 | 6 | `moe_group` | List the tokens of each expert |
 | 7 | `q16_pack` | Pack the shared expert's input |
@@ -86,7 +86,7 @@ token.
 | 11 | `q8_xmx_a16` ×2 | Shared expert: gate and up |
 | 12 | `q16_pack` | SiLU(gate) × up, packed as INT16 |
 | 13 | `q8_xmx_a16` | Shared expert: down |
-| 14 | `moe_hc_pack` | Sum the experts, add to the residual, norms for the next layer, packed below 128 tokens only. Layers 0 and 39: `moe_sum`, then `hc_combine` |
+| 14 | `moe_hc_pack` | Sum the experts, add to the residual, norms for the next layer. Layers 0 and 39: `moe_sum`, then `hc_combine` |
 
 ## End, once after the last piece
 
