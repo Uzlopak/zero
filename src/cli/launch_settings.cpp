@@ -15,7 +15,7 @@ Result<LaunchSettings> LaunchSettings::create(std::vector<std::string> tables) {
   s.choices_={{{"qwen4","qwen-image","qwen4 + qwen-image"},{"on","off"},{"on","off"},{"off","mtp","dflash2","ngram","ngram+mtp","ngram+dflash2"},
                {"auto","1","2","3","4","5","6","7"},std::move(tables),
                {"8192","16384","32768","65536","131072","262144","524288","1048576"},{"1","2","3","4","5","6","7","8"},
-               {"nvfp4","f32"},{"all","32","64","128"},{"none","ram","disk"},{"512","1024","2048","4096","8192"},
+               {"nvfp4","f32"},{"all","32","64","128","192"},{"none","ram","disk"},{"512","1024","2048","4096","8192"},
                {"4096","8192","16384","32768","65536"},{"8080","8081","8097"}}};
   for (const auto& [key,value]:{std::pair{LaunchKey::mmproj,"off"},{LaunchKey::think,"off"},{LaunchKey::draft,"mtp"},
                                 {LaunchKey::context,"131072"},{LaunchKey::cache,"ram"},{LaunchKey::ramsize,"2048"},

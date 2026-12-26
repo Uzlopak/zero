@@ -71,6 +71,12 @@ void drafted_tokens() {
   test_require(launch_frame({s},{},"",0).contains("7, fixed"),"fixed");
 }
 
+void experts_in_ram() {
+  auto s=settings();
+  s.step(LaunchKey::experts,-1);
+  test_require(s.value(LaunchKey::experts)=="192" && has(s.arguments(paths),{"--expert-cache-max-slots","192"}),"192 experts");
+}
+
 void saved_settings() {
 
   auto s=settings();
@@ -165,6 +171,7 @@ int main() {
   prompt_cache_values();
   images_and_drafting_exclude_each_other();
   saved_settings();
+  experts_in_ram();
   drafted_tokens();
   keys_and_movement();
   qwen_image();
