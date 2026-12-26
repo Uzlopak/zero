@@ -1,0 +1,14 @@
+# Counts that fill neither a key group nor a grid step: 1,032 image tokens behind 40 prompt tokens. Compared with the shipped bytes.
+name: dit_attn_pack-partial
+elements: 2396160
+buffers:
+  q: {bytes: 8519680, fill: fp16}
+  prefix: {bytes: 786432, fill: fp16}
+  image: {bytes: 17039360, fill: fp16}
+  words: {bytes: 9584640}
+stages:
+  - kernel: dit_attn_pack
+    grid: [3, 32, 1]
+    group: [512, 1, 1]
+    args: [q, prefix, image, words, 1032, 40, 1032, 32, 0]
+outputs: [words]

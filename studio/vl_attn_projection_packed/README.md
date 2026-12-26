@@ -23,3 +23,8 @@ Sizes (shipped: 0.119, 0.331 and 0.915 ms at 32, 256 and 1,024 patches):
 
 In the encoder (`vl::Pipeline`, profiled medians): 7.21 → 4.31, 24.7 → 14.1 and 84.5 → 44.6 ms at 256, 1,024 and 4,096 patches, with the old build's output
 bits. "Shipped" in the tables is the kernel before, now `variants/shipped-unfused`.
+
+## `dpas-macro` (2026-12-26): no difference
+
+`{Atomic}` on the one adjacent pair of `dpasw` (`r56`, `r64`). Same bits. 20 rounds, 32 to 4,096 rows: 0.99-1.00x. Not shipped. The first of the
+pair waited for its previous round only by reusing its token; without the token it needs `sync.nop null {$2.dst}` before the pair.

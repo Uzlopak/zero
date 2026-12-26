@@ -9,7 +9,8 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
 (W)     shl (1|M0) r10.0<1>:ud r0.1<0;1,0>:ud 4:w
 (W)     add (1|M0) r10.0<1>:ud r0.8<0;1,0>:ub r10.0<0;1,0>:ud {I@1}
-(W)     cmp (1|M0) (gt)f0.0 null<1>:ud r10.0<0;1,0>:ud 256:uw {I@1}
+// Rows 256 and 257 run fused and must jump alike, so both go on: 257 & 255 makes row 1, which is stored again.
+(W)     cmp (1|M0) (gt)f0.0 null<1>:ud r10.0<0;1,0>:ud 257:uw {I@1}
 (W&f0.0) jmpi Ldone
 (W)     cmp (1|M0) (eq)f0.0 null<1>:ud r10.0<0;1,0>:ud 256:uw
 (W)     mov (1|M0) a0.0<1>:ud r2.2<0;1,0>:ud {$0.dst}

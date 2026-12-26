@@ -1,0 +1,14 @@
+# The DiT's image pass at 1,024 image tokens behind a 128-token prompt, 32 heads of 128. Compared with the shipped bytes.
+name: dit_attn_pack-image1024
+elements: 2359296
+buffers:
+  q: {bytes: 8388608, fill: fp16}
+  prefix: {bytes: 2097152, fill: fp16}
+  image: {bytes: 16777216, fill: fp16}
+  words: {bytes: 9437184}
+stages:
+  - kernel: dit_attn_pack
+    grid: [2, 32, 1]
+    group: [512, 1, 1]
+    args: [q, prefix, image, words, 1024, 128, 1024, 32, 0]
+outputs: [words]

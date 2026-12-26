@@ -93,3 +93,13 @@ packed untouched. Not soaked in the model yet.
 
 From 64 tokens this loop's buffers fall out of the 8 MB L2 with the copy and not without it, so those rows overstate what the model gains.
 The copy is m x 32 KB a kernel: 4.2 MB a layer at 64 tokens, about 2 ms over 40 layers at the memory limit (arithmetic, not measured).
+
+## The pair jumps alike now (2026-12-26)
+
+The jump that leaves the norm to thread 0 split the fused pair of threads 0 and 1, which the PRM forbids for `jmpi`
+(`docs/references/README.md`). It worked, so the pair evidently went thread 0's way. Now threads 0 and 1 both go on and store the
+same norm; the jump takes threads 2 and up. One compare value changed. The kernel before is `variants/shipped-thread-zero-jump`.
+
+All four cases `same` in three rounds, 544 of 544 tests. Time against the old kernel at 1, 8 and 1,024 tokens (4 streams each,
+combine, three processes of 30 runs): 25 and 25 us, 56-58 and 55-60 us, 1.87-1.88 and 1.86-1.87 ms, no difference. Not soaked in the
+model.

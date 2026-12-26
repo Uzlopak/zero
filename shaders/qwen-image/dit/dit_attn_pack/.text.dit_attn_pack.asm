@@ -112,33 +112,42 @@ LGroup:
 (W)     send.ugm (2|M0) r7 r1 null:0 a0.0 0x22100500 {ExBSO,A@1,$14}
 (W)     add (2|M0) r1.0<1>:ud r1.0<1;1,0>:ud 8192:uw {$14.src}
         sync.nop null {$2.dst}
-        dpasw.8x8 (8|M0) r16:f null:f r192:hf r32.0:hf {$0}
-        dpasw.8x8 (8|M0) r24:f null:f r192:hf r36.0:hf {$1}
-        dpasw.8x8 (8|M0) r16:f r16:f r200:hf r40.0:hf {$0}
+// Each pair of the score dpasw is a macro: one src1, no result of the first read by the second (PRM vol. 2a). Only the
+// second has a token, so $0 and $1 take turns from pair to pair.
+        dpasw.8x8 (8|M0) r16:f null:f r192:hf r32.0:hf {Atomic}
+        dpasw.8x8 (8|M0) r24:f null:f r192:hf r36.0:hf {$0}
+        sync.nop null {$0.dst}
+        dpasw.8x8 (8|M0) r16:f r16:f r200:hf r40.0:hf {Atomic}
         dpasw.8x8 (8|M0) r24:f r24:f r200:hf r44.0:hf {$1}
         sync.allrd ($0,$1)
 (W)     send.ugm (1|M0) r32 r2 null:0 a0.0 0x2300F700 {ExBSO,A@1,$2}
 (W)     add (1|M0) r2.0<1>:ud r2.0<0;1,0>:ud 512:uw {$2.src}
         sync.nop null {$3.dst}
-        dpasw.8x8 (8|M0) r16:f r16:f r208:hf r48.0:hf {$0}
-        dpasw.8x8 (8|M0) r24:f r24:f r208:hf r52.0:hf {$1}
-        dpasw.8x8 (8|M0) r16:f r16:f r216:hf r56.0:hf {$0}
+        sync.nop null {$1.dst}
+        dpasw.8x8 (8|M0) r16:f r16:f r208:hf r48.0:hf {Atomic}
+        dpasw.8x8 (8|M0) r24:f r24:f r208:hf r52.0:hf {$0}
+        sync.nop null {$0.dst}
+        dpasw.8x8 (8|M0) r16:f r16:f r216:hf r56.0:hf {Atomic}
         dpasw.8x8 (8|M0) r24:f r24:f r216:hf r60.0:hf {$1}
         sync.allrd ($0,$1)
 (W)     send.ugm (1|M0) r48 r2 null:0 a0.0 0x2300F700 {ExBSO,A@1,$3}
 (W)     add (1|M0) r2.0<1>:ud r2.0<0;1,0>:ud 512:uw {$3.src}
         sync.nop null {$2.dst}
-        dpasw.8x8 (8|M0) r16:f r16:f r224:hf r32.0:hf {$0}
-        dpasw.8x8 (8|M0) r24:f r24:f r224:hf r36.0:hf {$1}
-        dpasw.8x8 (8|M0) r16:f r16:f r232:hf r40.0:hf {$0}
+        sync.nop null {$1.dst}
+        dpasw.8x8 (8|M0) r16:f r16:f r224:hf r32.0:hf {Atomic}
+        dpasw.8x8 (8|M0) r24:f r24:f r224:hf r36.0:hf {$0}
+        sync.nop null {$0.dst}
+        dpasw.8x8 (8|M0) r16:f r16:f r232:hf r40.0:hf {Atomic}
         dpasw.8x8 (8|M0) r24:f r24:f r232:hf r44.0:hf {$1}
         sync.allrd ($0,$1)
 (W)     send.ugm (1|M0) r32 r2 null:0 a0.0 0x2300F700 {ExBSO,A@1,$2}
 (W)     add (1|M0) r2.0<1>:ud r2.0<0;1,0>:ud 512:uw {$2.src}
         sync.nop null {$3.dst}
-        dpasw.8x8 (8|M0) r16:f r16:f r240:hf r48.0:hf {$0}
-        dpasw.8x8 (8|M0) r24:f r24:f r240:hf r52.0:hf {$1}
-        dpasw.8x8 (8|M0) r16:f r16:f r248:hf r56.0:hf {$0}
+        sync.nop null {$1.dst}
+        dpasw.8x8 (8|M0) r16:f r16:f r240:hf r48.0:hf {Atomic}
+        dpasw.8x8 (8|M0) r24:f r24:f r240:hf r52.0:hf {$0}
+        sync.nop null {$0.dst}
+        dpasw.8x8 (8|M0) r16:f r16:f r248:hf r56.0:hf {Atomic}
         dpasw.8x8 (8|M0) r24:f r24:f r248:hf r60.0:hf {$1}
         sync.allrd ($0,$1)
 (W)     send.ugm (1|M0) r48 r2 null:0 a0.0 0x2300F700 {ExBSO,A@1,$3}
@@ -146,7 +155,7 @@ LGroup:
 // Keys past the end, or past a causal query, get no weight.
 (W)     add (1|M0) r2.4<1>:ud r2.2<0;1,0>:ud 16:uw {A@1}
 (W)     cmp (1|M0) (le)f0.0 null<1>:ud r2.4<0;1,0>:ud r2.3<0;1,0>:ud {A@1}
-        sync.nop null {$0.dst}
+        sync.nop null {$1.dst}
         mul (8|M0) r16.0<1>:f r16.0<1;1,0>:f 0x3DB504F3:f
         mul (8|M0) r17.0<1>:f r17.0<1;1,0>:f 0x3DB504F3:f
         mul (8|M0) r18.0<1>:f r18.0<1;1,0>:f 0x3DB504F3:f

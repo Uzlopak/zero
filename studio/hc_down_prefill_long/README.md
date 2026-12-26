@@ -178,3 +178,8 @@ Level at 40 and 128, 4 % slower at 256 in all three runs, about 1 % faster at 1,
 `weights-interleaved/` is `hc_down_prefill_long` in `shaders/` since 2026-12-26 (words interleaved, scales as before), and the kernels below 128
 tokens, decode and the MTP check now add in its order. The variants of before read the words row by row and are in
 `studio/_archive/hc_down_prefill_long_old`; the check programs here need the kernels from there too.
+
+## `dpas-macro` (2026-12-26): no difference
+
+`{Atomic}` on the four pairs of `dpas.8x4` for the gate rows, which read the same operand. Same bits. 20 rounds: 1.00x at 128 tokens, 1.01x
+(1.00-1.01) at 256. Not shipped. The `dpasw` chains of the main loop read different operands and were left alone.

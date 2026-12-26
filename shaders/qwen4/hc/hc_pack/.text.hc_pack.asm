@@ -122,9 +122,10 @@ Lpack:
 (W)     mov (8|M0) null<1>:ud r123.0<1;1,0>:ud {$11.dst}
 (W)     send.gtwy (1|M0) null r122 null:0 0x0 0x02000004 {A@2,$12}
 (W)     sync.bar null
-(W)     cmp (1|M0) (ne)f0.0 null<1>:ud r4.0<0;1,0>:ud 0:uw
+// r4.0 is the thread number times 512. Threads 0 and 1 run fused and must jump alike, so both go on.
+(W)     cmp (1|M0) (ge)f0.0 null<1>:ud r4.0<0;1,0>:ud 1024:uw
 (W&f0.0) jmpi Lend
-// Subgroup zero sums the 16 contiguous part totals in decode order.
+// Subgroups 0 and 1 sum the 16 contiguous part totals in decode order and store the same value.
 (W)     send.slm (1|M0) r32 r12 null:0 0x0 0x0220D500 {$0}
 (W)     add (1|M0) r20.0<1>:f r32.0<0;1,0>:f 0.0:f {$0.dst}
 (W)     add (1|M0) r20.0<1>:f r32.1<0;1,0>:f r20.0<0;1,0>:f {F@1}
