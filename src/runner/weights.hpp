@@ -66,7 +66,8 @@ class Qwen4ZeWeights {
   [[nodiscard]] Result<const ZeBuffer*> interleaved(const std::string& name, size_t rows, size_t width);
   // Q4_K, Q5_K, Q6_K or IQ4_XS blocks as qwen4_ze_pack gives them.
   [[nodiscard]] Result<const ZeBuffer*> packed(const std::string& name, GgufType, size_t rows, size_t width);
-  // Q8_0 split into words and scales, rows in order: the matrices hc_down_* reads.
+  // Q8_0 split into words and scales, the words of eight rows interleaved (pack_q8_interleaved): the matrices
+  // hc_down_* reads.
   [[nodiscard]] Result<Qwen4ZeQ8> q8(const std::string& name, size_t rows, size_t width);
   // The same split in tiles of eight rows (pack_q8_tiles): every other Q8_0 matrix.
   [[nodiscard]] Result<Qwen4ZeQ8> q8_tiled(const std::string& name, size_t rows, size_t width);

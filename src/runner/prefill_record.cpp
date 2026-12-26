@@ -150,7 +150,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     const ZeBuffer* ranks=fused?&buffer("mixed"):m>8?&buffer("block"):nullptr;
     // Both single-row kernels preserve the prefill reduction order going into the router.
     if (live==1) {
-      ZERO_CHECK(add("hc_down_decode",{(lows+1)/2,1,1},128,{buffer("residual"),*norm,*down.words,*down.scales,
+      ZERO_CHECK(add("hc_down_decode",{(lows+7)/8,1,1},64,{buffer("residual"),*norm,*down.words,*down.scales,
           buffer("low"),buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon)}));
       if (pack_in_mix && attention_block)
         ZERO_CHECK(add("hc_up_mix_gdn_decode",{1,hidden/16,1},64,

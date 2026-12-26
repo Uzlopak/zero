@@ -8,7 +8,8 @@
 //   partial sums added in order. A group of up to 32 tokens that is no multiple of 8 keeps one sum.
 // - Gate rows: one sum for each block position of a chunk, the eight added as (g0+g4)+(g2+g6) and so on.
 // - v = sum * 2^-7.
-// Q8 weights are int8 bytes of words at row*8192 + c, with FP16 scales per 32 channels at row*256 + c/32. The tiled output,
+// Q8 weights are int8 bytes of words in pack_q8_interleaved's order, with FP16 scales per 32 channels at
+// row*256 + c/32. `hc_down_prefill`, the kernel below 128 tokens, computes the same. The tiled output,
 // tiled = 1, is the same values in another order; hc_tiled_test covers it. The kernel's SiLU rounds differently from this.
 #include "studio/dpas.hpp"
 #include "studio/parallel.hpp"
@@ -79,7 +80,10 @@ Result<std::vector<char>> studio_reference_hc_down_prefill_long(const StudioCase
   std::vector<char> out(size,0);
   studio_parallel(kRows,[&](size_t row) {
     std::vector<float> weights(kCols), scale(kBlocks);
-    for (uint32_t c=0;c<kCols;++c) weights[c]=float(load<int8_t>(words->second,row*kCols+c));
+    // Rows 8g..8g+7 take turns block by block (the last four rows among themselves).
+    const uint32_t first=uint32_t(row)/8*8, members=std::min(8u,kRows-first);
+    for (uint32_t c=0;c<kCols;++c)
+      weights[c]=float(load<int8_t>(words->second,size_t(first*kBlocks+c/32*members+uint32_t(row)-first)*32+c%32));
     for (uint32_t b=0;b<kBlocks;++b) scale[b]=float(std::bit_cast<std::float16_t>(load<uint16_t>(scales->second,row*kBlocks+b)));
     for (uint32_t t=0;t<m;++t) {
       float y;

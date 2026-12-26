@@ -62,6 +62,40 @@ void check_tiles() {
   expect_invalid([&] { return pack_q8_tiles(raw, 0); }, "an empty width was tiled");
 }
 
+// The words of rows in groups of eight that take turns block by block: a full group and a short one, then an odd count
+// of blocks.
+void check_interleaved() {
+  for (const auto& [rows, width] : {std::pair<std::size_t, std::size_t>{12, 96}, {9, 32}}) {
+    const std::size_t blocks = width / 32;
+    std::vector<uint8_t> raw(rows * blocks * 34);
+    uint32_t state = 7;
+    for (auto& b : raw) b = uint8_t((state = state * 1664525u + 1013904223u) >> 24);
+    const auto packed = test_value(pack_q8_interleaved(raw, width));
+    const auto* words = reinterpret_cast<const uint8_t*>(packed.payload.data());
+    check(packed.payload.size() * 4 == rows * width, "interleaved size changed");
+    for (std::size_t r = 0; r < rows; ++r)
+      for (std::size_t b = 0; b < blocks; ++b) {
+        const std::size_t first = r / 8 * 8, members = std::min<std::size_t>(8, rows - first);
+        const std::size_t at = first * blocks + b * members + (r - first);
+        check(!std::memcmp(words + at * 32, raw.data() + (r * blocks + b) * 34 + 2, 32), "an interleaved block moved");
+      }
+    // Only the words move: the scales lie as pack_q8_rows has them.
+    check(packed.scales == test_value(pack_q8_rows(raw)).scales, "interleaving moved a scale");
+    // A piece at a time, as the upload fills its staging, gives the same bytes.
+    std::vector<uint8_t> piecewise(rows * width, 0xff);
+    for (std::size_t at = 0; at < rows * blocks; at += 5)
+      test_ok(pack_q8_interleaved_payload(raw, width, at,
+          std::span{piecewise}.subspan(at * 32, std::min<std::size_t>(5, rows * blocks - at) * 32)));
+    check(!std::memcmp(piecewise.data(), words, piecewise.size()), "packing in pieces differs");
+    std::array<uint8_t, 64> out{};
+    check(!pack_q8_interleaved_payload(raw, width, rows * blocks - 1, out), "packed past the last block");
+  }
+  const auto rows = std::span{kRaw}.first<102>();
+  expect_invalid([&] { return pack_q8_interleaved(rows, 0); }, "interleaved an empty width");
+  expect_invalid([&] { return pack_q8_interleaved(rows, 48); }, "interleaved a width of part blocks");
+  expect_invalid([&] { return pack_q8_interleaved(rows, 64); }, "interleaved a partial row");
+}
+
 void check_decode_and_dot() {
   check(test_value(q8_row_bytes(32)) == 34 && test_value(q8_row_bytes(64)) == 68, "wrong row byte count");
   const auto raw = std::span{kRaw}.first<68>();
@@ -140,6 +174,7 @@ void check_bad_shapes() {
 
 bool run_q8_codec_tests() {
   check_tiles();
+  check_interleaved();
   check_decode_and_dot();
   check_packing();
   check_bad_shapes();

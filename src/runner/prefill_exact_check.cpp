@@ -32,7 +32,8 @@ struct Snapshot {
   ~Snapshot() { if (created) std::remove(path); }
 };
 [[nodiscard]] Result<std::vector<uint32_t>> inspect(Qwen4Ze& gpu,std::span<const uint32_t> input,
-                                                   bool reference,Snapshot& state,size_t tail,bool nvfp4,size_t start) {
+                                                   bool reference,Snapshot& state,size_t tail,bool nvfp4,size_t start,
+                                                   bool scalar) {
   gpu.reset();
   ZERO_CHECK(gpu.set_sampling(0,1,42));
   // End on a complete QSA pool. The cache file also stores unused bytes of a partial pool.
@@ -58,6 +59,7 @@ struct Snapshot {
     else ZERO_CHECK(gpu.prefill_only(input.first(count),input.size()-count));
     input=input.subspan(count);
   }
+  else if (reference && scalar) { for (const uint32_t token:input) ZERO_CHECK(gpu.forward(token)); }
   else if (reference) ZERO_CHECK(original(gpu,input,tail,following));
   else if (select) ZERO_CHECK(gpu.prefill(input));
   else {
@@ -99,6 +101,9 @@ struct Snapshot {
   }
   const size_t tail=options.dflash2.empty()?0:options.dflash2_exact_tail;
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
+  // With an NVFP4 cache a prompt gives the bits of generation, so there the plain mode compares it with one token at a time.
+  // With FP32 the two differ, and a prompt is compared with the same prompt in other pieces.
+  const bool scalar=nvfp4 && !drafter && !adjacent;
   // Change the input when revisiting a cached width, including after eviction.
   size_t offset=0;
   constexpr int plain[]{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530,632};
@@ -117,8 +122,8 @@ struct Snapshot {
     ++offset;
     Snapshot a,b;
     // Run the candidate first so a missing tap write cannot reuse the reference's rows.
-    ZERO_ASSIGN(after,inspect(*gpu,input,false,b,tail,nvfp4,start));
-    ZERO_ASSIGN(before,inspect(*gpu,input,true,a,tail,nvfp4,start));
+    ZERO_ASSIGN(after,inspect(*gpu,input,false,b,tail,nvfp4,start,scalar));
+    ZERO_ASSIGN(before,inspect(*gpu,input,true,a,tail,nvfp4,start,scalar));
     std::ifstream left(a.path,std::ios::binary),right(b.path,std::ios::binary);
     if (!left || !right) return failure("cannot open saved states");
     char x[8192],y[8192];
@@ -130,7 +135,8 @@ struct Snapshot {
       }
     } while (left && right);
     if (!left.eof() || !right.eof() || before!=after) return failure("state read or continuation mismatch");
-    std::cout << (nvfp4?"nvfp4 ":"f32 ") << "tail " << tail << " count " << count << " identical" << std::endl;
+    std::cout << (nvfp4?"nvfp4 ":"f32 ") << "tail " << tail << " count " << count << " identical"
+              << (scalar?" to one token at a time":"") << std::endl;
   }
   return {};
 }

@@ -192,29 +192,32 @@ void identical(const std::string& what, const ZeBuffer& apart, const ZeBuffer& t
           std::to_string(apart.data<float>()[i]));
 }
 
-// Odd row counts, inactive subgroups, and widths needing a second pass over the chunks.
-void down_edges(ZeContext& context, const Qwen4ZeKernel& one, const Qwen4ZeKernel& many) {
+// The head's down matrix has the 256 rank rows and no gate rows: one group less than the layers' 260.
+void head_rows(ZeContext& context, const Qwen4ZeKernel& one, const Qwen4ZeKernel& many) {
   std::mt19937 rng(31);
   const auto u=ZeArg::u32;
-  for (uint32_t width:{128u,384u,2176u,4096u}) {
-    constexpr uint32_t rows=3;
-    const uint32_t total=4*width;
-    std::vector<uint32_t> words(rows*total/4);
-    for (auto& v:words) v=uint32_t(rng());
-    const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,total,2.f));
-    const auto w=qwen4_test_upload(context,qwen4_test_noise(rng,total,1.f));
-    const auto q=qwen4_test_upload(context,words);
-    const auto s=qwen4_test_upload(context,std::vector<_Float16>(rows*total/32,_Float16(.003f)));
-    const auto out=[&] { return qwen4_test_upload(context,std::vector<float>(8,-777.f)); };
-    auto a=out(),b=out(),na=out(),nb=out();
-    auto batch=test_value(ZeBatch::create(context,2));
-    const auto scale=ZeArg::f32(.25f), eps=ZeArg::f32(1e-6f);
-    test_ok(batch.add("one",one.kernel,{2,1,1},{128,1,1},{x,w,q,s,a,na,u(width),u(rows),u(1),scale,eps}));
-    test_ok(batch.add("many",many.kernel,{2,1,1},{128,1,1},{x,w,q,s,b,nb,u(width),u(rows),u(1),scale,eps,u(1)}));
+  constexpr uint32_t rows=256, width=2048, total=4*width;
+  std::vector<uint32_t> words(size_t(rows)*total/4);
+  for (auto& v:words) v=uint32_t(rng());
+  std::vector<_Float16> scales(size_t(rows)*total/32);
+  for (auto& v:scales) v=_Float16(0.0005f*float(1+rng()%5));
+  const auto q=qwen4_test_upload(context,words), s=qwen4_test_upload(context,scales);
+  const auto w=qwen4_test_upload(context,qwen4_test_noise(rng,total,1.f));
+  const auto scale=ZeArg::f32(.25f), eps=ZeArg::f32(1e-6f);
+  for (const uint32_t m:widths) {
+    const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*total,2.f));
+    const auto out=[&](size_t stride) { return qwen4_test_upload(context,std::vector<float>((m+1)*stride,-777.f)); };
+    auto a=out(rows),b=out(rows),na=out(4),nb=out(4);
+    auto batch=test_value(ZeBatch::create(context,m+1));
+    for (uint32_t t=0;t<m;++t)
+      test_ok(batch.add("one",one.kernel,{rows/8,1,1},{64,1,1},
+          {ZeArg(x,size_t(t)*total*4),w,q,s,ZeArg(a,size_t(t)*rows*4),ZeArg(na,size_t(t)*16),
+           u(width),u(rows),u(rows),scale,eps}));
+    test_ok(batch.add("many",many.kernel,{rows/16,1,1},{128,1,1},{x,w,q,s,b,nb,u(width),u(rows),u(rows),scale,eps,u(m)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
-    identical("HC norms width="+std::to_string(width),na,nb,8);
-    identical("HC rows width="+std::to_string(width),a,b,8);
+    identical("head HC norms m="+std::to_string(m),na,nb,size_t(m+1)*4);
+    identical("head HC rows m="+std::to_string(m),a,b,size_t(m+1)*rows);
   }
 }
 
@@ -225,11 +228,13 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
   const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_verify"));
   const auto up=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k"));
   const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k_m8"));
-  down_edges(context,down,down_m);
+  head_rows(context,down,down_m);
   for (const auto* k:{&down,&up,&down_m,&up_m}) {
     const auto& info=k->kernel.info();
-    test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes && !info.private_bytes,
-                 "expected spill-free SIMD8 HC kernels with 128 GRFs");
+    // The down kernels run on the matrix unit with 256 GRFs.
+    const uint32_t registers=k==&down || k==&down_m?256:128;
+    test_require(info.subgroup_size==8 && info.registers==registers && !info.spill_bytes && !info.private_bytes,
+                 "expected spill-free SIMD8 HC kernels: down with 256 GRFs, up with 128");
   }
   constexpr uint32_t columns=8;
   test_require(up_m.kernel.info().local_bytes==8u*streams*columns*sizeof(float),
@@ -256,10 +261,10 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
     auto batch=test_value(ZeBatch::create(context,2*m+2));
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (uint32_t t=0;t<m;++t)
-      test_ok(batch.add("hc_down_decode",down.kernel,{(n+1)/2,1,1},{128,1,1},
+      test_ok(batch.add("hc_down_decode",down.kernel,{(n+7)/8,1,1},{64,1,1},
           {ZeArg(residual,size_t(t)*total*4),norm,q8,q8_scales,ZeArg(low,size_t(t)*n*4),ZeArg(norms,size_t(t)*streams*4),
            u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f)}));
-    test_ok(batch.add("hc_down_verify",down_m.kernel,{(n+1)/2,1,1},{128,1,1},
+    test_ok(batch.add("hc_down_verify",down_m.kernel,{(n+15)/16,1,1},{128,1,1},
         {residual,norm,q8,q8_scales,low_m,norms_m,u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(m)}));
     // Both up kernels read the same (per-token) low rows and norms.
     for (uint32_t t=0;t<m;++t)

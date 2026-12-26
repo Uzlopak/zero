@@ -2,7 +2,6 @@
 
 `hc_down_prefill_long` (XMX, 128+ tokens) rounds differently from `hc_down_decode`, `hc_down_verify` and `hc_down_prefill`, so NVFP4 prompts and
 generation do not give the same bits. The aim is one order of additions for all of them, long's, on the matrix unit. This is the one-token kernel.
-Nothing of it is in `shaders/` or `src/` (2026-12-26).
 
 ## State
 
@@ -58,3 +57,10 @@ Copies in `build/` with parts cut out; their results are garbage, only the time 
 - Without the norm pass and with interleaved weights the estimate is about 42 us, still above the shipped kernel.
 - Not tried: more threads (264 here, `hc_down_decode` launches 2,080), which needs rows split between threads with half of the lanes idle, as
   splitting a partial sum changes the bits.
+
+## Shipped (2026-12-26)
+
+`variants/weights-interleaved-scales-as-before` is `hc_down_decode` in `shaders/`: `weights-interleaved` with the scales read row by row, as the long
+kernel reads them, so that one buffer serves all four `hc_down` kernels. It runs the head's 256 rows with 32 groups. Its bits are checked by
+`hc_test` against the CPU reference and by `tokens_test` and `hc_tiled_test` against the other three. The times above are with the scales
+interleaved; the shipped one has not been timed. `check.cpp` needs the kernels from before the change in `KERNELS_DIR`.

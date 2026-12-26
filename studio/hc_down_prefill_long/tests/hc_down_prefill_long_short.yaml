@@ -1,0 +1,20 @@
+# The kernel below 128 tokens, hc_down_prefill, against the long kernel's reference: the two add in one order. Forty tokens
+# in blocks of eight.
+name: hc_down_prefill_long-short
+reference: hc_down_prefill_long
+elements: 10400
+tolerance: 4e-7
+loose: SiLU rounds differently (3.6e-07 at most over a billion values); the sums are exact, see the gate case
+buffers:
+  residual: {bytes: 1310720, fill: noise}
+  norms: {bytes: 640, fill: noise}
+  words: {bytes: 2129920, fill: bits}
+  scales: {bytes: 133120, fill: fp16}
+  y: {bytes: 42624}
+  w: {bytes: 32768, fill: noise}
+stages:
+  - kernel: hc_down_prefill
+    grid: [17, 5, 1]
+    group: [128, 1, 1]
+    args: [residual, norms, words, scales, y, 40, y, 0, w]
+outputs: [y]

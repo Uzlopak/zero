@@ -1,3 +1,4 @@
-# hc_down_decode: decode tuning (2026-12-25)
+# hc_down_decode
 
-Built, passes the wait, carry and pointer checks, **never run** (no bits, no time): weights-l1uc (weight and scale loads L1 uncached).
+The kernel in `shaders/` since 2026-12-26 was studied in `../hc_down_decode_xmx/README.md`. The one before it, with its cases, reference and
+variants, is in `../_archive/hc_down_decode_old/`.

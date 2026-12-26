@@ -162,7 +162,7 @@ Result<Qwen4ZeQ8> Qwen4ZeWeights::q8(const std::string& name, size_t rows, size_
   // A block is 34 bytes: 32 of payload words, and one half of a scale word.
   const size_t blocks=raw.size()/34;
   ZERO_ASSIGN(words,upload(blocks*32,32,[&](size_t at,std::span<uint8_t> out) {
-    return pack_q8_payload(raw.subspan(at/32*34,out.size()/32*34),out);
+    return pack_q8_interleaved_payload(raw,width,at/32,out);
   }));
   ZERO_ASSIGN(scales,upload((blocks+1)/2*4,4,[&](size_t at,std::span<uint8_t> out) {
     const size_t first=at/4*68;

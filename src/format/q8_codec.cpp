@@ -47,7 +47,45 @@ float decode_value(const uint8_t* block, std::size_t index, float scale) {
   return scale * static_cast<float>(std::bit_cast<int8_t>(block[kScaleBytes + index]));
 }
 
+// The blocks a row of a matrix of whole rows.
+Result<std::size_t> row_blocks(std::size_t raw_size, std::size_t width) {
+  ZERO_ASSIGN(blocks, block_count(raw_size));
+  if (!width || width % kBlockValues != 0 || blocks % (width / kBlockValues) != 0)
+    return failure("Q8_0 interleaving needs whole rows of whole blocks");
+  return width / kBlockValues;
+}
+
+// The block of the matrix that lies at block `at` of its interleaved order, `row` blocks a row.
+std::size_t interleaved_source(std::size_t at, std::size_t row, std::size_t rows) {
+  const std::size_t first = at / row / 8 * 8, members = std::min<std::size_t>(8, rows - first), q = at - first * row;
+  return (first + q % members) * row + q / members;
+}
+
 } // namespace
+
+Status pack_q8_interleaved_payload(std::span<const uint8_t> raw, std::size_t width, std::size_t first,
+                                   std::span<uint8_t> out) {
+  ZERO_ASSIGN(row, row_blocks(raw.size(), width));
+  const std::size_t blocks = raw.size() / kBlockBytes, count = out.size() / kBlockValues;
+  if (out.size() % kBlockValues != 0 || first > blocks || count > blocks - first)
+    return failure("Q8_0 interleaved payload does not fit its blocks");
+  for (std::size_t i = 0; i < count; ++i)
+    std::memcpy(out.data() + i * kBlockValues,
+                raw.data() + interleaved_source(first + i, row, blocks / row) * kBlockBytes + kScaleBytes, kBlockValues);
+  return {};
+}
+
+Result<Q8PackedRows> pack_q8_interleaved(std::span<const uint8_t> raw, std::size_t width) {
+  ZERO_CHECK(row_blocks(raw.size(), width));
+  const std::size_t blocks = raw.size() / kBlockBytes;
+  Q8PackedRows packed;
+  packed.payload.resize(blocks * kBlockWords);
+  packed.scales.resize((blocks + 1) / 2);
+  ZERO_CHECK(pack_q8_interleaved_payload(raw, width, 0,
+      {reinterpret_cast<uint8_t*>(packed.payload.data()), packed.payload.size() * 4}));
+  ZERO_CHECK(pack_q8_scales(raw, {reinterpret_cast<uint8_t*>(packed.scales.data()), packed.scales.size() * 4}));
+  return packed;
+}
 
 Status pack_q8_payload(std::span<const uint8_t> raw, std::span<uint8_t> out) {
   ZERO_ASSIGN(blocks, block_count(raw.size()));

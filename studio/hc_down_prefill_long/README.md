@@ -172,4 +172,9 @@ Medians in us, range of three runs, alone on the GPU, eight weight matrices in t
 Level at 40 and 128, 4 % slower at 256 in all three runs, about 1 % faster at 1,024. The loss at 256 is open.
 
 `weights-interleaved-64/`: pieces of 64 bytes a row instead of 32, to see whether the loss at 256 goes. Same bits
-(`check ... 0 64`, 1.5 million values), not timed.
+(`check ... 0 64`, 1.5 million values). Slower than 32-byte pieces in all nine comparisons (128, 256 and 1,024 tokens, three runs run in turn), by
+2-14 %. The loss at 256 stays, and 32 bytes is the order to use.
+
+`weights-interleaved/` is `hc_down_prefill_long` in `shaders/` since 2026-12-26 (words interleaved, scales as before), and the kernels below 128
+tokens, decode and the MTP check now add in its order. The variants of before read the words row by row and are in
+`studio/_archive/hc_down_prefill_long_old`; the check programs here need the kernels from there too.

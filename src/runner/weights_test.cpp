@@ -128,7 +128,7 @@ void chunked(ZeContext& context) {
     test_ok(qwen4_ze_pack(GgufType::Q6_K,span_of(q6),want));
     test_require(holds(context,*done(weights,weights.packed("q6",GgufType::Q6_K,rows,256)),want.data(),want.size()),
                  "chunked Q6_K padding differs");
-    const auto split=test_value(pack_q8_rows(span_of(eight)));
+    const auto split=test_value(pack_q8_interleaved(span_of(eight),96));
     const Qwen4ZeQ8 q8=done(weights,weights.q8("eight",131,96));
     test_require(holds(context,*q8.words,split.payload.data(),split.payload.size()*4) &&
                  holds(context,*q8.scales,split.scales.data(),split.scales.size()*4),"chunked Q8_0 split differs");
@@ -180,7 +180,7 @@ int main() {
   const std::vector<float> widened{1.f,2.f,-2.f,0.5f};
   test_require(holds(*context,*done(weights,weights.widened("half",1,4)),widened.data(),16),"FP16 was widened wrongly");
 
-  const auto split=test_value(pack_q8_rows(quantized));
+  const auto split=test_value(pack_q8_interleaved(quantized,32));
   const Qwen4ZeQ8 q8=done(weights,weights.q8("q8",2,32));
   test_require(holds(*context,*q8.words,split.payload.data(),split.payload.size()*4) &&
                holds(*context,*q8.scales,split.scales.data(),split.scales.size()*4),"the Q8_0 split differs");

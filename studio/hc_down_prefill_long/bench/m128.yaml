@@ -16,10 +16,4 @@ stages:
     grid: [1, 4, 1]
     group: [256, 1, 1]
     args: [residual, norms, words, scales, y, 128, y, 0, w]
-    variants:
-      block-input:                {grid: [1, 4, 1], group: [256, 1, 1]}
-      residual-input:             {grid: [1, 4, 1], group: [256, 1, 1]}
-      residual-input-unpack-first: {grid: [1, 4, 1], group: [256, 1, 1]}
-      residual-input-x-cached:    {grid: [1, 4, 1], group: [256, 1, 1]}
-      residual-input-x-default:   {grid: [1, 4, 1], group: [256, 1, 1]}
 outputs: [y]

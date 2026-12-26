@@ -48,6 +48,9 @@ int main(int argc, char** argv) {
       test_require(!hc.mix(refused,bad,b,plain,state,true),"mixed an unusable shape");
     test_require(!hc.mix(refused,s,b,both,state,true),"mixed with Q5_K and Q8_0 up weights at once");
     test_require(!hc.mix(refused,{2048,4,100,1e-6f},b,q8_up,state,false),"mixed a Q8_0 up matrix of part blocks");
+    // hc_down_decode takes one shape of Q8_0 down matrix.
+    for (const Qwen4ZeHcShape& bad:{Qwen4ZeHcShape{1024,4,256,1e-6f},{2048,4,128,1e-6f}})
+      test_require(!hc.mix(refused,bad,b,plain,state,true),"mixed a down matrix of another shape");
     for (const Qwen4ZeHcShape& bad:{Qwen4ZeHcShape{0,4,256,1e-6f},{1u<<30,4,256,1e-6f}})
       test_require(!hc.combine(refused,bad,b,b,b),"combined an unusable shape");
     test_require(refused.size()==0,"a refused shape recorded dispatches");
@@ -69,7 +72,7 @@ int main(int argc, char** argv) {
       for (size_t at=0;at<down.size();at+=34) f16(down.data()+at,0.0004f*float(1+rng()%3));
       for (size_t at=0;at<up.size();at+=210) f16(up.data()+at+208,0.00002f*float(1+rng()%3));
     }
-    const auto packed=test_value(pack_q8_rows(q5k?std::vector<uint8_t>(34):down));
+    const auto packed=test_value(pack_q8_interleaved(q5k?std::vector<uint8_t>(34):down,q5k?32:wide));
     std::vector<uint8_t> down_packed, up_packed(size_t(wide)*test_value(qwen4_ze_block_bytes(up_type)));
     test_ok(qwen4_ze_pack(up_type,up,up_packed));
     if (q5k) {

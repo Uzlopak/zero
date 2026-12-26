@@ -1,7 +1,7 @@
 # hc_down_verify_xmx: the MTP check's tokens on the matrix unit, with long's bits
 
 The MTP check's kernel (`m` <= 8 tokens) with `hc_down_prefill_long`'s order of additions, so that with an NVFP4 cache a draft is checked with
-the bits a prompt gives. Companion of `studio/hc_down_decode_xmx`, which has the background. Nothing of it is in `shaders/` or `src/` (2026-12-26).
+the bits a prompt gives. Companion of `studio/hc_down_decode_xmx`, which has the background.
 
 ## State
 
@@ -44,4 +44,9 @@ order.
 ## Scales as before
 
 `variants/token-block-scales-as-before` leaves the scales where they are and only needs the words repacked. Same bits (`check ... 0 32 0`, the same
-768 runs), not timed.
+768 runs). No difference seen in time: over three runs in turn with the interleaved scales it was 9 % slower to 20 % faster, with no direction, which
+is the machine's own swing.
+
+## Shipped (2026-12-26)
+
+`variants/token-block-scales-as-before` is `hc_down_verify` in `shaders/`. `check.cpp` needs the kernels from before the change in `KERNELS_DIR`.

@@ -1,5 +1,6 @@
 // Qwen4 HC down on the matrix unit. One group of 32 SIMD8 threads computes all 260 rows for up to 32 tokens; thread i has the
-// rows 8i..8i+7, one a lane, and the four gate rows are spread over the 16 thread pairs.
+// rows 8i..8i+7, one a lane, and the four gate rows are spread over the 16 thread pairs. Weights and scales as
+// pack_q8_interleaved gives them.
 //
 // The channels go by in 32 chunks of 256, eight blocks of 32 with one scale each. Two buffers of 32 KiB in shared local memory
 // alternate: all threads compute from one while the next chunk goes into the other, and one barrier a chunk separates them.
@@ -54,14 +55,20 @@ L0:
 (W)     shl (8|M0) r6.0<1>:ud r1.0<1;1,0>:uw 13:w
 (W)     add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud r14.0<0;1,0>:ud {A@1}
 (W)     shr (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 4:w {A@1}
+// Words in interleaved order (scales as before): rows 8t..8t+7 take turns every 32 bytes, so a row's channel c lies at
+// t * 65536 + c * 8 + lane * 32. The gate rows 256..259 take turns too, at 32 * 65536 + c * 4 + (lane & 3) * 32.
+(W)     shl (8|M0) r6.0<1>:ud r1.0<1;1,0>:uw 5:w {A@1}
+(W)     add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud r14.0<0;1,0>:ud {A@1}
 // Gate rows 256..259 in the lanes 0-3, repeated in 4-7. Pair p takes block p % 8 of every chunk for the tiles 2 * (p / 8) and the next.
 (W)     shr (1|M0) r14.1<1>:ud r4.0<0;1,0>:ud 1:w
 (W)     and (1|M0) r14.1<1>:ud r14.1<0;1,0>:ud 7:uw {A@1}
 (W)     and (8|M0) r8.0<1>:ud r1.0<1;1,0>:uw 3:uw
 (W)     add (8|M0) r8.0<1>:ud r8.0<1;1,0>:ud 256:uw {A@1}
 (W)     shl (8|M0) r9.0<1>:ud r8.0<1;1,0>:ud 9:w {A@1}
-(W)     shl (8|M0) r8.0<1>:ud r8.0<1;1,0>:ud 13:w {A@1}
-(W)     shl (1|M0) r14.2<1>:ud r14.1<0;1,0>:ud 5:w {A@1}
+(W)     and (8|M0) r8.0<1>:ud r1.0<1;1,0>:uw 3:uw {A@1}
+(W)     shl (8|M0) r8.0<1>:ud r8.0<1;1,0>:ud 5:w {A@1}
+(W)     add (8|M0) r8.0<1>:ud r8.0<1;1,0>:ud 0x200000:ud {A@1}
+(W)     shl (1|M0) r14.2<1>:ud r14.1<0;1,0>:ud 7:w {A@1}
 (W)     shr (1|M0) r14.3<1>:ud r14.1<0;1,0>:ud 1:w {A@1}
 (W)     and (1|M0) r14.4<1>:ud r14.1<0;1,0>:ud 1:uw {A@1}
 (W)     add (8|M0) r8.0<1>:ud r8.0<1;1,0>:ud r14.2<0;1,0>:ud {A@1}
@@ -159,7 +166,7 @@ L0:
 (W&f1.0) send.ugm (1|M0) r216 r198 null:0 a0.0 0x2284F500 {ExBSO,A@1,$14}
 (W&f1.0) send.ugm (1|M0) r224 r199 null:0 a0.0 0x2284F500 {ExBSO,A@1,$15}
 (W)     mov (8|M0) r188.0<1>:ud r6.0<1;1,0>:ud
-(W)     add (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud 32:uw
+(W)     add (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud 256:uw
 (W)     mov (8|M0) r187.0<1>:ud r7.0<1;1,0>:ud
 (W)     mov (8|M0) r186.0<1>:ud r8.0<1;1,0>:ud
 (W)     mov (8|M0) r185.0<1>:ud r9.0<1;1,0>:ud
@@ -621,8 +628,9 @@ Lweights:
 (W&f0.0) jmpi Lstep
 // Weights of the next two blocks, unless these were the last.
 (W)     cmp (8|M0) (lt)f0.0 null<1>:ud r5.1<0;1,0>:ud 8192:uw
-(W)     add (8|M0) r188.0<1>:ud r6.0<1;1,0>:ud r5.1<0;1,0>:ud
-(W)     add (8|M0) r189.0<1>:ud r188.0<1;1,0>:ud 32:uw {I@1}
+(W)     shl (8|M0) r189.0<1>:ud r5.1<0;1,0>:ud 3:w
+(W)     add (8|M0) r188.0<1>:ud r6.0<1;1,0>:ud r189.0<1;1,0>:ud {I@1}
+(W)     add (8|M0) r189.0<1>:ud r188.0<1;1,0>:ud 256:uw {I@1}
 (W)     add (1|M0) r5.1<1>:ud r5.1<0;1,0>:ud 64:uw
 (W&f0.0) send.ugm (8|M0) r152 r188 null:0 a0.2 0x22804500 {ExBSO,A@1,$4}
 (W&f0.0) send.ugm (8|M0) r160 r189 null:0 a0.2 0x22804500 {ExBSO,A@1,$5}
@@ -949,7 +957,8 @@ Lstep:
 (W)     shr (8|M0) r168.0<1>:ud r253.0<1;1,0>:ud r3.6<0;1,0>:ud
 (W)     mov (8|M0) r169.0<1>:f r168.0<2;1,0>:hf {I@1}
 (W)     cmp (8|M0) (lt)f0.0 null<1>:d r4.3<0;1,0>:d 31:w
-(W)     add (8|M0) r186.0<1>:ud r8.0<1;1,0>:ud r5.3<0;1,0>:ud
+(W)     shl (8|M0) r186.0<1>:ud r5.3<0;1,0>:ud 2:w
+(W)     add (8|M0) r186.0<1>:ud r186.0<1;1,0>:ud r8.0<1;1,0>:ud {I@1}
 (W)     add (8|M0) r185.0<1>:ud r9.0<1;1,0>:ud r5.4<0;1,0>:ud
 (W)     add (1|M0) r5.3<1>:ud r5.3<0;1,0>:ud 256:uw
 (W)     add (1|M0) r5.4<1>:ud r5.4<0;1,0>:ud 16:uw

@@ -7,12 +7,12 @@
 #include <string>
 
 namespace zero {
-// Below long_from tokens the FP32 product x*w goes into the PLE key scratch after its last read, for hc_down_prefill.
-// RMS scaling follows the dot.
+// The down projections of both lengths run on the matrix unit. RMS scaling follows the dot.
 struct HcPrefill {
   static constexpr uint32_t hidden=2048, streams=4, rank=256, rows=rank+streams;
-  // From this many tokens on the matrix unit is faster. It rounds the last digits differently.
-  // hc_pack and moe_hc_pack hold the same count: from it they write no product.
+  // From this many tokens on the long kernel is faster.
+  // hc_pack and moe_hc_pack hold the same count: below it they also write the FP32 product x*w into the PLE key
+  // scratch, which no kernel reads.
   static constexpr uint32_t long_from=128;
 
   ZeBatch& batch;
@@ -33,15 +33,15 @@ struct HcPrefill {
   [[nodiscard]] Status down(const ZeBuffer& weight,const Qwen4ZeQ8& q8,bool packed,const ZeBuffer* tiles) const {
     if (!packed) ZERO_CHECK(pack(weight,false));
     const ZeArg out=tiles?*tiles:buffer("low"), tiled=ZeArg::u32(tiles!=nullptr), count=ZeArg::u32(tokens);
-    // A recording that serves any length holds both kernels, and the live tokens start one of them.
-    // The short one reads the packed copy of x*w, which hc_pack and moe_hc_pack write below long_from tokens only.
+    // A recording that serves any length holds both kernels, and the live tokens start one of them. Both read the
+    // residual and the norm weights themselves and add in one order, so the length does not change the bits.
     if (tokens<long_from || batch.follows_rows()) {
-      batch.spread({.axis=1,.per=32,.below=long_from});
-      ZERO_CHECK(batch.add("hc_down_prefill",kernels.at("hc_down_prefill").kernel,{(rows+7)/8,(tokens+31)/32,1},{128,1,1},
-          {buffer("key_normed"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),count,out,tiled}));
+      // The short one takes eight tokens per group and sixteen rows.
+      batch.spread({.axis=1,.per=8,.below=long_from});
+      ZERO_CHECK(batch.add("hc_down_prefill",kernels.at("hc_down_prefill").kernel,{(rows+15)/16,(tokens+7)/8,1},{128,1,1},
+          {buffer("residual"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),count,out,tiled,weight}));
     }
     if (tokens<long_from) return {};
-    // The long one reads the residual and the norm weights itself.
     batch.spread({.axis=1,.per=32,.from=long_from});
     return batch.add("hc_down_prefill_long",kernels.at("hc_down_prefill_long").kernel,{1,(tokens+31)/32,1},{256,1,1},
         {buffer("residual"),buffer("norms"),*q8.words,*q8.scales,buffer("low"),count,out,tiled,weight});

@@ -10,7 +10,12 @@ until 2026-12-24. `hc_up_mix_batch16/variants/` holds seven that read the activa
 2026-12-24. 
 `dit_gemm`, `dit_pack`, `dit_qkv`, `text_gemm`, `vae_conv` and `vae_prep` are the image kernels until 2026-12-25, with other arguments and layouts than today's.
 Their cases, references and variants are here too: they must not run with today's kernels of the same name. Check programs: `studio/dit_block`,
-`studio/vae_block`. The rest:
+`studio/vae_block`.
+`hc_down_decode_old`, `hc_down_verify_old` and `hc_down_prefill_old` are the down projections until 2026-12-26, with their cases, references and
+variants; `variants/shipped/` is the kernel that was in `shaders/`. They added in another order than `hc_down_prefill_long`, so prompts and generation
+gave different bits, and read the Q8_0 words row by row: they must not run with today's engine. Today's were studied in `studio/hc_down_decode_xmx`,
+`studio/hc_down_verify_xmx` and `studio/hc_down_prefill_xmx`. `hc_down_prefill_long_old/variants/` holds the long kernel's variants from before the
+same day, its shipped one included, which read the words row by row too. The rest:
 
 Assembler versions recovered on 2026-12-22 from `~/.codex/worktrees` that differed (comments and spacing ignored) from
 everything then in `shaders/` and `studio/`. Layout: `<kernel>/<first 8 hex of the code hash>/`, holding the `ocloc
