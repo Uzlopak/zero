@@ -12,7 +12,5 @@ stages:
   - kernel: expert_lists
     grid: [1, 1, 1]
     group: [256, 1, 1]
-    args: [plan, counts, starts, order, 256, 524288]
-    variants:
-      sg16: {grid: [1, 1, 1], group: [256, 1, 1]}
+    args: [plan, counts, starts, order, 256, 524288, 0]
 outputs: [counts, starts, order]

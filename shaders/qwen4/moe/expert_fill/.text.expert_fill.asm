@@ -89,7 +89,9 @@ L944:
 (~f1.1) goto (8|M0)                          L1176                  L1176
 L1072:
 (W)     add (1|M0)               r3.0<1>:d     r25.0<0;1,0>:d    -1:w               {Compacted}
+// The owner is first+e+1: first names this layer among those that share the slots, 0 without a pool.
 (W)     add (1|M0)               r2.0<1>:d     r24.0<0;1,0>:d    1:w               {Compacted}
+(W)     add (1|M0)               r2.0<1>:d     r2.0<0;1,0>:d     r7.7<0;1,0>:d     {Compacted,I@1}
 (W)     shl (1|M0)               r7.6<1>:d     r3.0<0;1,0>:d     2:w               {Compacted,I@2}
 (W)     shr (1|M0)               r10.0<1>:ud   r3.0<0;1,0>:ud    30:w
 (W)     addc (1|M0)              r11.0<1>:ud   r7.6<0;1,0>:ud    r6.6<0;1,0>:ud   {AccWrEn,I@2}

@@ -44,7 +44,8 @@ Status Qwen4Ze::collect_prompt(const Qwen4ZePrefill& graph) {
     if (slices>layers_)
       ZERO_CHECK(context_->copy(words+layers_*expert_stride,weights_->expert_layers_[layers_].mapped(),expert_stride*4));
     ZERO_CHECK(context_->copy(words+plans,histograms->mapped(),lists*4));
-    return activity_->streamed({words,plans},expert_stride,{words+plans,lists},graph.width);
+    return activity_->streamed({words,plans},expert_stride,{words+plans,lists},graph.width,
+                               weights_->experts()->pooled());
   }
   const bool adjacent=graph.width==adjacent_width;
   const auto& source=histograms?*histograms:weights_->expert_device_;

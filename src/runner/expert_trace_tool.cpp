@@ -117,7 +117,10 @@ struct Turn { bool more=false; uint32_t budget=0; std::string text; };
   std::cout<<path<<": "<<trace.calls.size()<<" passes, "<<prompted<<" prompt and "<<decoded<<" decoded rows\n";
   std::cout<<std::fixed<<std::setprecision(2);
   if (trace.slots) {
-    ZERO_ASSIGN(same,replay_experts(trace,trace.slots,{.half_life=16}));  // the rule expert_plan runs
+    // The rule the engine runs: expert_plan's, or from default_expert_pool_min_slots on expert_pool_plan's.
+    const bool pooled=trace.slots>=default_expert_pool_min_slots;
+    ZERO_ASSIGN(same,replay_experts(trace,trace.slots,
+                                    {.half_life=16,.pools=pooled?2u:0u,.keep_shares=pooled}));
     const auto off=[](uint64_t replayed,uint64_t engine) {
       return engine?100*(double(replayed)-double(engine))/double(engine):0.0;
     };

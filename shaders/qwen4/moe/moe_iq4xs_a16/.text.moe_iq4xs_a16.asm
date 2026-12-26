@@ -35,6 +35,9 @@ L0:
 (W)     mov (1|M0)               r7.0<1>:ud    r6.7<0;1,0>:d                    {I@1}
 (W)     send.ugm (1|M0)          r127     r7      null:0  a0.0        0x22108500           {ExBSO,A@1,$4} // wr:1+0, rd:1; load.ugm.d32x1t.a32.bss[a0.0]
 (W)     mov (1|M0)               r127.4<1>:d   r127.0<0;1,0>:d                  {$4.dst}
+// With a pool's slots the upper half of a length is the slot's distance from its expert's number (expert_lists).
+(W)     asr (1|M0)               r127.5<1>:d   r127.4<0;1,0>:d   16:w              {I@1}
+(W)     and (1|M0)               r127.4<1>:ud  r127.4<0;1,0>:ud  0xFFFF:ud         {I@2}
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r127.2<0;1,0>:ud  r127.4<0;1,0>:ud {I@1}
 (~f0.0) goto (8|M0)                          L17032                  L17032
 L480:
@@ -163,6 +166,8 @@ L2840:
         mov (8|M0)               r45.0<1>:f    0.0:f                               {Compacted}
 (W)     mov (1|M0)               r71.0<1>:ud   r127.0<0;1,0>:d                  {I@1}
         mov (8|M0)               r46.0<1>:f    0.0:f                               {Compacted}
+// The list and its tiles are found by the expert's number, the weights further down by its slot.
+(W)     add (1|M0)               r3.0<1>:d     r3.0<0;1,0>:d     r127.5<0;1,0>:d
         sync.nop                             null                             {Compacted,I@1}
 (W)     send.ugm (1|M0)          r127     r71     null:0  a0.0        0x22108500           {ExBSO,$13} // wr:1+0, rd:1; load.ugm.d32x1t.a32.bss[a0.0]
         mov (8|M0)               r7.0<1>:f     0.0:f                               {Compacted,$7.src}

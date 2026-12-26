@@ -111,7 +111,7 @@ Status Qwen4ZePrefill::record_adjacent(ZeBatch& batch,uint32_t layer,uint32_t la
   // Resident experts are one list by expert. A cache gives two: the overflow, then the cached ones by slot.
   struct Lists { ExpertPlanes weights; uint32_t bound; size_t offset; };
   std::vector<Lists> lists{{ex,n,0}};
-  if (cache) lists.push_back({cache->planes(layer,true),cache->capacity(),n*4});
+  if (cache) lists.push_back({cache->planes(layer,true),cache->list_bound(),n*4});
   // The tiles and the outputs share memory, so every list's gate and up runs before the first down writes.
   for (const auto& list:lists)
     ZERO_CHECK(batch.add("moe_iq4xs_joint",kernels_.at("moe_iq4xs_joint").kernel,{m/64,w/32,list.bound},{32,1,1},

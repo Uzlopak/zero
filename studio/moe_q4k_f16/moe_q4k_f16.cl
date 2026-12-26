@@ -30,7 +30,8 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
                         uint n, uint capacity) {
   const uint expert = get_group_id(2), base = get_group_id(0) * 8 * TT, lane = get_sub_group_local_id();
   const uint first = get_group_id(1) * (64 * CT) + get_sub_group_id() * (8 * CT);
-  const uint count = counts[expert];
+  // A length is in the lower half. The upper half is a pool slot's distance from the expert's number (expert_lists).
+  const uint count = counts[expert] & 0xFFFFu, slot = expert + (uint)((int)counts[expert] >> 16);
   if (base >= count) return;
   // Token tiles holding an entry of the list; uniform across the subgroup.
   const uint tiles = min((count - base + 7) / 8, (uint)TT);
@@ -44,7 +45,7 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
     for (uint c = 0; c < CT; ++c) sums[t][c] = (float8)(0.0f);
   // Row tile c is group (expert * n + first) / 8 + c.
   const uint group_bytes = (k / 256) * 1152;
-  const uint rows = (expert * n + first) / 8 * group_bytes;
+  const uint rows = (slot * n + first) / 8 * group_bytes;
   // 0x3C00 is 1.0 in FP16: the product with ones sums the activations.
   const int8 ones = as_int8((uint8)(0x3C003C00u));
   #pragma nounroll

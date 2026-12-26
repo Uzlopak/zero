@@ -21,6 +21,9 @@ L0:
         sync.nop                             null                             {Compacted,$1.dst}
         mov (8|M0)               r3.0<1>:d     r1.0<1;1,0>:uw                   {A@1}
         sync.nop                             null                             {Compacted,$2.dst}
+// f0.0: the slots are a pool's (r5.13, argument 6). A cached list then stays at its expert's number, and its
+// length carries the slot's distance from that number in the upper half, which the expert kernels add.
+(W)     cmp (8|M0)    (ne)f0.0   null<1>:d     r5.5<0;1,0>:d     0:w              {A@1}
         cmp (8|M0)    (gt)f1.0   null<1>:ud    r5.0<0;1,0>:ud    r3.0<1;1,0>:ud   {I@1}
 (~f1.0) goto (8|M0)                          L472                  L472
 L360:
@@ -55,6 +58,7 @@ L592:
 L696:
         addc (8|M0)              r22.0<1>:ud   r4.2<0;1,0>:ud    r15.0<1;1,0>:ud  {AccWrEn,Compacted}
         add3 (8|M0)              r21.0<1>:d    r5.0<0;0>:d       r20.0<1;0>:d      -1:w
+(f0.0)  add (8|M0)               r21.0<1>:d    r3.0<1;1,0>:d     r5.0<0;1,0>:d     {I@1}
         mov (8|M0)               r23.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
         addc (8|M0)              r27.0<1>:ud   r4.4<0;1,0>:ud    r15.0<1;1,0>:ud  {AccWrEn,Compacted}
         add (8|M0)               r24.1<2>:ud   r23.0<1;1,0>:ud   r4.3<0;1,0>:ud   {I@2}
@@ -74,7 +78,11 @@ L696:
         mov (8|M0)               r40.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
         add3 (8|M0)              r41.1<2>:ud   r40.0<1;0>:ud     r34.0<1;0>:ud     r4.5<0>:ud       {I@1}
         mov (8|M0)               r41.0<2>:d    r39.0<1;1,0>:d
-        send.ugm (8|M0)          null     r37     r26:1   0x0            0x04000584           {$7} // wr:2+1, rd:0; store.ugm.d32.a64
+        mov (8|M0)               r60.0<1>:d    r26.0<1;1,0>:d                    {$7.dst}
+(f0.0)  add3 (8|M0)              r61.0<1>:d    r20.0<1;0>:d      -r3.0<1;0>:d      -1:w
+(f0.0)  shl (8|M0)               r61.0<1>:d    r61.0<1;1,0>:d    16:w              {I@1}
+(f0.0)  or (8|M0)                r60.0<1>:d    r60.0<1;1,0>:d    r61.0<1;1,0>:d    {I@1}
+        send.ugm (8|M0)          null     r37     r60:1   0x0            0x04000584           {A@1,$7} // wr:2+1, rd:0; store.ugm.d32.a64
         send.ugm (8|M0)          null     r24     r33:1   0x0            0x04000584           {$8} // wr:2+1, rd:0; store.ugm.d32.a64
         cmp (8|M0)    (eq)f1.1   null<1>:d     r26.0<1;1,0>:d    0:w
         send.ugm (8|M0)          r35      r29     null:0  0x0            0x04100580           {$9} // wr:2+0, rd:1; load.ugm.d32.a64

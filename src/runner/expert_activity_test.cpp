@@ -41,6 +41,16 @@ int main() {
   test_ok(paired->streamed(plans,5,lists,3));
   const auto both=paired->snapshot().prefill;
   test_require(both.rows==3 && both.latest==std::vector<uint32_t>{3,1,1,1,0,1,2,3},"add the second chunk to layer zero");
+  // With pooled slots a hit stays at its expert's number, its length in the lower half and the slot's
+  // distance from that number above it. Slots run past the number of experts.
+  auto shared=test_value(ExpertActivity::create(2,4,2));
+  uint32_t pooled[]{37,0,6,0,99, 0,1,0,0,99};
+  const uint32_t far=36u<<16, near=3u<<16, below=0xffffu<<16;
+  const uint32_t halves[]{0,1,0,0, far|2,0,near|1,0, 1,0,0,1, 0,below|2,0,0};
+  test_ok(shared->streamed(pooled,5,halves,2,true));
+  test_require(shared->snapshot().prefill.latest==std::vector<uint32_t>{2,1,1,0,1,2,0,1},"pooled lengths");
+  pooled[0]=81;
+  test_require(!shared->streamed(pooled,5,halves,2,true),"a slot past the largest pool");
   // An observer sees every pass, where a snapshot keeps only each phase's last one.
   auto observed=test_value(ExpertActivity::create(2,4,2));
   std::vector<std::pair<bool,uint32_t>> passes;

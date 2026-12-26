@@ -8,6 +8,10 @@ inline constexpr uint32_t default_eviction_idle_seconds=300;
 inline constexpr uint32_t default_expert_cache_core_idle_seconds=3600;
 inline constexpr uint32_t default_expert_cache_memory_reserve_mib=2048;
 inline constexpr uint32_t default_expert_cache_read_threads=16;
+// From this many slots per layer on, the layers share two pools of slots, the even and the odd ones,
+// with at most this many layers to a pool.
+inline constexpr uint32_t default_expert_pool_min_slots=64;
+inline constexpr uint32_t expert_pool_members=20;
 
 [[nodiscard]] inline Status check_expert_read_threads(uint32_t count) {
   // One job per projection for at most 256 experts in a layer.

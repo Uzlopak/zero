@@ -36,7 +36,8 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   ZERO_ASSIGN(router_rows,qwen4_router_rows(w.router,s.experts,s.hidden));
   ZERO_ASSIGN(shared_rows,qwen4_router_rows(w.shared_gate_row,1,s.hidden));
   const uint32_t count=w.slots?w.capacity:s.experts;
-  if (count<s.used || count>s.experts || (w.slots && (w.q5k || !w.prepare || w.slots->size()<4*s.used)))
+  // With cached experts, capacity counts the slots in the planes, which layers may share.
+  if (count<s.used || (w.slots && (w.q5k || !w.prepare || w.slots->size()<4*s.used)))
     return failure("Qwen4: invalid expert cache binding");
   for (const ZeBuffer* experts:{&w.gate,&w.up,&w.down})
     if (!experts->size() || experts->size()%count) return failure("Qwen4: an expert tensor is not whole experts");

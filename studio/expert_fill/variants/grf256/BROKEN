@@ -1,0 +1,2 @@
+Takes no argument for a shared pool of slots, which the shipped kernel has since stage 6 of the expert cache (2026-12-26).
+Last ran against the shipped kernel of a85d1dc3.

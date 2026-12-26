@@ -37,9 +37,9 @@ void ExpertCache::invalidate_above(uint32_t keep) {
   // Remember invalidated owners even if the limit rises before the next batch.
   valid_=std::min(valid_,keep);
   uint64_t total=0;
-  for (auto& layer:layers_) {
-    layer.loaded=std::min(layer.loaded,keep);
-    total+=layer.loaded;
+  for (auto& store:stores_) {
+    store.loaded=std::min(store.loaded,slots_in(store,keep));
+    total+=store.loaded;
   }
   loads_->loaded.store(total,std::memory_order_relaxed);
 }
@@ -47,10 +47,10 @@ void ExpertCache::invalidate_above(uint32_t keep) {
 Status ExpertCache::trim(uint32_t keep) {
   invalidate_above(keep);
   // The driver needs the first binding page for every recorded base pointer.
-  for (auto& layer:layers_) {
+  for (auto& store:stores_) {
     for (size_t j=0;j<3;j++) {
-      const auto bytes=size_t(keep)*(j==2?dn_:gu_);
-      ZERO_CHECK(layer.backing[j]->trim(std::max<size_t>(1,bytes)));
+      const auto bytes=size_t(slots_in(store,keep))*(j==2?dn_:gu_);
+      ZERO_CHECK(store.backing[j]->trim(std::max<size_t>(1,bytes)));
     }
   }
   return {};
@@ -58,22 +58,24 @@ Status ExpertCache::trim(uint32_t keep) {
 
 // Trimming releases the slots above the limit, so first copy the best-scored experts down. This runs between
 // submissions, on the monitor's thread too, so it copies beside the submitting thread's list.
-Status ExpertCache::keep_best(uint32_t keep) {
-  for (auto& layer:layers_) {
-    if (layer.loaded<=keep) continue;
-    // The planner's state: owners by slot, then scores by expert.
-    std::array<uint32_t,512> state;
-    ZERO_CHECK(ctx_.copy_beside(state.data(),layer.state.mapped(),sizeof state));
-    std::array<float,256> scores;
-    std::memcpy(scores.data(),state.data()+256,sizeof scores);
-    const std::span owners(state.data(),std::min(valid_,layer.loaded));
-    uint8_t* const planes[]{layer.gate.data<uint8_t>(),layer.up.data<uint8_t>(),layer.down.data<uint8_t>()};
-    for (const auto [from,to]:compact_experts(owners,scores,keep))
+Status ExpertCache::keep_best(uint32_t keep,bool each) {
+  for (auto& store:stores_) {
+    const uint32_t kept=slots_in(store,keep);
+    if (store.loaded<=kept) continue;
+    // The planner's state: owners by slot, then each member's scores by expert.
+    std::vector<uint32_t> state(size_t(store.members)*512);
+    ZERO_CHECK(ctx_.copy_beside(state.data(),store.state.mapped(),state.size()*sizeof(uint32_t)));
+    std::vector<float> scores(size_t(store.members)*256);
+    std::memcpy(scores.data(),state.data()+scores.size(),scores.size()*sizeof(float));
+    const std::span owners(state.data(),std::min(slots_in(store,valid_),store.loaded));
+    if (each) keep_per_layer(owners,scores,keep);
+    uint8_t* const planes[]{store.gate.data<uint8_t>(),store.up.data<uint8_t>(),store.down.data<uint8_t>()};
+    for (const auto [from,to]:compact_experts(owners,scores,kept))
       for (size_t j=0;j<3;++j) {
         const size_t bytes=j==2?dn_:gu_;
         ZERO_CHECK(ctx_.copy_beside(planes[j]+to*bytes,planes[j]+from*bytes,bytes));
       }
-    ZERO_CHECK(ctx_.copy_beside(layer.state.mapped(),owners.data(),std::min<size_t>(keep,owners.size())*4));
+    ZERO_CHECK(ctx_.copy_beside(store.state.mapped(),owners.data(),std::min<size_t>(kept,owners.size())*4));
   }
   return trim(keep);
 }
@@ -87,7 +89,7 @@ Status ExpertCache::maintain() {
       last_use_.reset();
       last_check_.reset();
     } else if (!cored_) {
-      ZERO_CHECK(keep_best(std::min(policy_.idle_core_slots,limit_)));
+      ZERO_CHECK(keep_best(std::min(policy_.idle_core_slots,limit_),true));
       cored_=true;
     }
   }
@@ -99,13 +101,20 @@ Status ExpertCache::maintain() {
   // Budget against a fully populated cache. Leave extra headroom on recovery
   // so releasing a mapping cannot immediately cause the same slots to refill.
   const uint64_t budget=mapped_bytes()+free;
-  const auto page=layers_.front().backing.front()->page_size();
+  const auto page=stores_.front().backing.front()->page_size();
   const auto rounded=[page](size_t bytes){return (bytes+page-1)/page*page;};
+  const auto need=[&](uint32_t per_layer) {
+    uint64_t total=0;
+    for (const auto& store:stores_) {
+      const size_t slots=slots_in(store,per_layer);
+      total+=2*rounded(slots*gu_)+rounded(slots*dn_);
+    }
+    return total;
+  };
   const auto fit=[&](uint64_t reserve) {
-    const uint64_t per_layer=(budget>reserve?budget-reserve:0)/layers_.size();
+    const uint64_t room=budget>reserve?budget-reserve:0;
     uint32_t slots=capacity_;
-    while (slots>used_ && 2*rounded(size_t(slots)*gu_)+rounded(size_t(slots)*dn_)>per_layer)
-      --slots;
+    while (slots>used_ && need(slots)>room) --slots;
     return slots;
   };
   const uint32_t target=free<low?fit(high):std::clamp(limit_,fit(high),fit(low));
@@ -122,11 +131,14 @@ Status ExpertCache::acquire() {
   // Only the submitting thread uses the context's synchronous copy list.
   // Clear the discarded owners before a recorded planner can observe them.
   if (valid_<published_ || limit_!=published_) {
-    std::array<uint32_t,256> owners{};
-    std::fill(owners.begin()+limit_,owners.end(),UINT32_MAX);
-    for (auto& layer:layers_)
-      ZERO_CHECK(ctx_.copy(layer.state.data<uint32_t>()+valid_,owners.data()+valid_,
-                           (capacity_-valid_)*sizeof(uint32_t)));
+    std::vector<uint32_t> owners;
+    for (auto& store:stores_) {
+      owners.assign(slots_in(store,capacity_),0);
+      std::fill(owners.begin()+slots_in(store,limit_),owners.end(),UINT32_MAX);
+      const size_t from=slots_in(store,valid_);
+      ZERO_CHECK(ctx_.copy(store.state.data<uint32_t>()+from,owners.data()+from,
+                           (owners.size()-from)*sizeof(uint32_t)));
+    }
     published_=valid_=limit_;
   }
   active_=true;

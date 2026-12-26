@@ -31,11 +31,12 @@ Status move_units(std::vector<char>& dst, size_t dst_unit, const std::vector<cha
 
 Result<std::vector<char>> studio_reference_expert_fill(const StudioCase& spec, const StudioBytes& inputs) {
   const auto& args=spec.stages.front().args;
-  if (args.size()!=12 || spec.outputs.size()==0)
-    return failure("studio: expert_fill takes staging, gate, up, down, all_gate, all_up, all_down, plan, state, gu, dn, mode");
+  if (args.size()!=13 || spec.outputs.size()==0)
+    return failure("studio: expert_fill takes staging, gate, up, down, all_gate, all_up, all_down, plan, state, gu, dn, mode, first");
   ZERO_ASSIGN(gu,parse_number<uint32_t>(args[9],"gu"));
   ZERO_ASSIGN(dn,parse_number<uint32_t>(args[10],"dn"));
   ZERO_ASSIGN(mode,parse_number<uint32_t>(args[11],"mode"));
+  ZERO_ASSIGN(first,parse_number<uint32_t>(args[12],"first"));
   if (mode>2 || spec.elements>kExperts) return failure("studio: expert_fill needs mode 0, 1 or 2 and at most 256 experts");
 
   std::map<std::string,std::vector<char>> bytes;
@@ -68,7 +69,7 @@ Result<std::vector<char>> studio_reference_expert_fill(const StudioCase& spec, c
     if (!slot && !src) continue;
     if (slot && src) {
       if (size_t(slot-1)*4>=state->size()) return failure("studio: expert_fill slot past state");
-      store(*state,slot-1,uint32_t(e+1));
+      store(*state,slot-1,uint32_t(first+e+1));
     }
     if (mode==2 && !slot) continue;
     if (mode!=2 && src) {

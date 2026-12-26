@@ -576,9 +576,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       // A paired chunk's tiles share memory with its outputs: both lists' gate and up run before either down.
       if (overflow) ZERO_CHECK(gate_up(planes,n,0));
       if (overflow && !half) ZERO_CHECK(down_lists(planes,n,0));
-      if (cache) ZERO_CHECK(gate_up(cache->planes(i,true),cache->capacity(),n*4));
+      if (cache) ZERO_CHECK(gate_up(cache->planes(i,true),cache->list_bound(),n*4));
       if (overflow && half) ZERO_CHECK(down_lists(planes,n,0));
-      if (cache) ZERO_CHECK(down_lists(cache->planes(i,true),cache->capacity(),n*4));
+      if (cache) ZERO_CHECK(down_lists(cache->planes(i,true),cache->list_bound(),n*4));
     }
     return shared_expert();
   };

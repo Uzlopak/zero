@@ -166,6 +166,10 @@ Beyond the pitfalls in the docs:
   kernel does it. The way back, FP16 to FP32, works with 16.
 - No 64-bit register instructions. `ocloc` assembles `mov (1|M0) r28.0<1>:uq ...`, but with it in `moe_group` the GPU was reset. Move the two halves as `:ud`,
   as all shipped kernels do.
+- A flag read as a register can be stale: after `cmp (lt)f1.0`, `cmp (eq)f1.1` and `(f1.1) cmp (lt)f1.1`, the instruction
+  `or f1.0 f1.0 f1.1` read bit 0 of `f1.0` from before the first `cmp`, despite `{A@1}` (`expert_pool_plan`, 2026-12-26). It failed the
+  same way every run only in the cases with that bit set before. Take minima with `sel`, or let the `cmp` write its mask into a register.
+- There is no integer divide: `ocloc asm` rejects `math.iqot`.
 - Degenerate arguments (0 tokens, 0 taps, width 0) must return at once: `count - 1` of 0 is a loop of 4 billion rounds.
 - A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a
   dispatch. Remove `per_thread_payload_arguments` and `offset_to_skip_per_thread_data_load` from `.ze_info` with it.

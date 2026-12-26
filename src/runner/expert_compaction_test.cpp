@@ -34,4 +34,13 @@ int main() {
   test_require(moved(none,scores,0).empty() && none==std::array<uint32_t,3>{0,0,0},"nothing kept");
   std::array<uint32_t,2> wide{2,4};
   test_require(moved(wide,scores,8).empty() && wide==std::array<uint32_t,2>{2,4},"a limit past the slots keeps all");
+  // Layers that share the slots own them as layer*256+expert+1, and each keeps its own best.
+  std::vector<float> pool(512,0.f);
+  pool[0]=1;pool[1]=5;pool[2]=3;pool[256]=4;pool[257]=2;
+  std::array<uint32_t,7> shared{1,2,0,3,257,258,off};
+  keep_per_layer(shared,pool,1);
+  test_require(shared==std::array<uint32_t,7>{0,2,0,0,257,0,0},"each layer's best stays");
+  std::array<uint32_t,5> both{3,2,1,258,257};
+  keep_per_layer(both,pool,2);
+  test_require(both==std::array<uint32_t,5>{3,2,0,258,257},"a layer with no more than the limit keeps all");
 }

@@ -36,12 +36,13 @@ kernel void moe_iq4xs_joint(global const uint* restrict words, global const ucha
   // nibbles of a row index one entry, which is a ready word of the matrix engine's B operand.
   local uint pairs[256];
   // Uniform across the work-group: a group past its expert's list leaves before the table and its barrier.
-  if ((uint)get_group_id(0) * 8 * TT >= counts[get_group_id(2)]) return;
+  if ((uint)get_group_id(0) * 8 * TT >= (counts[get_group_id(2)] & 0xFFFFu)) return;
   for (uint e = get_local_id(0); e < 256; e += 32) pairs[e] = as_uint((half2)(convert_half(codebook(e & 15u)), convert_half(codebook(e >> 4))));
   barrier(CLK_LOCAL_MEM_FENCE);
   const uint expert = get_group_id(2), base = get_group_id(0) * 8 * TT, lane = get_sub_group_local_id();
   const uint first = get_group_id(1) * 32 + get_sub_group_id() * 8;
-  const uint count = counts[expert];
+  // A length is in the lower half. The upper half is a pool slot's distance from the expert's number (expert_lists).
+  const uint count = counts[expert] & 0xFFFFu, slot = expert + (uint)((int)counts[expert] >> 16);
   // Token tiles holding a token of the list; uniform across the subgroup.
   const uint tiles = min((count - base + 7) / 8, (uint)TT);
   (void)capacity;
@@ -53,7 +54,7 @@ kernel void moe_iq4xs_joint(global const uint* restrict words, global const ucha
     #pragma unroll
     for (uint c = 0; c < CT; ++c) sums[t][c] = (float8)(0.0f);
   // Both projections use the same eight-row panel in their original weight tensors.
-  const uint group = (expert * n + first) / 8;
+  const uint group = (slot * n + first) / 8;
   const uint rows = (group / 4) * (k / 256) * 4352 + (group % 4) * 64;
   #pragma nounroll
   for (uint g = 0; g < k / 32; ++g) {

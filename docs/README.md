@@ -53,6 +53,7 @@
 | [others.md](others.md) | Ideas from other engines for Qwen4, ranked |
 | [llama-cpp-roadmap.md](llama-cpp-roadmap.md) | llama.cpp feature comparison, implementation status and remaining work |
 | [expert-streaming.md](expert-streaming.md) | Disk-backed Qwen4 experts, cache sizing, conditional jumps and benchmarks |
+| [expert-residency.md](expert-residency.md) | Which experts stay resident and how to wait less for the others; plan, stages 1 to 6 built |
 | [dflash2-others.md](dflash2-others.md) | DFlash 2: approaches still open |
 | [web-ui.md](web-ui.md) | Web UI: assessment of other engines and a prioritized plan |
 | [todo-prompt-cache.md](todo-prompt-cache.md) | Prompt cache and server prompt path: what is left |

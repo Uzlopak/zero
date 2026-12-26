@@ -932,7 +932,7 @@ add_test(NAME qwen4_ze_attn_sparse COMMAND qwen4_ze_attn_sparse_test ${CMAKE_CUR
 set_tests_properties(qwen4_ze_attn_sparse PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 mixture of experts on Level Zero.
-foreach(name expert_plan expert_fill expert_lists moe_iq4xs moe_q4k moe_q4k_decode moe_q4k_row moe_router_block moe_router_decode moe_top moe_sum hc_up_q6k moe_q5k mtp_gate moe_group moe_tile_f16 moe_q4k_f16 moe_router_batch dense_bf16_prefill)
+foreach(name expert_plan expert_pool_plan expert_fill expert_lists moe_iq4xs moe_q4k moe_q4k_decode moe_q4k_row moe_router_block moe_router_decode moe_top moe_sum hc_up_q6k moe_q5k mtp_gate moe_group moe_tile_f16 moe_q4k_f16 moe_router_batch dense_bf16_prefill)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_moe_q4k_test src/layers/moe_q4k_test.cpp src/layers/dense.cpp)
@@ -1216,7 +1216,7 @@ target_link_libraries(qwen4_cache_ttft PRIVATE qwen4_ze zero_serve)
 include(cmake/AgentReplay.cmake)
 add_executable(qwen4_parallel_trace src/runner/parallel_trace.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp)
 target_link_libraries(qwen4_parallel_trace PRIVATE qwen4_ze structured_test_fixtures)
-add_dependencies(qwen4_ze ${zero_counted_kernels} ze_kernel_expert_plan ze_kernel_expert_fill ze_kernel_expert_lists ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
+add_dependencies(qwen4_ze ${zero_counted_kernels} ze_kernel_expert_plan ze_kernel_expert_pool_plan ze_kernel_expert_fill ze_kernel_expert_lists ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
 add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_head_choice ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_screen_pack ze_kernel_gdn_out_sigmoid
@@ -1256,6 +1256,10 @@ add_executable(expert_cache_test src/runner/expert_cache_test.cpp)
 target_link_libraries(expert_cache_test PRIVATE qwen4_ze)
 add_test(NAME expert_cache COMMAND expert_cache_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(ze_conditional expert_cache PROPERTIES RUN_SERIAL TRUE TIMEOUT 30)
+add_executable(expert_pool_test src/runner/expert_pool_test.cpp)
+target_link_libraries(expert_pool_test PRIVATE qwen4_ze expert_trace)
+add_test(NAME expert_pool COMMAND expert_pool_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(expert_pool PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
 add_executable(expert_reader_test src/runner/expert_reader_test.cpp)
 target_link_libraries(expert_reader_test PRIVATE qwen4_ze)
 add_test(NAME expert_reader COMMAND expert_reader_test)

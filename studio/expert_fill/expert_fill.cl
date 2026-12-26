@@ -3,14 +3,15 @@
 __attribute__((intel_reqd_sub_group_size(8)))
 kernel void expert_fill(global const uint4* staging, global uint4* gate, global uint4* up, global uint4* down,
                         global uint4* all_gate, global uint4* all_up, global uint4* all_down,
-                        global const uint* plan, global uint* state, uint gu, uint dn, uint mode) {
+                        global const uint* plan, global uint* state, uint gu, uint dn, uint mode, uint first) {
   bool compact=mode==1;
   uint j=get_group_id(1);
   if (compact && j>=plan[768]) return;
   uint e=compact ? plan[512+j] : j;
   uint slot=plan[e], src=plan[256+e];
   if (!slot && !src) return;
-  if (slot && src && !get_global_id(0)) state[slot-1]=e+1;
+  // first names this layer among those that share the slots, 0 without a pool.
+  if (slot && src && !get_global_id(0)) state[slot-1]=first+e+1;
   // Zero strides in compact mode only publish ownership. Direct verify
   // gathers the updated slots, leaving overflow already written in place.
   if (mode==2) {

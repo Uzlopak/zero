@@ -16,8 +16,5 @@ stages:
   - kernel: expert_fill
     grid: [32, 256, 1]
     group: [128, 1, 1]
-    args: [staging, gate, up, down, all_gate, all_up, all_down, plan, state, 16384, 32768, 1]
-    variants:
-      simd32:  {grid: [32, 256, 1], group: [128, 1, 1]}
-      grf256:  {grid: [32, 256, 1], group: [128, 1, 1]}
+    args: [staging, gate, up, down, all_gate, all_up, all_down, plan, state, 16384, 32768, 1, 0]
 outputs: [gate, up, down, all_gate, all_up, all_down, state]

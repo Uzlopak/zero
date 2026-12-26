@@ -11,4 +11,8 @@ struct ExpertMove { uint32_t from,to; };
 // On return `owners` is the table after the moves: every other slot is empty.
 [[nodiscard]] std::vector<ExpertMove> compact_experts(std::span<uint32_t> owners,std::span<const float> scores,
                                                       uint32_t keep);
+
+// For layers that share the slots (owners are layer*256+expert+1): empties every slot but each layer's `keep`
+// best-scored.
+void keep_per_layer(std::span<uint32_t> owners,std::span<const float> scores,uint32_t keep);
 }

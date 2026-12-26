@@ -1,4 +1,5 @@
 #include "runner/expert_activity.hpp"
+#include "core/experts.hpp"
 #include <algorithm>
 #include <bit>
 #include <numeric>
@@ -46,11 +47,11 @@ Status ExpertActivity::groups(std::span<const uint32_t> data,size_t stride,uint3
   return {};
 }
 
-// expert_lists leaves overflow at its logical ID and moves hits to one-based
-// slots in the second half. Reuse the read-back plan as histogram scratch.
+// expert_lists leaves overflow at its logical ID and moves hits to the second half: to one-based slots, or
+// with pooled slots to the same ID. Reuse the read-back plan as histogram scratch.
 Status ExpertActivity::streamed(std::span<uint32_t> slots,size_t stride,
-                                std::span<const uint32_t> split,uint32_t rows) {
-  const size_t n=data_.experts;
+                                std::span<const uint32_t> split,uint32_t rows,bool pooled) {
+  const size_t n=data_.experts, limit=pooled?expert_pool_members*n:n;
   if (stride<n || slots.size()/stride<data_.layers || split.size()/(2*n)<data_.layers)
     return failure("invalid streamed expert buffers");
   // A slice past the last layer is the second chunk's layer zero of a paired prompt.
@@ -59,8 +60,9 @@ Status ExpertActivity::streamed(std::span<uint32_t> slots,size_t stride,
     const auto counts=split.subspan(layer*2*n,2*n);
     for (size_t e=0;e<n;++e) {
       auto& slot=slots[layer*stride+e];
-      if (slot>n) return failure("invalid expert slot",ErrorCode::validation);
-      slot=counts[slot?n+slot-1:e];
+      if (slot>limit) return failure("invalid expert slot",ErrorCode::validation);
+      if (!slot) slot=counts[e];
+      else slot=pooled?counts[n+e]&0xffffu:counts[n+slot-1];
     }
   }
   if (slices>data_.layers) for (size_t e=0;e<n;++e) slots[e]+=slots[data_.layers*stride+e];

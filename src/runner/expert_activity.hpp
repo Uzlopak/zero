@@ -24,7 +24,9 @@ class ExpertActivity {
   };
   [[nodiscard]] static Result<std::shared_ptr<ExpertActivity>> create(uint32_t layers,uint32_t experts,uint32_t used);
   [[nodiscard]] Status groups(std::span<const uint32_t> data,size_t stride,uint32_t rows);
-  [[nodiscard]] Status streamed(std::span<uint32_t> slots,size_t stride,std::span<const uint32_t> split,uint32_t rows);
+  // With pooled slots expert_lists keeps a cached list at its expert's number, its length in the lower half.
+  [[nodiscard]] Status streamed(std::span<uint32_t> slots,size_t stride,std::span<const uint32_t> split,uint32_t rows,
+                                bool pooled=false);
   [[nodiscard]] Status routes(std::span<const uint32_t> data,size_t stride,uint32_t rows,uint32_t prompt_mask);
   [[nodiscard]] Snapshot snapshot() const;
   // Sees each completed pass: whether it decoded, its rows, and how many of them picked each expert, by layer

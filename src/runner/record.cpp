@@ -88,7 +88,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     return moe_->record(batch,{c_.hidden,c_.experts,c_.experts_used,c_.expert_width,c_.shared_width},*s.mixed,*s.block,
         {*router,*shared_row,*planes.gate,*planes.up,*planes.down,
          {*sg.words,*sg.scales},{*su.words,*su.scales},{*sd.words,*sd.scales},false,
-         cache?&cache->slots():nullptr,cache?cache->capacity():0,
+         cache?&cache->slots():nullptr,cache?cache->plane_slots(i):0,
          [&]{return cache->record(batch,i,routes,1);}},
         {*s.logits,routes,*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},
         step_);

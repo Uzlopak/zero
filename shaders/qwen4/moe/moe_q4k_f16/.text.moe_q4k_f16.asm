@@ -25,6 +25,11 @@ L0:
 (W)     sync.nop                             null                             {Compacted,I@1}
 (W)     send.ugm (1|M0)          r249     r248    null:0  a0.0        0x22108500           {ExBSO,$0} // wr:1+0, rd:1; load.ugm.d32x1t.a32.bss[a0.0]
 (W)     mov (1|M0)               r0.3<1>:d   r249.0<0;1,0>:d                  {$0.dst}
+// With a pool's slots the upper half of a length is the slot's distance from its expert's number (expert_lists).
+// r253.5 is the slot's number, which the weights are found by; the lists and tiles stay with r0.0.
+(W)     asr (1|M0)               r253.5<1>:d   r0.3<0;1,0>:d     16:w              {I@1}
+(W)     add (1|M0)               r253.5<1>:d   r253.5<0;1,0>:d   r0.0<0;1,0>:d     {I@1}
+(W)     and (1|M0)               r0.3<1>:ud    r0.3<0;1,0>:ud    0xFFFF:ud         {I@3}
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r0.1<0;1,0>:ud  r0.3<0;1,0>:ud {I@1}
 (W&~f0.0) jmpi                               Ldone
 Lchunk:
@@ -45,8 +50,8 @@ Lchunk:
 (W)     shl (1|M0)               r3.6<1>:d     r2.4<0;1,0>:d     4:w
 (W)     shr (1|M0)               r253.0<1>:ud  r2.4<0;1,0>:ud    8:w
 (W)     mul (1|M0)               r253.0<1>:d   r253.0<0;1,0>:d   1152:w               {Compacted,I@1}
-(W)     mul (1|M0)               r254.0<1>:d   r0.0<0;1,0>:d   r2.10<0;1,0>:uw
-(W)     mul (1|M0)               r254.1<1>:d   r0.0<0;1,0>:d   r2.11<0;1,0>:uw
+(W)     mul (1|M0)               r254.0<1>:d   r253.5<0;1,0>:d r2.10<0;1,0>:uw
+(W)     mul (1|M0)               r254.1<1>:d   r253.5<0;1,0>:d r2.11<0;1,0>:uw
 (W)     shl (1|M0)               r254.1<1>:d   r254.1<0;1,0>:d   16:w               {Compacted,I@1}
 (W)     add (1|M0)               r2.0<1>:d     r254.0<0;1,0>:d   r254.1<0;1,0>:d  {Compacted,I@1}
 (W)     add (1|M0)               r2.0<1>:d     r2.0<0;1,0>:d     r0.2<0;1,0>:d  {Compacted,I@1}

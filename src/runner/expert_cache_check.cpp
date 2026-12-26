@@ -80,7 +80,7 @@ struct Observed {
 }
 // One group of two chunks and one more piece after it, resident against cached.
 [[nodiscard]] Result<Observed> long_prompt(const GgufFile& file,const Qwen4Engram& engram,const char* dir,
-                                           uint32_t slots,const char* path,bool nvfp4) {
+                                           uint32_t slots,const char* path,bool nvfp4,size_t length) {
   Qwen4ZeOptions options;
   options.nvfp4_kv=nvfp4;
   options.expert_activity=true;
@@ -88,7 +88,7 @@ struct Observed {
   options.max_expert_cache=slots;
   options.model_path=path;
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,dir,options));
-  std::vector<uint32_t> input(3109),bits;
+  std::vector<uint32_t> input(length),bits;
   for (size_t i=0;i<input.size();++i) input[i]=uint32_t(100+(i*i*7+i*31)%20000);
   ZERO_CHECK(gpu->prefill(input));
   if (slots) {
@@ -107,15 +107,20 @@ struct Observed {
 }
 [[nodiscard]] Status check_long_prompt(const GgufFile& file,const Qwen4Engram& engram,const Qwen4Config& config,
                                        char** argv,bool nvfp4) {
-  ZERO_ASSIGN(expected,long_prompt(file,engram,argv[3],0,argv[1],nvfp4));
-  for (uint32_t slots:{64u,config.experts_used}) {
-    ZERO_ASSIGN(actual,long_prompt(file,engram,argv[3],slots,argv[1],nvfp4));
-    if (actual.bits!=expected.bits) return failure("long prompt: resident and streamed logits differ");
-    if (actual.activity.prefill.counts!=expected.activity.prefill.counts ||
-        actual.activity.decode.counts!=expected.activity.decode.counts)
-      return failure("long prompt: resident and streamed expert activity differs");
+  // 3,000 tokens leave a last piece that the two modes cut differently, around the 128 tokens from which
+  // hc_down_prefill_long runs; 3,109 leave one that is no multiple of 8.
+  for (const size_t length:{3000u,3109u}) {
+    ZERO_ASSIGN(expected,long_prompt(file,engram,argv[3],0,argv[1],nvfp4,length));
+    for (uint32_t slots:{64u,config.experts_used}) {
+      ZERO_ASSIGN(actual,long_prompt(file,engram,argv[3],slots,argv[1],nvfp4,length));
+      const auto of=" at "+std::to_string(length)+" tokens, "+std::to_string(slots)+" slots";
+      if (actual.bits!=expected.bits) return failure("long prompt: resident and streamed logits differ"+of);
+      if (actual.activity.prefill.counts!=expected.activity.prefill.counts ||
+          actual.activity.decode.counts!=expected.activity.decode.counts)
+        return failure("long prompt: resident and streamed expert activity differs"+of);
+    }
   }
-  std::cout<<"long prompt: logits, selections and expert activity identical\n";
+  std::cout<<"long prompts: logits, selections and expert activity identical\n";
   return {};
 }
 [[nodiscard]] Status run(int argc,char** argv) {

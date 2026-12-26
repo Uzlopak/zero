@@ -22,6 +22,9 @@ struct ExpertCachePolicy {
   // been idle for core_idle_seconds. 0 releases everything at the idle timeout.
   uint32_t idle_core_slots=0;
   uint32_t core_idle_seconds=default_expert_cache_core_idle_seconds;
+  // From this many slots per layer on, the even layers share one pool of slots and the odd layers another, so
+  // that a layer that needs more experts than the others gets them.
+  uint32_t pool_min_slots=default_expert_pool_min_slots;
   std::function<Clock::time_point()> now=Clock::now;
   std::function<Result<uint64_t>()> available=available_memory;
 };
@@ -48,11 +51,19 @@ class ExpertCache final : private ZeBatchResource {
   [[nodiscard]] Status record(ZeBatch&,uint32_t layer,const ZeBuffer& input,uint32_t rows,
                               const ZeBuffer* saved_plan=nullptr,std::function<Status()> during={},
                               std::function<Status()> after={});
-  // After tiling, put cached lists in the second half of these buffers, in
-  // slot order. Leave only overflow in the first half, in logical order.
+  // After tiling, put cached lists in the second half of these buffers, in slot order, or with pooled slots at
+  // their experts' numbers (expert_lists). Leave only overflow in the first half, in logical order.
   [[nodiscard]] Status split(ZeBatch&,const ZeBuffer& counts,const ZeBuffer& starts,
                              const ZeBuffer& order,uint32_t rows,const ZeBuffer* saved_plan=nullptr);
   ExpertPlanes planes(uint32_t layer,bool scalar) const;
+  // Whether the layers share pools of slots.
+  bool pooled() const { return pooled_; }
+  // The lists of cached experts to dispatch after split().
+  uint32_t list_bound() const { return pooled_?n_:capacity_; }
+  // The slots in a layer's planes: its own, or its pool's.
+  uint32_t plane_slots(uint32_t layer=0) const { return slots_in(store(layer),capacity_); }
+  // The expert in each slot of a layer's planes, as layer*experts+expert, -1 for none. Read from the device.
+  [[nodiscard]] Result<std::vector<int64_t>> owners(uint32_t layer);
   const ZeBuffer& slots() const { return slots_; }
   ZeArg cached() const { return ZeArg(slots_,route_words*sizeof(uint32_t)); }
   ZeArg missed() const { return ZeArg(slots_,2*route_words*sizeof(uint32_t)); }
@@ -64,19 +75,28 @@ class ExpertCache final : private ZeBatchResource {
  private:
   ExpertCache(ZeContext& ctx,Qwen4ZeKernel lookup,Qwen4ZeKernel copy,Qwen4ZeKernel lists)
       : lookup_(std::move(lookup)),copy_(std::move(copy)),lists_(std::move(lists)),ctx_(ctx) {}
-  struct Layer {
+  // The slots of one layer, or of the layers that share a pool.
+  struct Store {
     std::array<std::unique_ptr<ZePagedMemory>,3> backing;
+    // state: the owner of each slot, then each member's scores, 256 words a member for both.
     ZeBuffer gate,up,down,state;
-    uint32_t loaded=0;
+    // members share the slots; loaded counts up to the highest slot filled.
+    uint32_t members=1,loaded=0;
     size_t committed() const;
   };
+  // Layer i is member i / stores of store i % stores.
+  const Store& store(uint32_t layer) const { return stores_[layer%stores_.size()]; }
+  Store& store(uint32_t layer) { return stores_[layer%stores_.size()]; }
+  static uint32_t slots_in(const Store& s,uint32_t per_layer) { return s.members*per_layer; }
   uint32_t requested_slots() const;
   bool needs_growth(uint32_t layer) const;
   [[nodiscard]] Status service(uint32_t layer);
   [[nodiscard]] Status place(uint32_t layer,std::span<const uint32_t> ids);
-  [[nodiscard]] Status allocate_planes(Layer&,uint32_t capacity,bool scratch);
-  std::vector<Layer> layers_;
-  Layer scratch_;
+  [[nodiscard]] Status allocate_planes(Store&,uint32_t capacity,bool scratch);
+  std::vector<Store> stores_;
+  Store scratch_;
+  uint32_t layers_=0;
+  bool pooled_=false;
   ZeBuffer staging_,mail_,plan_,slots_,hit_;
   Qwen4ZeKernel lookup_,copy_,lists_;
   Fill fill_;
@@ -89,8 +109,10 @@ class ExpertCache final : private ZeBatchResource {
   void release() override;
   [[nodiscard]] Status monitor(ExpertCachePolicy);
   [[nodiscard]] Status maintain();
+  // `keep` counts slots per layer. keep_best keeps each store's best-scored experts, or with `each` every
+  // layer's.
   [[nodiscard]] Status trim(uint32_t keep);
-  [[nodiscard]] Status keep_best(uint32_t keep);
+  [[nodiscard]] Status keep_best(uint32_t keep,bool each=false);
   void invalidate_above(uint32_t keep);
   size_t mapped_bytes() const;
   ZeContext& ctx_;

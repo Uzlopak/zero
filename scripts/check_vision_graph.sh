@@ -49,7 +49,7 @@ for phase in decode prefill;do
       check(total>0 && total<=(decode?1130:1452),"dispatch count " total)
       for (i=0;i<40;i++) {
         check(seen[i]==1,"layer " i " missing or repeated")
-        check(count[i,"expert_plan"]==1 && count[i,"moe_sum"]==1,"routing in layer " i)
+        check(count[i,"expert_plan"]+count[i,"expert_pool_plan"]==1 && count[i,"moe_sum"]==1,"routing in layer " i)
         if (decode && i>0) {
           check(count[i,"moe_iq4xs_row"]==1 && count[i,"moe_q4k_row"]==1 &&
                 !count[i,"moe_group"] && !count[i,"expert_lists"] && !count[i,"moe_tile_f16"] &&

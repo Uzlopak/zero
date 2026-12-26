@@ -1,6 +1,7 @@
 #pragma once
 #include "core/status.hpp"
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -34,8 +35,33 @@ struct ExpertReplay {
   uint64_t prompt=0,decode=0;  // experts read
 };
 
-// expert_plan's rules over a trace, starting empty: the experts of a call stay, its misses take empty slots and
-// then the worst ones, the most picked first, and a miss without a slot is read and not kept.
+// expert_plan's rules one call at a time, starting empty: the experts of a call stay, its misses take empty slots
+// and then the worst ones, the most picked first, and a miss without a slot is read and not kept. The planner
+// kernels are checked against it.
+class ExpertRule {
+ public:
+  [[nodiscard]] static Result<ExpertRule> create(uint32_t layers,uint32_t experts,uint32_t slots,ExpertPolicy);
+  // One layer's pass: how many of its rows picked each of its experts. Returns the experts read.
+  uint32_t step(uint32_t layer,std::span<const uint16_t> counts,bool decode,uint32_t rows);
+  // The layer's cache, or the pool it shares: layer*experts+expert by slot, -1 for an empty slot.
+  std::span<const int64_t> owners(uint32_t layer) const { return caches_[layer%caches_.size()].owner; }
+ private:
+  struct Cache {
+    std::vector<int64_t> owner;
+    std::vector<uint64_t> stamp;  // the call that last used the slot
+  };
+  uint32_t experts_=0,slots_=0;
+  ExpertPolicy policy_;
+  float decay_=0;
+  uint64_t clock_=0;
+  std::vector<Cache> caches_;
+  std::vector<int64_t> where_;  // the slot of each expert, -1 without one
+  std::vector<float> score_;
+  std::vector<uint32_t> held_;  // slots a layer's experts occupy
+  std::vector<uint32_t> misses_;
+  std::vector<std::pair<double,uint32_t>> victims_;
+};
+
 [[nodiscard]] Result<ExpertReplay> replay_experts(const ExpertTrace&,uint32_t slots,ExpertPolicy);
 
 [[nodiscard]] Status write_expert_trace(const std::string& path,const ExpertTrace&);

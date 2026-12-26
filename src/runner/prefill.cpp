@@ -383,7 +383,7 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
       if (midpoint_ && layer) counts+=midpoint_*c_.experts;
     }
     uint64_t listed=c_.experts_used;
-    uint32_t bound=single && w_.experts()?w_.experts()->capacity():c_.experts;
+    uint32_t bound=single && w_.experts()?w_.experts()->list_bound():c_.experts;
     bool cached=false;
     for (size_t i=0;i<times.dispatch_ms.size();++i) {
       const std::string& name=batch.name(i);
@@ -391,7 +391,7 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
       const bool joint=name=="moe_iq4xs_row" || name=="moe_iq4xs_joint" ||
                        name=="moe_iq4xs_verify" || name=="moe_iq4xs_a16";
       if (joint && counts) {
-        bound=cached?w_.experts()->capacity():c_.experts;
+        bound=cached?w_.experts()->list_bound():c_.experts;
         if (w_.experts()) cached=!cached;
         listed=uint64_t(c_.experts-std::count(counts,counts+c_.experts,0u));
         counts+=c_.experts;

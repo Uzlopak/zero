@@ -17,9 +17,9 @@ std::vector<uint32_t> words_of(const std::vector<char>& bytes) {
 
 Result<std::vector<char>> studio_reference_expert_lists(const StudioCase& spec, const StudioBytes& inputs) {
   const auto& args=spec.stages.front().args;
-  if (args.size()!=6 || spec.outputs.size()!=3 || spec.outputs[0]!=args[1] || spec.outputs[1]!=args[2] ||
+  if (args.size()!=7 || args[6]!="0" || spec.outputs.size()!=3 || spec.outputs[0]!=args[1] || spec.outputs[1]!=args[2] ||
       spec.outputs[2]!=args[3])
-    return failure("studio: expert_lists takes plan, counts, starts, order, n, rows and outputs counts, starts, order");
+    return failure("studio: expert_lists takes plan, counts, starts, order, n, rows, pooled 0 and outputs counts, starts, order");
   const auto plan_in=inputs.find(args[0]), counts_in=inputs.find(args[1]);
   const auto starts_in=inputs.find(args[2]), order_in=inputs.find(args[3]);
   if (plan_in==inputs.end() || counts_in==inputs.end() || starts_in==inputs.end() || order_in==inputs.end())

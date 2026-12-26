@@ -143,8 +143,10 @@ slot holds one expert in one layer. The same flags work with `zero`,
 | Disk-backed | Set `--expert-cache-max-slots` to 8–256 per layer. The cache grows on demand. | 1 |
 
 With 64 slots per layer the cache can hold 2,560 experts, about 4.06 GiB of
-expert weights when full. Other weights, GPU workspaces, and context state
-use additional memory. Disk-backed loading requires the driver's experimental
+expert weights when full. From 64 slots up, the even layers share these slots
+in one pool and the odd layers in another, so that a layer that needs more
+experts gets them. Other weights, GPU workspaces, and context state use
+additional memory. Disk-backed loading requires the driver's experimental
 Level Zero command-list jumps. On a cache hit the GPU skips the host request.
 
 ```sh
