@@ -13,4 +13,6 @@ stages:
     grid: [5, 5, 1]
     group: [8, 1, 1]
     args: [q, k, s, 5, 3, 0.125]
+    variants:
+      dpasw-pairs: {grid: [5, 3, 1], group: [16, 1, 1]}
 outputs: [s]

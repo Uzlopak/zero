@@ -1,0 +1,13 @@
+# Vision layer norm with FP16 output, 68 patches. Compared with the shipped bytes; two guard rows.
+name: vl_norm_pack256-rows68
+buffers:
+  input: {bytes: 313344, fill: noise}
+  scale: {bytes: 4608, fill: noise}
+  bias: {bytes: 4608, fill: noise}
+  output: {bytes: 161280}
+stages:
+  - kernel: vl_norm_pack256
+    grid: [68, 1, 1]
+    group: [256, 1, 1]
+    args: [input, scale, bias, output]
+outputs: [output]

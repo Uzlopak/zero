@@ -1,0 +1,16 @@
+# The text encoder's causal attention at 1024 tokens (32 heads of 128, 8 key heads). Compared with the shipped bytes.
+name: dit_attn-text1024
+elements: 4194304
+buffers:
+  q: {bytes: 8388608, fill: fp16}
+  k: {bytes: 2097152, fill: fp16}
+  v: {bytes: 2097152, fill: fp16}
+  out: {bytes: 16777216}
+stages:
+  - kernel: dit_attn
+    grid: [128, 32, 1]
+    group: [8, 1, 1]
+    args: [q, k, v, k, v, out, 4096, 1024, 128, 1024, 128, 0, 128, 1, 4]
+    variants:
+      dpasw-pairs: {grid: [64, 32, 1], group: [16, 1, 1]}
+outputs: [out]

@@ -1,0 +1,12 @@
+# Vision merger up projection, 1200 patches (300 tokens), width 4608. Compared with the shipped bytes; two guard rows.
+name: vl_merger_matmul_slm-1200
+buffers:
+  input: {bytes: 2764800, fill: fp16}
+  weight: {bytes: 42467328, fill: fp16}
+  output: {bytes: 5566464}
+stages:
+  - kernel: vl_merger_matmul_slm
+    grid: [36, 5, 1]
+    group: [128, 1, 1]
+    args: [input, weight, output, 300, 4608]
+outputs: [output]

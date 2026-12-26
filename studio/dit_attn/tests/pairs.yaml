@@ -1,0 +1,23 @@
+# Two-thread groups (dpasw-pairs): four query tiles, the last one partly past the 28 queries, so the two threads of a
+# group store different lanes. Causal over 28 keys, two query heads a key head.
+name: dit_attn-pairs
+reference: dit_attn
+elements: 14336
+tolerance: 1e-2
+absolute: 2e-2
+loose: "approximate exp, FP16 attention weights and matrix-engine accumulation"
+buffers:
+  q: {bytes: 32768, fill: fp16}
+  pk: {bytes: 16384, fill: fp16}
+  pv: {bytes: 16384, fill: fp16}
+  ik: {bytes: 16384, fill: fp16}
+  iv: {bytes: 16384, fill: fp16}
+  out: {bytes: 57344}
+stages:
+  - kernel: dit_attn
+    grid: [4, 4, 1]
+    group: [8, 1, 1]
+    args: [q, pk, pv, ik, iv, out, 512, 28, 4, 28, 4, 0, 4, 1, 2]
+    variants:
+      dpasw-pairs: {grid: [2, 4, 1], group: [16, 1, 1]}
+outputs: [out]

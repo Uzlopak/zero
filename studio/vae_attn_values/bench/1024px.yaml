@@ -1,0 +1,15 @@
+# The VAE decoder's attention of a 1024x1024 picture: 4096 tokens of 1152 channels. Compared with the shipped bytes.
+name: vae_attn_values-1024px
+elements: 4718592
+buffers:
+  p: {bytes: 33554432, fill: fp16_low}
+  v: {bytes: 9437184, fill: fp16}
+  y: {bytes: 10036224}
+stages:
+  - kernel: vae_attn_values
+    grid: [512, 72, 1]
+    group: [8, 1, 1]
+    args: [p, v, y, 256, 72, 64, 64, 4752, 66]
+    variants:
+      dpasw-pairs: {grid: [512, 36, 1], group: [16, 1, 1]}
+outputs: [y]

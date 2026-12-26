@@ -1,0 +1,12 @@
+# Vision merger matrix, 4 tokens, width 256. Compared with the shipped bytes; two guard rows.
+name: vl_merger_matmul_slm-rows4
+buffers:
+  input: {bytes: 36864, fill: fp16}
+  weight: {bytes: 2359296, fill: fp16}
+  output: {bytes: 6144}
+stages:
+  - kernel: vl_merger_matmul_slm
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [input, weight, output, 4, 256]
+outputs: [output]

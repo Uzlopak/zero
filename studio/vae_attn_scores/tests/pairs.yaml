@@ -1,0 +1,15 @@
+# Odd and even tile counts for the two-thread groups (dpasw-pairs): the grid's y halves, and with 5 tiles the last key
+# tile is done twice. Compared with the shipped bytes.
+name: vae_attn_scores-pairs
+buffers:
+  q: {bytes: 3072, fill: fp16}
+  k: {bytes: 3072, fill: fp16}
+  s: {bytes: 9216}
+stages:
+  - kernel: vae_attn_scores
+    grid: [6, 6, 1]
+    group: [8, 1, 1]
+    args: [q, k, s, 6, 2, 0.125]
+    variants:
+      dpasw-pairs: {grid: [6, 3, 1], group: [16, 1, 1]}
+outputs: [s]
