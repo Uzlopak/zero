@@ -4,8 +4,10 @@
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 __attribute__((intel_reqd_sub_group_size(8),reqd_work_group_size(128,1,1)))
 kernel void vl_mlp_up_fused(global const uint* input,global const uint* weight,global const float* bias,global half* output,uint rows) {
-  const uint tid=get_local_id(0), lane=get_sub_group_local_id(), channel=get_group_id(0)*128+get_sub_group_id()*8+lane;
-  const uint safe=min(channel,4303u), first=get_group_id(1)*64;
+  // Groups are {block of 64 rows in a pass, chunk of 128 channels, pass of 32 blocks}: rows first inside a pass.
+  const uint tid=get_local_id(0), lane=get_sub_group_local_id(), channel=get_group_id(1)*128+get_sub_group_id()*8+lane;
+  const uint safe=min(channel,4303u), first=(get_group_id(2)*32+get_group_id(0))*64;
+  if(first>=rows) return;
   local uint tile_data[512];
   float8 sum[8]={(float8)(0.0f),(float8)(0.0f),(float8)(0.0f),(float8)(0.0f),
                  (float8)(0.0f),(float8)(0.0f),(float8)(0.0f),(float8)(0.0f)};

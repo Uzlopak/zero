@@ -1,0 +1,36 @@
+# Vision MLP up projection with GELU, 68 patches. Compared with the shipped bytes; two guard rows.
+name: vl_mlp_up_fused-rows68
+buffers:
+  input: {bytes: 156672, fill: fp16}
+  weight: {bytes: 9916416, fill: fp16}
+  bias: {bytes: 17216, fill: noise}
+  output: {bytes: 602560}
+stages:
+  - kernel: vl_mlp_up_fused
+    grid: [32, 34, 1]
+    group: [128, 1, 1]
+    args: [input, weight, bias, output, 68]
+    variants:
+      shipped-columns-first:   {grid: [34, 2, 1], group: [128, 1, 1]}
+      dpasw:                   {grid: [34, 2, 1], group: [128, 1, 1]}
+      dpasw-ahead:             {grid: [34, 2, 1], group: [128, 1, 1]}
+      grf256:                  {grid: [34, 2, 1], group: [128, 1, 1]}
+      grf256-ahead:            {grid: [34, 2, 1], group: [128, 1, 1]}
+      grf256-slm16k:           {grid: [34, 2, 1], group: [128, 1, 1]}
+      grf256-slm32k:           {grid: [34, 2, 1], group: [128, 1, 1]}
+      slm-load256:             {grid: [34, 2, 1], group: [128, 1, 1]}
+      slm-load256-ahead:       {grid: [34, 2, 1], group: [128, 1, 1]}
+      slm16k:                  {grid: [34, 2, 1], group: [128, 1, 1]}
+      slm32k:                  {grid: [34, 2, 1], group: [128, 1, 1]}
+      slm64k:                  {grid: [34, 2, 1], group: [128, 1, 1]}
+      slm8k:                   {grid: [34, 2, 1], group: [128, 1, 1]}
+      rows-first:        {grid: [2, 34, 1], group: [128, 1, 1]}
+      rows-first-slm32k: {grid: [2, 34, 1], group: [128, 1, 1]}
+      pass256:           {grid: [34, 4, 1], group: [128, 1, 1]}
+      pass256-slm32k:    {grid: [34, 4, 1], group: [128, 1, 1]}
+      pass512:           {grid: [34, 8, 1], group: [128, 1, 1]}
+      rows-pass16:             {grid: [16, 34, 1], group: [128, 1, 1]}
+      rows-pass32:             {grid: [32, 34, 1], group: [128, 1, 1]}
+      rows-pass16-dpasw-ahead: {grid: [16, 34, 1], group: [128, 1, 1]}
+      rows-pass32-dpasw-ahead: {grid: [32, 34, 1], group: [128, 1, 1]}
+outputs: [output]

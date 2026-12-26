@@ -18,6 +18,10 @@ to the caller's FP32 `[P,1152]` output. This four-dispatch path matches the
 captured norm after FP16 conversion, biased up values, GELU after FP16
 conversion, and final output bit-for-bit.
 
+The groups of `vl_mlp_up_fused` are {block of 64 rows in a pass, chunk of 128
+channels, pass of 32 blocks}: rows go first inside a pass, so that the pass's
+input stays in the L2.
+
 With `vl_mlp_up_fused`, the producer adds bias, evaluates the reference tanh
 GELU and stores F16 in scratch0. Down consumes it directly. Scratch0 then needs
 only F16 `[P,4304]`; scratch1 needs only F16 `[P,1152]`. Three dispatches produce

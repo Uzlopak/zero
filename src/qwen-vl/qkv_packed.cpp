@@ -1,4 +1,5 @@
 #include "qwen-vl/qkv_packed.hpp"
+#include <array>
 #include <functional>
 namespace zero::vl {
 namespace {
@@ -18,7 +19,11 @@ Status record_qkv_from_packed(ZeContext& ctx,ZeBatch& batch,const ZeKernel& kern
      overlap(workspace,output) || overlap(weight,output) || overlap(bias,output)) return failure("invalid QKV buffers");
   const bool tile64=kernel.info().name=="vl_qkv_packed64_slm";
   if(!tile64 && kernel.info().name!="vl_qkv_packed") return failure("unexpected QKV kernel");
-  return batch.add(kernel.info().name,kernel,{27,uint32_t(tile64?(rows+63)/64:(rows+31)/32),1},{128,1,1},{workspace,weight,bias,output,ZeArg::u32(uint32_t(rows))});
+  // The 64-row kernel takes rows first inside passes of 32 blocks of 64 rows, so that a pass's input stays in the L2:
+  // its groups are {block in the pass, chunk of 128 channels, pass}. vl_qkv_packed takes {chunk, block of 32 rows}.
+  const std::array<uint32_t,3> groups=tile64?std::array<uint32_t,3>{32,27,uint32_t(((rows+63)/64+31)/32)}
+                                            :std::array<uint32_t,3>{27,uint32_t((rows+31)/32),1};
+  return batch.add(kernel.info().name,kernel,groups,{128,1,1},{workspace,weight,bias,output,ZeArg::u32(uint32_t(rows))});
 }
 Status record_qkv_packed(ZeContext& ctx,ZeBatch& batch,const ZeKernel& pack,const ZeKernel& kernel,VisionGrid grid,
   const ZeBuffer& input,const ZeBuffer& weight,const ZeBuffer& bias,const ZeBuffer& workspace,const ZeBuffer& output) {

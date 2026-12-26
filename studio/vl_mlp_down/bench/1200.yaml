@@ -1,0 +1,25 @@
+# Vision MLP down projection, 1200 patches. Compared with the shipped bytes; two guard rows.
+name: vl_mlp_down-1200
+elements: 1382400
+buffers:
+  input: {bytes: 10329600, fill: fp16}
+  weight: {bytes: 9916416, fill: fp16}
+  bias: {bytes: 4608, fill: noise}
+  residual: {bytes: 5529600, fill: noise}
+  output: {bytes: 5538816}
+stages:
+  - kernel: vl_mlp_down
+    grid: [9, 19, 1]
+    group: [128, 1, 1]
+    args: [input, weight, bias, residual, output, 1200]
+    variants:
+      rows-first:        {grid: [19, 9, 1], group: [128, 1, 1]}
+      rows-first-slm32k: {grid: [19, 9, 1], group: [128, 1, 1]}
+      pass256:           {grid: [9, 4, 5], group: [128, 1, 1]}
+      pass256-slm32k:    {grid: [9, 4, 5], group: [128, 1, 1]}
+      pass512:           {grid: [9, 8, 3], group: [128, 1, 1]}
+      rows-pass16:             {grid: [16, 9, 2], group: [128, 1, 1]}
+      rows-pass32:             {grid: [32, 9, 1], group: [128, 1, 1]}
+      rows-pass16-dpasw-ahead: {grid: [16, 9, 2], group: [128, 1, 1]}
+      rows-pass32-dpasw-ahead: {grid: [32, 9, 1], group: [128, 1, 1]}
+outputs: [output]

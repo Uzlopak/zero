@@ -24,7 +24,11 @@ Status record_mlp(ZeContext& ctx,ZeBatch& batch,VisionGrid grid,MlpKernels k,Mlp
      (!fused && (!k.gelu_pack || k.gelu_pack->get().info().name!="vl_mlp_gelu_pack")) || k.down.info().name!="vl_mlp_down")
     return failure("unexpected MLP kernel",ErrorCode::validation);
   ZERO_CHECK(record_layer_norm_pack(ctx,batch,k.norm_pack,grid,residual,w.norm_scale,w.norm_bias,b));
-  ZERO_CHECK(batch.add(k.up.info().name,k.up,{34,uint32_t((rows+63)/64),1},{128,1,1},{b,w.up,w.up_bias,a,ZeArg::u32(uint32_t(rows))}));
+  // The fused up projection takes rows first inside passes of 32 blocks of 64 rows, so that a pass's input stays in the L2:
+  // its groups are {block in the pass, chunk of 128 channels, pass}. vl_mlp_up takes {chunk, block}.
+  const uint32_t blocks=uint32_t((rows+63)/64);
+  const std::array<uint32_t,3> up=fused?std::array<uint32_t,3>{32,34,(blocks+31)/32}:std::array<uint32_t,3>{34,blocks,1};
+  ZERO_CHECK(batch.add(k.up.info().name,k.up,up,{128,1,1},{b,w.up,w.up_bias,a,ZeArg::u32(uint32_t(rows))}));
   if(!fused) {
     const uint32_t words=uint32_t(rows*2152);
     ZERO_CHECK(batch.add("vl_mlp_gelu_pack",k.gelu_pack->get(),{(words+255)/256,1,1},{256,1,1},{a,b,ZeArg::u32(words)}));

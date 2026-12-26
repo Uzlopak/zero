@@ -1,0 +1,37 @@
+# Vision QKV projection, 32 patches. Compared with the shipped bytes; two guard rows.
+name: vl_qkv_packed64_slm-32
+elements: 36864
+buffers:
+  input: {bytes: 73728, fill: fp16}
+  weight: {bytes: 7962624, fill: fp16}
+  bias: {bytes: 13824, fill: noise}
+  output: {bytes: 470016}
+stages:
+  - kernel: vl_qkv_packed64_slm
+    grid: [32, 27, 1]
+    group: [128, 1, 1]
+    args: [input, weight, bias, output, 32]
+    variants:
+      shipped-columns-first:   {grid: [27, 1, 1], group: [128, 1, 1]}
+      dpasw:                   {grid: [27, 1, 1], group: [128, 1, 1]}
+      dpasw-ahead:             {grid: [27, 1, 1], group: [128, 1, 1]}
+      grf256:                  {grid: [27, 1, 1], group: [128, 1, 1]}
+      grf256-ahead:            {grid: [27, 1, 1], group: [128, 1, 1]}
+      grf256-slm16k:           {grid: [27, 1, 1], group: [128, 1, 1]}
+      grf256-slm32k:           {grid: [27, 1, 1], group: [128, 1, 1]}
+      slm-load256:             {grid: [27, 1, 1], group: [128, 1, 1]}
+      slm-load256-ahead:       {grid: [27, 1, 1], group: [128, 1, 1]}
+      slm16k:                  {grid: [27, 1, 1], group: [128, 1, 1]}
+      slm32k:                  {grid: [27, 1, 1], group: [128, 1, 1]}
+      slm64k:                  {grid: [27, 1, 1], group: [128, 1, 1]}
+      slm8k:                   {grid: [27, 1, 1], group: [128, 1, 1]}
+      rows-first:              {grid: [1, 27, 1], group: [128, 1, 1]}
+      rows-first-slm32k:       {grid: [1, 27, 1], group: [128, 1, 1]}
+      pass256:                 {grid: [27, 4, 1], group: [128, 1, 1]}
+      pass256-slm32k:          {grid: [27, 4, 1], group: [128, 1, 1]}
+      pass512:                 {grid: [27, 8, 1], group: [128, 1, 1]}
+      rows-pass16:             {grid: [16, 27, 1], group: [128, 1, 1]}
+      rows-pass16-dpasw-ahead: {grid: [16, 27, 1], group: [128, 1, 1]}
+      rows-pass32:             {grid: [32, 27, 1], group: [128, 1, 1]}
+      rows-pass32-dpasw-ahead: {grid: [32, 27, 1], group: [128, 1, 1]}
+outputs: [output]

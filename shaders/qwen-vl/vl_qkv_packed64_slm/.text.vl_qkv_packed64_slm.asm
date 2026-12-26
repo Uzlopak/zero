@@ -17,9 +17,11 @@ L0:
 (W)     send.dc0 (8|M0)          r5       r127    null:0  0x0            0x021842FD           {A@1,$2} // wr:1h+0, rd:1; oword aligned block read x2
 (W)     mov (8|M0)               r105.0<1>:ud  r0.0<1;1,0>:ud                  
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
-(W)     mov (1|M0)               r106.1<1>:d   r105.6<0;1,0>:d                  {A@1}
+// Rows first inside passes of 32 row blocks: x counts blocks in a pass, y the channel chunks, z the passes. Grid {32, 27, passes}.
+(W)     shl (1|M0)               r106.1<1>:d   r105.7<0;1,0>:d   5:w               {A@1}
+(W)     add (1|M0)               r106.1<1>:d   r106.1<0;1,0>:d   r105.1<0;1,0>:d   {I@1}
         mov (8|M0)               r3.0<1>:w     0x76543210:v                               {$1.dst}
-(W)     shl (1|M0)               r2.0<1>:d     r105.1<0;1,0>:d   7:w               {Compacted,$0.dst}
+(W)     shl (1|M0)               r2.0<1>:d     r105.6<0;1,0>:d   7:w               {Compacted,$0.dst}
 (W)     shl (1|M0)               r2.1<1>:d     r105.8<0;1,0>:ub  3:w              
 (W)     shl (1|M0)               r106.0<1>:d   r106.1<0;1,0>:d   6:w               {Compacted,I@4}
         mov (8|M0)               r4.0<1>:d     r3.0<1;1,0>:w                    {I@4}
@@ -27,6 +29,11 @@ L0:
         sync.nop                             null                             {Compacted,$2.dst}
 (W)     mov (1|M0)               a0.0<1>:ud    r5.3<0;1,0>:d                    {A@1}
 (W)     add (1|M0)               r5.5<1>:d     r5.0<0;1,0>:d     -1:w               {Compacted}
+// Groups past the last row, or past the last channel chunk under another grid, leave before any other load or barrier.
+(W)     cmp (1|M0)    (gt)f1.0   null<1>:ud    r106.0<0;1,0>:ud  r5.5<0;1,0>:ud   {I@1}
+(W&f1.0) jmpi                                 L14096
+(W)     cmp (1|M0)    (gt)f1.0   null<1>:ud    r105.6<0;1,0>:ud  0x1A:uw           {I@1}
+(W&f1.0) jmpi                                 L14096
         add3 (8|M0)              r107.0<1>:d   r2.0<0;0>:d       r2.1<0;0>:d       r4.0<1>:d        {I@4}
         or (8|M0)                r3.0<1>:d     r3.0<1;1,0>:d     r106.0<0;1,0>:d  {Compacted,I@4}
         add (8|M0)               r7.0<1>:d     r1.0<1;1,0>:uw    256:w              
@@ -126,31 +133,46 @@ L0:
         mad (8|M0) r120.0<1>:d r114.0<1;0>:d r120.0<1;0>:d 2304:w
         mul (8|M0) r115.0<1>:d r107.0<1;1,0>:d 2304:w
 (W)     mov (2|M0) a0.0<1>:ud r5.1<1;1,0>:ud
-(W)     mov (1|M0) r1.0<1>:ud 0:ud
-(W)     mov (1|M0) r121.0<1>:ud 256:ud
-(W)     mov (1|M0) r122.0<1>:ud 512:ud
-(W)     mov (1|M0) r123.0<1>:ud 768:ud
-(W)     mov (1|M0) r124.0<1>:ud 1024:ud
-(W)     mov (1|M0) r125.0<1>:ud 1280:ud
-(W)     mov (1|M0) r126.0<1>:ud 1536:ud
-(W)     mov (1|M0) r127.0<1>:ud 1792:ud
-L1376:
-        send.ugm (8|M0) r2 r113 null:0 a0.0 0x22100500 {ExBSO,$0}
-        send.ugm (8|M0) r3 r111 null:0 a0.0 0x22100500 {ExBSO,$1}
-        send.ugm (8|M0) r4 r109 null:0 a0.0 0x22100500 {ExBSO,$2}
-        send.ugm (8|M0) r40 r120 null:0 a0.0 0x22100500 {ExBSO,$3}
+// dpasw: threads 2n and 2n + 1 share each tile. The even one loads rows 0-3, the odd one rows 4-7, 128 bytes further.
+(W)     and (1|M0) r1.0<1>:ud r105.8<0;1,0>:ub 1:uw
+(W)     shl (1|M0) r1.0<1>:ud r1.0<0;1,0>:ud 7:w {I@1}
+(W)     add (1|M0) r121.0<1>:ud r1.0<0;1,0>:ud 256:uw {I@1}
+(W)     add (1|M0) r122.0<1>:ud r1.0<0;1,0>:ud 512:uw {I@2}
+(W)     add (1|M0) r123.0<1>:ud r1.0<0;1,0>:ud 768:uw {I@3}
+(W)     add (1|M0) r124.0<1>:ud r1.0<0;1,0>:ud 1024:uw {I@4}
+(W)     add (1|M0) r125.0<1>:ud r1.0<0;1,0>:ud 1280:uw {I@5}
+(W)     add (1|M0) r126.0<1>:ud r1.0<0;1,0>:ud 1536:uw {I@6}
+(W)     add (1|M0) r127.0<1>:ud r1.0<0;1,0>:ud 1792:uw {I@7}
+// Loads run one block ahead, into the registers dpasw leaves free (r18-r21). Block 0 is asked for here.
+        send.ugm (8|M0) r18 r113 null:0 a0.0 0x22100500 {ExBSO,$0}
+        send.ugm (8|M0) r19 r111 null:0 a0.0 0x22100500 {ExBSO,$1}
+        send.ugm (8|M0) r20 r109 null:0 a0.0 0x22100500 {ExBSO,$2}
+        send.ugm (8|M0) r21 r120 null:0 a0.0 0x22100500 {ExBSO,$3}
         send.ugm (8|M0) r6 r115 null:0 a0.1 0x22804500 {ExBSO,$4}
         add (8|M0) r113.0<1>:d r113.0<1;1,0>:d 32:w {$0.src}
         add (8|M0) r111.0<1>:d r111.0<1;1,0>:d 32:w {$1.src}
         add (8|M0) r109.0<1>:d r109.0<1;1,0>:d 32:w {$2.src}
         add (8|M0) r120.0<1>:d r120.0<1;1,0>:d 32:w {$3.src}
         add (8|M0) r115.0<1>:d r115.0<1;1,0>:d 32:w {$4.src}
+L1376:
+// f0.0: there is a next block to ask for. The last one must not read past the buffers.
+// A@1: the counter and the pointers were written just before the jump or the label.
+(W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r5.5<0;1,0>:ud  0x47:uw   {A@1}
         sync.allwr ($0,$1,$2,$3)
-        send.slm (8|M0) null r112 r2:1 0x0 0x02000504 {$0}
-        send.slm (8|M0) null r110 r3:1 0x0 0x02000504 {$1}
-        send.slm (8|M0) null r108 r4:1 0x0 0x02000504 {$2}
-        send.slm (8|M0) null r119 r40:1 0x0 0x02000504 {$3}
+        send.slm (8|M0) null r112 r18:1 0x0 0x02000504 {$0}
+        send.slm (8|M0) null r110 r19:1 0x0 0x02000504 {$1}
+        send.slm (8|M0) null r108 r20:1 0x0 0x02000504 {$2}
+        send.slm (8|M0) null r119 r21:1 0x0 0x02000504 {$3}
         sync.allrd ($0,$1,$2,$3)
+// The next block's activations travel while this block is multiplied.
+(f0.0)  send.ugm (8|M0) r18 r113 null:0 a0.0 0x22100500 {ExBSO,$0}
+(f0.0)  send.ugm (8|M0) r19 r111 null:0 a0.0 0x22100500 {ExBSO,$1}
+(f0.0)  send.ugm (8|M0) r20 r109 null:0 a0.0 0x22100500 {ExBSO,$2}
+(f0.0)  send.ugm (8|M0) r21 r120 null:0 a0.0 0x22100500 {ExBSO,$3}
+        add (8|M0) r113.0<1>:d r113.0<1;1,0>:d 32:w {$0.src}
+        add (8|M0) r111.0<1>:d r111.0<1;1,0>:d 32:w {$1.src}
+        add (8|M0) r109.0<1>:d r109.0<1;1,0>:d 32:w {$2.src}
+        add (8|M0) r120.0<1>:d r120.0<1;1,0>:d 32:w {$3.src}
 (W)     send.slm (1|M0) r2 r105 null:0 0x0 0x0210001F {$5}
 (W)     mov (1|M0) r3.2<1>:f 0.0:f
 (W)     mov (2|M0) r3.10<1>:ub r105.11<0;1,0>:ub {F@1}
@@ -160,58 +182,46 @@ L1376:
 // Eight words per row keep the eight native lanes on consecutive banks.
 // Rotate three 8-GRF activation tiles while reusing the same weight tile.
         sync.allrd ($6)
-(W)     mov (1|M0) r2.0<1>:ud 128:ud
-(W)     mov (1|M0) r3.0<1>:ud 384:ud
-(W)     mov (1|M0) r4.0<1>:ud 640:ud
-(W)     mov (1|M0) r40.0<1>:ud 896:ud
-(W)     mov (1|M0) r38.0<1>:ud 1152:ud
-(W)     mov (1|M0) r118.0<1>:ud 1408:ud
-(W)     mov (1|M0) r117.0<1>:ud 1664:ud
-(W)     mov (1|M0) r39.0<1>:ud 1920:ud
+// Each thread loads its four rows of a tile (128 bytes); dpasw takes the other four from the neighbour.
 (W)     send.slm (1|M0) r14 r1 null:0 0x0 0x0240E500 {A@1,$7} // load.slm.d32x32t.a32
-(W)     send.slm (1|M0) r18 r2 null:0 0x0 0x0240E500 {A@1,$13} // load.slm.d32x32t.a32
 (W)     send.slm (1|M0) r22 r121 null:0 0x0 0x0240E500 {A@1,$8} // load.slm.d32x32t.a32
-(W)     send.slm (1|M0) r26 r3 null:0 0x0 0x0240E500 {A@1,$14} // load.slm.d32x32t.a32
 (W)     send.slm (1|M0) r30 r122 null:0 0x0 0x0240E500 {A@1,$9} // load.slm.d32x32t.a32
-(W)     send.slm (1|M0) r34 r4 null:0 0x0 0x0240E500 {A@1,$15} // load.slm.d32x32t.a32
         sync.nop null {$4.dst}
-        sync.allwr ($7,$13)
-        dpas.8x8 (8|M0) r41:f r41:f r6:hf r14.0:hf {$10}
+        sync.allwr ($7)
+        dpasw.8x8 (8|M0) r41:f r41:f r6:hf r14.0:hf {$10}
         sync.nop null {$10.src}
 (W)     send.slm (1|M0) r14 r123 null:0 0x0 0x0240E500 {A@1,$7} // load.slm.d32x32t.a32
-(W)     send.slm (1|M0) r18 r40 null:0 0x0 0x0240E500 {A@1,$13} // load.slm.d32x32t.a32
-        sync.allwr ($8,$14)
-        dpas.8x8 (8|M0) r49:f r49:f r6:hf r22.0:hf {$11}
+        sync.allwr ($8)
+        dpasw.8x8 (8|M0) r49:f r49:f r6:hf r22.0:hf {$11}
         sync.nop null {$11.src}
 (W)     send.slm (1|M0) r22 r124 null:0 0x0 0x0240E500 {A@1,$8} // load.slm.d32x32t.a32
-(W)     send.slm (1|M0) r26 r38 null:0 0x0 0x0240E500 {A@1,$14} // load.slm.d32x32t.a32
-        sync.allwr ($9,$15)
-        dpas.8x8 (8|M0) r57:f r57:f r6:hf r30.0:hf {$12}
+        sync.allwr ($9)
+        dpasw.8x8 (8|M0) r57:f r57:f r6:hf r30.0:hf {$12}
         sync.nop null {$12.src}
 (W)     send.slm (1|M0) r30 r125 null:0 0x0 0x0240E500 {A@1,$9} // load.slm.d32x32t.a32
-(W)     send.slm (1|M0) r34 r118 null:0 0x0 0x0240E500 {A@1,$15} // load.slm.d32x32t.a32
-        sync.allwr ($7,$13)
-        dpas.8x8 (8|M0) r65:f r65:f r6:hf r14.0:hf {$10}
+        sync.allwr ($7)
+        dpasw.8x8 (8|M0) r65:f r65:f r6:hf r14.0:hf {$10}
         sync.nop null {$10.src}
 (W)     send.slm (1|M0) r14 r126 null:0 0x0 0x0240E500 {A@1,$7} // load.slm.d32x32t.a32
-(W)     send.slm (1|M0) r18 r117 null:0 0x0 0x0240E500 {A@1,$13} // load.slm.d32x32t.a32
-        sync.allwr ($8,$14)
-        dpas.8x8 (8|M0) r73:f r73:f r6:hf r22.0:hf {$11}
+        sync.allwr ($8)
+        dpasw.8x8 (8|M0) r73:f r73:f r6:hf r22.0:hf {$11}
         sync.nop null {$11.src}
 (W)     send.slm (1|M0) r22 r127 null:0 0x0 0x0240E500 {A@1,$8} // load.slm.d32x32t.a32
-(W)     send.slm (1|M0) r26 r39 null:0 0x0 0x0240E500 {A@1,$14} // load.slm.d32x32t.a32
-        sync.allwr ($9,$15)
-        dpas.8x8 (8|M0) r81:f r81:f r6:hf r30.0:hf {$12}
-        sync.allwr ($7,$13)
-        dpas.8x8 (8|M0) r89:f r89:f r6:hf r14.0:hf {$10}
-        sync.allwr ($8,$14)
-        dpas.8x8 (8|M0) r97:f r97:f r6:hf r22.0:hf {$11}
-        sync.allwr null
-        sync.allrd null
-(W)     send.slm (1|M0)          r14      r105    null:0  0x0            0x0210001F           {$1} // wr:1+0, rd:1; fence.slm.none.group
+        sync.allwr ($9)
+        dpasw.8x8 (8|M0) r81:f r81:f r6:hf r30.0:hf {$12}
+        sync.allwr ($7)
+        dpasw.8x8 (8|M0) r89:f r89:f r6:hf r14.0:hf {$10}
+        sync.allwr ($8)
+        dpasw.8x8 (8|M0) r97:f r97:f r6:hf r22.0:hf {$11}
+// Wait for the multiplies only: the next block's loads stay under way.
+        sync.allwr ($7,$8,$9,$10,$11,$12)
+        sync.allrd ($7,$8,$9,$10,$11,$12)
+(f0.0)  send.ugm (8|M0) r6 r115 null:0 a0.1 0x22804500 {ExBSO,$4}
+        add (8|M0) r115.0<1>:d r115.0<1;1,0>:d 32:w {$4.src}
+(W)     send.slm (1|M0)          r14      r105    null:0  0x0            0x0210001F           {$13} // wr:1+0, rd:1; fence.slm.none.group
 (W)     mov (1|M0)               r2.2<1>:f     0.0:f                               {Compacted}
 (W)     mov (2|M0)               r2.10<1>:ub   r105.11<0;1,0>:ub                {F@1}
-(W)     mov (8|M0)               null<1>:ud    r14.0<1;1,0>:ud                  {$1.dst}
+(W)     mov (8|M0)               null<1>:ud    r14.0<1;1,0>:ud                  {$13.dst}
 (W)     send.gtwy (1|M0)         null     r2      null:0  0x0            0x02000004           {A@2,$7} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null                            
         sync.allrd null
@@ -1127,6 +1137,7 @@ L13984:
 L14080:
         join (8|M0)                          L14096                                
 L14096:
+        sync.nop null {A@1}
 (W)     mov (8|M0)               r127.0<1>:f   r105.0<1;1,0>:f                  {Compacted}
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L14120:

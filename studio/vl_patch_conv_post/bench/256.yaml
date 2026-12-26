@@ -1,0 +1,16 @@
+# Patch convolution after packing, 256 patches. Compared with the shipped bytes; two guard rows.
+name: vl_patch_conv_post-256
+elements: 294912
+buffers:
+  input: {bytes: 393216, fill: fp16}
+  weight0: {bytes: 1769472, fill: fp16}
+  weight1: {bytes: 1769472, fill: fp16}
+  bias: {bytes: 4608, fill: noise}
+  position: {bytes: 1179648, fill: noise}
+  output: {bytes: 1188864}
+stages:
+  - kernel: vl_patch_conv_post
+    grid: [9, 8, 1]
+    group: [128, 1, 1]
+    args: [input, weight0, weight1, bias, position, output, 256]
+outputs: [output]

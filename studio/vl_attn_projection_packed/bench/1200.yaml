@@ -1,0 +1,15 @@
+# Attention output projection, 1200 patches, mode 2. Compared with the shipped bytes; two guard rows.
+name: vl_attn_projection_packed-1200
+elements: 1382400
+buffers:
+  input: {bytes: 2764800, fill: fp16}
+  weight: {bytes: 2654208, fill: fp16}
+  bias: {bytes: 4608, fill: noise}
+  residual: {bytes: 5529600, fill: noise}
+  output: {bytes: 5538816}
+stages:
+  - kernel: vl_attn_projection_packed
+    grid: [9, 38, 1]
+    group: [128, 1, 1]
+    args: [input, weight, bias, residual, output, 1200, 2]
+outputs: [output]

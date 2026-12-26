@@ -1,0 +1,13 @@
+# Vision attention: FP32 queries, packed FP16 keys and values, 1024 patches. Compared with the shipped bytes; two guard rows.
+name: vl_attention_packed_out-1024
+elements: 1179648
+buffers:
+  qkv: {bytes: 14155776, fill: noise}
+  packed: {bytes: 4980736, fill: fp16}
+  output: {bytes: 2363904}
+stages:
+  - kernel: vl_attention_packed_out
+    grid: [32, 16, 1]
+    group: [128, 1, 1]
+    args: [qkv, packed, output, 1024, 655360, 8.484375]
+outputs: [output]

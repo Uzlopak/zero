@@ -113,128 +113,88 @@ L240:
 (W)     sel (1|M0)    (lt)f0.0   r3.4<1>:ud    r73.6<0;1,0>:ud   r2.0<0;1,0>:ud  
 (W)     sel (1|M0)    (lt)f0.0   r3.3<1>:ud    r73.7<0;1,0>:ud   r2.0<0;1,0>:ud  
 (W)     sel (1|M0)    (lt)f0.0   r3.2<1>:ud    r74.0<0;1,0>:ud   r2.0<0;1,0>:ud  
+// dpasw: threads 2n and 2n + 1 of a group hold other channels of the same rows. The even one keeps rows 0-3 of each tile of
+// eight, the odd one takes rows 4-7 in their place. Nothing reads these clamped row numbers after the loop.
+(W)     and (1|M0)    (ne)f0.1   null<1>:ud    r72.8<0;1,0>:ub   1:uw                {A@1}
+(W&f0.1) mov (1|M0)              r39.4<1>:ud   r38.4<0;1,0>:ud                      {A@1}
+(W&f0.1) mov (1|M0)              r39.2<1>:ud   r38.2<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r39.0<1>:ud   r38.0<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r38.6<1>:ud   r37.6<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r37.4<1>:ud   r36.4<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r37.2<1>:ud   r36.2<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r37.0<1>:ud   r36.0<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r36.6<1>:ud   r35.6<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r35.4<1>:ud   r34.4<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r35.2<1>:ud   r34.3<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r35.0<1>:ud   r34.2<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r34.6<1>:ud   r34.1<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r39.5<1>:ud   r3.5<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r34.0<1>:ud   r3.4<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r3.7<1>:ud    r3.3<0;1,0>:ud
+(W&f0.1) mov (1|M0)              r3.6<1>:ud    r3.2<0;1,0>:ud
+        sync.nop                             null                             {A@1}
+// A thread gathers four rows of a tile, one register a row: r22-r25 and r30-r33 are row addresses, the data goes to
+// r18-r21 (tiles 0 and 2) and r26-r29 (tiles 1 and 3).
 L1280:
-(W)     shl (1|M0)               r2.0<1>:d     r3.1<0;1,0>:d     3:w               {Compacted}
 (W)     shl (1|M0)               r4.0<1>:d     r3.1<0;1,0>:d     5:w               {Compacted}
 (W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                    {A@1}
-        add (8|M0)               acc0.0<1>:d   r2.0<0;1,0>:d     r79.0<1;1,0>:d   {I@3}
-        mad (8|M0)               r5.0<1>:d     r4.0<0;0>:d       r78.0<1;0>:d      2304:w               {I@3}
-        mad (8|M0)               r14.0<1>:d    acc0.0<1;0>:d     r39.4<0;0>:d      576:w              
-        sync.nop                             null                             {Compacted,$2.src}
-        send.ugm (8|M0)          r6       r5      null:0  a0.0        0x22804500           {ExBSO,A@2,$4} // wr:1+0, rd:8; load.ugm.d32x8.a32.bss[a0.0]
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r39.2<0;0>:d      576:w              
-        mad (8|M0)               r17.0<1>:d    acc0.0<1;0>:d     r39.0<0;0>:d      576:w              
+        mad (8|M0)               r5.0<1>:d     r4.0<0;0>:d       r78.0<1;0>:d      2304:w               {I@2}
+// Byte offset of this block and lane inside a row.
+        mad (8|M0)               acc0.0<1>:d   r4.0<0;0>:d       r79.0<1;0>:d      4:w                  {I@3}
+        sync.allrd                           ($2,$14)
+        send.ugm (8|M0)          r6       r5      null:0  a0.0        0x22804500           {ExBSO,A@1,$4} // wr:1+0, rd:8; load.ugm.d32x8.a32.bss[a0.0]
 (W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                    {A@1}
-        shl (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    2:w               {Compacted,I@4}
-        shl (8|M0)               r15.0<1>:d    acc2.0<1;1,0>:d   2:w              
-        shl (8|M0)               r17.0<1>:d    r17.0<1;1,0>:d    2:w               {Compacted,I@4}
-        send.ugm (8|M0)          r18      r14     null:0  a0.0        0x22100500           {ExBSO,A@3,$5} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r19      r15     null:0  a0.0        0x22100500           {ExBSO,A@2,$6} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r20      r17     null:0  a0.0        0x22100500           {ExBSO,A@1,$7} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r38.6<0;0>:d      576:w              
-        mad (8|M0)               r5.0<1>:d     acc0.0<1;0>:d     r38.4<0;0>:d      576:w               {$4.src}
-        mad (8|M0)               r14.0<1>:d    acc0.0<1;0>:d     r38.2<0;0>:d      576:w               {$5.src}
-        mad (8|M0)               r15.0<1>:d    acc0.0<1;0>:d     r38.0<0;0>:d      576:w               {$6.src}
-        mad (8|M0)               r17.0<1>:d    acc0.0<1;0>:d     r37.6<0;0>:d      576:w               {$7.src}
-        shl (8|M0)               r4.0<1>:d     acc2.0<1;1,0>:d   2:w              
-        shl (8|M0)               r5.0<1>:d     r5.0<1;1,0>:d     2:w               {Compacted,I@5}
-        shl (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    2:w               {Compacted,I@5}
-        shl (8|M0)               r15.0<1>:d    r15.0<1;1,0>:d    2:w               {Compacted,I@5}
-        shl (8|M0)               r17.0<1>:d    r17.0<1;1,0>:d    2:w               {Compacted,I@5}
-        send.ugm (8|M0)          r21      r4      null:0  a0.0        0x22100500           {ExBSO,A@5,$8} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r22      r5      null:0  a0.0        0x22100500           {ExBSO,A@4,$9} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r23      r14     null:0  a0.0        0x22100500           {ExBSO,A@3,$10} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r24      r15     null:0  a0.0        0x22100500           {ExBSO,A@2,$11} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r25      r17     null:0  a0.0        0x22100500           {ExBSO,A@1,$12} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r37.4<0;0>:d      576:w              
-        mad (8|M0)               r5.0<1>:d     acc0.0<1;0>:d     r37.2<0;0>:d      576:w               {$9.src}
-        mad (8|M0)               r14.0<1>:d    acc0.0<1;0>:d     r37.0<0;0>:d      576:w               {$10.src}
-        shl (8|M0)               r4.0<1>:d     acc2.0<1;1,0>:d   2:w               {$8.src}
-        shl (8|M0)               r5.0<1>:d     r5.0<1;1,0>:d     2:w               {Compacted,I@3}
-        shl (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    2:w               {Compacted,I@3}
-        send.ugm (8|M0)          r26      r4      null:0  a0.0        0x22100500           {ExBSO,A@3,$13} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r27      r5      null:0  a0.0        0x22100500           {ExBSO,A@2,$14} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r28      r14     null:0  a0.0        0x22100500           {ExBSO,A@1,$15} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r36.6<0;0>:d      576:w              
-        mad (8|M0)               r17.0<1>:d    acc0.0<1;0>:d     r36.4<0;0>:d      576:w               {$12.src}
-        mad (8|M0)               r4.0<1>:d     acc0.0<1;0>:d     r36.2<0;0>:d      576:w               {$13.src}
-        mad (8|M0)               r5.0<1>:d     acc0.0<1;0>:d     r36.0<0;0>:d      576:w               {$14.src}
-        mad (8|M0)               r14.0<1>:d    acc0.0<1;0>:d     r35.6<0;0>:d      576:w               {$15.src}
-        shl (8|M0)               r15.0<1>:d    acc2.0<1;1,0>:d   2:w               {$11.src}
-        shl (8|M0)               r17.0<1>:d    r17.0<1;1,0>:d    2:w               {Compacted,I@5}
-        shl (8|M0)               r4.0<1>:d     r4.0<1;1,0>:d     2:w               {Compacted,I@5}
-        shl (8|M0)               r5.0<1>:d     r5.0<1;1,0>:d     2:w               {Compacted,I@5}
-        shl (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    2:w               {Compacted,I@5}
-        send.ugm (8|M0)          r29      r15     null:0  a0.0        0x22100500           {ExBSO,A@5,$0} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r30      r17     null:0  a0.0        0x22100500           {ExBSO,A@4,$2} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r31      r4      null:0  a0.0        0x22100500           {ExBSO,A@3,$4} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r32      r5      null:0  a0.0        0x22100500           {ExBSO,A@2,$5} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r33      r14     null:0  a0.0        0x22100500           {ExBSO,A@1,$6} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r35.4<0;0>:d      576:w              
-        mad (8|M0)               r17.0<1>:d    acc0.0<1;0>:d     r35.2<0;0>:d      576:w               {$2.src}
-        shl (8|M0)               r15.0<1>:d    acc2.0<1;1,0>:d   2:w               {$0.src}
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r35.0<0;0>:d      576:w              
-        mad (8|M0)               r5.0<1>:d     acc0.0<1;0>:d     r34.6<0;0>:d      576:w               {$5.src}
-        mad (8|M0)               r14.0<1>:d    acc0.0<1;0>:d     r34.4<0;0>:d      576:w               {$6.src}
-        shl (8|M0)               r17.0<1>:d    r17.0<1;1,0>:d    2:w               {Compacted,I@5}
-        shl (8|M0)               r4.0<1>:d     acc2.0<1;1,0>:d   2:w               {$4.src}
-        shl (8|M0)               r5.0<1>:d     r5.0<1;1,0>:d     2:w               {Compacted,I@4}
-        shl (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    2:w               {Compacted,I@4}
-(W)     cmp (8|M0)    (lt)f1.1   null<1>:ud    r3.1<0;1,0>:ud    0x47:uw             
+        mad (8|M0)               r22.0<1>:d    acc0.0<1;0>:d     r39.4<0;0>:d      2304:w               {A@1}
+        mad (8|M0)               r23.0<1>:d    acc0.0<1;0>:d     r39.2<0;0>:d      2304:w
+        mad (8|M0)               r24.0<1>:d    acc0.0<1;0>:d     r39.0<0;0>:d      2304:w
+        mad (8|M0)               r25.0<1>:d    acc0.0<1;0>:d     r38.6<0;0>:d      2304:w
+        mad (8|M0)               r30.0<1>:d    acc0.0<1;0>:d     r37.4<0;0>:d      2304:w
+        mad (8|M0)               r31.0<1>:d    acc0.0<1;0>:d     r37.2<0;0>:d      2304:w
+        mad (8|M0)               r32.0<1>:d    acc0.0<1;0>:d     r37.0<0;0>:d      2304:w
+        mad (8|M0)               r33.0<1>:d    acc0.0<1;0>:d     r36.6<0;0>:d      2304:w
+        send.ugm (8|M0)          r18      r22     null:0  a0.0        0x22100500           {ExBSO,A@1,$5} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r19      r23     null:0  a0.0        0x22100500           {ExBSO,A@1,$6} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r20      r24     null:0  a0.0        0x22100500           {ExBSO,A@1,$7} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r21      r25     null:0  a0.0        0x22100500           {ExBSO,A@1,$8} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r26      r30     null:0  a0.0        0x22100500           {ExBSO,A@1,$9} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r27      r31     null:0  a0.0        0x22100500           {ExBSO,A@1,$10} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r28      r32     null:0  a0.0        0x22100500           {ExBSO,A@1,$11} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r29      r33     null:0  a0.0        0x22100500           {ExBSO,A@1,$12} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+(W)     cmp (8|M0)    (lt)f1.1   null<1>:ud    r3.1<0;1,0>:ud    0x47:uw
         sync.nop                             null                             {Compacted,A@1}
-        sync.allwr                           ($4,$5,$6,$7,$8,$9,$10,$11,$12)                
-        dpas.8x8 (8|M0)          r40:f         r40:f             r6:hf             r18.0:hf         {$1}
+        sync.allwr                           ($4,$5,$6,$7,$8)
+        dpasw.8x8 (8|M0)         r40:f         r40:f             r6:hf             r18.0:hf         {$1}
         sync.nop                             null                             {Compacted,$1.src}
-        send.ugm (8|M0)          r18      r15     null:0  a0.0        0x22100500           {ExBSO,$7} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r34.3<0;0>:d      576:w              
-        send.ugm (8|M0)          r19      r17     null:0  a0.0        0x22100500           {ExBSO,A@6,$8} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        shl (8|M0)               r15.0<1>:d    acc2.0<1;1,0>:d   2:w               {$7.src}
-        send.ugm (8|M0)          r20      r4      null:0  a0.0        0x22100500           {ExBSO,A@6,$9} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r21      r5      null:0  a0.0        0x22100500           {ExBSO,A@5,$10} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r22      r14     null:0  a0.0        0x22100500           {ExBSO,A@4,$11} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r23      r15     null:0  a0.0        0x22100500           {ExBSO,A@1,$12} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r34.2<0;0>:d      576:w              
-        mad (8|M0)               r4.0<1>:d     acc0.0<1;0>:d     r34.1<0;0>:d      576:w               {$9.src}
-        mad (8|M0)               r5.0<1>:d     acc0.0<1;0>:d     r39.5<0;0>:d      576:w               {$10.src}
-        mad (8|M0)               r14.0<1>:d    acc0.0<1;0>:d     r34.0<0;0>:d      576:w               {$11.src}
-        mad (8|M0)               r15.0<1>:d    acc0.0<1;0>:d     r3.7<0;0>:d       576:w               {$12.src}
-        shl (8|M0)               r17.0<1>:d    acc2.0<1;1,0>:d   2:w               {$8.src}
-        shl (8|M0)               r4.0<1>:d     r4.0<1;1,0>:d     2:w               {Compacted,I@5}
-        shl (8|M0)               r5.0<1>:d     r5.0<1;1,0>:d     2:w               {Compacted,I@5}
-        shl (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    2:w               {Compacted,I@5}
-        shl (8|M0)               r15.0<1>:d    r15.0<1;1,0>:d    2:w               {Compacted,I@5}
-        send.ugm (8|M0)          r24      r17     null:0  a0.0        0x22100500           {ExBSO,A@5,$13} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r25      r4      null:0  a0.0        0x22100500           {ExBSO,A@4,$14} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r3.6<0;0>:d       576:w              
-        mad (8|M0)               r4.0<1>:d     acc0.0<1;0>:d     r3.5<0;0>:d       576:w               {$14.src}
-        shl (8|M0)               r17.0<1>:d    acc2.0<1;1,0>:d   2:w               {$13.src}
-        sync.allwr                           ($0,$2,$13,$14,$15)                
-        dpas.8x8 (8|M0)          r48:f         r48:f             r6:hf             r26.0:hf         {$3}
+        mad (8|M0)               r22.0<1>:d    acc0.0<1;0>:d     r35.4<0;0>:d      2304:w               {A@1}
+        mad (8|M0)               r23.0<1>:d    acc0.0<1;0>:d     r35.2<0;0>:d      2304:w
+        mad (8|M0)               r24.0<1>:d    acc0.0<1;0>:d     r35.0<0;0>:d      2304:w
+        mad (8|M0)               r25.0<1>:d    acc0.0<1;0>:d     r34.6<0;0>:d      2304:w
+        send.ugm (8|M0)          r18      r22     null:0  a0.0        0x22100500           {ExBSO,A@1,$13} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r19      r23     null:0  a0.0        0x22100500           {ExBSO,A@1,$14} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r20      r24     null:0  a0.0        0x22100500           {ExBSO,A@1,$15} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r21      r25     null:0  a0.0        0x22100500           {ExBSO,A@1,$0} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        sync.allwr                           ($9,$10,$11,$12)
+        dpasw.8x8 (8|M0)         r48:f         r48:f             r6:hf             r26.0:hf         {$3}
         sync.nop                             null                             {Compacted,$3.src}
-        send.ugm (8|M0)          r26      r5      null:0  a0.0        0x22100500           {ExBSO,A@6,$15} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r27      r14     null:0  a0.0        0x22100500           {ExBSO,A@5,$0} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r28      r15     null:0  a0.0        0x22100500           {ExBSO,A@4,$4} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        mad (8|M0)               acc2.0<1>:d   acc0.0<1;0>:d     r3.4<0;0>:d       576:w              
-        mad (8|M0)               r14.0<1>:d    acc0.0<1;0>:d     r3.3<0;0>:d       576:w               {$0.src}
-        mad (8|M0)               acc0.0<1>:d   acc0.0<1;0>:d     r3.2<0;0>:d       576:w              
-        shl (8|M0)               r4.0<1>:d     r4.0<1;1,0>:d     2:w               {Compacted,I@5}
-        shl (8|M0)               r5.0<1>:d     acc2.0<1;1,0>:d   2:w               {$15.src}
-        shl (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    2:w               {Compacted,I@4}
-        shl (8|M0)               r15.0<1>:d    acc0.0<1;1,0>:d   2:w               {$4.src}
-        send.ugm (8|M0)          r29      r17     null:0  a0.0        0x22100500           {ExBSO,$5} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r30      r4      null:0  a0.0        0x22100500           {ExBSO,A@4,$6} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r31      r5      null:0  a0.0        0x22100500           {ExBSO,A@3,$1} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r32      r14     null:0  a0.0        0x22100500           {ExBSO,A@2,$7} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        send.ugm (8|M0)          r33      r15     null:0  a0.0        0x22100500           {ExBSO,A@1,$8} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
-        sync.allwr                           ($0,$1,$4,$5,$6,$7,$8,$9,$10,$11,$12,$15)                
-        dpas.8x8 (8|M0)          r56:f         r56:f             r6:hf             r18.0:hf         {Atomic}
-        dpas.8x8 (8|M0)          r64:f         r64:f             r6:hf             r26.0:hf         {$2}
+        mad (8|M0)               r30.0<1>:d    acc0.0<1;0>:d     r39.5<0;0>:d      2304:w               {A@1}
+        mad (8|M0)               r31.0<1>:d    acc0.0<1;0>:d     r34.0<0;0>:d      2304:w
+        mad (8|M0)               r32.0<1>:d    acc0.0<1;0>:d     r3.7<0;0>:d       2304:w
+        mad (8|M0)               r33.0<1>:d    acc0.0<1;0>:d     r3.6<0;0>:d       2304:w
+        send.ugm (8|M0)          r26      r30     null:0  a0.0        0x22100500           {ExBSO,A@1,$5} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r27      r31     null:0  a0.0        0x22100500           {ExBSO,A@1,$6} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r28      r32     null:0  a0.0        0x22100500           {ExBSO,A@1,$7} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r29      r33     null:0  a0.0        0x22100500           {ExBSO,A@1,$8} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.0]
+        sync.allwr                           ($0,$5,$6,$7,$8,$13,$14,$15)
+        dpasw.8x8 (8|M0)         r56:f         r56:f             r6:hf             r18.0:hf         {$14}
+        dpasw.8x8 (8|M0)         r64:f         r64:f             r6:hf             r26.0:hf         {$2}
 (~f1.1) goto (8|M0)                          L2944                  L2944                
 L2920:
 (W)     add (1|M0)               r3.1<1>:d     r3.1<0;1,0>:d     1:w               {Compacted}
 (W)     jmpi                                 L1280                                
 L2944:
-        join (8|M0)                          L14088                                
+        join (8|M0)                          L14088
+// r56 has a token of its own; what follows waits for the products only through $1-$3.
+        sync.nop                             null                             {Compacted,$14.dst}
 L2960:
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r2.3<0;1,0>:d     0:w              
 (W)     mul (1|M0)               r2.0<1>:d     r74.1<0;1,0>:d    0x9000:uw             

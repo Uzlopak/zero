@@ -1,0 +1,15 @@
+# Attention output projection, 4096 patches, mode 2. Compared with the shipped bytes; two guard rows.
+name: vl_attn_projection_packed-4096
+elements: 4718592
+buffers:
+  input: {bytes: 9437184, fill: fp16}
+  weight: {bytes: 2654208, fill: fp16}
+  bias: {bytes: 4608, fill: noise}
+  residual: {bytes: 18874368, fill: noise}
+  output: {bytes: 18883584}
+stages:
+  - kernel: vl_attn_projection_packed
+    grid: [9, 128, 1]
+    group: [128, 1, 1]
+    args: [input, weight, bias, residual, output, 4096, 2]
+outputs: [output]

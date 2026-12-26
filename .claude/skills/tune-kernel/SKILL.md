@@ -62,6 +62,11 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   all blocks of tokens in flight and every block of output rows read all their activations again: 510 ms a layer at 3,072 tokens against 10 ms at 512.
   A third grid dimension that takes the tokens in passes of 7 MB of activations gave 65 ms with the same bits (`studio/text_gemm/README.md`). Passes
   that are too small read the weights again and are slower at few tokens.
+- A new grid order changes what the kernel leaves in the L2, so it changes the time of the kernels that read its output, although their binaries are the same.
+  The studio times one kernel and cannot show it. In the vision encoder, rows first in `vl_qkv_packed64_slm` (1.4x) made `vl_rope_interleave` 1.5x
+  slower and the attention 7 % slower at 1,024 patches (14 MB of output), which took back the whole gain there; at 256 and 4,096 patches nothing was
+  lost (2026-12-26, `studio/vl_qkv_packed64_slm/README.md`). After such a change, time every kernel of the step at several sizes, old against new. To
+  prove the cause, run the old host code (old grids) with the new kernels in their old-order form.
 
 - Below the limit, test the *shape* of the reads too, not only where the data lies. `dense_q5k_prefill` seemed not to be held back by memory: with its
   weights in the cache it was hardly faster. The brake was the scattered read (eight rows, 1,408 bytes apart). One contiguous read of the same 256 bytes
@@ -119,6 +124,9 @@ group each load only four rows: the even thread rows 0-3, the odd one rows 4-7. 
   `dpasw` instead of `dpas`. The first register may be odd.
 - Both threads must run the same `dpasw` on the same tile at the same time. So the kernel needs threads in pairs (no `require_disable_eufusion`), an even number
   of threads a group, and jumps that go the same way in both.
+- It halves only the loads of the shared operand, so look at `read MB` in the counters. Two VAE kernels at the memory limit: `vae_attn_values` went from 2.35
+  to 1.23 GB a call and got 1.93x; `vae_attn_scores` read more, 2.24 instead of 2.06 GB, and lost 4 % (2026-12-26). Where a shipped kernel runs without
+  fusion, time fusion alone too: the vision projection was 1.55x with fusion and 1.91x with fusion and `dpasw`, at 4,096 patches.
 - Use the freed registers to have the next tile under way. One tile less ahead cost `moe_iq4xs_joint` 23 % at 1,024 tokens.
 - With eight tokens or fewer, let thread 2n convert the even tokens and 2n + 1 the odd ones: both then loop the same number of times, and token `t` is
   result row `4 * (t & 1) + t / 2`. A token past the count repeats the last one. Rows nobody converted may hold anything, as each result row is summed on
@@ -135,6 +143,9 @@ group each load only four rows: the even thread rows 0-3, the odd one rows 4-7. 
 2. List it under `variants:` in the case files, with its grid and group. The group must equal `reqd_work_group_size` in the
    variant's `.ze_info`: `ple_gate`'s `t4-g256`, built for 32, ran with 64 without complaint and said `same` (2026-12-25).
 3. `scripts/build-studio.sh` once, then `STUDIO_KERNEL=<kernel> scripts/studio_build.sh` after each edit.
+4. Run a new hand-written variant alone first, as a broken one can hang the GPU for everyone: put its `.bin` into `build/stage/<kernel>/<variant>/`, copy
+   the cases without their `variants:` blocks, run them with `--variants build/stage` and stop at the first failure. `studio_bench.sh` rebuilds every
+   variant folder, so keep a half-written one outside `studio/`.
 
 Time the compiled `.cl` as a variant too, down to small token counts. A hand-written kernel that takes more tokens a group pads
 more: the `.cl` of `hc_up_mix_batch16` (16 tokens a group, the assembly 32) was 1.38x at 16 tokens and 1.07-1.13x at 32-48, and
@@ -206,6 +217,12 @@ Beyond the pitfalls in the docs:
     State that is stored once and next read a round later: setting 1 on its stores gave `gdn_prefill`, `gdn_decode` and `gdn_replay` 2-8 % in short
     dispatches (up to 128 tokens) and 0-1 % in long ones. Not a rule: the history of `conv` got 15 % slower at one token.
   - The order of the grid. Tokens first, so that neighbouring groups share weights, is right for `dense_q5k_prefill`: rows first was up to 27 % slower.
+    The other way round can read far less, but only while the data fits the cache: rows first gave `vl_mlp_up_fused` 22 MB of reads instead of 97 MB
+    and 1.61x at 1,200 patches, and 0.90x at 4,096. Above that size take passes: rows first inside passes of 32 row blocks (grid `{32, chunks, passes}`)
+    gave `vl_mlp_up_fused` 2.0-2.1x from 1,024 to 4,096 patches and `vl_qkv_packed64_slm` 1.6x. A fixed pass width leaves most groups idle for small
+    inputs: at 32 patches the same form cost `vl_mlp_down` 12-30 %, and the other two nothing.
+    In a compiled dump this is a few lines at the start, which pick the row block and the channels from the group ids `r0.1`, `r0.6`, `r0.7` (often moved
+    to another register first). A group past the end jumps to the end message before any other load or barrier, with `sync.nop null {A@1}` at the target.
   - The group size, by changing `.ze_info` with it. 512 rows sharing one load of the activations were 5-10 % slower than 256.
     One group for all 512 rows of an expert in `moe_iq4xs_joint`, so that one Xe core loads each tile once, was up to 20 % slower: at the end the
     whole core waits for its last thread.
@@ -323,6 +340,11 @@ Beyond the pitfalls in the docs:
     gets the full tile of the partner: `q8_xmx_a16` needed a fourth vector there.
   - A split by thread number is safe between pairs (after thread 3), not inside one.
   - One-thread groups pair with the neighbouring group, so there a value of the group is not safe either (`vision_expert_rank`).
+  - In compiled code, checking the jumps is not enough. Where only one thread of a pair takes a `goto` region, the other runs along with its lanes off,
+    and its `(W)` instructions still execute. Check every `(W) send` there (`grep -nE '^\(W[^)]*\) +send' FILE.asm`), and `(W)` writes of anything that
+    thread needs later. In `vl_attention_packed_out` the ninth head's loop (threads with `thread % 4 == 0`) holds `(W)` key loads: the partner would
+    load a tenth head, past the last key block. A one-lane load without `(W)` sends nothing there. What the partner loads is
+    never used, so matching output bytes would not show it: this was found by reading, and the fault was not provoked (2026-12-26).
 - To see whether arithmetic or memory sets the pace, time a copy without any loads and stores. Leaving out one part at a time showed only 5-16 % each for
   `moe_q4k_f16` and hid that the arithmetic alone took 87 % of the time.
 - Try the order of the loads in a step. It costs nothing and keeps the bits. In `q8_xmx_verify` all threads read the same activations after their own weights;
@@ -380,6 +402,14 @@ Beyond the pitfalls in the docs:
   - State of 2026-12-24, 256 tokens of two texts: 0.008 and 0.022 with NVFP4, 4.8e-4 and 6.2e-3 for FP32 prompts, 2.5e-11 and 2.0e-3 for FP32 generating. The
     NVFP4 format itself costs 0.021 and 0.039, measured in the reference.
   - `set_batched(false)` does not give the usual one-token path with NVFP4. It switches to the FP32 kernels.
+- Soak a vision kernel with `vision_repeat.cpp` in this folder. It drives `vl::Pipeline` with generated PPM pictures (`32·w × 32·h` pixels make a grid of
+  `w × h` cells, 4 rows each), from 32 to 4,096 rows, with partial 64-row blocks, more than 32 blocks and groups of pictures. Sizes are interleaved,
+  outputs poisoned and guarded, and each case's hashes compared between old and new: 100 rounds take 5-7 minutes a build. Then run one prompt with
+  `--image` through both `zero` binaries at `--temp 0` and compare the text.
+  - Its `time` mode gives unprofiled wall time per case. For times per kernel, keep a `DispatchTrace` (`core/dispatch_trace.hpp`) alive around
+    `encode_group`, which turns profiling on, and take medians of `costs()`. Do not use single `--trace vision` runs of the full model for this: with
+    23 GiB free and swap in use one read 628 ms for a kernel that takes 50.
+  - Qwen-Image's vision encoder uses the same kernels: run `qwen_image_vision_check` with both builds too.
 - Cover edge values, 0 tokens, width 0, other head counts, and guards behind each output. An output that is also an input must be listed in
   `outputs:`, or it is not reset between variants. Where a check runs fewer tokens than its buffer holds, fill the rest with NaN: a row that used one
   shows.
@@ -419,7 +449,8 @@ Beyond the pitfalls in the docs:
   and tell them first. Announce a timing window, so that they neither run nor compile in it, and say when it is over, above all when it ends early:
   a waiting session cannot see that. Checking for other users is no replacement: a check by
   process names missed another session's soak, and `hc_pack` read twice as slow. Two lock files are in use, `build/qwen-vl/gpu.lock` (vision and
-  ASR scripts) and `build/decode-tune/gpu.lock`, and they do not exclude each other.
+  ASR scripts) and `build/decode-tune/gpu.lock`, and they do not exclude each other. Take both, `decode-tune` first and then `qwen-vl`, so that two
+    sessions cannot lock each other out.
   - Ask every session that is working (`ListAgents`). One session's all-clear says nothing about another's window, and a lock that reports "alone" does
     not either: a bit check ran into a second session's timing that way (2026-12-26).
 - The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_batch` took
@@ -429,6 +460,12 @@ Beyond the pitfalls in the docs:
   - Keep only the one change in a folder whose step totals are compared. Two other throttled kernels left in one made a gain look like a
     step 0.5 s slower.
 - Time the kernel with nothing to do (0 tokens) as well. That is its start; the rest is the work, to compare with the memory limit.
+- Time the smallest size the engine takes (32 patches in the vision tower), not only the usual ones. A change that shows nothing at large sizes may be
+  what keeps the small one level: `vl_attention_packed_out` with resident queries was 0.94x at 32 patches and 1.36x at 4,096; loading its values ahead
+  gave nothing at the large size and 1.08x at 32 (2026-12-26).
+- Compare only within one run. Between two runs of the same day shipped vision kernels moved by up to 20 %, and attention by 36 % in a disturbed run whose
+  10th and 90th percentile were 40 and 61 ms (35.54 and 35.60 in a quiet one). The ratios to shipped agreed both times. A wide spread on the shipped
+  kernel means the run was not alone.
 - Repeat, interleave old and new, and give the range. Within the range of repeated runs is "no difference", not a gain.
   Interleaving can also mislead: a version that ran after a much slower one looked 1 ms slower than alone. Confirm a surprise with each version in
   its own process.
