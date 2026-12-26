@@ -62,11 +62,15 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   all blocks of tokens in flight and every block of output rows read all their activations again: 510 ms a layer at 3,072 tokens against 10 ms at 512.
   A third grid dimension that takes the tokens in passes of 7 MB of activations gave 65 ms with the same bits (`studio/text_gemm/README.md`). Passes
   that are too small read the weights again and are slower at few tokens.
-- A new grid order changes what the kernel leaves in the L2, so it changes the time of the kernels that read its output, although their binaries are the same.
-  The studio times one kernel and cannot show it. In the vision encoder, rows first in `vl_qkv_packed64_slm` (1.4x) made `vl_rope_interleave` 1.5x
-  slower and the attention 7 % slower at 1,024 patches (14 MB of output), which took back the whole gain there; at 256 and 4,096 patches nothing was
-  lost (2026-12-26, `studio/vl_qkv_packed64_slm/README.md`). After such a change, time every kernel of the step at several sizes, old against new. To
-  prove the cause, run the old host code (old grids) with the new kernels in their old-order form.
+- A new grid order can change the time of the kernels that read the output, although their binaries are the same. The studio times one kernel and cannot
+  show it. In the vision encoder, rows first in `vl_qkv_packed64_slm` (1.4x) made `vl_rope_interleave` 1.5x slower and the attention 7 % slower at 1,024
+  patches, which took back the whole gain there; at 256 and 4,096 patches nothing was lost (2026-12-26, `studio/vl_qkv_packed64_slm/README.md`). After
+  such a change, time every kernel of the step at several sizes, old against new. To prove that the order is the cause, run the old host code (old grids)
+  with the new kernels in their old-order form.
+  - Do not explain it with what is left in the L2 before testing that: writing the channel chunks in the opposite order changed nothing, and `rope` read
+    the same bytes from memory either way, at the same clock. Only its stalls rose (64 to 72 %).
+  - Counters per dispatch inside the engine's recording: `unitrace -q -g ComputeBasic -o DIR/q.txt CMD` (DIR must exist) gives clock, stall, occupancy and
+    bytes to and from memory. It crashed on exit after writing the metrics. `ZET_ENABLE_METRICS=1` gave none here (`zetMetricQueryPoolCreate` failed).
 
 - Below the limit, test the *shape* of the reads too, not only where the data lies. `dense_q5k_prefill` seemed not to be held back by memory: with its
   weights in the cache it was hardly faster. The brake was the scattered read (eight rows, 1,408 bytes apart). One contiguous read of the same 256 bytes

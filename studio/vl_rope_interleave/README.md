@@ -13,4 +13,5 @@ Nothing ships.
 ## Its time depends on who wrote the input (2026-12-26)
 
 In the encoder this kernel reads what `vl_qkv_packed64_slm` just wrote. Since that kernel takes rows first, the same binary takes 17.5 ms instead of 11.7 at
-1,024 patches (14 MB of input, more than the 8 MB L2); at 256 and 4,096 patches nothing changes. Numbers: `studio/vl_qkv_packed64_slm/README.md`.
+1,024 patches; at 256 and 4,096 patches nothing changes. It reads the same bytes from memory at the same clock and only stalls more. Numbers and what
+was tried: `studio/vl_qkv_packed64_slm/README.md`.

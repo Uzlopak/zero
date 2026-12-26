@@ -29,7 +29,7 @@ Sizes (shipped: 0.141, 0.303 and 0.984 ms at 32, 256 and 1,024 patches):
 The kernel that "shipped" means above is now `variants/shipped-columns-first`. In the encoder (`vl::Pipeline`, profiled medians): 9.23 → 6.58, 33.6 → 24.0 and
 104 → 65.9 ms at 256, 1,024 and 4,096 patches, with the old build's output bits.
 
-**The new order slows the readers at 1,024 patches.** `vl_rope_interleave` and `vl_attention_packed_out` read this output (14 MB there, more than the 8 MB L2).
+**The new order slows the readers at 1,024 patches.** `vl_rope_interleave` and `vl_attention_packed_out` read this output.
 Against the same new kernels with this one writing in the old order (`dpasw-ahead`; `vl_mlp_up_fused` was in its old order in that run too):
 
 | Patches | Order | `qkv` | `rope` | attention | Sum (ms) |
@@ -43,3 +43,13 @@ Against the same new kernels with this one writing in the old order (`dpasw-ahea
 
 So rows first pays at 256 and 4,096 patches and is level or slightly behind at 1,024. The studio cannot show this: it times one kernel at a time.
 Open: an order that suits both, or a choice by row count.
+
+The cause, so far (2026-12-26). It is not which channels stay in the L2: `variants/chunks-last-first` writes Q, which `rope` reads first, last (same
+bytes) and left `rope` at 17.5 ms against 17.7, the other kernels unchanged. Counters of one `vl_rope_interleave` call at 1,024 patches (`unitrace`):
+
+| `qkv` order | Time | Clock | Stalled | Read from memory |
+|---|---:|---:|---:|---:|
+| old | 0.47 ms | 2,246 MHz | 64 % | 4.2 MB |
+| rows first | 0.67 ms | 2,256 MHz | 72 % | 4.2 MB |
+
+So it waits longer for the same loads. Not established why. `rope` is stalled 64 % of its time even behind the old order.
