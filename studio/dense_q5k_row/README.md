@@ -53,3 +53,22 @@ All variants give the same bits. Speed against shipped (above 1 is faster), two 
 - `dpas.8x1` and threads in pairs were shipped before; a group of eight threads gives nothing.
 - Not built: 64-bit pointers (`inline-surfaces` suggests the start is not where the time goes), and reading the FP32 rows directly so that
   `f16_pack_tiled` can be left out (see `studio/f16_pack_tiled/README.md`).
+
+## `dpas-macro`, `dpas-alternated`, `dpas-alternated-macro` (2026-12-26): no difference
+
+`{Atomic}` between the two independent `dpas` of each tile (`dpas-macro`), the two chains taking turns (`dpas-alternated`), and both, so that every
+`dpas` is in a macro. Same bits. 20 rounds, 32 to 49,152 rows: 1.00-1.02x, within the noise; from 8,192 rows the kernel is at the memory limit
+(67-70 GB/s). Not shipped. `bench/1g.yaml` now lists `group-of-eight-threads`, without which the case stopped at its group size.
+
+## The FP16 bias subtraction at 16 lanes (2026-12-26): shipped
+
+`add (8|M0)` on `:hf` fills half a register, so each weight register took two of them. One `(W) add (16|M0)` does both (the PRM
+gives an EU twice as many FP16 lanes a clock as FP32 lanes): 256 adds became 128. The kernel stays SIMD8. The one before is
+`variants/shipped-8-lane-add`.
+
+Same bits in the test cases. Against the old kernel: 32 rows 1.025-1.029x, 4,096 to 49,152 rows 1.000-1.010x (three rounds of 30 runs). Not soaked in the model.
+
+## Converting the bytes instead of `mul 257`, `bfn`, `add -1024`: not possible (2026-12-26)
+
+The three make `(FP16) byte` (bytes are at most 31). A `mov` to `:hf` does not do that: it reads the element at the start of each
+lane's dword (`studio/_opcodes`, "Integer to FP16"). `variants/byte-to-hf*` and `probe-*-mov-8` are wrong and marked `BROKEN`.

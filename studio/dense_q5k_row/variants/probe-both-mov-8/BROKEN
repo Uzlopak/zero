@@ -1,0 +1,2 @@
+Wrong values (2026-12-26): a conversion from an integer to FP16 reads its source at the start of each lane's dword, whatever the
+region says (studio/_opcodes/regions/variants/int-to-hf). Built from the kernel of that day; it never ran right.

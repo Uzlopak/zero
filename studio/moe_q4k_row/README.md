@@ -71,3 +71,11 @@ The last five are the shipped binary with other descriptors or instruction bytes
 The two kernels of a layer read 13.6 MB of weights: 195 us at 69.5 GB/s, against about 205 us measured (74 + 131) plus the gap between the dispatches.
 One dispatch could remove one gap and one start, at most about 10 us a layer (0.4 ms a token, under 1 % of a token), less what the threads of a route
 lose waiting for each other between the two projections. It needs a new kernel for both and new engine arguments.
+
+## The FP16 bias subtraction at 16 lanes (2026-12-26): shipped
+
+`add (8|M0)` on `:hf` fills half a register, so each weight register took two of them. One `(W) add (16|M0)` does both (the PRM
+gives an EU twice as many FP16 lanes a clock as FP32 lanes): 256 adds became 128. The kernel stays SIMD8. The one before is
+`variants/shipped-8-lane-add`.
+
+Same bits in the test cases. Against the old kernel: the 1 GB case 1.000-1.005x; the small case, weights in the cache, 1.016x on average over 12 runs (faster in 10, slower in 2). Not soaked in the model.

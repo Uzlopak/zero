@@ -38,3 +38,9 @@ Not tested in the model.
 
 Same bits, 1.004x (`float-bias-scales` 1.002x; 256 registers and unpaired threads are slower). The old kernel is
 `variants/shipped-int-scales`.
+
+## Words at 16 lanes (2026-12-26): shipped
+
+The byte-to-word `mov` and the 16 `or`s ran as pairs of 8 lanes, each filling half a register; one `(16|M0)` instruction does a
+pair. The one before is `variants/shipped-8-lane-or`. Same bits in the test case; 1.022x on average over 12 runs of it, faster in
+all 12 (48.0 to 47.0 us). The 1 GB case was not timed, the kernel was not soaked in the model.

@@ -38,3 +38,16 @@ their own weights, measured with `studio/moe_iq4xs_joint/timing/threads_in_pairs
 | 8 | 282 | 273 | 1.03 |
 
 Pairs are safe: the jumps are the loop and the token count. A new jump on something that differs between the two threads of a pair would need the setting back.
+
+## `dpas-macro`, `dpas-alternated`, `dpas-alternated-macro` (2026-12-26): no difference
+
+`{Atomic}` between the two independent `dpas` of each tile (`dpas-macro`), the two chains taking turns (`dpas-alternated`), and both. Same bits.
+20 rounds, 2, 3, 4 and 8 tokens at 12,288 rows: 0.99-1.00x (about 63 GB/s, near the memory limit). Smaller row counts were not timed. Not shipped.
+
+## The FP16 bias subtraction at 16 lanes (2026-12-26): shipped
+
+`add (8|M0)` on `:hf` fills half a register, so each weight register took two of them. One `(W) add (16|M0)` does both (the PRM
+gives an EU twice as many FP16 lanes a clock as FP32 lanes): 256 adds became 128. The kernel stays SIMD8. The one before is
+`variants/shipped-8-lane-add`.
+
+Same bits in the test cases. Against the old kernel: 2, 3, 4 and 8 tokens at 8,192 and 12,288 rows 1.002-1.009x (three rounds of 30 runs). Not soaked in the model.

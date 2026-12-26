@@ -12,4 +12,6 @@ stages:
     grid: [22192, 1, 1]
     group: [32, 1, 1]
     args: [x16, x16lo, weights, y]
+    variants:
+      group-of-eight-threads: {grid: [11096, 1, 1], group: [64, 1, 1]}
 outputs: [y]

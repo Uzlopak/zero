@@ -42,3 +42,11 @@ The `1g` case (two entries an expert, 3,584 channels) matches no engine shape. U
 
 2026-12-25: `q8_xmx_a16` got 1.05x from `dpasw` once its activation loads were halved too (`pair-tiles-dpasw-128`). The `dpasw` variant here already halves
 all of them (eight messages of 128 bytes, no 256-byte activation load left), so that result does not carry over. Not timed again.
+
+## The FP16 bias subtraction at 16 lanes (2026-12-26): shipped
+
+`add (8|M0)` on `:hf` fills half a register, so each weight register took two of them. One `(W) add (16|M0)` does both (the PRM
+gives an EU twice as many FP16 lanes a clock as FP32 lanes): 256 adds became 128. The kernel stays SIMD8. The one before is
+`variants/shipped-8-lane-add`.
+
+Same bits in the test cases. Against the old kernel: the small case, weights in the cache, 1.098-1.108x (0.042-0.043 to 0.038-0.039 ms); the 1 GB case, at the memory limit, 0.999-1.004x (15.4-16.3 ms, five runs). Not soaked in the model.

@@ -243,3 +243,9 @@ Parts removed from the kernel before copy-ahead (`studio/dense_q5k_parts`), 512 
 
 Tried on the same day, no gain: `weight-prefetch` (the next step's nibbles to L2 ahead; level at 64 and 512 tokens). `stores-l3-uncached` and
 `stores-uncached` (cache settings 5 and 1 on the stores) are 1.2x and 1.8x slower.
+
+## The FP16 bias subtraction at 16 lanes (2026-12-26): shipped
+
+`add (8|M0)` on `:hf` fills half a register; one `(W) add (16|M0)` does two (`studio/dense_q5k_row`). 64 adds became 32. The one
+before is `variants/shipped-8-lane-add`. Same bits in the test case. Three rounds of 30 runs against the old kernel: 512 tokens
+1.008-1.021x, 128 tokens 0.997-1.020x, 64 and 8 tokens 0.997-1.008x, the test case 0.993-1.000x. Not soaked in the model.
