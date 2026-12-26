@@ -1,5 +1,5 @@
 // Stage-only timings. Verify the complete path outside each timed interval.
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "qwen-vl/patch_input.hpp"
 #include "qwen-vl/patch_input_reference.hpp"
 #include "qwen-vl/preprocess.hpp"

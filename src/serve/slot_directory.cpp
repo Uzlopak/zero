@@ -1,15 +1,39 @@
 #include "serve/slot_control.hpp"
 #include "serve/generate.hpp"
 #include "model/state_file.hpp"
+#include "runner/disk_cache_names.hpp"
 
 #include <algorithm>
 #include <cerrno>
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace zero::serve {
+namespace {
+// Removes what a killed server left of a save: ".slot-XXXXXX" and its writer's ".slot-XXXXXX.tmp.XXXXXX", with a
+// saved prompt in them. The caller holds the directory's lock, so no save is running.
+void remove_staging(int directory) {
+  const int fd=dup(directory);
+  DIR* stream=fd<0?nullptr:fdopendir(fd);
+  if (!stream) {
+    if (fd>=0) close(fd);
+    return;
+  }
+  while (const auto* item=readdir(stream)) {
+    const std::string_view name=item->d_name;
+    if (!name.starts_with(".slot-") || !nonce(name.substr(6,6))) continue;
+    if (name.size()!=12 && !(name.size()==23 && name.substr(12,5)==".tmp." && nonce(name.substr(17)))) continue;
+    struct stat st{};
+    if (!fstatat(directory,item->d_name,&st,AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode) && st.st_uid==geteuid())
+      unlinkat(directory,item->d_name,0);
+  }
+  closedir(stream);
+}
+}
+
 SlotFile::~SlotFile() { close(fd_); }
 SlotDirectory::~SlotDirectory() { close(fd_); }
 std::string SlotFile::path() const { return "/proc/self/fd/"+std::to_string(fd_); }
@@ -35,6 +59,7 @@ Result<std::shared_ptr<SlotDirectory>> SlotDirectory::create(const std::string& 
   if (fstat(fd,&st) || st.st_uid!=geteuid() || (st.st_mode&0777)!=0700)
     return failure("--slot-save-path must be a private directory owned by this user (0700)");
   if (flock(fd,LOCK_EX|LOCK_NB)) return failure("slot save directory already in use",ErrorCode::io,errno);
+  remove_staging(fd);
   return directory;
 }
 

@@ -1,7 +1,7 @@
 #include "cli/qwen4_prompt.hpp"
 #include "core/test_support.hpp"
 #include "model/config.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "qwen-vl/codec_fixtures.hpp"
 #include "qwen-vl/decode.hpp"
 #include "runner/vision_fixture_rows.hpp"

@@ -3,7 +3,7 @@
 #include "cli/qwen4_prompt.hpp"
 #include "format/gguf.hpp"
 #include "model/config.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include <cstring>
 #include <fstream>
 #include <iostream>

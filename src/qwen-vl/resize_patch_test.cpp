@@ -1,5 +1,5 @@
 #include "core/test_support.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "qwen-vl/patch_input_reference.hpp"
 #include "qwen-vl/preprocess.hpp"
 #include "runner/kernel.hpp"

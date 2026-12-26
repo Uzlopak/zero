@@ -1,6 +1,6 @@
 // Alternate full image pipelines with separate recording caches and shared resident weights.
 #include "model/config.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "qwen-vl/count.hpp"
 #include "qwen-vl/pipeline.hpp"
 #include "qwen-vl/weights.hpp"

@@ -1,6 +1,11 @@
 #pragma once
 #include "model/vision_cache_identity.hpp"
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace zero {
 class Tokenizer;

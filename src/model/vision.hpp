@@ -1,10 +1,14 @@
 #pragma once
 #include "core/status.hpp"
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
 
 namespace zero {
+// Floats in one device image row, which is the decoder width image input on the device needs.
+inline constexpr uint32_t vision_device_width=2048;
 struct VisionTokens { int32_t start,pad,end; };
 struct VisionGrid { uint32_t width,height; };
 // Matches uint4 in the vision kernels. A zero row keeps the text embedding.

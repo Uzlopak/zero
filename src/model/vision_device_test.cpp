@@ -1,5 +1,6 @@
 #include "core/test_support.hpp"
 #include "model/vision_cache_identity.hpp"
+#include "ze/buffer.hpp"
 #include <array>
 
 int main() {
@@ -22,4 +23,27 @@ int main() {
   test_require(a==b,"identity compares compressed bytes across owners");
   b.images=std::make_shared<const VisionKeys>(vision_keys({{10,11},{10,12}}));
   test_require(a!=b,"changed image bytes invalidate the visual prefix");
+
+  // Device rows: one buffer per image, of vision_device_width floats for each cell of its grid.
+  auto rows=std::make_shared<VisionDeviceRows>();
+  rows->context=test_value(ZeContext::create(false));
+  const auto buffer=[&](size_t floats) {
+    return std::make_shared<const ZeBuffer>(
+        test_value(ZeBuffer::create(*rows->context,floats*sizeof(float),ZeMemory::device)));
+  };
+  const auto device_entry=[&](std::vector<std::shared_ptr<const ZeBuffer>> buffers) {
+    auto plan=test_value(vision_prompt(tokens,scope->markers,grids,16));
+    auto held=std::make_shared<VisionDeviceRows>(*rows);
+    held->buffers=std::move(buffers);
+    plan.device=std::move(held);
+    return VisionCacheEntry::create_shared(scope,std::move(plan),keys);
+  };
+  const auto row=buffer(vision_device_width);
+  test_require(!device_entry({row,buffer(vision_device_width-1)}),"a buffer shorter than its grid was accepted");
+  test_require(!device_entry({row,buffer(2*vision_device_width)}),"a buffer longer than its grid was accepted");
+  test_require(!device_entry({row}),"an image without rows was accepted");
+  auto entry=test_value(device_entry({row,row}));
+  const auto lease=std::move(entry).release();
+  test_require(lease.prompt && lease.prompt->device->buffers.size()==2 && scope->retained==lease.retained_bytes,
+               "a device prompt was not retained");
 }

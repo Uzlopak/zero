@@ -2,7 +2,7 @@
 #include "qwen-vl/interlace_fixture.hpp"
 #include "qwen-vl/extended_webp_fixture.hpp"
 #include "core/test_support.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>

@@ -1,6 +1,6 @@
 #include "qwen-vl/pipeline.hpp"
 #include "qwen-vl/weights.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "model/config.hpp"
 #include "text/tokenizer.hpp"
 #include "format/gguf.hpp"

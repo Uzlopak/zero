@@ -1,6 +1,6 @@
 #include "cli/qwen4_prompt.hpp"
 #include "core/test_support.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "runner/ze.hpp"
 #include "runner/vision_fixture_rows.hpp"
 #include <algorithm>

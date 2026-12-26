@@ -1,5 +1,5 @@
 // Compressed bytes through synchronous device-ready RGB. Readback is untimed.
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "qwen-vl/count.hpp"
 #include "qwen-vl/preprocess.hpp"
 #include "qwen-vl/resize_gpu.hpp"

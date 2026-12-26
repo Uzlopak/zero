@@ -13,6 +13,7 @@ class Qwen4Engram;
 class Qwen4EngramReader {
  public:
   [[nodiscard]] static Result<std::unique_ptr<Qwen4EngramReader>> create(const Qwen4Engram&);
+  static Result<std::unique_ptr<Qwen4EngramReader>> create(const Qwen4Engram&&)=delete;  // it would dangle
   ~Qwen4EngramReader();
   [[nodiscard]] Status start(std::span<const uint32_t> rows,std::span<uint8_t> out);
   [[nodiscard]] Status finish();

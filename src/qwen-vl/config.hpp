@@ -17,7 +17,7 @@ struct DecoderVisionConfig {
 
 struct ProjectorConfig {
   static constexpr uint32_t width = 1152, feed_forward_width = 4304, layers = 27, heads = 16;
-  static constexpr uint32_t patch = 16, merge = 2, position_grid = 48, output_width = 2048;
+  static constexpr uint32_t patch = 16, merge = 2, position_grid = 48, output_width = vision_device_width;
 
   VisionTokens tokens;
   std::array<float, 3> mean, stddev;

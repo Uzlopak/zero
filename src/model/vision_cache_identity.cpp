@@ -1,7 +1,10 @@
+#include "model/vision_cache_identity.hpp"
 #include "model/projector.hpp"
+#include "ze/buffer.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
 
 namespace zero {
 namespace {
@@ -10,16 +13,15 @@ std::unexpected<Error> invalid(std::string message) {
 }
 
 [[nodiscard]] Status validate_layout(const VisionCacheScope& scope, const VisionPrompt& prompt,
-                                     const VisionKeys& images) {
+                                     size_t images, bool empty_image) {
   const auto [start, pad, end] = scope.markers;
   if (start < 0 || pad < 0 || end < 0 || start == pad || start == end || pad == end ||
       uint32_t(pad) != scope.ple_image_id || !scope.hidden_size)
     return invalid("incompatible visual scope or PLE image marker");
 
   const auto& spans=prompt.identity.spans;
-  if (prompt.identity.scope || prompt.identity.images || images.empty() || images.size()>max_images ||
-      spans.size() != images.size() ||
-      std::ranges::any_of(images, [](const auto& image) { return !image || image->empty(); }))
+  if (prompt.identity.scope || prompt.identity.images || !images || images>max_images || spans.size() != images ||
+      empty_image)
     return invalid("visual prompt is missing compressed image bytes or spans");
 
   const auto& tokens = prompt.tokens;
@@ -58,10 +60,15 @@ std::unexpected<Error> invalid(std::string message) {
   ZERO_CHECK(check_text(positions.size()));
 
   if (prompt.device) {
-    if (!prompt.embeddings.empty() || !prompt.device->context || scope.hidden_size!=2048 ||
-        prompt.device->buffers.size()!=spans.size() ||
-        std::ranges::any_of(prompt.device->buffers,[](const auto& b){return !b;}))
+    if (!prompt.embeddings.empty() || !prompt.device->context || scope.hidden_size!=vision_device_width ||
+        prompt.device->buffers.size()!=spans.size())
       return invalid("missing or invalid device image ranges");
+    for (size_t i=0;i<spans.size();++i) {
+      const auto& buffer=prompt.device->buffers[i];
+      const uint64_t cells=uint64_t(spans[i].width)*spans[i].height;
+      if (!buffer || buffer->size()!=cells*vision_device_width*sizeof(float))
+        return invalid("a device image buffer does not match its grid");
+    }
     return {};
   }
   const auto& embeddings = prompt.embeddings;
@@ -97,13 +104,22 @@ std::shared_ptr<const T> retain(const std::shared_ptr<const VisionCacheScope>& s
 
 Result<VisionCacheEntry> VisionCacheEntry::create(std::shared_ptr<const VisionCacheScope> scope, VisionPrompt&& prompt,
                                                    std::vector<ImageBytes>&& images) {
-  return create_shared(std::move(scope),std::move(prompt),vision_keys(std::move(images)));
+  if (!scope) return invalid("missing visual projector configuration");
+  ZERO_CHECK(validate_layout(*scope,prompt,images.size(),
+      std::ranges::any_of(images,[](const auto& image) { return image.empty(); })));
+  return retain_valid(std::move(scope),std::move(prompt),vision_keys(std::move(images)));
 }
 
 Result<VisionCacheEntry> VisionCacheEntry::create_shared(std::shared_ptr<const VisionCacheScope> scope,
                                                          VisionPrompt&& prompt,VisionKeys images) {
   if (!scope) return invalid("missing visual projector configuration");
-  ZERO_CHECK(validate_layout(*scope, prompt,images));
+  ZERO_CHECK(validate_layout(*scope,prompt,images.size(),
+      std::ranges::any_of(images,[](const auto& image) { return !image || image->empty(); })));
+  return retain_valid(std::move(scope),std::move(prompt),std::move(images));
+}
+
+Result<VisionCacheEntry> VisionCacheEntry::retain_valid(std::shared_ptr<const VisionCacheScope> scope,
+                                                        VisionPrompt&& prompt,VisionKeys images) {
   size_t bytes=0;
   ZERO_CHECK(charge(images,bytes));
   for (auto i=images.begin();i!=images.end();++i)
@@ -119,13 +135,6 @@ Result<VisionCacheEntry> VisionCacheEntry::create_shared(std::shared_ptr<const V
   prompt.identity.images=retain(scope,key_bytes,std::move(images));
   auto held=retain(scope,bytes-key_bytes,std::move(prompt));
   return VisionCacheEntry(std::move(scope), {std::move(held),bytes});
-}
-
-Result<VisionCacheLease> Projector::prepare_lease(std::span<const int32_t> tokens,std::vector<ImageBytes>&& images) {
-  ZERO_ASSIGN(plan,prepare(tokens,images,true));
-  auto entry=VisionCacheEntry::create(scope_,std::move(plan),std::move(images));
-  if (!entry) return failure(entry.error().message,ErrorCode::internal);
-  return std::move(*entry).release();
 }
 
 std::optional<VisionCacheLease> VisionCacheEntry::acquire(const VisionCacheScope* scope, const VisionPrompt* key) const {

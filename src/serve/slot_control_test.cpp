@@ -5,6 +5,7 @@
 #include "core/test_support.hpp"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <semaphore>
@@ -78,6 +79,19 @@ ApiTestResponse prompt(ServeApi& api,const std::string& text) {
   return post(api,"/v1/completions",R"({"prompt":")"+text+R"(","max_tokens":1})");
 }
 
+// A killed server leaves its staging files, with saved prompts in them; the next one removes them.
+void staging_leftovers() {
+  Scratch root;
+  const auto dir=root.path+"/private";
+  test_require(!mkdir(dir.c_str(),0700),"private slot directory");
+  const std::array left{".slot-Ab12Cd",".slot-Ab12Cd.tmp.Ef34Gh"};
+  const std::array kept{"saved.bin",".slot-notours",".slot-Ab12Cd.other"};
+  for (const auto* name:left) std::ofstream(dir+"/"+name)<<"a private prompt";
+  for (const auto* name:kept) std::ofstream(dir+"/"+name)<<"keep";
+  const auto directory=test_value(SlotDirectory::create(dir));
+  for (const auto* name:left) test_require(!fs::exists(dir+"/"+name),"a leftover staging file was kept");
+  for (const auto* name:kept) test_require(fs::exists(dir+"/"+name),"another file was removed");
+}
 void controls() {
   Scratch root;
   const auto dir=root.path+"/private";
@@ -152,4 +166,5 @@ int main() {
   fs::create_directory_symlink(root.path,root.path+"/redirect");
   test_require(!SlotDirectory::create(root.path+"/public") && !SlotDirectory::create(root.path+"/redirect"),"private root");
   controls();
+  staging_leftovers();
 }

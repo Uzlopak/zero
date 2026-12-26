@@ -24,6 +24,7 @@ struct FilePlan {
   uint32_t sections=1;
   for (const auto& segment:plan.segments) sections+=1+uint32_t(segment.rows.size());
   for (const auto& entry:plan.entries) sections+=1+uint32_t(entry.whole.size());
+  Qwen4StateWriter::remove_abandoned(path);  // a killed run's, with its prompt in it
   ZERO_ASSIGN(writer,Qwen4StateWriter::create(path,identity,plan.index,sections));
   Emitter out(writer,staging);
   out.checksum.word(identity);

@@ -80,7 +80,7 @@ target_sources(zero_core PRIVATE
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
   src/format/safetensors.cpp src/core/parallel.cpp src/format/read_ahead.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/preset.cpp src/cli/options.cpp src/cli/model_sampler.cpp
   src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp
-  src/model/config.cpp src/model/vision.cpp src/model/vision_cache_identity.cpp
+  src/model/config.cpp src/model/vision.cpp src/model/vision_cache_identity.cpp src/model/projector.cpp
   src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
 target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
 target_link_libraries(zero_core PUBLIC rapidyaml)
@@ -1367,7 +1367,7 @@ target_link_libraries(vision_test PRIVATE zero_core)
 add_test(NAME vision COMMAND vision_test)
 set(ZERO_LLAMA_CPP_DIR "" CACHE PATH "Optional llama.cpp checkout for reference capture tools only")
 add_executable(vision_device_test src/model/vision_device_test.cpp)
-target_link_libraries(vision_device_test PRIVATE zero_core)
+target_link_libraries(vision_device_test PRIVATE zero_core zero_ze)
 add_test(NAME vision_device COMMAND vision_device_test)
 add_executable(projection_batch_test src/model/projection_batch_test.cpp)
 target_link_libraries(projection_batch_test PRIVATE zero_core)

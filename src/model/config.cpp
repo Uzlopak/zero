@@ -25,6 +25,11 @@ namespace {
   ZERO_ASSIGN(m,entry(file,key));
   return integer(*m,key,minimum);
 }
+// A key the converter leaves out for some checkpoints, read as llama.cpp reads it: optional.
+[[nodiscard]] Result<uint32_t> optional_integer(const GgufFile& file, std::string_view key, uint32_t absent) {
+  if (!file.metadata().contains("qwen4exp."+std::string(key))) return absent;
+  return integer(file,key,0);
+}
 [[nodiscard]] Result<float> real(const GgufFile& file, std::string_view key) {
   ZERO_ASSIGN(m,entry(file,key));
   if ((m->type!=GgufMetadata::F32 && m->type!=GgufMetadata::F64) || !std::isfinite(m->real) || !(m->real>0) ||
@@ -62,7 +67,8 @@ namespace {
   ZERO_ASSIGN(per_gram,integer(file,"ple.heads_per_ngram")); p.heads_per_gram=per_gram;
   ZERO_ASSIGN(taps,integer(file,"ple.conv_kernel",2)); p.conv_taps=taps;
   ZERO_ASSIGN(eos,integer(file,"ple.eos_token_id",0)); p.eos=eos;
-  ZERO_ASSIGN(image,integer(file,"ple.image_token_id",0)); p.image=image;
+  // Without it (a text-only checkpoint) the EOS token stands in; image input is then refused, as no pad matches.
+  ZERO_ASSIGN(image,optional_integer(file,"ple.image_token_id",p.eos)); p.image=image;
   ZERO_ASSIGN(width,integer(file,"embedding_length_per_layer_input")); p.width=width;
   ZERO_ASSIGN(multipliers,list(file,"ple.layer_multipliers")); p.multipliers=std::move(multipliers);
   ZERO_ASSIGN(offsets,list(file,"ple.head_offsets")); p.offsets=std::move(offsets);
@@ -124,7 +130,7 @@ Result<Qwen4Config> Qwen4Config::create(const GgufFile& file) {
     return failure("Qwen4 GGUF: missing vocabulary");
   c.vocab=uint32_t(tokens->second.array_size);
   const uint32_t total=c.layers;
-  ZERO_ASSIGN(draft,integer(file,"nextn_predict_layers",0));
+  ZERO_ASSIGN(draft,optional_integer(file,"nextn_predict_layers",0));  // absent: converted without the draft block
   if (draft>=total) return failure("Qwen4 GGUF: no trunk blocks");
   c.layers=total-draft;
   if (c.hidden%32 || value_dim!=c.head_dim || c.head_dim%32 || c.heads%c.kv_heads || c.rope_dims%2 ||

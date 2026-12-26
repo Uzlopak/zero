@@ -1,5 +1,6 @@
 #include "model/engram.hpp"
 #include "model/engram_reader.hpp"
+#include "model/test_support.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
 #include <array>
@@ -16,11 +17,9 @@ namespace {
 using namespace zero;
 // An engram table only comes from open(): one without rows would divide by its row size.
 static_assert(!std::is_default_constructible_v<Qwen4Engram>);
-template<class T> void put(std::string& out, T value) {
-  const auto bytes=std::bit_cast<std::array<char,sizeof(T)>>(value);
-  out.append(bytes.data(),bytes.size());
-}
-void text(std::string& out, std::string_view s) { put(out,uint64_t(s.size())); out+=s; }
+// A reader keeps a reference to its table, so it must not take a temporary.
+template<class Table> constexpr bool readable=requires { Qwen4EngramReader::create(std::declval<Table>()); };
+static_assert(readable<const Qwen4Engram&> && !readable<Qwen4Engram&&>);
 Qwen4Ple ple() {
   Qwen4Ple p{};
   p.ngram=3; p.heads_per_gram=2; p.eos=1; p.width=32;

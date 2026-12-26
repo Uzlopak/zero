@@ -101,6 +101,12 @@ void check_invalid() {
   reject(std::move(prompt));
   prompt = fixture();
   test_require(!VisionCacheEntry::create({}, std::move(prompt),images()), "missing projector/configuration scope");
+  // A refusal takes neither the prompt's buffers nor the images.
+  auto data=images();
+  auto refused=fixture();
+  refused.positions.pop_back();
+  test_require(!VisionCacheEntry::create(current, std::move(refused),std::move(data)) && data==images(),
+               "a refused prompt lost its images");
 
   const auto bad_ple = std::make_shared<const VisionCacheScope>(kMarkers,123u,kHidden,kContext);
   test_require(!VisionCacheEntry::create(bad_ple, std::move(prompt),images()), "PLE token must match the image pad ID");

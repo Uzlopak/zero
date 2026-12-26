@@ -21,7 +21,7 @@ struct VisionCacheLease {
 
 class VisionCacheEntry {
  public:
-  // Validates the complete prompt before moving its backing allocations.
+  // Validates the complete prompt and its images before taking either: a refusal leaves both as they were.
   [[nodiscard]] static Result<VisionCacheEntry> create(
       std::shared_ptr<const VisionCacheScope> scope, VisionPrompt&& prompt, std::vector<ImageBytes>&& images);
 
@@ -38,6 +38,10 @@ class VisionCacheEntry {
  private:
   VisionCacheEntry(std::shared_ptr<const VisionCacheScope> scope, VisionCacheLease lease)
       : scope_(std::move(scope)), lease_(std::move(lease)) {}
+
+  // Retains a prompt and images that passed validation.
+  [[nodiscard]] static Result<VisionCacheEntry> retain_valid(
+      std::shared_ptr<const VisionCacheScope> scope, VisionPrompt&& prompt, VisionKeys images);
 
   std::shared_ptr<const VisionCacheScope> scope_;
   VisionCacheLease lease_;

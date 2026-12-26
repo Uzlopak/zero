@@ -4,7 +4,7 @@
 #include "qwen-vl/patch_bias.hpp"
 #include "qwen-vl/patch_position.hpp"
 #include "qwen-vl/preprocess.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "qwen-vl/patch_conv.hpp"
 #include "qwen-vl/patch_conv_post.hpp"
 #include "format/gguf.hpp"

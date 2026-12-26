@@ -67,28 +67,6 @@ void formats(const Qwen4Config& config) {
     test_require(bool(gguf_row_bytes(type,128)),"reference rejected a supported weight format");
 }
 
-void parser_boundary() {
-  auto duplicate=trunk();
-  duplicate.push_back(duplicate.front());
-  const auto duplicated=open(duplicate);
-  test_require(!duplicated && duplicated.error().code==ErrorCode::validation &&
-      duplicated.error().message.contains("duplicate GGUF tensor name: token_embd.weight"),
-      "GGUF parser accepted serialized duplicate tensor names");
-  // Whole-block validation belongs to GGUF, before the model shape checker.
-  auto malformed=trunk();
-  malformed.front().type=uint32_t(GgufType::Q8_0);
-  ++malformed.front().shape.front();
-  const auto unaligned=open(malformed);
-  test_require(!unaligned && unaligned.error().code==ErrorCode::validation &&
-      unaligned.error().message.contains("whole blocks"),"GGUF parser accepted a partial quantized row");
-  const auto path=model({},trunk());
-  test_require(::truncate(path.c_str(),24)==0,"truncate serialized GGUF fixture");
-  const auto truncated=GgufFile::open(path);
-  test_require(std::remove(path.c_str())==0,"remove truncated GGUF fixture");
-  test_require(!truncated && truncated.error().code==ErrorCode::validation &&
-      truncated.error().message.contains("truncated GGUF"),"GGUF parser accepted a truncated directory");
-}
-
 void extras(const Qwen4Config& config) {
   auto tensors=trunk();
   const auto draft="blk."+std::to_string(config.layers)+".";
@@ -107,7 +85,6 @@ int main() {
   test_ok(qwen4_check_tensors(whole,config));
   shapes(config);
   formats(config);
-  parser_boundary();
   extras(config);
 
   // A config made by hand that lists too few layers is refused, not read past.

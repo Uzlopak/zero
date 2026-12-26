@@ -73,7 +73,9 @@ void same_file_and_failures() {
   size_t calls=0;
   const auto source=streamed(*entry,&calls,16*mib);
   test_require(source.bytes()==entry->bytes(),"the same payload size");
+  std::ofstream(stream+".tmp.Ab12Cd")<<"left by a killed process";
   test_ok(write_checkpoint_stream(stream,42,source,staging.span()));
+  test_require(!fs::exists(stream+".tmp.Ab12Cd"),"a killed writer's temporary file was kept");
   test_require(calls==5 && contents(plain)==contents(stream),"a streamed file is the same file, 16 MiB at a time");
   CheckpointStore back({4,size_t(1)<<30});
   test_ok(read_checkpoints(stream,42,back));

@@ -3,6 +3,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace zero {
@@ -16,7 +18,8 @@ template <class T> bool get(std::ifstream& in, T& value) {
 
 Result<Qwen4StateWriter> Qwen4StateWriter::create(const std::string& path, uint64_t identity,
                                                   std::span<const uint32_t> tokens, uint32_t sections) {
-  if (tokens.size()>UINT32_MAX) return failure("too many state tokens");
+  if (tokens.size()>qwen4_state_max_tokens || sections>qwen4_state_max_sections)
+    return failure("too many state tokens or sections");
   Qwen4StateWriter writer;
   writer.path_=path;
   writer.sections_=sections;
@@ -25,6 +28,11 @@ Result<Qwen4StateWriter> Qwen4StateWriter::create(const std::string& path, uint6
   const int fd=mkostemp(temporary.data(),O_CLOEXEC);
   if (fd<0) return failure("cannot create temporary file for "+path,ErrorCode::io,errno);
   writer.temporary_=std::move(temporary);
+  // Held until the rename: it tells remove_abandoned() that this file is still being written.
+  if (flock(fd,LOCK_EX)) {
+    close(fd);
+    return failure("cannot lock "+writer.temporary_,ErrorCode::io,errno);
+  }
   writer.out_.reset(fdopen(fd,"wb"));
   if (!writer.out_) {
     close(fd);
@@ -39,31 +47,61 @@ Result<Qwen4StateWriter> Qwen4StateWriter::create(const std::string& path, uint6
 }
 
 Status Qwen4StateWriter::begin(const std::string& name, uint64_t size) {
+  if (broken_) return failure("state file: an earlier write failed",ErrorCode::io);
   if (!out_ || remaining_ || begun_>=sections_ || name.size()>UINT16_MAX) return failure("state file: bad section order");
   if (!put(out_.get(),uint16_t(name.size())) || std::fwrite(name.data(),1,name.size(),out_.get())!=name.size() ||
-      !put(out_.get(),size)) return failure("cannot write "+temporary_,ErrorCode::io);
+      !put(out_.get(),size)) {
+    broken_=true;
+    return failure("cannot write "+temporary_,ErrorCode::io);
+  }
   remaining_=size;
   ++begun_;
   return {};
 }
 
 Status Qwen4StateWriter::append(std::span<const uint8_t> bytes) {
+  if (broken_) return failure("state file: an earlier write failed",ErrorCode::io);
   if (!out_ || bytes.size()>remaining_) return failure("state file: a section is longer than declared");
-  if (!bytes.empty() && std::fwrite(bytes.data(),1,bytes.size(),out_.get())!=bytes.size())
+  if (!bytes.empty() && std::fwrite(bytes.data(),1,bytes.size(),out_.get())!=bytes.size()) {
+    broken_=true;
     return failure("cannot write "+temporary_,ErrorCode::io);
+  }
   remaining_-=bytes.size();
   return {};
 }
 
 Status Qwen4StateWriter::finish() {
+  if (broken_) return failure("state file: an earlier write failed",ErrorCode::io);
   if (!out_) return failure("state file: already finished");
   if (remaining_ || begun_!=sections_) return failure("state file: sections are missing or short");
-  if (std::fclose(out_.release())) return failure("cannot write "+temporary_,ErrorCode::io);
+  if (std::fflush(out_.get())) {
+    broken_=true;
+    return failure("cannot write "+temporary_,ErrorCode::io);
+  }
+  // Renamed while still open, and so still locked.
   std::error_code error;
   std::filesystem::rename(temporary_,path_,error);
   if (error) return failure("cannot publish "+path_+": "+error.message(),ErrorCode::io);
   finished_=true;
+  if (std::fclose(out_.release())) return failure("cannot close "+path_,ErrorCode::io);
   return {};
+}
+
+void Qwen4StateWriter::remove_abandoned(const std::string& path) {
+  const std::filesystem::path file{path};
+  const std::string prefix=file.filename().string()+".tmp.";
+  std::error_code error;
+  std::filesystem::directory_iterator entry(file.has_parent_path()?file.parent_path():".",error);
+  for (;!error && entry!=std::filesystem::directory_iterator();entry.increment(error)) {
+    const std::string name=entry->path().filename().string();
+    if (name.size()!=prefix.size()+6 || !name.starts_with(prefix)) continue;  // mkostemp's six characters
+    const int fd=::open(entry->path().c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if (fd<0) continue;
+    struct stat st{};
+    if (!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_uid==geteuid() && !flock(fd,LOCK_EX|LOCK_NB))
+      unlink(entry->path().c_str());
+    close(fd);
+  }
 }
 
 Qwen4StateWriter::~Qwen4StateWriter() {
@@ -75,7 +113,10 @@ Qwen4StateWriter::~Qwen4StateWriter() {
 
 Result<std::optional<Qwen4StateReader>> Qwen4StateReader::open(const std::string& path, uint64_t identity) {
   std::error_code error;
-  if (!std::filesystem::exists(path,error)) return std::optional<Qwen4StateReader>{};
+  if (!std::filesystem::exists(path,error)) {
+    if (error) return failure("cannot read "+path+": "+error.message(),ErrorCode::io);
+    return std::optional<Qwen4StateReader>{};
+  }
   const uint64_t length=std::filesystem::file_size(path,error);
   if (error) return failure("cannot read "+path,ErrorCode::io);
   Qwen4StateReader reader;
@@ -87,7 +128,8 @@ Result<std::optional<Qwen4StateReader>> Qwen4StateReader::open(const std::string
   if (!reader.in_.read(head,sizeof head) || std::memcmp(head,magic,sizeof magic)!=0 || !get(reader.in_,found) ||
       found!=identity || !get(reader.in_,count) || !get(reader.in_,sections))
     return std::optional<Qwen4StateReader>{};
-  if (count>(1u<<24) || sections>(1u<<20) || uint64_t(count)*4>length) return std::optional<Qwen4StateReader>{};
+  if (count>qwen4_state_max_tokens || sections>qwen4_state_max_sections || uint64_t(count)*4>length)
+    return std::optional<Qwen4StateReader>{};
   reader.tokens_.resize(count);
   if (!reader.in_.read(reinterpret_cast<char*>(reader.tokens_.data()),std::streamsize(size_t(count)*4)))
     return std::optional<Qwen4StateReader>{};

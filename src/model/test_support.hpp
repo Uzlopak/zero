@@ -37,7 +37,10 @@ inline std::string write(const std::string& metadata, uint64_t count, const std:
   out.append(at,'\0');
   static int serial=0;
   const auto path="/tmp/zero-qwen4-"+std::to_string(getpid())+"-"+std::to_string(serial++)+".gguf";
-  std::ofstream(path,std::ios::binary).write(out.data(),std::streamsize(out.size()));
+  std::ofstream file(path,std::ios::binary);
+  file.write(out.data(),std::streamsize(out.size()));
+  file.close();
+  test_require(bool(file),"cannot write the GGUF fixture");
   return path;
 }
 

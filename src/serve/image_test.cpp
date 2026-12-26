@@ -1,6 +1,6 @@
 #include "serve/request.hpp"
 #include "core/test_support.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "qwen-vl/codec_fixtures.hpp"
 #include "qwen-vl/count.hpp"
 

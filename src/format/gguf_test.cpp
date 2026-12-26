@@ -175,6 +175,11 @@ void check_invalid_tensors() {
   rejected(b, "GGUF tensor size outside file");
   b = header(1); entry(b, "cut", {1}, f32, 0);
   rejected(b, "GGUF tensor data starts outside file");
+  b = header(1); str(b, "directory");
+  rejected(b, "truncated GGUF");
+  // Type 8 is Q8_0, 32 values in a block: a row of 33 ends inside one.
+  b = header(1); entry(b, "partial", {33}, 8, 0); pad(b, 64);
+  rejected(b, "quantized rows must contain whole blocks");
   b = header(1); entry(b, "odd", {1}, f32, 1); pad(b, 64);
   rejected(b, "GGUF tensor offset not aligned");
   // 16 floats are 64 bytes; a second tensor at 32 lies inside them, in either order.

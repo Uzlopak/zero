@@ -127,3 +127,41 @@ No use of `throw`, `try`, `catch`, `<stdexcept>`, `.at()` or `std::sto*` was fou
 
 Not checked: the hash and positions against the Transformers source, and tensor contents. The corruptions were
 random, not coverage-guided. A review cannot show that no bug is left.
+
+## Status
+
+Fixed on 2026-12-26, on `d418ed3e`.
+
+| # | Fix |
+|---|-----|
+| B1 | `nextn_predict_layers` is optional and read as 0. |
+| B2 | `ple.image_token_id` is optional and read as the EOS token. Image input is still refused for such a file, as no projector's pad token matches. |
+| B3 | A state file that cannot be looked up is an error. |
+
+Test gaps: every dimension rule is broken alone, and every refusal in `config_test` is pinned to its diagnostic.
+The temporary file is checked, each state file test run has its own directory, and both absent keys are tested.
+
+Per-file smells:
+
+- The writer takes no more tokens or sections than the reader, and a failed write cannot be retried or published.
+- A killed process's temporary files are removed: those of a `--prompt-cache` file before the next save, and a
+  server's slot staging files when the slot directory is opened.
+- No `fsync` was added: the header now says what a power cut can leave, and that the size checks and checksum
+  refuse it. A sync would make every save wait for the disk.
+- `Qwen4EngramReader::create` refuses a temporary table.
+- A refused visual prompt keeps its images; device buffers are checked against their grids; the device width is
+  `vision_device_width`.
+- `prepare_lease` moved to `model/projector.cpp`, `vision_fixtures.hpp` to `qwen-vl/`, and the headers include what
+  they use.
+- The GGUF type numbers in `config.cpp` had already been replaced by the format fixes.
+
+Tests: the fixture writer checks its file, `config_test` uses one assertion style, `engram_test` shares `put` and
+`text`, the parser checks moved to `format/gguf_test.cpp`, and `vision_device_test` accepts a device prompt.
+
+Not changed:
+
+- **Positions for every context slot.** The decoder needs one per slot, so a shorter vector would only move the
+  fill to the upload, to save 512 KB per image request.
+- **Tied embeddings** (the limitation): no Qwen4 model has them as far as known.
+- **The three "worth a decision" items** (engram page cache, projection code used only by a benchmark,
+  `VisionCacheEntry::acquire`): open.

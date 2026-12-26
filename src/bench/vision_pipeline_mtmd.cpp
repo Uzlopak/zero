@@ -1,6 +1,6 @@
 // Same compressed fixture and Wuffs decode; mtmd output is host-resident.
 #include "qwen-vl/decode.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "core/status.hpp"
 #include <ggml-backend.h>
 #include <gguf.h>

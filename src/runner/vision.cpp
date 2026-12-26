@@ -29,7 +29,7 @@ Status Qwen4Ze::set_vision_impl(const VisionPrompt& input,const ZeBuffer* device
   if (!rows || rows>UINT32_MAX/c_.hidden) return failure("invalid Qwen4 image row count");
   VisionUpload plan;
   if (input.device) {
-    if (device_rows || c_.hidden!=2048) return failure("invalid device image layout");
+    if (device_rows || c_.hidden!=vision_device_width) return failure("invalid device image layout");
     ZERO_ASSIGN(upload,plan_vision_upload(*context_,input,rows));
     plan=std::move(upload);
   } else {

@@ -1,4 +1,4 @@
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "qwen-vl/decode.hpp"
 #include "qwen-vl/grid.hpp"
 #include <algorithm>

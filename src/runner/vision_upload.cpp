@@ -33,7 +33,7 @@ Result<VisionUpload> plan_vision_upload(ZeContext& ctx,const VisionPrompt& input
   VisionUpload plan;
   std::array<size_t,max_images> offsets{};
   size_t logical=0;
-  constexpr size_t stride=2048*sizeof(float);
+  constexpr size_t stride=vision_device_width*sizeof(float);
   for (size_t i=0;i<spans.size();++i) {
     const auto& b=input.device->buffers[i];
     const auto [start,width,height]=spans[i];

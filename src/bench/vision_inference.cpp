@@ -1,7 +1,7 @@
 // Fresh image bytes and empty sequence state for every sample. The first
 // sample also includes the encoder's first use and initial graph recording.
 #include "cli/qwen4_prompt.hpp"
-#include "model/vision_fixtures.hpp"
+#include "qwen-vl/vision_fixtures.hpp"
 #include "runner/ze.hpp"
 #include <array>
 #include <chrono>
