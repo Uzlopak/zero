@@ -35,7 +35,7 @@ resident. All of the following keep the output bits.
 | Compute cached experts while the missing ones are read | Less waiting, same reads | Built, stage 1 |
 | Read each expert once per prompt | Fewer prompt reads | Built, stage 2; not timed |
 | Better choice of what stays | Fewer reads, a small gain | Stages 3 to 6 |
-| Guess the next layer's experts and read early | Less waiting, more reads | Research |
+| Guess the next layer's experts and read early | Less waiting, more reads | Closed, not built |
 | More slots | Fewest reads, about 4 GiB per 64 slots | A setting, nothing to build |
 
 The reader already uses direct I/O, 16 workers and one packed record per expert.
@@ -111,10 +111,15 @@ wrong guess is a wasted read.
 sglang and janas do this. inferzero built it and keeps it off for Qwen4, where
 guesses caught 47 to 49% of misses at 2.1 to 2.7 wasted reads for each one
 caught. A guess made later, after this layer's experts are summed, should be
-better and leaves less time. It is not measured. Stage 1 hides part of the same
-wait, so judge this after it.
+better and leaves less time. It is not measured.
 
-If built: a missing expert is read before any guess, guesses go to staging and
+Closed 2026-12-26, not built. At 128 slots, 32 decoded tokens of the benchmark
+read 0 to 33 experts, so there is nothing to hide. Only near 64 slots does
+decoding wait for the disk (611 to 1,191 experts). inferzero's gains from the
+guess, 9% with 4 GB of experts and 5% with 8 GB, are for Qwen3.5-35B, not this
+model.
+
+If reopened: a missing expert is read before any guess, guesses go to staging and
 evict nothing, and only experts the guessed router scores high are read. The
 threshold is unmeasured, since the trace does not record router scores.
 
