@@ -44,6 +44,8 @@ differ on purpose, such as a more precise one, says `numerics: own` and is held 
 ### Writing variants by hand
 
 - A thread with 128 registers has only `acc0..3`; `acc4..7` need 256. Using them anyway hangs the GPU.
+- `sync.allrd` waits only until the sends in flight have read their sources. Before using what they load, wait with `sync.allwr` (or
+  `{$n.dst}`). With `allrd` pointers are copied before they arrive, and the stores vanish without a fault.
 - A carry leaves `acc0` through a `mov`. As the source of an `add` it gives wrong address bits, and not on every run.
 - Read `acc0.0` into the same position of a register: `mov r9.0 acc0.0`, not `mov r7.1 acc0.0`. Both operands of `addc` are
   `:ud`, constants too. Either mistake gives wrong addresses now and then, and resets the GPU.

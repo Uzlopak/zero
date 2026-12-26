@@ -1,0 +1,2 @@
+# The control: mac (8|M0) r40:d r16:w r17:w, which adds acc0. scripts/studio_opcodes_numbers.sh puts other words here.
+0x5EED0001 0x80030948 0x28050560 0x05561006 0x00561106

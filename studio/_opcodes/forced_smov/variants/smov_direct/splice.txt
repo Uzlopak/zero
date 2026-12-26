@@ -1,0 +1,2 @@
+# number 106 with a direct destination (r40) and the immediate
+0x5EED0001 0x8003096a 0x28058660 0x02461005 0x00000055

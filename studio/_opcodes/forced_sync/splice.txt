@@ -1,0 +1,2 @@
+# The control: sync.nop null {A@1}, the only one in the kernel. scripts/studio_opcodes_codes.sh puts other function codes here.
+0x5EED0001 0x80000901 0x00010000 0x00000000 0x00000000

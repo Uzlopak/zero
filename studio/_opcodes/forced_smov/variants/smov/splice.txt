@@ -1,0 +1,2 @@
+# smov (8) r[a0.0]:d r16:d 0x55:ud, the words of an and with number 106
+0x5EED0001 0x8003096a 0x00018668 0x02461005 0x00000055

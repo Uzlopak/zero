@@ -136,8 +136,129 @@ group each load only four rows: the even thread rows 0-3, the odd one rows 4-7. 
   result row `4 * (t & 1) + t / 2`. A token past the count repeats the last one. Rows nobody converted may hold anything, as each result row is summed on
   its own. This gave the bits of `hc_down_prefill_long` at 1 to 8 tokens (2026-12-26).
 - If the order of the tiles is free, put the four rows of a thread one after the other. Then one 512-byte load brings what took four.
+- Rows 4-7 come from registers 0-3 of the odd thread's last operand, not from 4-7: each thread puts its four rows first (checked with `ze_opcodes`).
 - Another instruction that the driver does not offer can hang the GPU and reset it for the whole desktop. Ask first, then run it once in a tiny kernel of
   its own and compare with the CPU.
+
+### Which instructions the Arc 140T takes
+
+Two levels of proof. Do not mix them up.
+
+- **It assembles.** `scripts/studio_opcodes_forms.sh [category...]` gives each line of `studio/_opcodes/forms/*.asm` to `iga64` alone, for the Arc 140T
+  (`12p71`), `12p72` and Xe2. Add a line to ask about a new form. For a whole kernel, `iga64 -a -p=12p71 FILE.asm -o OUT.bin` names the line and the reason
+  of an error; it stops early in a file with many.
+- **It works.** A probe kernel gives the CPU's values: `ze_opcodes` (`studio/_opcodes/README.md`, built with `ZERO_STUDIO`).
+  Assembling proves nothing: `mad` with `:bf` as its third operand assembles and gives wrong values (`docs/kernel-studio.md`), and 64-bit register
+  instructions assemble and have reset the GPU (below).
+
+Right values on the GPU (probes, 2026-12-26):
+
+- `dpas.8x1`: all 36 pairs of `b`, `ub`, `s4`, `u4`, `s2`, `u2`, and `hf*hf`, `bf*bf`, `hf*bf`, `bf*hf`. `dpas.8x8`: `b*b`, `bf*bf`.
+- `dpasw.8x8`: `hf*hf`, `bf*bf`, `b*b`, `u4*b`, `s4*b`, `u2*b`, `u4*u4`.
+- Packing: a lane takes 32 / (bits of the wider type) operands a depth step, at most 8, and the narrower side is packed tight (`u2` times `b`: one byte of
+  `u2` a lane and step).
+- Not probed: rounding of float sums, saturation, other result types than `:d` and `:f`, repeat counts other than 1 and 8.
+
+Used by shipped kernels: `bfn`, `bfrev`, `cbit`, `fbl`, `lzd`, `rol`, `ror`, `add3`, `addc`, `subb`, `mach`, `rnde`, `rndu`, `rndd`, `rndz`,
+`math.exp`, `log`, `sqt`, `rsqt`, `inv`, `sin`, `cos`.
+
+Spec pages are not the reference: TechPowerUp greys out INT8 on the matrix unit (shipped kernels run it) and BF16 on the vector
+side (see below), and gives 38.5 INT8 TOPS where 77 is reported elsewhere (not measured). Never probed: `:df` (FP64; Mesa says MTL has
+it, on the math pipe).
+
+`dpas` hides no format (`scripts/studio_opcodes_dpas.sh`, all type codes): only the top bit of a source's type code counts (`ub`/`b`,
+`hf`/`bf`), the sub field gives 8, 4, 2 or again 4 bits, so there is no INT1, FP8 or NVFP4. With `:bf`, denormal operands count
+as zero and subnormal sums come out as zero. The depth field is ignored: `dpas.1x8`, `2x8`, `4x8` assemble and run as `8x8` (they
+read 8 src1 registers and 8 src2 dwords a row), so write `8x<rcount>` only; `check_ze_asm.sh` refuses the others in `shaders/`.
+
+BF16 and FP16 beside `:f` (`ze_opcodes types`, the same in three runs). "Packed" is `<1;1,0>` or `<1;0>` and `<1>`:
+
+- Right: `mov` packed `:bf` or `:hf` to `:f`, 8 lanes (lower and upper half) and 16; `:f` to `:bf` or `:hf`, 8 lanes, packed or `<2>`, rounding
+  ties to even, denormals kept; `:hf<2;1,0>` to `:f`. `mad` with packed `:bf` as first or second source (the second also with 16 lanes), and with
+  `:bf` results from `:f` sources.
+- Wrong: `mov` from `:bf<2;1,0>` copies the whole dword. `mov (16|M0)` from `:f` to `:bf` or `:hf` gives lanes 8-15 twice and loses 0-7. `mad`
+  with `:bf` as third source (`<1>` and `<2>`) or packed `:hf` as any source beside `:f`, and `mad` with an `:hf` result from `:f` sources.
+  Where a source is wrong, its values look like what the `mad` before had in that position, as if it were not read at all (one order tried).
+- Not in the vISA documentation, and none works (none hung): `mov` `:bf` to `:hf` or `:d` copies raw bits; `:hf` or `:d` to `:bf` gives garbage
+  that differs between runs; `mad` with an `:hf` and a `:bf` source. They run only when named (`ze_opcodes bf_to_hf`).
+
+Right in probes as well (2026-12-26): `bfe` (width, offset, value), `bfi1`, `bfi2`, `fbh`, `frc`, `add3` with `(ov)` (`:d` and `:ud`), `add` to `a0`
+and a read through it, `dp4a`, `math.rsqtm`, `madm`, and the list above from `bfn` to `cos` except `rnd*` on denormals (not tried).
+
+- `math.exp` and `math.log` are to base two. `exp` gave the same bits at 1, 8 and 16 lanes.
+- Accuracy over all 2^32 inputs (`build/ze_opcodes_sweep`, 2026-12-26), none correctly rounded everywhere: `exp` at most 2.12 ulp, `log`
+  55.7 ulp (next to 1, where the value is near 0), `sqt` 0.89, `rsqt` 0.98, `inv` 0.99.
+- **`math.sin` and `math.cos` are right only up to |x| = 65536**: off by at most 3.4e-5 there (about 15 bits; `sin` of a tiny x returns 0),
+  and anything up to 2 off above it. Reduce a larger argument first.
+- `math.invm a b` approximates 1/a, the reverse of what Xe2's compiler assumes, and its flag was never set in 4.3e9 lanes. `rsqtm` gives
+  `rsqt`'s values, but a number for a negative input. vISA lists both for Gen9 only, and the compiler for `arl-h` uses `math.inv`.
+- The Xe2 division and square root (`invm` or `rsqtm` and seven `madm`, `ze_opcodes xe2_divide`), with `invm`'s operands swapped, were
+  correctly rounded for 1.07e9 random quotients and for every float from 2^-64 to 2^64. Without the flag they are wrong for zeros,
+  infinities, negative roots, and in part of the denormal and extreme ranges. Speed not measured.
+- **For correct rounding, use `math.inv` or `math.rsqt` and seven ordinary `mad`** (`math_sweep/variants/inv-mad`): the same for ordinary
+  values, NaN for negative roots, smaller errors in the extremes. `invm` and `madm` are not needed. Zero, infinity and overflow still need
+  their own handling.
+- A module built for another device still loads when the file carries SPIR-V: the driver rebuilds from it, without a word. A `bmg-g21`
+  file loaded here; built with `ocloc compile -exclude_ir` it was refused.
+- `dp4a` takes `:d` or `:ud` operands, which say how the four bytes are signed. With `:b` regions it assembles and computes something else.
+- Integer `mad` with `:w` sources: packed (`<1;0>`) is right as the second source and wrong as the third (`<1>`), like `:bf`. Unpacked
+  (`<4;2>` and `<2>`) is right.
+- The undocumented conversions fail while the same conversion through `:f`, in the same kernel, is right.
+
+ALU (`ze_opcodes alu cmpn csel mac avg`), all right: `mov`, `sel.l` and `sel.ge` (`:d`, `:f`), `csel`, `cmp`, `cmpn`, `and`, `or`, `xor`, `not`,
+`shl`, `shr`, `asr`, `add` (also `(sat)`), `mul :d <- :d*:w`, `avg`, `mac`.
+
+**These hang the GPU** (engine reset for the whole desktop). `ocloc` assembles all of them. Each was alone in its kernel, one run each:
+
+| Instruction | Use instead |
+|---|---|
+| `mul :d <- :d * :d` | `:w` or `:uw` halves of one factor; `mul` + `mach` gave the high half |
+| `mul :q <- :d * :d` | `mul` + `mach` |
+| `add :q` | `addc` + `add` |
+| `mad :q <- :q + :d * :d` | `mul` + `mach`, then `addc` + `add` |
+
+`mov :uq` reset it too (below). None of the other 1,312 `.asm` files of `shaders/` and `studio/` has a `mul` with two 32-bit sources or a 64-bit
+result. Their probes run only when named: do not run them again without the user's yes.
+
+Refused for `12p71`: `srnd`, `madw`, `math.pow`, `math.fdiv`, `math.idiv`, `math.iqot`, `math.irem`, `math.sqtm`, `sync.fence` (a memory
+fence is a `send`). A refusal is the assembler's word, not the chip's: force it in and run it (`ze_opcodes forced_*`). `srnd`, `pow`,
+`fdiv`, `idiv`, `iqot` and `irem` do not hang and do not compute their function in the form tried (`srnd` and `fdiv` change from run to
+run; math function 10 returns about `2^-x`). `madw` and `sqtm` have no encoding to force. To force one: a `splice.txt` with its four
+words, encoded by `iga64` for a chip that has it; take this chip's header word (Xe-HPC keeps the execution size in other bits).
+Three-source instructions (`dp4a`, `bfe`, `bfi2`, `bfn`) take regions like `<1;0>` and `<1>`; `<8;8,1>` gives "invalid region horizontal stride".
+
+Messages, fences and barriers (`studio/_opcodes/README.md`):
+- Right: LSC untyped gathers and scatters up to `d64x2`, `load_quad`/`store_quad`, SLM atomics `iadd umax icas fmax`, typed image
+  access by `dc1` messages, barrier and split barrier, every `fence.slm` and `fence.tgm`, `fence.ugm` at group, local, tile and gpu.
+- Wrong without an error: `atomic_fadd.slm.d32` computes `umax`; `atomic_iadd.slm.d64` loses the carry.
+- Regions the chip does not have are read another way, without an error, and `iga64` accepts them (kernel `_opcodes/regions`).
+  A `:v`/`:uv` immediate beside a dword gives lane `i` the nibble `2i` (`mov :d <- 0x76543210:v` is 0 2 4 6 0 2 4 6;
+  `asr_decoder_head` relies on it): for lane numbers `mov` into words first. A packed word or byte source of a float is read at
+  the float's stride (lane `i` takes word `2i`, byte `4i`): convert int to float from a dword. The same holds for `:hf`, where a subregister offset is ignored too
+  and 16 lanes repeat the first 8 (`int-to-hf` variants). A `:b`/`:ub` second source of
+  `add` is read as words. Bytes into `:w`/`:d` by `mov`, and a byte first source, are right.
+- `mac :d <- :d, :d` does not hang (unlike `mul :d*:d`) and is not 32x32: `acc0 + src0 * src1[16:0]`, `src1` a 17-bit signed
+  number (kernel `_opcodes/mac_dd`).
+- Hangs: LSC typed (`load_quad.tgm`, `store_quad.tgm`), `fence.ugm.*.sysrel`.
+- One barrier a thread group: with `barrier_count` 2 or more the driver aborts at dispatch, so there are no named barriers.
+- Threads `2n` and `2n+1` run fused: they leave a spin loop together.
+- Jumps: `if else endif`, `break cont while`, `goto join goto.b`, `call ret calla`, `jmpi` and `movi` are right. `brd`, `brc` and
+  `halt` turn lanes off when the lanes differ, and a `join` tried behind them did not bring them back: use `goto`/`join`.
+  `sync.host` hangs.
+- The 66 opcode numbers without a name do not hang and compute nothing of their own (`scripts/studio_opcodes_numbers.sh`): in
+  the words of an `add :d`, 64 copy the second source as `illegal` (0) does, 80 and 81 (Gen9 `sad2`, `sada2`) negate it; a float
+  form reads `acc0` (`mov :f <- :hf` returns it, `add :f` gives values that change from run to run); a `mad` form writes nothing.
+  None changes `acc0` or `f0.0`. An illegal opcode does not fault on this chip, so a kernel with a wrong opcode byte runs on and
+  computes something else.
+- Unnamed function codes (`scripts/studio_opcodes_codes.sh`): `sync` 1, 4-12 return without waiting for a load. `math` 8 is
+  `math.inv` with `±0` for `±0`; `math` 0 is sqrt(|x|) or sqrt(2|x|) by the exponent's parity; both hold over all 2^32 inputs.
+  No practical use: `ocloc` refuses them, so they can only be spliced into a binary.
+- Evidence decides, not references: what runs right on the GPU is there, whatever the assembler, the docs or the compiler say, and
+  "not in the reference" is no reason to skip a probe. Intel's compiler (`~/workspace/intel-graphics-compiler`, `Platform.hpp`,
+  `visa/`) gives hints: by it a UGM fence with `evict`/`invalidate` needs `tile` scope or wider on ARL (not measured here).
+- Cost (`studio/_opcodes/timing.md`, clocks at 8 lanes): latency `add mul` 9, `mad add3 bfn dp4a` 10-11, `math` 18; one thread
+  issues an ALU instruction every 2.6 clocks and a `math` every 4. So `add3` and `bfn` save clocks over two instructions, a
+  `:bf` operand of `mad` needs no `mov` first, and `invm`/`rsqtm` (22 clocks, one every 22) are no replacement for `inv`/`rsqt`.
 
 ### Then
 
@@ -285,6 +406,33 @@ Beyond the pitfalls in the docs:
   - Time an unchanged copy beside the new version when the gain is this small.
 - A `dpas` that adds to the result of the one before waits for it, and the whole thread waits with it. Alternate independent chains (`$8, $9, $8, $9`, not
   `$8, $8, $9, $9`) and put other work between the two. It gave `dense_q5k_prefill` about 1 %.
+- Two independent `dpas` or `dpasw` next to each other can form a macro: the first gets `{Atomic}` and no token, the last keeps its token.
+  - What it does: the EU switches to no other thread after that instruction (PRM vol. 2b, `AtomicCtrl`). Intel's compiler builds such macros for read
+    suppression: the next `dpas` need not read the same operand registers again (`SWSB_G4IR.cpp`, rules above `isLastDpas`).
+  - The PRM defines the macro for `dpas` and for `dpasw` alike (vol. 2a, both instruction pages): consecutive instructions of the same opcode and data
+    types, the same register for `src1`, no producer-consumer relationship; all but the last carry `{Atomic}`, and `{Atomic}` must be followed by a
+    `dpas`. Repeat counts may differ. Chains that depend on each other are regrouped as A1 B1 (macro), wait, A2 B2 (macro).
+  - The Arc 140T does not need the `src1` rule (`ze_opcodes dpas_macro dpasw_macro`, 2026-12-26): the second instruction of a macro read its own `src1`
+    at `8x1`, `8x2`, `8x4` and `8x8`, `dpas` and `dpasw`, FP16, the same in 11 runs. A comment in Intel's compiler warns of a reused `src1` below `8x8`;
+    that did not happen here. Intel's compiler itself emits differing `src1`: the 15 such pairs in `dense_q5k_f16`, `vl_patch_conv_xmx32_128` and
+    `vae_attn_values` are its output, and it gives the same pairs from their `.cl` today. Not probed: whether read suppression happens at all.
+  - Measured on 2026-12-26, same bits: `dit_attn_pack` 1.05x at 4,096 image tokens (16 `dpasw` in four such blocks a step), no difference in
+    `dense_q5k_row`, `dense_q5k_verify`, `vl_attn_projection_packed` and `hc_down_prefill_long`. Worth a variant where many `dpas` follow each other.
+  - The removed token is the trap. Restate every wait that used it: `sync.nop null {$n.dst}` now names the last instruction's token, also for results
+    of the first one. A first instruction that waited only by reusing its token (the previous round of a loop, `vl_attn_projection_packed`) needs an
+    explicit `sync.nop null {$n.dst}` before the macro. Keep such waits outside the macro.
+  - `check_ze_waits` does not check tokens: a copy without such a wait passed it. Read every `$n` of the kernel by hand, then compare the bits.
+- The PRM's other restrictions for `dpas` and `dpasw` (vol. 2a; all 1,232 such lines in `shaders/` kept them on 2026-12-26): `(8|M0)`, no
+  predication, no indirect or accumulator operands, depth 8, `dst` and `src0` subregisters a multiple of 8, `src1` at `.0`, `src2` at a multiple of
+  8 x the operands a step (`.0` for bytes), a signed source needs a signed result type.
+  - `dpasw` alone: no partial fused thread groups and no divergence inside a pair ("undefined"). So an even number of threads a group, fusion on, and
+    the same jumps in both threads. A jump before a `dpasw` may use the thread number only in a form that is equal in `2n` and `2n + 1`:
+    the pair's first row (`& ~1`), `thread >> 1`, or `group + (thread & 15) >= bound` with an even bound. All 25 `dpasw` kernels kept this on
+    2026-12-26 (the DiT's bound needs `n` a multiple of 128). After changing a jump run `python3 -I pair_jumps.py FILE.asm` in this folder
+    (`--selftest` first) and read what it reports; `--why LINE FILE.asm` shows where the thread number came from.
+  - The PRM forbids a `jmpi` with a non-uniform predicate in every fused kernel, not only before `dpasw` (`pair_jumps.py --jmpi`). On
+    2026-12-26, `hc_pack` and `moe_router_decode` broke it and were fixed; `typical_probe` keeps it only for a vocabulary size `mod 16` in 0-7. Other rules and speed leads from the PRM: `docs/references/README.md`.
+  - A performance note, not measured here for `dpasw`: keep `src0` and `src2` out of the same register bank.
 - A kernel for one token needs `dpas.8x1`, not `dpas.8x8` with seven unused rows. Same bits, 0-1 % faster in four kernels (2026-12-24); a scan of all
   other shipped kernels found no further unused rows. First check that the kernel is built (`build/ze/<kernel>.bin`): `shaders/` also holds unused ones.
 - Write whole 64-byte lines where the results are contiguous: one store instead of two halves gave the same kernel another 1 %.
@@ -356,6 +504,8 @@ Beyond the pitfalls in the docs:
 - To find out why a version loses, sweep the thread count in small steps, also between the powers of two, then time copies with only the arithmetic, only the
   loads, and the loads without one buffer each. A try with another channel count (3,840 instead of 4,096) shows whether a bad stride is involved.
 - `sync.allwr` waits for registers, not for stores. The barrier between kernels makes stores visible, so none is needed before the thread ends.
+- `sync.allrd` waits only until the sends have read their sources. Before using what a load brings, pointers from the payload read included, wait with
+  `sync.allwr` or `{$n.dst}`. With `allrd` there the probe kernels' stores went nowhere: the output kept its fill (2026-12-26).
 - Contiguous data (`x[t][c]` over the lanes) needs one block message with a scalar pointer, not an address a lane: with the next token loaded ahead
   `conv` became 2-8 % faster at 1-4 tokens, 20 % at 64 and 6 % at 1,024. To see what a barrier costs, time the kernel on inputs that skip it.
 - 64-bit pointers save 4-5 us a dispatch, which helps short dispatches; surfaces were faster for long ones. Measure both.

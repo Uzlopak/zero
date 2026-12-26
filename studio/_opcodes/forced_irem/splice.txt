@@ -1,0 +1,2 @@
+# math function 13, irem: r40:d r16:d r17:d, token $0. As iga64 encodes it for 12p5; it refuses 12p71.
+0x5EED0001 0x80034038 0x28050660 0xd6461005 0x00461105

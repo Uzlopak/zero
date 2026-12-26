@@ -1,0 +1,2 @@
+# number 106 in the words of the control mov
+0x5EED0001 0x8003096a 0x00010668 0x00461005 0x00000000

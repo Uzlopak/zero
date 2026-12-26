@@ -1,0 +1,2 @@
+# The control: mov (8|M0) r[a0.0]:d r16:d {A@1}. The variants put number 106 (smov) in its place.
+0x5EED0001 0x80030961 0x00010668 0x00461005 0x00000000

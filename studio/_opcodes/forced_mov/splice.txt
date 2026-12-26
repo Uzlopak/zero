@@ -1,0 +1,2 @@
+# control of the splicing: mov r40:ud r16:ud as iga64 encodes it for this chip
+0x5EED0001 0x80030061 0x28050220 0x00101004 0x00000000
