@@ -538,6 +538,9 @@ gain. A gain at one shape with a loss at another ships only if the engine picks 
 
 - Lead with the result in plain words, then a small table of before and after. Name what failed, what was not tested, and what is noise.
 - The inventory's send count is lines in the file, not messages sent. Loops and unused paths distort it: compare messages a row.
+- In a worktree: commit there, then rebase onto `master`, as it moves while you work, and rebuild and run `ctest` on the result. A session kept inside
+  its worktree cannot run git in the main checkout, so say that the commits await a fast-forward. Set aside changes that are not yours by copying the
+  file away and restoring it with `git show HEAD:FILE > FILE`, never with a stash, and put it back afterwards.
 - Commit only when asked, on master, and leave the user's staged files alone until then. The user stages work in progress, so
   `git checkout FILE` can bring back temporary code: restore with `git show HEAD:FILE > FILE`, and search the diff for leftovers. Separate an engine change from a cleanup.
   Never push unasked.
