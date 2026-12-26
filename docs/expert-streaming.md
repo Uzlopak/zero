@@ -198,9 +198,10 @@ eight decode steps. It repeats after reset with profiling enabled.
 
 The [cache](../src/runner/expert_cache.cpp) reserves virtual addresses for N
 slots per layer so recorded GPU commands can keep using the same pointers.
-At startup it maps one page per projection per layer and loads no routed experts.
-On this Arc 140T that takes 40 × 3 × 2 MiB = **240 MiB**. A miss grows only the
-affected layer, rounding each projection up to a page. At capacity, new experts
+At startup it maps one page per projection per layer, or per pool from 64 slots
+up, and loads no routed experts. On this Arc 140T that takes 40 × 3 × 2 MiB =
+**240 MiB**, or 12 MiB pooled. A miss grows only the
+affected layer or pool, rounding each projection up to a page. At capacity, new experts
 replace existing ones. Sequence resets alone retain the weights and mapped pages.
 The startup memory check covers initial allocations. Growth can fail later if
 there is too little available memory.
@@ -226,6 +227,10 @@ cache batches. A batch stays protected through disk reads and GPU continuations.
   At the configured timeout, the monitor evicts all cached experts and returns their
   pages except the initial bindings. No new request is needed. The next batch
   reloads only the experts it needs. Staging and workspace stay allocated.
+  A batch that arrives during this stops it at the next copy or released
+  mapping and keeps what is still mapped. Only the monitor evicts for idleness,
+  so a batch that arrives after the timeout but before the monitor acted keeps
+  the cache.
 * **Memory pressure** can lower the active limit during inference. Zero budgets
   for a filled cache that leaves the configured reserve available, including the
   driver's reclaimable GPU pool. Below the reserve, it aims to restore the

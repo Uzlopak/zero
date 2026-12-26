@@ -321,8 +321,10 @@ rewrites the owner table, then releases the tail pages
   them. N is 0 by default, which releases everything as before.
 
 The copies run on the context's second copy list, which the monitor's thread may
-use. The monitor holds the cache's lock while it works, so a request that arrives
-meanwhile waits.
+use. The monitor holds the cache's lock while it works. A request that arrives
+during an idle drop stops it at the next copy or released mapping, and finds what
+was not released still cached. One that arrives during a pressure trim waits for
+it.
 
 The trace cannot value the core. To choose N, measure the time to first token
 and the reads of the first 64 tokens after an idle trim.
@@ -337,7 +339,7 @@ Build, check and measure one stage before starting the next.
 | 2 | Read once per prompt (built; speed open) | Logits bit-identical; fewer prompt reads and faster prompts at 64 slots |
 | 3 | A trace recorder, a tested replay tool, and two workloads: this one and real agent transcripts | Replayed LRU matches the engine's decode reads within 1%; an `H` chosen on one workload still beats LRU on the other |
 | 4 | The score in `expert_plan` | `expert_cache_test` updated first; logits bit-identical; planner time not up; over repeated runs, decode tokens/s up at 64 slots and not down at 128 |
-| 5 | Compact then trim for pressure, then the idle hot core | Cache test passes; time to first token after idle not worse; memory targets still met |
+| 5 | Compact then trim for pressure, then the idle hot core ([passed](#checked-with-stage-5)) | Cache test passes; time to first token after idle not worse; memory targets still met |
 | 6 | Two pools of 20 layers with [shares](#one-pool), for 64 slots per layer and up (built; [no speed gain](#checked-with-stage-6) at 64 slots) | Replay shows the gain on both workloads; then the checks of stage 4 |
 | 7 | Guessing the next layer's experts | Research only |
 
@@ -375,6 +377,59 @@ Checked in the model the same day: trimming the cache in the middle of a
 conversation, also to 16 or 4 experts a layer, gives the logits of an untrimmed
 run with the same slots, and `--draft` and `-md` with DFlash 2 write the text of
 all-resident at 8 and 64 slots.
+
+### Checked with stage 5
+
+On 2026-12-26 on `6dd01d6c`, at 128 slots with NVFP4 KV, one process a run. All
+runs of a series made the same tokens.
+
+**Idle drop.** A 2,444-token prompt fills the cache. After each drop, with a 5 s
+timeout, comes a follow-up of 26 tokens in the same conversation, then a new
+request of 51 tokens, then one of 1,750. Seconds to the first token, mean of
+three runs, and how long the drop held the cache's lock:
+
+| Core per layer | Follow-up | Short | Long | Lock held |
+| --- | ---: | ---: | ---: | ---: |
+| no drop | 0.92 | 1.50 | 7.21 | |
+| 0 (default) | 2.84 | 3.66 | 10.93 | 3.0 s |
+| 8 | 2.66 | 3.60 | 10.84 | 2.5 s |
+| 16 | 2.64 | 3.50 | 10.26 | 2.4 s |
+| 32 | 2.35 | 3.29 | 9.91 | 2.2 s |
+| 64 | 1.88 | 2.82 | 9.13 | 1.4 s |
+
+The default releases everything, as before stage 5, so the time after a drop is
+not worse; it was not timed against a build without the stage. A core of 64 takes
+about 1 s off and keeps about 4 GiB while idle, so the default stays 0.
+
+**A request during the drop** used to wait for the drop to end. The monitor now
+[gives way](#retention) to it. Seconds to the first token of a request that comes
+1.2 s after the timeout, two runs each, against `6dd01d6c`:
+
+| Core per layer | Build | Follow-up | Short | Long |
+| --- | --- | ---: | ---: | ---: |
+| 0 | before | 4.1–5.1 | 4.8–5.2 | 13.0–18.3 |
+| 0 | gives way | 1.5–1.7 | 1.9–2.4 | 7.6–7.8 |
+| 64 | before | 2.1–2.5 | 3.5–3.6 | 9.8–10.6 |
+| 64 | gives way | 1.7–1.8 | 2.2–2.4 | 8.5–8.7 |
+
+Besides not waiting, the request reads fewer experts, as what was not released
+yet is still cached: 2,000 to 2,400 for the follow-up without a core, against
+4,421.
+
+**Memory pressure.** The reserve was 1 GiB less than what the filled cache left
+available (10,358 MiB), and another allocation then took 1.7 to 2.1 GiB.
+
+* Taken while decoding, the next step trimmed the cache from 8,320 to about
+  6,400 MiB, and available memory went back to 11.4 GiB, the reserve plus
+  1 GiB. That request decoded 64 tokens in 7.0 s instead of 4.2 s, with the trim
+  and the extra reads.
+* Taken while idle, the monitor trimmed to 6,524 MiB and left 11.1 GiB
+  available, above the reserve. It likely acted while the allocation was still
+  filling.
+* Once it was freed, the cache regrew on demand and stayed above the reserve. The
+  output was that of a run without pressure.
+* Run again with the drop that gives way, the trims left available memory above
+  the reserve, and all runs made the same tokens.
 
 ### Checked with stage 6
 

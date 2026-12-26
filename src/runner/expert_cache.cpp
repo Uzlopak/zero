@@ -140,7 +140,7 @@ Status ExpertCache::service(uint32_t i) {
       // The abort jump skips every consumer. A short preadv can overwrite
       // any victim, so discard ownership before the next submitted planner.
       std::lock_guard lock(mutex_);
-      invalidate_above(0);
+      for (auto& other:stores_) invalidate(other,0);
       return result;
     }
   }

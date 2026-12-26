@@ -28,6 +28,8 @@ class ZePagedMemory {
   static constexpr uint64_t minimum_free_bytes=minimum_sequence_free_bytes;
   const ZeBuffer& buffer() const { return buffer_; }
   size_t committed() const { return committed_; }
+  // Where the last mapping starts; trim(that) releases it alone. 0 with one mapping or none.
+  size_t last_mapping_offset() const { return pages_.empty()?0:pages_.back().offset; }
   size_t first_mapping_bytes() const { return pages_.empty()?0:pages_.front().bytes; }
  private:
   [[nodiscard]] static Result<std::unique_ptr<ZePagedMemory>> reserve(ZeContext&,size_t,bool,size_t page);

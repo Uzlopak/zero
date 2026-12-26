@@ -9,6 +9,7 @@
 #include <memory>
 #include <numeric>
 #include <random>
+#include <thread>
 using namespace zero;
 
 namespace {
@@ -99,7 +100,14 @@ void shrink(ZeContext& ctx,const char* kernels,const Qwen4Config& c,ExpertCache:
     for (int i=0;i<4;++i) decode(l,1,2);
     decode(l,1,3);
   }
+  // The monitor, not the next request, drops an idle cache.
+  const auto settles=[&](uint64_t resident) {
+    const auto loads=f.cache->load_metrics();
+    for (int i=0;i<500 && loads->loaded!=resident;++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return loads->loaded==resident;
+  };
   *seconds+=11;
+  test_require(settles(layers),"the idle monitor did not shrink the cache to its core");
   test_require(decode(0,1,4)==1,"the idle cache released the layer's best expert");
   auto kept=residents(f);
   for (uint32_t l=1;l<layers;++l)
@@ -118,6 +126,7 @@ void shrink(ZeContext& ctx,const char* kernels,const Qwen4Config& c,ExpertCache:
   residents(f);
   // Past the core's time everything goes.
   *seconds+=200;
+  test_require(settles(0),"the idle monitor kept the core past its time");
   test_require(decode(0,8,9)==2,"an idle cache kept its experts past the core's time");
   kept=residents(f);
   test_require(kept[0]==std::vector<uint32_t>{8,9} && kept[2].empty(),"only the new experts are resident");

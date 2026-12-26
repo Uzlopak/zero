@@ -6,6 +6,7 @@
 #include "ze/batch.hpp"
 #include "ze/paged.hpp"
 #include "core/memory.hpp"
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -27,6 +28,8 @@ struct ExpertCachePolicy {
   uint32_t pool_min_slots=default_expert_pool_min_slots;
   std::function<Clock::time_point()> now=Clock::now;
   std::function<Result<uint64_t>()> available=available_memory;
+  // Called after each step of an idle drop, a copied expert or a released mapping, under the cache's lock. For tests.
+  std::function<void()> dropping;
 };
 
 // All serialized sibling graphs reuse the mailbox, route remap and overflow
@@ -72,6 +75,8 @@ class ExpertCache final : private ZeBatchResource {
   std::shared_ptr<const ExpertLoadMetrics> load_metrics() const { return loads_; }
   size_t committed_bytes() const;
   size_t device_bytes() const;
+  // Whether a batch waits for the cache. An idle drop stops at its next step then.
+  bool request_waiting() const { return waiting_.load(); }
  private:
   ExpertCache(ZeContext& ctx,Qwen4ZeKernel lookup,Qwen4ZeKernel copy,Qwen4ZeKernel lists)
       : lookup_(std::move(lookup)),copy_(std::move(copy)),lists_(std::move(lists)),ctx_(ctx) {}
@@ -80,8 +85,9 @@ class ExpertCache final : private ZeBatchResource {
     std::array<std::unique_ptr<ZePagedMemory>,3> backing;
     // state: the owner of each slot, then each member's scores, 256 words a member for both.
     ZeBuffer gate,up,down,state;
-    // members share the slots; loaded counts up to the highest slot filled.
-    uint32_t members=1,loaded=0;
+    // members share the slots; loaded counts up to the highest slot filled. From slot `valid` on, the device's
+    // owners are stale and the next acquire() clears them.
+    uint32_t members=1,loaded=0,valid=0;
     size_t committed() const;
   };
   // Layer i is member i / stores of store i % stores.
@@ -108,12 +114,15 @@ class ExpertCache final : private ZeBatchResource {
   [[nodiscard]] Status acquire() override;
   void release() override;
   [[nodiscard]] Status monitor(ExpertCachePolicy);
-  [[nodiscard]] Status maintain();
+  // `idle`: the idle timeout applies. It does not to a batch that is about to run.
+  [[nodiscard]] Status maintain(bool idle);
   // `keep` counts slots per layer. keep_best keeps each store's best-scored experts, or with `each` every
-  // layer's.
-  [[nodiscard]] Status trim(uint32_t keep);
-  [[nodiscard]] Status keep_best(uint32_t keep,bool each=false);
-  void invalidate_above(uint32_t keep);
+  // layer's. With `yield` both stop between two steps once a batch waits.
+  [[nodiscard]] Status trim(uint32_t keep,bool yield);
+  [[nodiscard]] Status keep_best(uint32_t keep,bool each,bool yield);
+  // Forgets the experts from slot `slots` of a store on.
+  void invalidate(Store&,uint32_t slots);
+  void stepped() const { if (policy_.dropping) policy_.dropping(); }
   size_t mapped_bytes() const;
   ZeContext& ctx_;
   ExpertCachePolicy policy_;
@@ -121,8 +130,9 @@ class ExpertCache final : private ZeBatchResource {
   std::condition_variable wake_;
   pthread_t worker_{};
   bool monitoring_=false,stop_=false,active_=false,cored_=false;
+  std::atomic<bool> waiting_=false;
   std::optional<ExpertCachePolicy::Clock::time_point> last_use_,last_check_;
-  uint32_t limit_=0,valid_=0,published_=0;
+  uint32_t limit_=0,published_=0;
   Status maintenance_;
 };
 }

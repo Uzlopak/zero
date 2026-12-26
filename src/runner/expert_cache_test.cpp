@@ -4,8 +4,18 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <semaphore>
+#include <thread>
 using namespace zero;
+namespace {
+// The monitor, not the next request, drops an idle cache.
+[[nodiscard]] bool settles(const ExpertCache& cache,uint64_t resident) {
+  const auto loads=cache.load_metrics();
+  for (int i=0;i<500 && loads->loaded!=resident;++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  return loads->loaded==resident;
+}
+}
 int main(int argc,char** argv) {
   test_require(argc==2,"expected kernel directory");
   auto ctx=test_value(ZeContext::create());
@@ -100,6 +110,7 @@ int main(int argc,char** argv) {
   test_ok(grow.run());
   test_require(growing->reads().requests==2,"premature idle eviction");
   seconds=29;
+  test_require(settles(*growing,0),"idle monitor kept experts");
   test_ok(grow.run());
   test_require(growing->reads().requests==3 && growing->committed_bytes()==first,"idle pages or stale owners retained");
   test_require(metrics->loaded==8 && metrics->cache_loads==24,"idle eviction and reload accounting");
@@ -341,14 +352,63 @@ int main(int argc,char** argv) {
     use(8,0);
     use(8,0);
     const auto whole=cache->committed_bytes();
-    if (idle) seconds+=20;
+    if (idle) { seconds+=20; test_require(settles(*cache,8),"idle monitor did not shrink the cache to its core"); }
     else { room=1ull<<30; seconds+=2; }
     use(8,0);
     test_require(cache->committed_bytes()<whole,"released no memory");
     if (idle) {
       seconds+=50;
+      test_require(settles(*cache,0),"idle monitor kept the core past its timeout");
       use(8,8);  // past the core's timeout nothing is left
     }
+  }
+  // A request that arrives during an idle drop ends it at its next step, and what is still mapped stays cached.
+  // With a core the drop's first step copies an expert down, without one it releases a mapping.
+  for (const uint32_t core:{0u,8u}) {
+    std::function<void()> arrive;
+    std::atomic<bool> arrived=false;
+    std::binary_semaphore served(0);
+    ExpertCachePolicy slow;
+    slow.now=policy.now;
+    slow.eviction_idle_seconds=15;
+    slow.memory_reserve_mib=0;
+    slow.idle_core_slots=core;
+    slow.dropping=[&]{ if (!arrived.exchange(true)) arrive(); };
+    auto cache=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill,slow));
+    auto picks=test_value(ZeBuffer::create(*ctx,64));
+    auto row=test_value(ZeBatch::create(*ctx,2,true));
+    test_ok(cache->record(row,0,picks,1));
+    test_ok(row.prepare());
+    const auto use=[&](uint32_t first) {
+      for (uint32_t j=0;j<8;++j) picks.data<uint32_t>()[j]=first+j;
+      const auto before=cache->reads().experts;
+      test_ok(row.run());
+      std::array<uint32_t,8> slots;
+      test_ok(ctx->copy(slots.data(),cache->slots().mapped(),sizeof slots));
+      const auto planes=cache->planes(0,true);
+      for (uint32_t j=0;j<8;++j) {
+        uint8_t last=0;
+        test_ok(ctx->copy(&last,planes.down->data<uint8_t>()+(slots[j]+1)*size_t(4096*144)-1,1));
+        test_require(last==first+j+1,"a slot holds another expert's weights");
+      }
+      return cache->reads().experts-before;
+    };
+    for (const uint32_t first:{0u,8u,16u,24u,32u,40u,40u,40u}) use(first);
+    const auto whole=cache->committed_bytes();
+    uint64_t reread=0;
+    std::jthread request;
+    arrive=[&]{
+      request=std::jthread([&]{ reread=use(0); served.release(); });
+      while (!cache->request_waiting()) std::this_thread::yield();
+    };
+    seconds+=20;
+    test_require(served.try_acquire_for(5s),"the idle drop took no steps");
+    // Without a core nothing below the released mapping is lost, with one only the copy's destination, the
+    // slot of expert 0.
+    test_require(reread==(core?1u:0u),"a request lost experts the drop had not reached");
+    if (core) test_require(use(40)==0,"the drop lost the expert it moved");
+    for (const uint32_t first:{8u,16u,24u,32u,40u}) use(first);
+    test_require(cache->committed_bytes()==whole,"the cache did not regrow");
   }
   // One row's routes come apart into those already cached and those being loaded, for the two expert passes.
   auto routed=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill));
