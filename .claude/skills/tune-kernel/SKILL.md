@@ -120,6 +120,9 @@ group each load only four rows: the even thread rows 0-3, the odd one rows 4-7. 
 - Both threads must run the same `dpasw` on the same tile at the same time. So the kernel needs threads in pairs (no `require_disable_eufusion`), an even number
   of threads a group, and jumps that go the same way in both.
 - Use the freed registers to have the next tile under way. One tile less ahead cost `moe_iq4xs_joint` 23 % at 1,024 tokens.
+- With eight tokens or fewer, let thread 2n convert the even tokens and 2n + 1 the odd ones: both then loop the same number of times, and token `t` is
+  result row `4 * (t & 1) + t / 2`. A token past the count repeats the last one. Rows nobody converted may hold anything, as each result row is summed on
+  its own. This gave the bits of `hc_down_prefill_long` at 1 to 8 tokens (2026-12-26).
 - If the order of the tiles is free, put the four rows of a thread one after the other. Then one 512-byte load brings what took four.
 - Another instruction that the driver does not offer can hang the GPU and reset it for the whole desktop. Ask first, then run it once in a tiny kernel of
   its own and compare with the CPU.
@@ -144,6 +147,9 @@ Beyond the pitfalls in the docs:
 - A register written by an in-order instruction needs its wait (`I@n`, `F@n`, `A@1`) even 3 or 4 instructions later.
 - A transposed load writes the whole register: wait for its `$n.dst` before writing another part of it.
 - Check that setup code has not overwritten a payload register before reading it.
+- After moving registers to another use, search the file for the old numbers. A matrix-unit `hc_down` adapted from another one made `r96`-`r111` its
+  `dpas` sums while the odd steps still loaded weights into `r100` and `r108`: every row was wrong, every norm right, and the wait, pointer and carry
+  checks all passed.
 - Carry from `acc0.0` arrives only in the same lane (`.0`), and only if the `addc` wrote its sum to `.0` too: `addc (1|M0) r4.2` loses it. The address is
   then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `scripts/check_ze_carry.sh` on every variant and
   `build/ze_studio CASE --kernels DIR --boundary 1` on the winner.
@@ -356,17 +362,22 @@ Beyond the pitfalls in the docs:
   - Then swap single `.bin` files in a copy of `build/ze` to find the variant. Prove a suspected line from both sides: restore it in the wrong version, and
     remove it alone from the right one. Without its wait, the right version was wrong in 41 of 80 rounds.
 - Numerics changes need the user's agreement. Never loosen a tolerance to get a pass; find out where the error comes from.
-- With an NVFP4 cache, generating gives the bits of prompts. A change of the arithmetic keeps that only if it goes into every kernel of the step, and
+- With an NVFP4 cache, generating gives the bits of prompts below 128 tokens; from there `hc_down_prefill_long` rounds differently (slightly less precise, which
+  the KL does not show: `studio/hc_down_prefill_long`). The user wants the identity back by moving the other `hc_down` kernels onto the matrix unit, not by
+  taking `long` off it (2026-12-26). So say before shipping a matrix-unit kernel for one phase that it breaks the identity: it rounds in FP16 and adds in
+  another order. Elsewhere a change of the arithmetic keeps the identity only if it goes into every kernel of the step, and
   `prefill_record.cpp` picks others for one token, for MTP and for layer 0. For gate and up: `moe_iq4xs_joint`, `moe_iq4xs_row`, `moe_iq4xs_verify` and
   `moe_iq4xs_a16`; for down: `moe_q4k_f16` and `moe_q4k_row`.
 - To say what a change of the arithmetic does to the model, take the KL against the CPU reference with the same cache, never between two GPU paths: a changed
   last digit alone tips near ties between experts and gave 0.005.
   - `reference_kl.cpp` in this folder measures it. The CPU needs about 4 s a token, so keep its logits (`build/tail/reference-256.bin`, not in Git).
+    It processes prompts 8 tokens at a time and, from 128 tokens, also in one call, which is the only way to reach kernels picked by token count.
   - State of 2026-12-24, 256 tokens of two texts: 0.008 and 0.022 with NVFP4, 4.8e-4 and 6.2e-3 for FP32 prompts, 2.5e-11 and 2.0e-3 for FP32 generating. The
     NVFP4 format itself costs 0.021 and 0.039, measured in the reference.
   - `set_batched(false)` does not give the usual one-token path with NVFP4. It switches to the FP32 kernels.
 - Cover edge values, 0 tokens, width 0, other head counts, and guards behind each output. An output that is also an input must be listed in
-  `outputs:`, or it is not reset between variants.
+  `outputs:`, or it is not reset between variants. Where a check runs fewer tokens than its buffer holds, fill the rest with NaN: a row that used one
+  shows.
 - A throwaway copy with parts cut out can hang the GPU, which resets it for everyone. A copy of `hc_up_mix_batch16` without its token loads did, cause not
   found. Run each such copy first alone, in its own process with few rounds, and stop at the first failure. Never jump to the end of a kernel while loads
   are still open.
@@ -404,6 +415,8 @@ Beyond the pitfalls in the docs:
   a waiting session cannot see that. Checking for other users is no replacement: a check by
   process names missed another session's soak, and `hc_pack` read twice as slow. Two lock files are in use, `build/qwen-vl/gpu.lock` (vision and
   ASR scripts) and `build/decode-tune/gpu.lock`, and they do not exclude each other.
+  - Ask every session that is working (`ListAgents`). One session's all-clear says nothing about another's window, and a lock that reports "alone" does
+    not either: a bit check ran into a second session's timing that way (2026-12-26).
 - The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_batch` took
   55-90 us there and 16 in a loop without the reset. Time short dispatches in such a loop too, as the engine's inputs were just written.
 - A kernel without a studio case can be timed in the engine's own recording: put the variant's `.bin` into a copy of `build/ze`, build the stage
@@ -415,7 +428,8 @@ Beyond the pitfalls in the docs:
   Interleaving can also mislead: a version that ran after a much slower one looked 1 ms slower than alone. Confirm a surprise with each version in
   its own process.
 - For differences below 1 %, three runs say nothing. Take twelve processes each in alternating order and compare the means: that showed 0.1-0.6 % for a
-  change first written off as noise.
+  change first written off as noise. On a loaded machine (load 3-6) do the same for much larger ones: three runs each put a gain on a 50 us kernel at
+  1-3 us, twelve alternating pairs at 5.1 us, faster in 11.
 - Take test buffers from `ZeArena`, as the engine does. Separate buffers under 2 MB get small pages and read at 20-38 GB/s instead of 61-71. That
   gave two false results: a SIMD8 `dense_proj_q8` 1.06x faster (0.945-1.02x in truth) and a loss of 25 % for a small matrix.
 - In a program with several versions, compare only the same position in the run. With small shapes the version after one with other buffers looked up
