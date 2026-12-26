@@ -47,3 +47,8 @@ Not tried: more than eight tokens a group. Each block reads all the weights agai
 them, so that one buffer serves all four `hc_down` kernels. Its bits are checked by `hc_tiled_test` against the one-token and the long kernel. The
 times above are of `token-block`; the shipped one has not been timed. `check.cpp` needs the kernels from before the change in `KERNELS_DIR`
 (`studio/_archive/hc_down_prefill_old`, `hc_down_prefill_long_old`).
+
+With an FP32 cache a prompt never gave generation's bits, and this change moved short prompts further from them in the model: at 40 tokens by up to
+0.76 in the logits (0.002 before), while one-token decoding moved by 0.000005. It is not this kernel's doing: an engine built to give every length to
+`hc_down_prefill_long` gave logits bit-identical to the shipped one at 40 to 1,000 tokens. Short f32 prompts now do what prompts of 128+ tokens have
+done since 73d3a6c0 (those were 0.44-1.12 off one-token decoding before and after). Not measured: which is closer to the CPU reference.

@@ -156,13 +156,22 @@ int main(int argc,char** argv) {
     const auto residual=upload(qwen4_test_noise(rng,size_t(capacity)*wide,1.f));
     const auto norms=upload(qwen4_test_noise(rng,size_t(capacity)*streams,1.f));
     const auto want=filled(capacity*n),low=filled(capacity*n),again=filled(capacity*n),tiles=filled(capacity*rank),recorded=filled(capacity*n),gate_only=filled(capacity*n);
-    auto batch=test_value(ZeBatch::create(*context,5));
+    const auto fewer=filled(capacity*n),fewer_tiles=filled(capacity*rank),fewer_gates=filled(capacity*n);
+    auto batch=test_value(ZeBatch::create(*context,7));
     const auto add_long=[&](const ZeBuffer& y,uint32_t tokens,uint32_t groups,const ZeBuffer& ranks,uint32_t tiled) {
       test_ok(batch.add("long",wide_down.kernel,{1,groups,1},{256,1,1},
           {residual,norms,weights,scales,y,u(tokens),ranks,u(tiled),weight}));
     };
-    test_ok(batch.add("short",down.kernel,{(n+15)/16,(m+7)/8,1},{128,1,1},
-        {residual,norms,weights,scales,want,u(m),want,u(0),weight}));
+    const auto add_short=[&](const ZeBuffer& y,uint32_t tokens,const ZeBuffer& ranks,uint32_t tiled) {
+      test_ok(batch.add("short",down.kernel,{(n+15)/16,(m+7)/8,1},{128,1,1},
+          {residual,norms,weights,scales,y,u(tokens),ranks,u(tiled),weight}));
+    };
+    add_short(want,m,want,0);
+    // The engine records 1,024 tokens for the short one too. It only ever gives it multiples of eight.
+    if (m%8==0) {
+      add_short(fewer,128,fewer,0);
+      add_short(fewer_gates,128,fewer_tiles,1);
+    }
     add_long(low,m,(m+31)/32,low,0);
     add_long(again,m,4,again,0);  // surplus groups do nothing
     add_long(gate_only,m,(m+31)/32,tiles,1);
@@ -189,6 +198,14 @@ int main(int argc,char** argv) {
     for (uint32_t i=m*n;i<capacity*n;++i)
       test_require(expected[i]==sentinel && got[i]==sentinel && side[i]==sentinel,"HC down wrote past the end"+at);
     for (uint32_t i=(m+7)/8*8*rank;i<capacity*rank;++i) test_require(tile[i]==sentinel,"long HC down wrote past the tiles"+at);
+    if (m%8) continue;
+    const auto few=read(fewer),few_tile=read(fewer_tiles),few_gates=read(fewer_gates);
+    test_require(few==expected,"short HC down depends on the recorded size"+at);
+    for (uint32_t t=0;t<m;++t)
+      for (uint32_t r=0;r<n;++r)
+        test_require((r<rank?few_tile[t/8*8*rank+r*8+t%8]:few_gates[t*n+r])==expected[t*n+r],"tiled short HC down changed"+at);
+    for (uint32_t i=m*rank;i<capacity*rank;++i) test_require(few_tile[i]==sentinel,"short HC down wrote past the tiles"+at);
+    for (uint32_t i=m*n;i<capacity*n;++i) test_require(few_gates[i]==sentinel,"short HC down wrote past the gates"+at);
   }
   // Groups past the last token, and a call without tokens, must return without a write.
   const auto residual=upload(qwen4_test_noise(rng,size_t(capacity)*wide,1.f));
