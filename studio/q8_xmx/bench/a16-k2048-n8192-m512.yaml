@@ -1,0 +1,17 @@
+# q8_xmx_a16 over one slice of a prompt: 512 tokens, 2048 channels, 8192 rows. Compare 2 of these with the m1024 case:
+# at 1,024 tokens the activations fall out of the 8 MB L2 and each block of rows reads them again.
+name: q8_xmx_a16-k2048-n8192-m512
+reference: q8_xmx
+elements: 4194304
+buffers:
+  packed: {bytes: 2228224, fill: small}
+  weights: {bytes: 16777216, fill: bits}
+  scales: {bytes: 1048576, fill: fp16}
+  y: {bytes: 16777216}
+  step: {bytes: 16, words: [0, 512]}
+stages:
+  - kernel: q8_xmx_a16
+    grid: [32, 16, 1]
+    group: [128, 1, 1]
+    args: [packed, weights, scales, y, step, 512, 2048, 8192]
+outputs: [y]

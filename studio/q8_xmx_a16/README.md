@@ -143,3 +143,21 @@ It is also exact with its buffers across a 4 GiB boundary. Not checked in `zero 
 
 `pair-tiles-dpasw-128` is now the kernel in `shaders/`; the one it replaced is `variants/shipped-dpas`. The model gives the old
 logits bit for bit at prompts of 1,048 and 2,040 tokens, NVFP4 and f32. It needs EU fusion on and an even number of threads a group.
+
+## At 1,024 tokens the activations are read several times (2026-12-26): not changed
+
+A prompt piece of 1,024 tokens has 8.9 MB of packed activations at 4,096 channels, more than the 8 MB L2, and every block of 512 rows
+reads them again. Cases `studio/q8_xmx/bench/a16-k*-n*-m{256,512,1024}.yaml`, shipped kernel, each size timed on its own:
+
+| channels x rows | tokens | time | read from memory | the 1,024 tokens in such slices |
+|---|---:|---:|---:|---:|
+| 4096 x 2048 (ssm_out, attn_output) | 1,024 | 1.333 ms | 44.9 MB | |
+| | 512 | 0.627 ms | 16.7 MB | 1.25 ms, 33 MB |
+| | 256 | 0.373 ms | 11.7 MB | 1.49 ms, 47 MB |
+| 2048 x 8192 (attn_q) | 1,024 | 2.369 ms | 40.4 MB | |
+| | 512 | 1.175 ms | 23.6 MB | 2.35 ms, 47 MB |
+| | 256 | 0.677 ms | 19.6 MB | 2.71 ms, 78 MB |
+
+So two slices would help only the 4,096-channel shape: about 6 % of its time and a quarter of its reads, 0.3 % of a prompt. The kernel
+takes its token count and packed layout from one `m`, so it needs a token offset (or slices on the grid's third axis) first. The 1,024-token
+times are from a different run than the others. Not built.

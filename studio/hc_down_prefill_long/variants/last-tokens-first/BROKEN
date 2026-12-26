@@ -1,0 +1,8 @@
+Kept for the record, not built: it works out its first token from the grid, so a grid with more groups than the tokens
+need would send it out of its buffers. It takes the blocks of 32 tokens from the last to the first, to start on the rows
+that moe_hc_pack wrote last and still has in L2.
+
+Measured no gain (2026-12-26), moe_hc_pack then this kernel, 4 layers, median of 8 passes of 40 runs, first-first
+against last-first: 0.825 / 0.806 ms at 256 tokens, 1.388 / 1.387 at 512, 2.738 / 2.715 at 1,024; alone 0.280 / 0.282,
+0.355 / 0.356, 0.700 / 0.699. All within the range of repeated runs. Its bits were not verified: the probe fed one run's
+output back into the next run's gates.

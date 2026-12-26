@@ -1,0 +1,16 @@
+# q8_xmx_a16 at a prompt's shape: 1,024 tokens, 2048 channels, 8192 rows (attn_q, 10 layers).
+name: q8_xmx_a16-k2048-n8192-m1024
+reference: q8_xmx
+elements: 8388608
+buffers:
+  packed: {bytes: 4456448, fill: small}
+  weights: {bytes: 16777216, fill: bits}
+  scales: {bytes: 1048576, fill: fp16}
+  y: {bytes: 33554432}
+  step: {bytes: 16, words: [0, 1024]}
+stages:
+  - kernel: q8_xmx_a16
+    grid: [64, 16, 1]
+    group: [128, 1, 1]
+    args: [packed, weights, scales, y, step, 1024, 2048, 8192]
+outputs: [y]
