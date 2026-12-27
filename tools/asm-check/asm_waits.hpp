@@ -1,5 +1,5 @@
 #pragma once
-#include "ze/asm_line.hpp"
+#include "asm_line.hpp"
 
 namespace zero {
 // A register use that no wait covers. Lines count from 1; `distance` is in instructions.

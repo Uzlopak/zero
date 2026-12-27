@@ -386,6 +386,9 @@ Beyond the pitfalls in the docs:
   - `rA` and `rB` collide when `A / 2` and `B / 2` (rounded down) are equal mod 16: 32 or 64 apart, or the two halves of a pair such as `r34` and
     `r35`. A scalar such as `r35.3<0>` counts as its whole register. `dpas` hardly cares (up to 4 %).
   - Keep running sums in `acc0`-`acc7` (`acc0`-`acc3` with 128 registers), so that a `mad` reads two registers and not three.
+  - `build/check_ze_banks -l FILE.asm` (`tools/asm-check/asm_banks.cpp`) lists the float `add`, `mul` and `mad` that collide, and those with three
+    registers of one parity. It counts lines, not loop rounds. Three of one parity are as slow as a collision: in `dflash2_bf16` all 128
+    `mad` were in that class, and permuting the sum registers gave the arithmetic 6-9 % (`studio/dflash2_bf16`).
   - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_prefill` 2-4 %.
   - It matters only where arithmetic sets the pace. At the memory limit it gives nothing.
   - `hc_up_mix_batch16` and `hc_up_mix_gdn`: 32 partial sums in registers became 8 at a time in `acc0`-`acc7`, 6-9 % faster with the same bits.

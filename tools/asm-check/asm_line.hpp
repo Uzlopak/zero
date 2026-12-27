@@ -18,6 +18,10 @@ struct AsmLine {
   AsmUnit unit=AsmUnit::none;
   AsmWait wait;
   std::vector<uint32_t> reads, writes;
+  // The first and last register of each register source, in order; `banked` marks add, mul and mad.
+  struct Source { uint32_t first=0, last=0; };
+  std::vector<Source> sources;
+  bool banked=false;
 };
 [[nodiscard]] Result<AsmLine> parse_asm_line(std::string_view text);
 }

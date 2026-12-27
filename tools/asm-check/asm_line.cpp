@@ -1,7 +1,8 @@
-#include "ze/asm_line.hpp"
+#include "asm_line.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <span>
 
 namespace zero {
 namespace {
@@ -144,6 +145,7 @@ Result<AsmLine> parse_asm_line(std::string_view text) {
   rest=trim(operands);
   if (rest.starts_with('(')) word(rest);
   line.kind=AsmKind::instruction;
+  line.banked=among(op.substr(0,op.find('.')),std::array<std::string_view,3>{"add","mul","mad"});
   bool any_float=false, any_integer=false, any_wide=false, float_result=false, destination=true;
   for (auto operand=word(rest);!operand.empty();operand=word(rest)) {
     const size_t colon=operand.rfind(':');
@@ -153,7 +155,12 @@ Result<AsmLine> parse_asm_line(std::string_view text) {
       any_wide=any_wide || wide(type);
       if (destination) float_result=floating(type);
     }
+    const size_t before=line.reads.size();
     ZERO_CHECK(add_operand(operand,lanes,destination,destination ? line.writes : line.reads));
+    if (line.reads.size()>before) {
+      const auto [low,high]=std::ranges::minmax(std::span(line.reads).subspan(before));
+      line.sources.push_back({low/kRegisterBytes,high/kRegisterBytes});
+    }
     destination=false;
   }
   unique(line.reads); unique(line.writes);
