@@ -3,6 +3,9 @@
 # long, so its tail must stay zero. Weights are fp16 words: every block's d is finite, and every other byte is random.
 name: hc_up_q6k_m8-test
 reference: hc_up_q6k_m8
+tolerance: 2e-06
+absolute: 2e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 5.6e-07, the limit is about twice that"
 elements: 288
 buffers:
   x: {bytes: 4096, fill: small}

@@ -40,6 +40,9 @@ for results near zero) with `loose:` giving the reason, which the run prints. Ou
 `exact` (the reference's bits), `loose` or `WRONG`, with the largest error and whether the bits are
 the shipped ones. A variant keeps the shipped bits or hits the reference exactly; one whose numbers
 differ on purpose, such as a more precise one, says `numerics: own` and is held to the case's limits.
+The limits apply to elements of the buffer's `as` type (`fp16`, `bf16`, `i16`, `i8`, else FP32). An expected zero asks equal bits.
+So does an expected bit pattern below 2^18 in a buffer without `as`, as indices and token ids among floats read like that. A
+buffer of floats only that holds denormals says `as: f32`.
 
 ### Writing variants by hand
 

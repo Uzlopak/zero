@@ -3,6 +3,9 @@
 # visible before it). q, keys and pooled are longer than the rows written; those tails must stay as input (q, keys) or zero.
 name: qsa_keys-test
 reference: qsa_keys
+tolerance: 8e-06
+absolute: 8e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 3.8e-06, the limit is about twice that"
 elements: 10
 buffers:
   q: {bytes: 24576, fill: noise}

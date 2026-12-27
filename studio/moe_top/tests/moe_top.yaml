@@ -2,6 +2,9 @@
 # tail tokens 5..7 of routes must stay zero.
 name: moe_top-test
 reference: moe_top
+tolerance: 6e-08
+absolute: 6e-08
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 3.0e-08, the limit is about twice that"
 elements: 5
 buffers:
   logits: {bytes: 8192, fill: noise}

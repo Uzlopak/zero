@@ -1,0 +1,2 @@
+Computes the softplus as log(1 + e^x), which the shipped kernel replaced by log1p in 432cb948 (2026-12-23): other bits.
+Kept for the record; ../../README.md.

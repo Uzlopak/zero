@@ -1,6 +1,9 @@
 # hc_combine with stride 0, the mix path's form (one inject row for every token), small, for ctest.
 name: hc_combine-shared-test
 reference: hc_combine
+tolerance: 1e-06
+absolute: 1e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 4.8e-07, the limit is about twice that"
 elements: 12288
 buffers:
   residual: {bytes: 65536, fill: noise}

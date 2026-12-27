@@ -4,6 +4,9 @@
 # rows, so the last group is past the live count and must write nothing; the buffers are longer than the rows written.
 name: attn_prep_split_nvfp4-test
 reference: attn_prep_split_nvfp4
+tolerance: 7e-05
+absolute: 7e-05
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 3.1e-05, the limit is about twice that"
 elements: 5
 buffers:
   qg: {bytes: 40960, fill: noise}

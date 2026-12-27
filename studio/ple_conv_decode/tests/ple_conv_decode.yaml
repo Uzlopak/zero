@@ -2,6 +2,9 @@
 # and residual tails past the channels must keep their filled values.
 name: ple_conv_decode-test
 reference: ple_conv_decode
+tolerance: 1e-06
+absolute: 1e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 4.8e-07, the limit is about twice that"
 elements: 200
 buffers:
   normed: {bytes: 1024, fill: noise}

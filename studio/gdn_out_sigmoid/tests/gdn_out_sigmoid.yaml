@@ -2,6 +2,9 @@
 # are live (the grid covers all 6), and the rest of y, including the tail past the written part, must stay zero.
 name: gdn_out_sigmoid-test
 reference: gdn_out_sigmoid
+tolerance: 7e-07
+absolute: 7e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 3.3e-07, the limit is about twice that"
 elements: 15360
 buffers:
   x: {bytes: 73728, fill: noise}

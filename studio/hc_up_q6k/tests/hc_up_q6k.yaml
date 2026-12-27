@@ -3,6 +3,9 @@
 # keeps every block's d finite.
 name: hc_up_q6k-test
 reference: hc_up_q6k
+tolerance: 2e-06
+absolute: 2e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 7.2e-07, the limit is about twice that"
 elements: 1216
 buffers:
   x: {bytes: 1024, fill: small}

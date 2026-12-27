@@ -2,6 +2,9 @@
 # joined holds 4 KiB more than the grids write, and that tail must stay zero.
 name: mtp_join_m-test
 reference: mtp_join_m
+tolerance: 5e-07
+absolute: 5e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 2.3e-07, the limit is about twice that"
 elements: 2
 buffers:
   e: {bytes: 10240, fill: noise}

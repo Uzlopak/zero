@@ -261,7 +261,7 @@ Result<std::vector<StudioResult>> run_studio_case(const StudioCase& spec, const 
       mark.same_as_shipped=got==shipped_output;
       if (spec.truth) mark.accuracy=studio_accuracy(got,expected,truth);
       if (spec.truth && i==0) mark.cpu_accuracy=studio_accuracy(expected,expected,truth);
-      const bool close=studio_matches(got,expected,spec.tolerance,spec.absolute);
+      const bool close=studio_case_matches(spec,got,expected);
       // A variant keeps the shipped bits or hits the reference exactly, unless the case says its numbers are its own.
       mark.passed=i==0?close:mark.exact || (mark.same_as_shipped && shipped_ok) ||
                   (spec.stages[c.stage].own.contains(c.variant) && close);

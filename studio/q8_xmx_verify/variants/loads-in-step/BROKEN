@@ -1,0 +1,2 @@
+Writes two rows for one token, as it was built to (studio/q8_xmx/tests/q8_xmx_verify_one.yaml shows it). Replaced as the shipped
+kernel on 2026-12-24; the same bits otherwise. Timings in ../../README.md.

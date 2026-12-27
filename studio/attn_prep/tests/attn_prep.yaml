@@ -2,6 +2,9 @@
 # last group is past the live count and must write nothing; the q, keys and values buffers are longer than the written rows.
 name: attn_prep-test
 reference: attn_prep
+tolerance: 7e-05
+absolute: 7e-05
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 3.3e-05, the limit is about twice that"
 elements: 5
 buffers:
   qg: {bytes: 20480, fill: noise}

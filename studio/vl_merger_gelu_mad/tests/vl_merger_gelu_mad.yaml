@@ -1,6 +1,9 @@
 # vl_merger_gelu_mad, small, for ctest: 5000 values end inside a work-group, and the rest of output must stay zero.
 name: vl_merger_gelu_mad-test
 reference: vl_merger_gelu_mad
+tolerance: 5e-07
+absolute: 5e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 2.1e-07, the limit is about twice that"
 elements: 5000
 buffers:
   input: {bytes: 20480, fill: noise}

@@ -66,7 +66,7 @@ Result<StudioCase> parse_studio_case(std::string_view yaml) {
     }
     if (const Node as=child(node,"as");as.readable()) {
       ZERO_ASSIGN(type,scalar(as,buffer.name+" as"));
-      if (type!="fp16" && type!="bf16" && type!="i16" && type!="i8") return failure("case: unknown element type "+type);
+      if (type!="f32" && type!="fp16" && type!="bf16" && type!="i16" && type!="i8") return failure("case: unknown element type "+type);
       buffer.as=type;
     }
     if (const Node words=child(node,"words");words.readable()) {

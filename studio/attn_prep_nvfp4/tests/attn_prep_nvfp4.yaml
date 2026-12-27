@@ -3,6 +3,9 @@
 # q, keys and values buffers are longer than the written rows (the rows before position stay zero).
 name: attn_prep_nvfp4-test
 reference: attn_prep_nvfp4
+tolerance: 7e-05
+absolute: 7e-05
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 3.1e-05, the limit is about twice that"
 elements: 5
 buffers:
   qg: {bytes: 40960, fill: noise}

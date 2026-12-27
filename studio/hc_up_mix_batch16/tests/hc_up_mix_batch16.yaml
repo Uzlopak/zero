@@ -2,6 +2,9 @@
 # width 128 is two channel groups; mixed is 4 KiB longer than the written part, and that tail must stay zero.
 name: hc_up_mix_batch16-test
 reference: hc_up_mix_batch16
+tolerance: 3e-06
+absolute: 3e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 1.4e-06, the limit is about twice that"
 elements: 5120
 buffers:
   x: {bytes: 46080, fill: small}

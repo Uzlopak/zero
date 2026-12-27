@@ -2,6 +2,9 @@
 # residual buffer is 16 KiB longer than the rows written, whose tail must come back unchanged.
 name: hc_combine-test
 reference: hc_combine
+tolerance: 1e-06
+absolute: 1e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 4.8e-07, the limit is about twice that"
 elements: 12288
 buffers:
   residual: {bytes: 65536, fill: noise}

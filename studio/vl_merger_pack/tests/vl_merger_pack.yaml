@@ -2,6 +2,9 @@
 # the output is 16 words longer than that, and that tail must stay zero.
 name: vl_merger_pack-test
 reference: vl_merger_pack
+tolerance: 3e-05
+absolute: 3e-05
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 1.5e-05, the limit is about twice that"
 elements: 4908
 buffers:
   input: {bytes: 40960, fill: noise}

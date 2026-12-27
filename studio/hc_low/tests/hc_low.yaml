@@ -2,6 +2,9 @@
 # SiLU and the rest only scale. The kernel works in place: low past rows must keep what it held.
 name: hc_low-test
 reference: hc_low
+tolerance: 2e-07
+absolute: 2e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 6.0e-08, the limit is about twice that"
 elements: 1000
 buffers:
   low: {bytes: 8192, fill: noise}

@@ -2,6 +2,9 @@
 # a chunk each (the last one partial: 22 of 64 keys) and the other 29 runs write only their empty peak.
 name: attn_qsa-decode
 reference: attn_qsa
+tolerance: 1e-06
+absolute: 1e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 4.8e-07, the limit is about twice that"
 elements: 1
 buffers:
   q: {bytes: 16384, fill: noise}

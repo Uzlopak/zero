@@ -3,6 +3,9 @@
 # The partials buffer is longer than the runs write; that tail must stay zero.
 name: attn_g8-test
 reference: attn_g8
+tolerance: 1e-06
+absolute: 1e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 4.8e-07, the limit is about twice that"
 elements: 2
 buffers:
   q: {bytes: 32768, fill: noise}

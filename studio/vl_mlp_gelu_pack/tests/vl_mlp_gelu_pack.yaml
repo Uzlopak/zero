@@ -2,6 +2,9 @@
 # floats. out is 4 KiB longer than the written 4000 bytes, and that tail must stay zero.
 name: vl_mlp_gelu_pack-test
 reference: vl_mlp_gelu_pack
+tolerance: 4e-06
+absolute: 4e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 1.9e-06, the limit is about twice that"
 elements: 1000
 buffers:
   input: {bytes: 8192, fill: noise}

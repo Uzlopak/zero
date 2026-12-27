@@ -2,6 +2,9 @@
 # ends a work-group partway (the last subgroups of group 1 do nothing), and act is longer than the 240 values written.
 name: moe_iq4xs_m8-test
 reference: moe_iq4xs_m8
+tolerance: 5e-07
+absolute: 5e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 2.5e-07, the limit is about twice that"
 elements: 240
 buffers:
   x: {bytes: 6144, fill: small}

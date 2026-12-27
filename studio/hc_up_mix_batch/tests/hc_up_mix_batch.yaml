@@ -2,6 +2,9 @@
 # xstride is 288 (not 256), and mixed is 1 KiB longer than the written part, which must stay zero.
 name: hc_up_mix_batch-test
 reference: hc_up_mix_batch
+tolerance: 2e-06
+absolute: 2e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 9.5e-07, the limit is about twice that"
 elements: 1280
 buffers:
   x: {bytes: 23040, fill: small}

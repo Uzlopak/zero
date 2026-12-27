@@ -88,6 +88,25 @@ outputs: [d]
   test_require(!studio_matches(pack({1.000001f}),pack({1.f}),0.f),"no tolerance means equal bits");
   test_require(studio_matches(pack({1.5e-6f}),pack({1e-6f}),1e-5f,2e-6f),"near zero the absolute allowance counts");
   test_require(!studio_matches(pack({1e-3f}),pack({1e-6f}),1e-5f,2e-6f),"but not beyond it");
+  test_require(!studio_matches(pack({std::bit_cast<float>(uint32_t(6))}),pack({std::bit_cast<float>(uint32_t(5))}),1e-5f,2e-6f),
+               "an index in a float buffer stays exact");
+  test_require(studio_matches(pack({std::bit_cast<float>(uint32_t(3000001))}),pack({std::bit_cast<float>(uint32_t(3000000))}),1e-5f,2e-6f),
+               "a denormal's rounding is within the allowance");
+  test_require(!studio_matches(pack({std::bit_cast<float>(uint32_t(60001))}),pack({std::bit_cast<float>(uint32_t(60000))}),3e-5f,3e-5f),
+               "a small pattern may be a token id");
+  test_require(studio_matches(pack({std::bit_cast<float>(uint32_t(60001))}),pack({std::bit_cast<float>(uint32_t(60000))}),3e-5f,3e-5f,"f32"),
+               "as: f32 says it is not one");
+  test_require(studio_error(pack({101.f}),pack({100.f}),"f32")==studio_error(pack({101.f}),pack({100.f})),"f32 elements are four bytes");
+  test_require(studio_matches(pack({0.f}),pack({1e-7f}),1e-5f,2e-6f),"a flushed tiny value too");
+  {
+    const auto halves=[&](uint16_t low, uint16_t high) { return pack({std::bit_cast<float>(uint32_t(low)|uint32_t(high)<<16)}); };
+    test_require(studio_matches(halves(0x3c01,0x3c00),halves(0x3c00,0x3c00),2e-3f,0.f,"fp16"),"fp16: one ulp in the low half");
+    test_require(!studio_matches(halves(0x4000,0x3c00),halves(0x3c00,0x3c00),2e-3f,0.f,"fp16"),
+                 "fp16: a wrong low half is not hidden by the high half");
+    test_require(!studio_matches(halves(0x3c00,0x3c01),halves(0x3c00,0),2e-3f,1.f,"fp16"),"fp16: a zero stays zero");
+    test_require(studio_matches(halves(101,200),halves(100,200),0.f,1.f,"i16"),"integers within the allowance");
+    test_require(!studio_matches(halves(102,200),halves(100,200),0.f,1.f,"i16"),"integers beyond it");
+  }
   test_require(studio_error(pack({1.f,2.f}),pack({1.f,2.f}))==0,"equal bits have no error");
   test_require(studio_error(pack({101.f,0.5f}),pack({100.f,0.25f}))==0.25,"relative above one, absolute below");
   const float nan=std::numeric_limits<float>::quiet_NaN();

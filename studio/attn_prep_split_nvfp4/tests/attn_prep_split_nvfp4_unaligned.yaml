@@ -2,6 +2,9 @@
 # and comes from the per-lane gather path. Same buffers as attn_prep_split_nvfp4.yaml, boundary 2 and capacity 8.
 name: attn_prep_split_nvfp4-unaligned-test
 reference: attn_prep_split_nvfp4
+tolerance: 7e-05
+absolute: 7e-05
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 3.1e-05, the limit is about twice that"
 elements: 5
 buffers:
   qg: {bytes: 40960, fill: noise}

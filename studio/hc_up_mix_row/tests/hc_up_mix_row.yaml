@@ -2,6 +2,9 @@
 # The row kernel has no partial group: hidden is a multiple of 16, so the tail is the guard after the written part.
 name: hc_up_mix_row-test
 reference: hc_up_mix_row
+tolerance: 2e-06
+absolute: 2e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 6.4e-07, the limit is about twice that"
 elements: 2048
 buffers:
   low: {bytes: 1040, fill: small}

@@ -3,6 +3,9 @@
 # buffer is 2.5 KiB longer than the runs write; that tail must stay zero.
 name: attn_qsa-test
 reference: attn_qsa
+tolerance: 1e-06
+absolute: 1e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 4.8e-07, the limit is about twice that"
 elements: 3
 buffers:
   q: {bytes: 49152, fill: noise}

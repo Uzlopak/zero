@@ -1,6 +1,9 @@
 # ple_conv_decode with taps 2 at dilation 1 (one history row) and 256 channels that fill two whole work-groups.
 name: ple_conv_decode-taps2
 reference: ple_conv_decode
+tolerance: 8e-07
+absolute: 8e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 3.6e-07, the limit is about twice that"
 elements: 256
 buffers:
   normed: {bytes: 1024, fill: noise}

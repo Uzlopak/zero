@@ -2,6 +2,9 @@
 # Peak 4.0, boundary 2.0, top_p 0.9, inverse fraction 0.75, exponent -3; edges fill reaches the scaled-distance branch.
 name: sample_mass-test
 reference: sample_mass
+tolerance: 2e-07
+absolute: 2e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 1.0e-07, the limit is about twice that"
 elements: 10000
 buffers:
   logits: {bytes: 40960, fill: edges}

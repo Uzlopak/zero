@@ -3,6 +3,9 @@
 # query heads are normed in place without the angle.
 name: qsa_keys-norope
 reference: qsa_keys
+tolerance: 3e-07
+absolute: 3e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 1.3e-07, the limit is about twice that"
 elements: 9
 buffers:
   q: {bytes: 24576, fill: noise}

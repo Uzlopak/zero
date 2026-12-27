@@ -1,6 +1,9 @@
 # mtp_gate, small: draft 2 of a chain with priors 0.6 and 0.85; the chance falls under the threshold, so the chain stops and arguments are zero.
 name: mtp_gate-chain
 reference: mtp_gate
+tolerance: 2e-07
+absolute: 2e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 6.0e-08, the limit is about twice that"
 elements: 1100
 buffers:
   screen: {bytes: 4400, fill: noise}

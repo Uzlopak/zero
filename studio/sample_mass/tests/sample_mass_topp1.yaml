@@ -1,6 +1,9 @@
 # sample_mass, top_p 1: the boundary is infinity, so every finite key is inside and no id is a tie.
 name: sample_mass-topp1
 reference: sample_mass
+tolerance: 2e-07
+absolute: 2e-07
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 1.0e-07, the limit is about twice that"
 elements: 10000
 buffers:
   logits: {bytes: 40960, fill: edges}

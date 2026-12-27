@@ -3,6 +3,9 @@
 # negative, token 3 has one expert above the rest. routes has a tail past the 4 tokens that must stay zero.
 name: moe_top-ties
 reference: moe_top
+tolerance: 2e-08
+absolute: 2e-08
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 7.5e-09, the limit is about twice that"
 elements: 4
 buffers:
   logits: {bytes: 272, words: [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1065353216,1073741824,1073741824,1056964608,3212836864,0,0,0,0,0,0,0,0,0,0,0,0,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,3204448256,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1056964608]}
