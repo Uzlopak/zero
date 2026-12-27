@@ -1,0 +1,11 @@
+name: dit_rows-euler-time
+buffers:
+  x: {bytes: 131072, fill: noise}
+  p: {bytes: 16384, fill: noise}
+  y: {bytes: 131072, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [8, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 8, 4096, 5, 0]
+outputs: [y]

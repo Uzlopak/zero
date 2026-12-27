@@ -1,0 +1,13 @@
+name: asr-attn-prefill-rows128-first0
+buffers:
+  work: {bytes: 786432, fill: bf16}
+  keys: {bytes: 262144, fill: bf16}
+  values: {bytes: 262144, fill: bf16}
+  temp: {bytes: 528384, as: bf16}
+  scores: {bytes: 1048576}
+stages:
+  - kernel: asr_decoder_attention
+    grid: [128, 16, 1]
+    group: [128, 1, 1]
+    args: [work, keys, values, temp, scores, 0, 128]
+outputs: [temp]

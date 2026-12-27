@@ -1,0 +1,19 @@
+# Ingest, a layer's k or v: 64 rows of 2048 to 256.
+name: dflash2_bf16-kv-64
+reference: dense_bf16_prefill
+elements: 16384
+buffers:
+  x: {bytes: 524288, fill: noise}
+  w: {bytes: 1048576, fill: bf16}
+  y: {bytes: 65536}
+stages:
+  - kernel: dflash2_bf16
+    grid: [16, 8, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 64, 2048, 256]
+    variants:
+      tiles-first: {grid: [8, 16, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-streaming-converted: {grid: [8, 16, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-narrow-weights-converted: {grid: [8, 16, 1], group: [128, 1, 1]}
+      four-rows-weights-streaming-converted: {grid: [8, 16, 1], group: [64, 1, 1]}
+outputs: [y]

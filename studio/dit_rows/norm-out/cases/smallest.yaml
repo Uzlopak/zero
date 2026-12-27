@@ -1,0 +1,14 @@
+# The smallest the kernel takes, [1][128]: a first run of a changed kernel, alone. check.cpp compares the bits.
+# Run with --kernels DIR, DIR holding dit_norm_out.bin.
+name: dit_rows-norm-out-smallest
+buffers:
+  h: {bytes: 512, fill: noise}
+  a: {bytes: 512, fill: noise}
+  factors: {bytes: 4096, fill: noise}
+  s: {bytes: 512, fill: noise}
+stages:
+  - kernel: dit_norm_out
+    grid: [1, 1, 1]
+    group: [8, 1, 1]
+    args: [h, a, factors, s, 1, 128, 896, 0]
+outputs: [a]

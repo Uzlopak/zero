@@ -1,0 +1,12 @@
+# Vision attention, 132 patches: two passes of keys, the second with 4 valid. Compared with the shipped bytes; two guard rows.
+name: vl_attention_packed_out-rows132
+buffers:
+  qkv: {bytes: 1824768, fill: noise}
+  packed: {bytes: 1245184, fill: fp16}
+  output: {bytes: 308736}
+stages:
+  - kernel: vl_attention_packed_out
+    grid: [5, 16, 1]
+    group: [128, 1, 1]
+    args: [qkv, packed, output, 132, 163840, 8.484375]
+outputs: [output]

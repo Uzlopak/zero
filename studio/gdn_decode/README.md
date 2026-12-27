@@ -56,3 +56,123 @@ cannot help. A run that follows another kernel takes 0.081 ms, not the 0.127 of 
 `store-uncached` writes the state past the caches (0x04023584): 1.03-1.04, same bits, also for a second kernel that reads the
 state right after. Other hints on the loads or stores: 0.99-1.00. Ships since 2026-12-24
 (measured again: 1.036-1.037, an unchanged copy 0.997-1.004); `store-cached` is the version before. About 4 us a layer.
+
+## 30 layers back to back (2026-12-27)
+
+`chain.cpp` times 30 dispatches in one list, each with its own 2 MB state, as a token's recurrent layers see memory. The
+entry listed first reads 1.5-2 % slower than a byte-identical copy (cause not checked), so ratios below 2 % there are noise.
+Shipped: 1.88 ms, about 62.6 us a layer. Copies of the shipped kernel with parts removed:
+
+| removed | ms |
+|---|---|
+| nothing | 1.877 |
+| state stores | 1.035 |
+| state loads | 1.021 |
+| both | 0.208 |
+
+So reading and writing the state are half the time each (about 67 GB/s), and the arithmetic with everything else is 11 %,
+hidden behind them. Cutting address instructions (about 230 a thread) was not tried: it can only shrink that 11 %.
+
+`between.cpp` times the delta net of 30 layers as the engine records it (five kernels a layer, each layer its own weights
+and state), then the same `gdn_decode` calls back to back. 60 rounds, 2026-12-27:
+
+| `gdn_decode` | five-kernel chain | back to back |
+|---|---|---|
+| shipped | 13.36 ms | 1.859 ms |
+| unchanged copy | 13.36 | 1.863 |
+| lazy, N=4 | 12.79 (saves 0.57) | 1.273 (saves 0.59) |
+| lazy, N=9 | 12.75 (saves 0.61) | 1.229 (saves 0.63) |
+| scalars-late | 13.38 (0.999x) | 1.865 (0.997x) |
+
+The lazy kernel is `lazy/two-ahead-log-uncached`. So the gain stays between the other kernels.
+
+## Lazy state writes (2026-12-27, built and measured, not shipped: needs the host)
+
+`lazy/`: the state goes to memory every Nth token. In between, K (128 floats), the deltas and the decay of each token go to
+a log, and the next token applies the logged records to the state in registers before its own, in the same FP32 operations
+in the same order, so the bits are the same. The log is `gdn_replay`'s format, so `gdn_replay` settles the state (step of
+0 tokens) and a verify pass takes over with records owed, without a settle first.
+
+Two more arguments (`.ze_info` args 8 and 9, at byte 64 and 72): `log`, 2 * 8 * 32 * 272 floats a layer (557,056 B), and
+`pending` = {owed, half, store}. N is at most 9 (`GdnPending::max_tokens` = 8 records).
+
+| variant | | N=2 | N=3 | N=4 | N=6 | N=9 |
+|---|---|---|---|---|---|---|
+| one-record | one record loaded a pass | 1.26 | 1.37 | 1.45 | 1.48 | 1.50 |
+| two-ahead | two records loaded together | 1.27 | 1.38 | 1.46 | 1.49-1.50 | 1.52 |
+| two-ahead-log-uncached | log stores past the caches | 1.27 | | 1.47 | | 1.53 |
+
+Speed against the shipped kernel, 30 layers, the layers staggered (layer i owes i % N, so every token stores 1/N of them);
+median of 60 rounds, p10-p90 within 3 % of it. At N=4: 1.28 ms against 1.88. The
+last row is within the noise of `two-ahead`.
+
+Unstaggered (all layers alike), `two-ahead`, against 1.88: nothing owed, no store 1.07 ms; 3 owed and a store 1.95 ms
+(0.965x); 7 owed, no store 1.25 ms. So all layers storing on one token makes that token slightly slower than today: stagger.
+
+**Fixed after review:** `two-ahead` and `two-ahead-log-uncached` wrote the record loads into r96..127, the addresses of
+state loads $6..$15, after waiting only for $0..$5. All 1154 checks passed with that hole. `sync.allrd ($6,...,$15)` before
+`Lreplay` closes it; it costs nothing measurable (N=4: 1.274 ms, before 1.275). N=2, 4, 9 of `two-ahead-log-uncached` were
+timed again after the fix (1.27, 1.47, 1.53); N=3 and 6 in the table are from before. No other payload or result register of
+a message or `math` is written or read without its `.src` / `.dst` wait in the lazy kernels, `kq-ahead` and `scalars-late`
+(checked over all paths). `check_ze_waits` does not look at messages: repeat this after any change of the load order.
+
+Bits, both directions, on the fixed kernels:
+- `lazy/check.cpp` (the lazy kernel writes, `gdn_replay` reads): y of every token and the state against the shipped kernel
+  for N = 1..9 and both log halves, settle and takeover, a step of 0 tokens, guards, state and log across a 4 GiB boundary.
+  1154 checks. A copy that skips the second record fails at N=3; one that loses a log address carry fails only in the
+  boundary part.
+- `lazy/takeover.cpp` (from the review; `gdn_replay` writes, the lazy kernel reads): verify passes of 1-8 tokens and
+  decode steps alternate for 40 rounds. 1545 checks, 663 decode steps with records owed, up to 8. The copy that skips a
+  record fails.
+
+`one-record`, `two-ahead` and `two-ahead-log-uncached` pass both.
+
+### What the host would need
+
+No model run or `zero bench` was done. Which recording plain decode uses (`forward` → `prefill_impl`, `ze.hpp:151`):
+- with `-ctk nvfp4` (batched, all layers: `packed_trunk`, `ze.hpp:256`): `exact_rows` (`prompt.cpp:117`) → `chunk()` with the
+  one-token prefill recording, not `step()`;
+- with f32, the CLI default: `exact_rows` → `step()`;
+- with images, either KV type: `vision_prefill` (`vision.cpp`) → `chunk()` with a one-token graph of `vision_graphs_`.
+
+So:
+1. The one-token prefill recordings (`prefill_record.cpp:287`, `gdn_dispatch(1)` is `gdn_decode`) bind `log` and `pending`.
+2. `chunk()` (`prompt.cpp:10`) does not settle for a one-token graph; other widths still must. The guard in
+   `Qwen4ZePrefill::run` (`prefill.cpp:282`) lets width 1 through.
+3. `step()` (`ze.cpp:232`) stops settling on the 16/32-head path (`layers/gdn.cpp:69`, bound to `log` and `pending` there).
+   Other head counts run `gdn`, which needs a settled state.
+4. One `pending` word a layer. `GdnPending` has one `word_` for all layers; `add()` (which verify, joint and settle all go
+   through) binds the layer's, and `accept`, `passed`, `discard` and `owed` cover all layers.
+5. `GdnPending`, the logs and the words exist when the decode recordings are made. Today `pending_gdn()` creates it with the
+   first verify graph (`verify.cpp:49`, `verify_joint.cpp:26`).
+6. The host stores when `owed+1 >= N` or `(position+layer) % N == 0`, with N at most 9, and counts `owed` (0 after a store).
+   The second term staggers the layers, also after `accept()` has given all of them the same count. The kernel checks
+   nothing: `owed` = 8 with `store` = 0 writes record 8 past its half (into the other half, or past the buffer).
+7. The existing `settle()` callers (`paired_prompt.cpp:33`, `vision.cpp:72`, `state.cpp:157` in `capture`,
+   `verify_run.cpp:45`) and `discard()` callers (`clear_sequence_metadata`, `restore_vision`) then cover the lazy state.
+8. `src/ze/boundary_test.cpp:41` and `src/layers/gdn_prefill_test.cpp:71` pass 8 arguments to `gdn_decode`.
+
+Then measure tg with both KV types.
+
+## Loads, cache settings (2026-12-27)
+
+Same arguments, same bits (`same` in all three tests, three runs). "chain" is `chain.cpp`, "one" is `bench/1g` (30 runs).
+
+| variant | chain | one |
+|---|---|---|
+| unchanged copy | 1.015 | 0.99-1.00 |
+| scalars-late: step count, dt, a no longer waited for before the state loads | 1.01 | 1.02-1.03 |
+| kq-ahead: K and Q loaded while state rows are still under way | 1.015 | 0.99-1.00 |
+| loads-l1uc-l3uc, -l1uc-l3c, -l1s-l3uc, -l1c-l3c (state loads) | 1.006-1.016 | 0.99-1.00 |
+| stores-l1uc-l3wb, -l1s-l3uc (state stores; shipped: l1uc-l3uc) | 0.98 | 0.96-0.97 |
+| stores-l1wb, -l1s-l3wb | 0.94 | 0.93 |
+
+**None ships.** `scalars-late` was above the noise only for a lone dispatch (1.017, 1.031, 1.021 in three runs of 100
+against the shipped kernel, an unchanged copy 0.99-1.00 in the same runs). It gains nothing back to back, nor in the
+five-kernel chain above (0.999x), which is how the engine runs the kernel. Dropped from shipping after review; the folder
+stays. It passes the boundary run in the shipped kernel's place.
+
+Not tried: fusion with `gdn_out_sigmoid` (one group a head, 8 rows a thread, 256 registers, new arguments).
+
+`rows2-a64`, `rows4-a64`, `store-cached` and `store-uncached` had the lost address carry at their state address (fixed in
+`shaders/` on 2026-12-24); fixed here too on 2026-12-27.

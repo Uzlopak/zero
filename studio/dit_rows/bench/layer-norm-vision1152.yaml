@@ -1,0 +1,11 @@
+name: dit_rows-layer-norm-vision1152
+buffers:
+  x: {bytes: 18874368, fill: noise}
+  p: {bytes: 4608, fill: noise}
+  y: {bytes: 18874368, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [4096, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 4096, 1152, 0, 0]
+outputs: [y]

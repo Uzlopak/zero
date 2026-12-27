@@ -30,3 +30,18 @@ Time a layer, 16 layers a batch, alternating, studio run with an idle program ho
 | 1,024 | 795-798 | 449-467 |
 
 Over 40 layers that is about 14 ms of a 1,024-token piece. Not measured in the model yet.
+
+## Below 16 rows the engine takes moe_router_decode (2026-12-27): shipped
+
+With compact router rows, `prefill_record.cpp` now records `moe_router_decode` (grid `{17, rows}`) for 2-15 rows, the MTP check
+included, in place of this kernel's router and shared-gate dispatches. Both add in the same order
+(`moe_router_decode_test`, 1-16 rows). This kernel stays for the shared gate from 16 rows and for router rows that need FP32.
+
+Studio, 8 rows, cold rows (`bench/engine-router-8`, `engine-shared-8`, `../moe_router_decode/bench/engine-<rows>`):
+router 38 us and one-row gate 36 us here, against 33 us for `moe_router_decode` with both (20 us at 3 rows). The one-row gate
+is slow because one thread does all of it and waits for every load.
+
+In the model (NVFP4, 5 runs each): MTP decode 46.20 to 46.56 t/s (code) and 26.04 to 26.29 (prose), the same tokens;
+pp1024 949.8 to 956.0 and tg128 23.25 to 23.31. Prompt logits keep their hashes in 80 rounds at 57 and 1,144 tokens.
+
+Open: the one-row gate from 16 rows on (a group a block of eight rows, so long prompts lose little: derived, not measured).

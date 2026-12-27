@@ -1,0 +1,19 @@
+# The selector gates: 7 rows of 2048 to 256.
+name: dflash2_bf16-gate
+reference: dense_bf16_prefill
+elements: 1792
+buffers:
+  x: {bytes: 57344, fill: noise}
+  w: {bytes: 1048576, fill: bf16}
+  y: {bytes: 7168}
+stages:
+  - kernel: dflash2_bf16
+    grid: [16, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 7, 2048, 256]
+    variants:
+      tiles-first: {grid: [1, 16, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-streaming-converted: {grid: [1, 16, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-narrow-weights-converted: {grid: [1, 16, 1], group: [128, 1, 1]}
+      four-rows-weights-streaming-converted: {grid: [1, 16, 1], group: [64, 1, 1]}
+outputs: [y]

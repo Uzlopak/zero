@@ -1,0 +1,15 @@
+# qsa_score_e4m3 at the engine's shape: 1 token(s) from position 32767, 512 blocks kept, stride 8192 (context 32768), grid 64.
+name: m1-p32767
+reference: qsa_score_e4m3
+elements: 1
+buffers:
+  q: {bytes: 2048, fill: noise}
+  pooled: {bytes: 1048576, fill: bits}
+  scores: {bytes: 32768}
+  steps: {bytes: 16, words: [32767, 0, 0, 0]}
+stages:
+  - kernel: qsa_score_e4m3
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 512, 8192]
+outputs: [scores]

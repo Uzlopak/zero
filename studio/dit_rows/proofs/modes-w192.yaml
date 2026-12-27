@@ -1,0 +1,62 @@
+# Every mode on [5][192], p from float 32, noise inputs; checked against the shipped kernel's bits.
+name: dit_rows-modes-w192
+buffers:
+  x: {bytes: 3840, fill: noise}
+  p: {bytes: 896, fill: noise}
+  y0: {bytes: 3840, fill: noise}
+  y1: {bytes: 3840, fill: noise}
+  y2: {bytes: 3840, fill: noise}
+  y3: {bytes: 3840, fill: noise}
+  y4: {bytes: 3840, fill: noise}
+  y5: {bytes: 3840, fill: noise}
+  y6: {bytes: 3840, fill: noise}
+  y7: {bytes: 3840, fill: noise}
+  y8: {bytes: 3840, fill: noise}
+  y9: {bytes: 3840, fill: noise}
+  y10: {bytes: 3840, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y0, 5, 192, 0, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y1, 5, 192, 1, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y2, 5, 192, 2, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y3, 5, 192, 3, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y4, 5, 192, 4, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y5, 5, 192, 5, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y6, 5, 192, 6, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y7, 5, 192, 7, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y8, 5, 192, 8, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y9, 5, 192, 9, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y10, 5, 192, 10, 32]
+outputs: [y0, y1, y2, y3, y4, y5, y6, y7, y8, y9, y10]

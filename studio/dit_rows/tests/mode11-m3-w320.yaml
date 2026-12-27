@@ -1,0 +1,15 @@
+# Mode 11, y += p x with p taken as it is: [3][320], p from float 96. The reference's fma has the kernel's bits.
+# A kernel without mode 11 runs it as the time embedding and is WRONG here: ctest fails until this one ships.
+name: dit_rows-mode11-m3-w320
+reference: dit_rows
+elements: 960
+buffers:
+  x: {bytes: 3840, fill: noise}
+  p: {bytes: 1664, fill: noise}
+  y: {bytes: 3840, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [3, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 3, 320, 11, 96]
+outputs: [y]

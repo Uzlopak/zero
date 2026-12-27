@@ -1,0 +1,19 @@
+# 64 rows, the most an ingest call takes.
+name: dflash2_bf16-full
+reference: dense_bf16_prefill
+elements: 4096
+buffers:
+  x: {bytes: 163840, fill: noise}
+  w: {bytes: 81920, fill: bf16}
+  y: {bytes: 17408}
+stages:
+  - kernel: dflash2_bf16
+    grid: [4, 8, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 64, 640, 64]
+    variants:
+      tiles-first: {grid: [8, 4, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-streaming-converted: {grid: [8, 4, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-narrow-weights-converted: {grid: [8, 4, 1], group: [128, 1, 1]}
+      four-rows-weights-streaming-converted: {grid: [8, 4, 1], group: [64, 1, 1]}
+outputs: [y]

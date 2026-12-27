@@ -3,6 +3,100 @@
 Q8_0 weights times INT16 activations for the MTP check, 2 to 8 tokens. A thread computes eight rows. Cases: `studio/q8_xmx/tests/q8_xmx_verify*.yaml`
 and `q8_xmx_drafts.yaml`. Not compared with `dense_proj_q8_m8`, which takes FP32 activations.
 
+Bench cases at the engine's shapes (k x rows, about 100, 40, 40 and 10 dispatches a round): `bench/k2048-n512.yaml`,
+`k512-n2048.yaml`, `k4096-n2048.yaml`, `k2048-n8192.yaml`.
+
+## 64-bit pointers (2026-12-27): `a64-inline` and `a64-running-pointers`, not shipped yet
+
+Same loop as shipped. The four buffers are stateless 64-bit pointers: weights, words, scales, k and n come in the 32-byte inline payload, y, step and live
+in the cross-thread data, which one message loads in the background and the kernel waits for before its first `dpas`. No surfaces. Same bits: the four
+`q8_xmx` studio tests, the four bench shapes, every live count from 2 to 8 at 256 x 8 to 4,096 x 2,048, and the boundary check below.
+The host does not change: the arguments and their order are the same, only `.ze_info` and the `.asm` differ.
+
+**`ze_studio --boundary` does not prove these carries.** It splits each buffer at its middle with no view offset, where the weights' +64 carry never
+happens: a copy of `a64-running-pointers` with that carry broken passed it (found in review). `boundary-views/check.cpp` puts each of the four buffers
+across a 4 GiB boundary at splits every 256 bytes (the first 80, then every 3,328 bytes from the middle) and at several view offsets. `a64-inline`,
+`a64-running-pointers` and `a64-running-scales` give the shipped bits there: 8 live tokens at 512 x 40, 768 x 40, 1,024 x 64, 2,048 x 96 and
+4,096 x 64, 5 at 512 x 40 and 1,024 x 64 (the two running variants), 1 at 256 x 8 and 1,024 x 64. It catches all six broken copies tried, each
+without one kind of carry: weights +64, weights +960, weight scales even to odd, weight scales odd to even, activations, token scales. K must be at
+least 768, or the weight scales never cross on their jump to the next group of four steps.
+
+Harness numbers below: 48 layers with their own weights a batch (as in the model, where each layer's weights come from memory), 5 live tokens, shipped kernel
+against the variant in one run. An unchanged copy measures 0.999-1.001x.
+
+| k x rows | shipped | `a64-inline` |
+|---|---:|---:|
+| 2,048 x 512 | 20.0 us | 1.060-1.064x |
+| 512 x 2,048 | 19.2 us | 1.053-1.057x |
+| 4,096 x 2,048 | 136 us | 1.025-1.038x |
+| 2,048 x 8,192 | 259 us, 69 GB/s | 0.998-1.002x (memory limit) |
+| 2,048 x 32 to 384 | 18-24 us | 1.09-1.20x |
+| 4,096 x 512 | 42 us | 1.10-1.11x |
+
+**A dispatch alone, from idle, is slower.** With one dispatch a submission and the weights in the cache (also what `bench/*.yaml` times), `a64-inline`
+gives 0.92-0.96x at 2,048 x 512 and 512 x 2,048 (33-37 us against 19 us back to back), 1.02x at 4,096 x 2,048, 0.99x at 2,048 x 8,192. The loop builds its
+address payloads each step (about 24 instructions more than shipped), which probably shows at the low clock. The clock was not measured.
+
+### `a64-running-pointers`: the variant to ship
+
+`a64-inline` with the address payloads moved on in place (carry by compare) after the first step; only the weight-scale address is still built anew. About
+half of the extra instructions gone. Same bits, its carries included (boundary check above). Back to back it equals `a64-inline` (1.058x, 1.053x,
+1.034x, 0.998x at the four shapes above); alone from idle 0.951x at 2,048 x 512 and 0.972x at 512 x 2,048, against 0.930x and 0.957x for `a64-inline` in
+the same run. Measure in the model before shipping: the engine records about 190 such dispatches a round back to back, which is the first measurement,
+not the second.
+
+### `a64-running-scales`: the weight-scale address moves on too, not faster
+
+`a64-running-pointers` with the weight-scale pointer advanced in place: 4 bytes from an even step to the odd one, 4 and 116 by turns from an odd one
+to the even one (the increment is a register toggled with `xor 0x70`). 372 instead of 396 instructions in the file, same bits. Harness, against
+`a64-running-pointers`, an identical copy of which measures 0.999-1.001x from 128 rows on:
+
+| k x rows | back to back | | k x rows | back to back |
+|---|---:|---|---|---:|
+| 2,048 x 512 | 0.973-0.974x (4 runs) | | 2,048 x 128 / 384 | 0.951x / 0.967x |
+| 512 x 2,048 | 1.004-1.006x | | 2,048 x 1,024 | 0.972x |
+| 4,096 x 2,048 | 0.997-0.998x | | 4,096 x 512 | 0.982x |
+| 2,048 x 8,192 | 0.999x | | 512 x 40, 2,048 x 32 | 1.01x, 0.97x (the copy varies as much) |
+
+The first dispatch of a submission (median of 200, its copy in brackets): 23.2 against 23.0 (23.1) us at 2,048 x 512, 20.8 against 21.1 (21.2) at
+512 x 2,048, 135.7 against 135.8 (135.8) at 4,096 x 2,048, 17.7 against 16.6 (16.5) at 512 x 40. One dispatch a submission: no difference within a wide
+spread. So it stays a variant. Why it is 3-5 % slower at K = 2,048 with 128 to 1,024 rows (2 % at 4,096 x 512) is not known: the loads are the same
+and the instructions fewer. Placing the scale advance after the other addresses was not tried.
+
+## What sets the pace (2026-12-27)
+
+- At the engine's shapes, memory: 56-69 GB/s of at most about 69.5. A copy without loads takes 6.4 us of 2,048 x 512, 17 of 136 us at 4,096 x 2,048
+  (wrong results, time only).
+- Below 512 rows the threads wait for their loads: time does not depend on the rows. The copy without loads is 2.8-3.5x faster there.
+- Loading further ahead did not help:
+  - `loads-two-ahead` (on `a64-inline`): each set's loads go out right after its own block, about two steps ahead with the same registers. Equal to
+    `a64-inline` in every shape (0.99-1.01x against it).
+  - `weights-three-ahead` (on `a64-inline`): four weight register sets, the loop four steps a round, weight scales one `d32x4` gather a round. Worse:
+    0.81x at 2,048 x 512, 0.83x at 2,048 x 384, 0.79x at 4,096 x 512, 1.06x at 512 x 2,048, 1.01x at 4,096 x 2,048 (against shipped). Copies of it without
+    the activation loads or without the weight loads in the loop are 1.4-1.9x faster at 2,048 x 32, so neither half alone explains it. Cause not found;
+    the activations are asked for after that step's weights, unlike in the shipped order.
+
+## `dpasw` in pairs (2026-12-27): `dpasw-pairs`, not shipped
+
+EU fusion on; threads 2n and 2n + 1 each load tokens 4p..4p+3 of each activation half (four 128-byte messages a step instead of two of 512 bytes) and
+`dpasw` gives each the eight rows. The guard uses the pair's first row and a second thread past n repeats its partner's rows. Same bits (studio tests, and
+2, 3, 5 and 8 live tokens at 256 x 8 to 56, 512 x 40, 768 x 72, 2,048 x 512 and 512 x 2,048). Against shipped:
+
+| k x rows | speed | | k x rows | speed |
+|---|---:|---|---|---:|
+| 2,048 x 32 to 256 | 1.21-1.30x | | 2,048 x 8,192 | 1.017x |
+| 2,048 x 512 | 1.011x | | 4,096 x 512 / 1,024 | 1.07x / 1.11x |
+| 512 x 2,048 | 1.04x | | 4,096 x 1,920 / 2,048 | 0.96x / 0.89x |
+| 2,048 x 2,048 / 4,096 | 1.03x / 1.05x | | 4,096 x 2,560 / 3,072 | 1.02x / 1.05x |
+
+It loses against `a64-inline` where the engine spends its time (4,096 x 2,048, 2,048 x 512), so it stays here. Fusion itself is the costly part:
+`paired-threads` in the same run gave 0.69x at 2,048 x 512 and 0.83x at 4,096 x 2,048.
+
+## `wide-alu` (2026-12-27): no difference
+
+The shifts, conversions and `mad`s of the eight token rows as `(16|M0)` pairs, on `a64-inline`: 0.97-1.01x against it. Kept; arithmetic is
+not what sets the pace.
+
 ## Loads ahead (2026-12-24): `loads-in-step` replaced
 
 The kernel loaded 64 channels and waited for them in the same step. Now two sets of registers take turns: the next 64 channels load while the current ones are
@@ -82,3 +176,8 @@ at 64, 128 and 256 threads, whatever the group size (2 to 16 threads). Copies wi
   probably because both threads of a pair ask for the same lines at once. That setting loses 4-10 % at 1,024 threads.
 - 4,096 channels are also a bad stride: at 256 threads the loss is 14 % there and 4 % at 3,840 and 4,352.
 - With alternating loads pairs still lose: 0.90x (4,096 x 2,048), 0.93-0.96x (2,048 x 512); they win 1.03x and 1.05-1.06x in the other two shapes.
+
+## Back-to-back programs
+
+`back-to-back/check.cpp` (bits, 4 GiB boundaries, times back to back and mixed) and `back-to-back/bench.cpp` (cached weights, live counts) are the
+checks behind the numbers above that `ze_studio` cannot give. Build commands are at their tops.

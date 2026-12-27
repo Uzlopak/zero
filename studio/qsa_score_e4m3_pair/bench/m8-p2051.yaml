@@ -1,0 +1,13 @@
+# 8 rows from position 2051, the first positions that take the sparse path: 513 visible blocks, one group of threads a row pair.
+name: m8-p2051
+buffers:
+  q: {bytes: 16384, fill: noise}
+  pooled: {bytes: 1048576, fill: bits}
+  scores: {bytes: 262144}
+  steps: {bytes: 128, words: [2051, 0, 0, 0, 2052, 0, 0, 0, 2053, 0, 0, 0, 2054, 0, 0, 0, 2055, 0, 0, 0, 2056, 0, 0, 0, 2057, 0, 0, 0, 2058, 0, 0, 0]}
+stages:
+  - kernel: qsa_score_e4m3_pair
+    grid: [8, 1, 4]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 512, 8192, 8]
+outputs: [scores]

@@ -1,0 +1,12 @@
+# Vision attention, 124 patches: one pass of keys, its last 4 invalid. Compared with the shipped bytes; two guard rows.
+name: vl_attention_packed_out-rows124
+buffers:
+  qkv: {bytes: 1714176, fill: noise}
+  packed: {bytes: 622592, fill: fp16}
+  output: {bytes: 290304}
+stages:
+  - kernel: vl_attention_packed_out
+    grid: [4, 16, 1]
+    group: [128, 1, 1]
+    args: [qkv, packed, output, 124, 81920, 8.484375]
+outputs: [output]

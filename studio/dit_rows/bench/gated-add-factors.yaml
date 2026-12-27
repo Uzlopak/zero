@@ -1,0 +1,15 @@
+# The final gated add as mode 11: y += factors row 7 times x, the tanh read instead of computed. Only the studio
+# variants have mode 11; the shipped kernel runs it as the time embedding, so compare with gated-add.yaml.
+name: dit_rows-gated-add-factors
+reference: dit_rows
+elements: 16777216
+buffers:
+  x: {bytes: 67108864, fill: noise}
+  p: {bytes: 131072, fill: noise}
+  y: {bytes: 67108864, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [4096, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 4096, 4096, 11, 28672]
+outputs: [y]

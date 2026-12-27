@@ -1,0 +1,24 @@
+# 33 tokens (from 32 a variant that picks by token count stores past the L3) in 9 runs, so every head's partial starts at
+# another offset into a 64-byte line. Key counts lie on and beside quad and chunk ends, up to 576 (9 chunks).
+name: attn_g8-tokens-33
+reference: attn_g8
+tolerance: 2e-06
+absolute: 2e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 7.2e-07, the limit is about twice that"
+elements: 33
+buffers:
+  q: {bytes: 540672, fill: noise}
+  keys: {bytes: 1179648, fill: noise}
+  values: {bytes: 1179648, fill: noise}
+  step: {bytes: 528, words: [0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 15, 0, 0, 0, 16, 0, 0, 0,
+      17, 0, 0, 0, 31, 0, 0, 0, 32, 0, 0, 0, 47, 0, 0, 0, 48, 0, 0, 0, 62, 0, 0, 0, 63, 0, 0, 0, 64, 0, 0, 0,
+      65, 0, 0, 0, 66, 0, 0, 0, 67, 0, 0, 0, 68, 0, 0, 0, 95, 0, 0, 0, 96, 0, 0, 0, 127, 0, 0, 0, 128, 0, 0, 0,
+      129, 0, 0, 0, 130, 0, 0, 0, 191, 0, 0, 0, 192, 0, 0, 0, 255, 0, 0, 0, 256, 0, 0, 0, 300, 0, 0, 0,
+      400, 0, 0, 0, 511, 0, 0, 0, 575, 0, 0, 0]}
+  partials: {bytes: 4915200}
+stages:
+  - kernel: attn_g8
+    grid: [2, 33, 9]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+outputs: [partials]

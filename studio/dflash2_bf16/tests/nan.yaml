@@ -1,0 +1,18 @@
+# Random words in both inputs: the shipped bits.
+name: dflash2_bf16-nan
+elements: 352
+buffers:
+  x: {bytes: 11264, fill: bits}
+  w: {bytes: 16384, fill: bits}
+  y: {bytes: 1920}
+stages:
+  - kernel: dflash2_bf16
+    grid: [2, 2, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 11, 256, 32]
+    variants:
+      tiles-first: {grid: [2, 2, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-streaming-converted: {grid: [2, 2, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-narrow-weights-converted: {grid: [2, 2, 1], group: [128, 1, 1]}
+      four-rows-weights-streaming-converted: {grid: [2, 2, 1], group: [64, 1, 1]}
+outputs: [y]

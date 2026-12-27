@@ -1,0 +1,20 @@
+# One run holds every chunk, so the kernel loops over chunks: 2 tokens with 300 keys (5 chunks, the last 44) and 67 keys
+# (2 chunks, the last 3 keys: no whole quad). The tail of the partials buffer must stay zero.
+name: attn_g8-one-run
+reference: attn_g8
+tolerance: 2e-06
+absolute: 2e-06
+loose: "rounding against the CPU reference: the shipped kernel differs by at most 6.0e-07, the limit is about twice that"
+elements: 2
+buffers:
+  q: {bytes: 32768, fill: noise}
+  keys: {bytes: 614400, fill: noise}
+  values: {bytes: 614400, fill: noise}
+  step: {bytes: 32, words: [299, 0, 0, 0, 66, 0, 0, 0]}
+  partials: {bytes: 65536}
+stages:
+  - kernel: attn_g8
+    grid: [2, 2, 1]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+outputs: [partials]

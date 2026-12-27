@@ -1,0 +1,15 @@
+name: asr-attn-rows13
+reference: asr_decoder_attention
+elements: 26624
+buffers:
+  work: {bytes: 79872, fill: bf16}
+  keys: {bytes: 26624, fill: bf16}
+  values: {bytes: 26624, fill: bf16}
+  temp: {bytes: 57344, as: bf16}
+  scores: {bytes: 10816}
+stages:
+  - kernel: asr_decoder_attention
+    grid: [13, 16, 1]
+    group: [128, 1, 1]
+    args: [work, keys, values, temp, scores, 0, 13]
+outputs: [temp]

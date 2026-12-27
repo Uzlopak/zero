@@ -1,0 +1,15 @@
+name: asr-attn-first511-rows2
+reference: asr_decoder_attention
+elements: 4096
+buffers:
+  work: {bytes: 12288, fill: bf16}
+  keys: {bytes: 1050624, fill: bf16}
+  values: {bytes: 1050624, fill: bf16}
+  temp: {bytes: 12288, as: bf16}
+  scores: {bytes: 65664}
+stages:
+  - kernel: asr_decoder_attention
+    grid: [2, 16, 1]
+    group: [128, 1, 1]
+    args: [work, keys, values, temp, scores, 511, 2]
+outputs: [temp]

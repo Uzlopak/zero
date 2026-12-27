@@ -1,0 +1,15 @@
+# Mode 11, y += p x with p taken as it is: [1][64], p from float 0. The reference's fma has the kernel's bits.
+# The shipped kernel runs mode 11 as the time embedding and is WRONG here.
+name: dit_rows-mode11-m1-w64
+reference: dit_rows
+elements: 64
+buffers:
+  x: {bytes: 256, fill: noise}
+  p: {bytes: 256, fill: noise}
+  y: {bytes: 256, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [1, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 1, 64, 11, 0]
+outputs: [y]

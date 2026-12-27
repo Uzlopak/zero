@@ -1,0 +1,13 @@
+# Seven rows, budget 0: groups where neither row selects, one row only, fewer blocks than threads, an odd count.
+name: edges-short
+buffers:
+  q: {bytes: 14336, fill: noise}
+  pooled: {bytes: 1048576, fill: bits}
+  scores: {bytes: 229376}
+  steps: {bytes: 112, words: [3, 0, 0, 0, 35, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 67, 0, 0, 0, 131, 0, 0, 0, 2, 0, 0, 0]}
+stages:
+  - kernel: qsa_score_e4m3_pair
+    grid: [8, 1, 4]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 0, 8192, 7]
+outputs: [scores]

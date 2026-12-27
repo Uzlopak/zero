@@ -51,3 +51,75 @@ gives an EU twice as many FP16 lanes a clock as FP32 lanes): 256 adds became 128
 `variants/shipped-8-lane-add`.
 
 Same bits in the test cases. Against the old kernel: 2, 3, 4 and 8 tokens at 8,192 and 12,288 rows 1.002-1.009x (three rounds of 30 runs). Not soaked in the model.
+
+## Loads sent earlier (2026-12-27): `panels-as-freed-dpasw-acts`, not shipped yet
+
+The engine does not call 12,288 rows: in the MTP check `src/runner/prefill_record.cpp` records two dispatches a layer, 8,192 rows (Q, K, V) and 4,096
+rows (the gate, weights 8,192 rows on). Time them with `timing/engine.cpp` (`engine ROUNDS DIR...`, the first DIR is the bit reference; env `TOKENS`,
+`SHAPES` 0 both dispatches, 1 8,192, 2 4,096, 3 12,288, other numbers that many rows; `CHECKS=0` skips the bit compare).
+
+    g++ -O2 -std=gnu++23 -fno-exceptions -I src studio/dense_q5k_verify/timing/engine.cpp -o engine \
+      build/libqwen4_ze.a build/libzero_ze.a build/libzero_core.a build/librapidyaml.a -lze_loader
+
+The winner is the shipped kernel with three changes:
+
+1. The next block's panels 0, 1 and 2 are sent one by one, after chunks 1, 3 and 5, as soon as their registers were read for the last time (the
+   shipped kernel sends the three together after chunk 6's start).
+2. Chunk 0's activations of a block are sent at the end of the block before.
+3. `dpasw`: threads 2p and 2p + 1 load half of each activation tile.
+
+Same `.ze_info`, arguments and host grid. Bits: exact and `same` in the four test cases (5 repeats), across the 4 GiB boundary, and against the
+shipped kernel with fresh weights at 1-8 tokens (32, 64, 4,096 rows, both engine dispatches, one 12,288). `check_ze_waits`, `_pointer`, `_carry`,
+`pair_jumps.py` (with `--jmpi`) pass; the tokens were checked by hand. Not soaked in the model, and the load order changed: soak before shipping.
+
+us a layer, 20 rounds, two runs, 2, 3, 4 and 8 tokens:
+
+| Dispatch | shipped | winner | speed |
+|---|---:|---:|---:|
+| 8,192 rows | 189-192 | 183-186 | 1.033-1.034 |
+| 4,096 rows | 105-106 | 99-101 | 1.055-1.058 |
+| both | 292-297 | 280-285 | 1.041-1.043 |
+
+Studio cases (`bench/m{2,8}-n{32,4096,8192}.yaml`, 30 repeats): 32 rows 1.06x, 4,096 1.045-1.049x, 8,192 1.03x. With the weights held in the cache
+(a probe copy reading one block over and over, so arithmetic sets the pace) it is 1.02-1.07x at 1,024-12,288 rows. With the real weights it is
+1.16x at 1,024 rows (8 tokens), a size the engine does not dispatch.
+
+What each change gave at 4,096 and 8,192 rows: `panels-as-freed` alone 1.02-1.05x; the activations ahead about 1 % more; `dpasw` nothing at the
+memory limit (1.00-1.015x) and 1.01-1.04x with cached weights (it also halves the activation loads).
+
+## Tried without gain (2026-12-27)
+
+All same bits. Speed against the shipped kernel at the engine's two dispatches unless said.
+
+| Variant | What | Speed |
+|---|---|---|
+| `dpasw-shared-tiles` | `dpasw` alone | 1.00-1.015x |
+| `acts-block-ahead` | change 2 alone | 0.975-1.00x (1.01-1.02x with cached weights) |
+| `dpasw-acts-ahead` | changes 2 and 3 | 0.98-1.02x |
+| `panels-as-freed-dpasw`, `panels-as-freed-acts` | two of the three | 1.015-1.06x |
+| `weights-block-ahead` | the whole next block (header, fifth bits, panels) loaded a block ahead into `r178`-`r221`, 22 `mov` | 0.93-0.97x |
+| `header-block-ahead` | header and fifth bits sent with the panels after chunk 6, into `r180`, moved at the end | 0.99x |
+| `header-staged` | winner plus header and fifth bits sent after chunk 1, moved at the end | 0.6-1 % below the winner |
+| `panels-at-block-end` | panels 0-2 sent with the header | 0.96-0.98x |
+| `fewer-threads-slm16k`, `-slm32k` | unused SLM, timed at 8 tokens only | 0.93-0.98x, 0.89-0.93x |
+| `weights-cache-0`, `-1`, `-6` | cache setting of the weight loads (shipped: 5), on the winner | level with the winner |
+| `acts-cache-4` | cache setting 4 on the activation loads, on the winner | level |
+| `stores-cache-6` | cache setting 6 on the stores, on the winner | level |
+
+`next-acts-mid-chunk` is the winner with chunk 0's activations of the next block sent in chunk 7, right after its sum `dpasw` (behind their
+own jump), not after the header loads; it also has two corrected comments. Same bits (test cases 10 times, 4 GiB boundary, 1-8 tokens). Three runs,
+2, 3, 4 and 8 tokens, against the winner: 0.99x at 8,192 rows, 0.985-0.99x at 4,096 and 0.99x for both dispatches. It is faster where the engine
+does not dispatch or the weights are cached: 1.02-1.05x at 32 and 1,024 rows, 1.00-1.02x in the cached probes. Not the one to ship. The winner's
+comments at the two places are stale: the activations of a tile half take four registers, not eight, and the panels are no longer loaded before
+chunk 6.
+
+So more requests in flight do not help, earlier ones into free registers do. Why the panel order matters at the memory limit is not known.
+
+Computing the activation sums once instead of in every thread was not built: a copy without the sums' `dpas` and `add` is level at the memory
+limit and only 2-3 % faster with cached weights, and sharing them would need local memory and a barrier a group.
+
+Not tried: a 128-GRF version (the registers do not fit without rebuilding the unpacking), `{Compacted}`, a second register set by unrolling the
+block loop, rows split so that 4,096 rows fill more than one round of threads (splitting the blocks instead would change the order of the sums).
+
+Outside the kernel: both dispatches together take 280-285 us a layer with the winner, one dispatch of 12,288 rows 263-268 us. Recording one
+dispatch (the gate rows follow Q, K, V in the matrix, but its output is another buffer) is a host and argument change, not made.

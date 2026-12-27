@@ -1,0 +1,16 @@
+# One decoded token over 1,263 keys (20 runs of one chunk).
+name: attn_g8-token-1263
+reference: attn_g8
+elements: 1
+buffers:
+  q: {bytes: 16384, fill: noise}
+  keys: {bytes: 2586624, fill: noise}
+  values: {bytes: 2586624, fill: noise}
+  step: {bytes: 16, words: [1262, 0, 0, 0]}
+  partials: {bytes: 528384}
+stages:
+  - kernel: attn_g8
+    grid: [2, 1, 32]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+outputs: [partials]

@@ -1,0 +1,11 @@
+name: dit_rows-time
+buffers:
+  x: {bytes: 1024, fill: noise}
+  p: {bytes: 1024, fill: noise}
+  y: {bytes: 1024, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [1, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 1, 256, 8, 0]
+outputs: [y]

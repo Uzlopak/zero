@@ -1,0 +1,21 @@
+# The engine's keys projection in an MTP verify pass: 128 rows of 2048, 3 tokens. The second stage reads 32 MiB of other
+# data, so that the next run finds the weights outside the caches, as each layer's own matrix is in the engine.
+name: dense_bf16_verify-keys-3
+reference: dense_bf16_verify
+elements: 384
+buffers:
+  x: {bytes: 65536, fill: noise}
+  w: {bytes: 524288, fill: bf16}
+  y: {bytes: 5632}
+  data: {bytes: 33554432, fill: noise}
+  out: {bytes: 1048576}
+stages:
+  - kernel: dense_bf16_verify
+    grid: [4, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 2048, 128, 3]
+  - kernel: read_bw
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [data, out, 2097152]
+outputs: [y]

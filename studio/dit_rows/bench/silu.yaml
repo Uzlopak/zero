@@ -1,0 +1,11 @@
+name: dit_rows-silu
+buffers:
+  x: {bytes: 16384, fill: noise}
+  p: {bytes: 16384, fill: noise}
+  y: {bytes: 16384, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [1, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 1, 4096, 2, 0]
+outputs: [y]

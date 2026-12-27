@@ -1,0 +1,12 @@
+# Vision attention, 36 patches: the second group holds four rows. Compared with the shipped bytes; two guard rows.
+name: vl_attention_packed_out-rows36
+buffers:
+  qkv: {bytes: 497664, fill: noise}
+  packed: {bytes: 622592, fill: fp16}
+  output: {bytes: 87552}
+stages:
+  - kernel: vl_attention_packed_out
+    grid: [2, 16, 1]
+    group: [128, 1, 1]
+    args: [qkv, packed, output, 36, 81920, 8.484375]
+outputs: [output]

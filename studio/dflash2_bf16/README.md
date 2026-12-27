@@ -1,0 +1,151 @@
+# dflash2_bf16
+
+The DFlash 2 drafter's projections: BF16 weights, FP32 rows, `y[t * n + r] = dot(w[r], x[t])`. Callers: `src/dflash2/ze_pass.cpp`
+(block pass, ingest) and `ze_draft.cpp` (selector gates). The studio `.cl` is the reference implementation.
+
+## Shapes the engine dispatches
+
+| Call | rows m | k | n |
+|---|---|---|---|
+| Ingest, fc | 1-64 (a draft step 1-8) | 10240 | 2048 |
+| Ingest, a layer's k and v | 1-64 | 2048 | 256 |
+| Block pass | 8 | 2048 | 256, 512, 2048, 6144 |
+| Block pass, down | 8 | 6144 | 2048 |
+| Selector gates | 7 | 2048 | 256 |
+
+## What sets the pace (2026-12-27)
+
+- Wide outputs at m <= 8 read their weights once and run near the memory limit (fc: 42 MB in 0.6 ms).
+- Shipped, grid rows first: from m = 16 every token tile reads the weights again (336 MB an ingest call of 64 rows).
+- All 8 threads of a group load the same activations and miss L1 together.
+- Narrow outputs (n = 256) wait for loads: about 1 us a 64-column round, one group or sixteen. In copies with every load at a fixed
+  address the case m 8, k 2048, n 256 took 0.013 ms against 0.041; without loads 0.011.
+- Many rows: L1-to-register traffic of the activations (two output rows share each register).
+
+## Variants
+
+Grids are `[ceil(m/8), n/16]` (tokens on x). Each one below is built on the one before it unless said.
+
+**Bits.** `bf-weights` and everything built on it (`prefetch-*`, `four-rows*` without `-converted`, `ahead`) keep shipped's
+bits except where a NaN in `x` meets a NaN in `w` with another payload in one `mad`: `:bf` can only be `mad`'s src1, so the
+weight stands where shipped has `x`, and its payload stays instead. `tests/nan-payload.yaml` fails for all of them. Do not
+ship them. The `-converted` variants and `tiles-first` shift the weights to FP32 as shipped does, keep shipped's operand
+order and pass it. That costs nothing (`bf-weights` was level).
+
+| Variant | Change | Result |
+|---|---|---|
+| `tiles-first` | grid order swapped | fc-64 2.85x, fc-32 2.45x, fc-16 1.83x, kv-64 2.6x; m <= 8 level |
+| `bf-weights` | `mad` reads the weights as `:bf`, no conversion | level |
+| `ahead` | loop twice, weights and activations a round ahead in registers | **loses**: 0.73-0.83x for narrow outputs; cause unknown |
+| `prefetch-acts`, `-d1`, `-d4`, `-d8` | each thread of a group gathers one token's next activations into L1 (2, 1, 4, 8 rounds ahead) | d1 best: narrow 1.1-1.3x over `bf-weights` |
+| `prefetch-acts-weights`, `prefetch-acts1-weights4`, `-weights8` | own weights gathered ahead too | kv-64 1.1x over d1, fc-32 and fc-64 0.85-0.9x, narrow level or lower |
+| `prefetch-acts-d1-streaming` | d1, weight loads streaming in L1 (cache setting 6) | see the table below |
+| `four-rows` | 4 output rows a thread, 4 threads a group, 256 registers | fc-64 4.2-4.3x, fc-32 3.3x; narrow outputs less than d1, kv-1 0.89x |
+| `four-rows-weights`, `-weights-narrow` | weights gathered 4 rounds ahead (always, or n <= 512) | narrow level, `-weights` loses at fc-64 (3.7x) |
+| `four-rows-short-tile` | tokens 4..7 left out in tiles of 4 or fewer | no gain at kv-1 (0.91x against 0.90x) |
+| `four-rows-weights-past-l1` | weight loads past L1 (cache setting 2) | level |
+| `four-rows-weights-streaming` | weight loads streaming in L1 (cache setting 6) | fc-64 4.47x against 4.21x of `four-rows`, else level |
+| `prefetch-acts-d1-streaming-converted` | `tiles-first` plus the changes of `prefetch-acts-d1-streaming`: converted weights | shipped's bits; as fast as the `:bf` one |
+| `prefetch-acts-d1-narrow-weights-converted` | the above, and for n <= 512 the thread's own weights gathered 2 rounds ahead into L1 | **ship**: with cold weights 1.08-1.14x over the above at kv 1, kv 8, gate and block k |
+| `four-rows-weights-streaming-converted` | `four-rows-weights-streaming` with the weights shifted into r128..135 | shipped's bits; level or slightly faster |
+
+## Times with the weights out of the L2
+
+The cases in `bench/` repeat one kernel, so a small `w` stays in the L2 between rounds. In the engine it does not. For these
+times each round ran three stages: `dense_bf16_prefill` over 42 MB of its own buffers (grid `[1, 32, 1]`, group 64, args
+`fx fw fy 4 10240 2048`) to evict, `add` writing `x` (grid `m * k / 256`, group 256), then the kernel of the `bench/` case.
+The case files are not in this folder on purpose: `ze_studio --variants build/studio` runs the built variants of every stage's
+kernel with that stage's grid, so they need a `--variants` folder that holds `dflash2_bf16` alone. Median of 30 rounds, speed
+against shipped (2026-12-27).
+
+| Case (m, k, n) | shipped ms | `-d1-streaming` (`:bf`) | `-converted` | `-narrow-weights-converted` | `four-rows-...-converted` |
+|---|---:|---:|---:|---:|---:|
+| kv 1 (1, 2048, 256) | 0.023 | 1.00x | 1.03x | **1.17x** | 0.85x |
+| kv 8 | 0.031 | 1.37x | 1.40x | **1.51x** | 1.15x |
+| kv 16 | 0.058 | 2.36x | 2.36x | 2.42x | 2.06x |
+| kv 64 | 0.140 | 2.21x | 2.24x | 2.21x | 2.65x |
+| gate (7, 2048, 256) | 0.031 | 1.32x | 1.37x | **1.48x** | 1.12x |
+| block k (8, 2048, 256) | 0.031 | 1.33x | 1.36x | **1.47x** | 1.13x |
+| block dyn (8, 2048, 512) | 0.039 | 1.12x | 1.12x | 1.11x | 1.08x |
+| block q (8, 2048, 2048) | 0.132 | 1.08x | 1.08x | 1.08x | 1.08x |
+| fc 8 (8, 10240, 2048) | 0.656 | 1.08x | 1.08x | 1.08x | 1.09x |
+| fc 64 | 5.59 | 3.03x | 3.00x | 3.00x | 4.3-4.45x |
+
+An unchanged copy of shipped measured 1.00-1.03x, except at fc 64, where it reads 1.12x in both runs: ratios against
+shipped there are uncertain by that much. `prefetch-acts-weights` (`:bf`, weights ahead at every n) is as fast as the narrow
+variant at narrow outputs and loses at fc 8 (1.04x) and fc 64 (2.54x): hence the n <= 512 condition.
+
+Warm cases (15 or 30 rounds): `-converted` and `-narrow-weights-converted` agree within the run-to-run range (about 0.1 at
+the short shapes) everywhere except kv 64, where the weights ahead give 3.3x against 2.9x. fc 32 / fc 64: 2.70x / 3.09x
+(`four-rows-...-converted` 3.42x / 4.53x).
+
+## Times of the `:bf` candidates, warm
+
+Median ms of 12 rounds, speed against shipped with its range, all variants built then interleaved in the case (2026-12-27).
+The `-converted` variants were as fast in the reruns above.
+
+| Case (m, k, n) | shipped ms | `prefetch-acts-d1-streaming` | `four-rows-weights-streaming` |
+|---|---:|---|---|
+| fc 1 (1, 10240, 2048) | 0.595 | 0.596, 1.00x (0.98-1.01) | 0.595, 1.00x (0.99-1.01) |
+| fc 2 | 0.598 | 0.597, 1.00x (0.99-1.01) | 0.596, 1.01x (1.00-1.02) |
+| fc 4 | 0.615 | 0.598, 1.03x (1.02-1.04) | 0.597, 1.03x (1.01-1.04) |
+| fc 8 | 0.657 | 0.609, 1.08x (1.05-1.09) | 0.599, 1.09x (1.09-1.10) |
+| fc 16 | 1.298 | 0.641, 2.04x (2.00-2.05) | 0.620, 2.10x (1.99-2.12) |
+| fc 32 | 2.516 | 0.945, 2.66x (2.52-2.71) | 0.762, 3.31x (3.27-3.36) |
+| fc 64 | 5.681 | 1.869, 3.04x (3.00-3.08) | 1.288, 4.43x (4.31-4.50) |
+| kv 1 (1, 2048, 256) | 0.026 | 0.030, 1.05x (1.01-1.08) | 0.035, **0.87x** (0.81-0.91) |
+| kv 8 | 0.041 | 0.032, 1.30x (1.27-1.32) | 0.036, 1.12x (1.08-1.16) |
+| kv 16 | 0.069 | 0.026, 2.39x (2.24-2.47) | 0.032, 2.03x (1.90-2.22) |
+| kv 64 | 0.159 | 0.053, 2.96x (2.87-3.05) | 0.052, 3.11x (2.88-3.21) |
+| gate (7, 2048, 256) | 0.039 | 0.032, 1.25x (1.17-1.30) | 0.036, 1.07x (1.05-1.12) |
+| block dyn (8, 2048, 512) | 0.042 | 0.038, 1.10x (1.03-1.14) | 0.039, 1.08x (1.02-1.09) |
+| block k (8, 2048, 256) | 0.041 | 0.032, 1.34x (1.26-1.40) | 0.035, 1.15x (1.10-1.18) |
+| block q (8, 2048, 2048) | 0.133 | 0.123, 1.08x (1.07-1.09) | 0.123, 1.07x (1.06-1.08) |
+| block up (8, 2048, 6144) | 0.368 | 0.360, 1.03x (1.02-1.04) | 0.360, 1.03x (1.01-1.04) |
+| block down (8, 6144, 2048) | 0.388 | 0.359, 1.08x (1.07-1.08) | 0.356, 1.09x (1.08-1.09) |
+
+The shared GPU showed two speeds at the short shapes (p10 0.024, p90 0.032 ms at kv 1).
+
+`prefetch-acts-d1-narrow-weights-converted` is slower than shipped at no shape and is the one to ship as `dflash2_bf16`.
+`four-rows-weights-streaming-converted` is faster from 32 rows on (fc 64: about 1.45x over the two-row one) and slower at
+narrow outputs with few rows, so it could only ship as a second kernel that the engine picks for large token counts.
+
+## Proof
+
+- Tests `tests/*.yaml`: 1 to 64 rows, k from 64, one to four row blocks, guard bytes behind `y`, random weight and input words
+  (NaN, infinity, denormals), denormal BF16 weights, zeros, huge activations, and NaN meeting NaN with different payloads
+  (`nan-payload`). The `-converted` variants and `tiles-first`: `same` on all, and `exact` where the case has a reference. The
+  `:bf` variants: `same` on all but `nan-payload`.
+- Static checks on every variant: `check_ze_waits`, `check_ze_pointer.sh`, `check_ze_carry.sh`, `pair_jumps.py --jmpi`.
+  `check_tokens.py` (added later that day) passes all but `ahead` and `four-rows-short-tile`, two losing variants whose flagged
+  sends are predicated, which the checker does not follow; not analysed further. Do not build on them without doing so.
+- Three rounds of all tests with all built variants: no other difference.
+- 4 GiB boundary, `prefetch-acts-d1-narrow-weights-converted` and `four-rows-weights-streaming-converted` in the shipped
+  kernel's place with the swapped grid (all tests, fc 1, fc 64, kv 8, block down): `exact same`, no buffer changes the output.
+- Not run: model, `zero bench`, soak.
+
+## Shipping
+
+- Host: the grid becomes `{(rows + 7) / 8, n / 16, 1}` at `ze_pass.cpp` (ingest and block) and `ze_draft.cpp` (gates), and in
+  `ze_projection_test.cpp`. The new kernel with the old grid writes past `y`.
+- Studio cases: all `tests/*.yaml` (10) and `bench/*.yaml` (17) still give the shipped stage the old
+  grid. With the new kernel in `shaders/` they write out of bounds. Change their stage `grid` (the first two numbers swap) in
+  the same step as the host grid, not before, and do not run them in between.
+- `four-rows*` also need a group of 64 (their `.ze_info`: `reqd_work_group_size`, 256 registers), in the stage too. n stays a
+  multiple of 16.
+- Arguments unchanged.
+
+## Not tried
+
+- What bounds `four-rows-weights-streaming` at fc 64 (1.29 ms against 0.6 ms of weight reads): no probe copy was timed there.
+- Weights ahead other than 2 rounds in the converted variant, and in `four-rows-...-converted` with cold weights.
+- Eight output rows a thread (512 `mad` a round, about 240 registers).
+- A version with one output row a thread for narrow outputs.
+- Full double buffering with 256 registers; why `ahead` lost.
+- `{Compacted}` on the `mad`s; register bank order of the weights in `four-rows`.
+
+## Emulator
+
+`emulator/emu.py` runs a variant without the GPU on concrete addresses and symbolic floats: every address is bounds checked and every output is
+an expression tree, so the order of each sum is compared with the shipped kernel for all `m`, `k`, `n`. `python3 -I emulator/run4.py` covers
+`prefetch-acts-d1-narrow-weights-converted`; `run.py` two earlier variants. It knows only the instructions these kernels use.

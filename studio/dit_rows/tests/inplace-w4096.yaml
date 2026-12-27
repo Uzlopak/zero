@@ -1,0 +1,46 @@
+# In place, x and y the same buffer, as the engine runs SiLU, GELU and the factors' Euler step: [5][4096].
+name: dit_rows-inplace-w4096
+buffers:
+  p: {bytes: 16512, fill: noise}
+  y0: {bytes: 81920, fill: noise}
+  y1: {bytes: 81920, fill: noise}
+  y2: {bytes: 81920, fill: noise}
+  y3: {bytes: 81920, fill: noise}
+  y4: {bytes: 81920, fill: noise}
+  y5: {bytes: 81920, fill: noise}
+  y9: {bytes: 81920, fill: noise}
+  y10: {bytes: 81920, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [y0, p, y0, 5, 4096, 0, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [y1, p, y1, 5, 4096, 1, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [y2, p, y2, 5, 4096, 2, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [y3, p, y3, 5, 4096, 3, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [y4, p, y4, 5, 4096, 4, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [y5, p, y5, 5, 4096, 5, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [y9, p, y9, 5, 4096, 9, 32]
+  - kernel: dit_rows
+    grid: [5, 1, 1]
+    group: [8, 1, 1]
+    args: [y10, p, y10, 5, 4096, 10, 32]
+outputs: [y0, y1, y2, y3, y4, y5, y9, y10]

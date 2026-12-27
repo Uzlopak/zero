@@ -1,0 +1,28 @@
+# 129 query and key tiles, 72 channel groups: partial query and key tiles of the blocked variants. Compared with the shipped bytes.
+name: vae_attn_scores-edges-t129-g72
+elements: 1065024
+buffers:
+  q: {bytes: 2377728, fill: fp16}
+  k: {bytes: 2377728, fill: fp16}
+  s: {bytes: 4260096}
+stages:
+  - kernel: vae_attn_scores
+    grid: [129, 129, 1]
+    group: [8, 1, 1]
+    args: [q, k, s, 129, 72, 0.029462782]
+    variants:
+      shipped-simd8: {grid: [129, 129, 1], group: [8, 1, 1]}
+      dpasw-pairs: {grid: [129, 65, 1], group: [16, 1, 1]}
+      tile-blocks: {grid: [129, 129, 1], group: [8, 1, 1]}
+      tiles4x4-dpasw: {grid: [33, 17, 1], group: [16, 1, 1]}
+      tiles4x4-dpasw-macro: {grid: [33, 17, 1], group: [16, 1, 1]}
+      tiles4x4-dpasw-ahead: {grid: [33, 17, 1], group: [16, 1, 1]}
+      tiles4x4-dpasw-ahead-pairs2: {grid: [17, 17, 1], group: [32, 1, 1]}
+      tiles4x4-dpasw-ahead-pairs4: {grid: [9, 17, 1], group: [64, 1, 1]}
+      pairs4-store-l1s: {grid: [9, 17, 1], group: [64, 1, 1]}
+      pairs4-store-l1uc: {grid: [9, 17, 1], group: [64, 1, 1]}
+      pairs4-slm32k: {grid: [9, 17, 1], group: [64, 1, 1]}
+      pairs4-slm64k: {grid: [9, 17, 1], group: [64, 1, 1]}
+      tiles4x4-dpasw-ahead-pairs8: {grid: [5, 17, 1], group: [128, 1, 1]}
+      tiles2x2-dpasw-ahead-pairs4: {grid: [17, 33, 1], group: [64, 1, 1]}
+outputs: [s]

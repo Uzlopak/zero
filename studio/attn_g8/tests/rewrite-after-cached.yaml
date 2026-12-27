@@ -1,0 +1,38 @@
+# The partials written through the L3 by 8 tokens and read by the merge, then overwritten by 32 tokens of another query
+# (from 32 tokens a variant may store past the L3) and merged again. A variant replaces one stage at a time, so the second
+# attn_g8 runs over lines the shipped kernel left in the L3. No reference: the shipped chain gives the expected bytes.
+# Positions from 1985: every one of the 32 runs holds a chunk.
+name: attn_g8-rewrite-after-cached
+elements: 32
+buffers:
+  q: {bytes: 524288, fill: noise}
+  other: {bytes: 524288, fill: noise}
+  keys: {bytes: 4130816, fill: noise}
+  values: {bytes: 4130816, fill: noise}
+  step: {bytes: 512, words: [1985, 0, 0, 0, 1986, 0, 0, 0, 1987, 0, 0, 0, 1988, 0, 0, 0, 1989, 0, 0, 0, 1990, 0, 0, 0,
+      1991, 0, 0, 0, 1992, 0, 0, 0, 1993, 0, 0, 0, 1994, 0, 0, 0, 1995, 0, 0, 0, 1996, 0, 0, 0, 1997, 0, 0, 0,
+      1998, 0, 0, 0, 1999, 0, 0, 0, 2000, 0, 0, 0, 2001, 0, 0, 0, 2002, 0, 0, 0, 2003, 0, 0, 0, 2004, 0, 0, 0,
+      2005, 0, 0, 0, 2006, 0, 0, 0, 2007, 0, 0, 0, 2008, 0, 0, 0, 2009, 0, 0, 0, 2010, 0, 0, 0, 2011, 0, 0, 0,
+      2012, 0, 0, 0, 2013, 0, 0, 0, 2014, 0, 0, 0, 2015, 0, 0, 0, 2016, 0, 0, 0]}
+  partials: {bytes: 16908288}
+  qg: {bytes: 1048576, fill: noise}
+  words: {bytes: 1179648}
+  dense: {bytes: 16, words: [0, 0, 32, 0]}
+stages:
+  - kernel: attn_g8
+    grid: [2, 8, 32]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+  - kernel: attn_merge_q16_compact
+    grid: [16, 8, 1]
+    group: [64, 1, 1]
+    args: [partials, qg, words, 16, 16, 0, dense]
+  - kernel: attn_g8
+    grid: [2, 32, 32]
+    group: [128, 1, 1]
+    args: [other, partials, keys, values, step, 2]
+  - kernel: attn_merge_q16_compact
+    grid: [16, 32, 1]
+    group: [64, 1, 1]
+    args: [partials, qg, words, 16, 16, 0, dense]
+outputs: [partials, words]

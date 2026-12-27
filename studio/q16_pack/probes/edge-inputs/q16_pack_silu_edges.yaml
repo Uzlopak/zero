@@ -1,0 +1,32 @@
+# q16_pack_silu.yaml with fill: edges (noise with signed zeros, +-1, +-3e38, 1e-20 and 2^24; no NaN, infinity or denormal), for the bits against the shipped kernel.
+name: q16_pack-silu-test-edges
+reference: q16_pack
+elements: 1056
+buffers:
+  x: {bytes: 8192, fill: edges}
+  up: {bytes: 8192, fill: edges}
+  words: {bytes: 4096, as: i8}
+  step: {bytes: 16, words: [0, 11]}
+stages:
+  - kernel: q16_pack
+    grid: [2, 1, 1]
+    group: [128, 1, 1]
+    args: [x, up, words, step, 11, 96, 7]
+    variants:
+      block-loads: {grid: [2, 1, 1], group: [128, 1, 1]}
+      short: {grid: [2, 1, 1], group: [128, 1, 1]}
+      short-rows1: {grid: [3, 1, 1], group: [128, 1, 1]}
+      block-loads-inline: {grid: [2, 1, 1], group: [128, 1, 1]}
+      block-loads-rows1-inline: {grid: [3, 1, 1], group: [128, 1, 1]}
+      block-loads-rows1: {grid: [3, 1, 1], group: [128, 1, 1]}
+      block-loads-cache6: {grid: [2, 1, 1], group: [128, 1, 1]}
+      block-loads-cache2: {grid: [2, 1, 1], group: [128, 1, 1]}
+      rows1: {grid: [3, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [3, 1, 1], group: [128, 1, 1]}
+      pair:   {grid: [2, 1, 1], group: [128, 1, 1]}
+      lines: {grid: [1, 2, 1], group: [128, 1, 1]}
+      lines-grf256: {grid: [1, 2, 1], group: [128, 1, 1]}
+      rows2: {grid: [2, 1, 1], group: [128, 1, 1]}
+      rows2-staged: {grid: [2, 1, 1], group: [128, 1, 1]}
+      rows4: {grid: [1, 1, 1], group: [128, 1, 1]}
+outputs: [words]

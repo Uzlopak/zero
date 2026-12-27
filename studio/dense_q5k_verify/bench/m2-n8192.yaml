@@ -1,0 +1,19 @@
+# dense_q5k_verify, 2 tokens, 8192 rows. The engine records 8192 rows (Q, K, V) and 4096 rows (the gate) of a layer;
+# 32 rows is one group.
+name: dense_q5k_verify-m2-n8192
+reference: dense_q5k_verify
+elements: 8192
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16_low}
+  weights: {bytes: 11534336, fill: fp16}
+  y: {bytes: 262144}
+stages:
+  - kernel: dense_q5k_verify
+    grid: [256, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y, 8192, 2]
+    variants:
+      panels-as-freed: {grid: [256, 1, 1], group: [32, 1, 1]}
+      panels-as-freed-dpasw-acts: {grid: [256, 1, 1], group: [32, 1, 1]}
+outputs: [y]

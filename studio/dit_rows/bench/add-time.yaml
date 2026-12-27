@@ -1,0 +1,11 @@
+name: dit_rows-add-time
+buffers:
+  x: {bytes: 65536, fill: noise}
+  p: {bytes: 16384, fill: noise}
+  y: {bytes: 65536, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [4, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 4, 4096, 10, 0]
+outputs: [y]

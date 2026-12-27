@@ -1,0 +1,13 @@
+# One row, no second token: 9 visible blocks, so seven of the sixteen threads have none.
+name: edges-one-row
+buffers:
+  q: {bytes: 2048, fill: noise}
+  pooled: {bytes: 1048576, fill: bits}
+  scores: {bytes: 32768}
+  steps: {bytes: 16, words: [35, 0, 0, 0]}
+stages:
+  - kernel: qsa_score_e4m3_pair
+    grid: [8, 1, 1]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 0, 8192, 1]
+outputs: [scores]

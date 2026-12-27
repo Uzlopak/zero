@@ -1,0 +1,25 @@
+# Router and shared gate of 3 tokens in one launch (grid {17, 3}), against cold 256 x 2048 compact rows.
+name: moe_router_decode-engine-3
+reference: moe_router_decode
+elements: 3
+buffers:
+  x: {bytes: 24576, fill: noise}
+  router: {bytes: 1048576, fill: bf16}
+  gate: {bytes: 4096, fill: bf16}
+  logits: {bytes: 3072}
+  gate_sum: {bytes: 192}
+  data: {bytes: 33554432, fill: noise}
+  out: {bytes: 1048576}
+stages:
+  - kernel: moe_router_decode
+    grid: [17, 3, 1]
+    group: [128, 1, 1]
+    args: [x, router, gate, logits, gate_sum]
+    variants:
+      sg16:   {grid: [33, 3, 1], group: [128, 1, 1]}
+      rows2:  {grid: [9, 3, 1], group: [128, 1, 1]}
+  - kernel: read_bw
+    grid: [64, 1, 1]
+    group: [128, 1, 1]
+    args: [data, out, 2097152]
+outputs: [logits, gate_sum]

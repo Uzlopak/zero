@@ -1,0 +1,125 @@
+---
+version:         '1.73'
+kernels:
+  - name:            vae_attn_scores
+    user_attributes:
+      intel_reqd_sub_group_size: 8
+      intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
+      reqd_work_group_size: [ 8, 1, 1 ]
+    execution_env:
+      grf_count:       128
+      has_dpas:        true
+      has_no_stateless_write: true
+      inline_data_payload_size: 32
+      required_work_group_size: [ 8, 1, 1 ]
+      simd_size:       8
+      subgroup_independent_forward_progress: true
+      eu_thread_count: 8
+    payload_arguments:
+      - arg_type:        arg_bypointer
+        offset:          0
+        size:            8
+        arg_index:       0
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          8
+        size:            8
+        arg_index:       1
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          16
+        size:            8
+        arg_index:       2
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_byvalue
+        offset:          24
+        size:            4
+        arg_index:       3
+      - arg_type:        arg_byvalue
+        offset:          28
+        size:            4
+        arg_index:       4
+      - arg_type:        arg_byvalue
+        offset:          32
+        size:            4
+        arg_index:       5
+      - arg_type:        buffer_offset
+        offset:          36
+        size:            4
+        arg_index:       0
+      - arg_type:        buffer_offset
+        offset:          40
+        size:            4
+        arg_index:       1
+      - arg_type:        buffer_offset
+        offset:          44
+        size:            4
+        arg_index:       2
+      - arg_type:        arg_bypointer
+        offset:          48
+        size:            4
+        arg_index:       0
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          52
+        size:            4
+        arg_index:       1
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          56
+        size:            4
+        arg_index:       2
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+kernels_misc_info:
+  - name:            vae_attn_scores
+    args_info:
+      - index:           0
+        name:            q
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'uint*;8'
+        type_qualifiers: restrict const
+      - index:           1
+        name:            k
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'uint*;8'
+        type_qualifiers: restrict const
+      - index:           2
+        name:            scores
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float*;8'
+        type_qualifiers: restrict
+      - index:           3
+        name:            tiles
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+      - index:           4
+        name:            groups
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+      - index:           5
+        name:            scale
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'float;4'
+        type_qualifiers: NONE
+l1_cache_policy: wbp
+...

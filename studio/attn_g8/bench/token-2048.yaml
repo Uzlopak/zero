@@ -1,0 +1,16 @@
+# One decoded token over 2,048 keys, the most that fit one chunk a run.
+name: attn_g8-token-2048
+reference: attn_g8
+elements: 1
+buffers:
+  q: {bytes: 16384, fill: noise}
+  keys: {bytes: 4194304, fill: noise}
+  values: {bytes: 4194304, fill: noise}
+  step: {bytes: 16, words: [2047, 0, 0, 0]}
+  partials: {bytes: 528384}
+stages:
+  - kernel: attn_g8
+    grid: [2, 1, 32]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+outputs: [partials]

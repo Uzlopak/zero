@@ -16,4 +16,5 @@ stages:
     args: [x16, x16lo, weights, y, 96, 5]
     variants:
       products-before-sums: {grid: [3, 1, 1], group: [32, 1, 1]}
+      panels-as-freed-dpasw-acts: {grid: [3, 1, 1], group: [32, 1, 1]}
 outputs: [y]

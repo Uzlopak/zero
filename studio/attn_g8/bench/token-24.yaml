@@ -1,0 +1,16 @@
+# One decoded token over 24 keys: a single partial chunk.
+name: attn_g8-token-24
+reference: attn_g8
+elements: 1
+buffers:
+  q: {bytes: 16384, fill: noise}
+  keys: {bytes: 49152, fill: noise}
+  values: {bytes: 49152, fill: noise}
+  step: {bytes: 16, words: [23, 0, 0, 0]}
+  partials: {bytes: 528384}
+stages:
+  - kernel: attn_g8
+    grid: [2, 1, 32]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+outputs: [partials]

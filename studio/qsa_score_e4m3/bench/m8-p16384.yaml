@@ -1,0 +1,15 @@
+# qsa_score_e4m3 at the engine's shape: 8 token(s) from position 16384, 512 blocks kept, stride 8192 (context 32768), grid 64.
+name: m8-p16384
+reference: qsa_score_e4m3
+elements: 8
+buffers:
+  q: {bytes: 16384, fill: noise}
+  pooled: {bytes: 1048576, fill: bits}
+  scores: {bytes: 262144}
+  steps: {bytes: 128, words: [16384, 0, 0, 0, 16385, 0, 0, 0, 16386, 0, 0, 0, 16387, 0, 0, 0, 16388, 0, 0, 0, 16389, 0, 0, 0, 16390, 0, 0, 0, 16391, 0, 0, 0]}
+stages:
+  - kernel: qsa_score_e4m3
+    grid: [64, 1, 8]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 512, 8192]
+outputs: [scores]

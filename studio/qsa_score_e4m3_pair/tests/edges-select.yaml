@@ -1,0 +1,13 @@
+# Seven rows around the 512-block budget: A only, B only, both, neither.
+name: edges-select
+buffers:
+  q: {bytes: 14336, fill: noise}
+  pooled: {bytes: 2097152, fill: noise}
+  scores: {bytes: 229376}
+  steps: {bytes: 112, words: [2050, 0, 0, 0, 2046, 0, 0, 0, 100, 0, 0, 0, 4095, 0, 0, 0, 2047, 0, 0, 0, 2051, 0, 0, 0, 9000, 0, 0, 0]}
+stages:
+  - kernel: qsa_score_e4m3_pair
+    grid: [8, 1, 4]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 512, 8192, 7]
+outputs: [scores]

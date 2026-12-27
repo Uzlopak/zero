@@ -1,0 +1,17 @@
+# Small, for ctest. Three tokens over eight groups with a 1,024-block row: position 2050 sees 512 blocks (does not select, its
+# row stays zero), 2051 sees 513 (odd: the second thread of the last pair has no block) and 4095 all 1,024. The scores buffer
+# holds 1 KiB more than the rows, which must stay zero. Random pooled bytes hold the NaN code in most blocks.
+name: qsa_score_e4m3-edges
+reference: qsa_score_e4m3
+elements: 3
+buffers:
+  q: {bytes: 6144, fill: noise}
+  pooled: {bytes: 131072, fill: bits}
+  scores: {bytes: 13312}
+  steps: {bytes: 48, words: [2050, 0, 0, 0, 2051, 0, 0, 0, 4095, 0, 0, 0]}
+stages:
+  - kernel: qsa_score_e4m3
+    grid: [8, 1, 3]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 512, 1024]
+outputs: [scores]

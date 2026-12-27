@@ -1,0 +1,11 @@
+name: dit_rows-gated-add-512
+buffers:
+  x: {bytes: 8388608, fill: noise}
+  p: {bytes: 65536, fill: noise}
+  y: {bytes: 8388608, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [512, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 512, 4096, 4, 12288]
+outputs: [y]

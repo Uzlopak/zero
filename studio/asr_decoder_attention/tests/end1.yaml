@@ -1,0 +1,15 @@
+name: asr-attn-end1
+reference: asr_decoder_attention
+elements: 2048
+buffers:
+  work: {bytes: 6144, fill: bf16}
+  keys: {bytes: 2048, fill: bf16}
+  values: {bytes: 2048, fill: bf16}
+  temp: {bytes: 8192, as: bf16}
+  scores: {bytes: 64}
+stages:
+  - kernel: asr_decoder_attention
+    grid: [1, 16, 1]
+    group: [128, 1, 1]
+    args: [work, keys, values, temp, scores, 0, 1]
+outputs: [temp]

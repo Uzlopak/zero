@@ -1,0 +1,28 @@
+# The VAE decoder's attention of a 1328x800 picture: 4400 tokens of 1152 channels. Compared with the shipped bytes.
+name: vae_attn_scores-1328x800
+elements: 19360000
+buffers:
+  q: {bytes: 10137600, fill: fp16_low}
+  k: {bytes: 10137600, fill: fp16_low}
+  s: {bytes: 77440000}
+stages:
+  - kernel: vae_attn_scores
+    grid: [550, 550, 1]
+    group: [8, 1, 1]
+    args: [q, k, s, 550, 72, 0.029462782]
+    variants:
+      shipped-simd8: {grid: [550, 550, 1], group: [8, 1, 1]}
+      dpasw-pairs: {grid: [550, 275, 1], group: [16, 1, 1]}
+      tile-blocks: {grid: [550, 550, 1], group: [8, 1, 1]}
+      tiles4x4-dpasw: {grid: [64, 69, 3], group: [16, 1, 1]}
+      tiles4x4-dpasw-macro: {grid: [64, 69, 3], group: [16, 1, 1]}
+      tiles4x4-dpasw-ahead: {grid: [64, 69, 3], group: [16, 1, 1]}
+      tiles4x4-dpasw-ahead-pairs2: {grid: [32, 69, 3], group: [32, 1, 1]}
+      tiles4x4-dpasw-ahead-pairs4: {grid: [18, 69, 2], group: [64, 1, 1]}
+      pairs4-store-l1s: {grid: [16, 69, 3], group: [64, 1, 1]}
+      pairs4-store-l1uc: {grid: [16, 69, 3], group: [64, 1, 1]}
+      pairs4-slm32k: {grid: [16, 69, 3], group: [64, 1, 1]}
+      pairs4-slm64k: {grid: [16, 69, 3], group: [64, 1, 1]}
+      tiles4x4-dpasw-ahead-pairs8: {grid: [8, 69, 3], group: [128, 1, 1]}
+      tiles2x2-dpasw-ahead-pairs4: {grid: [32, 138, 3], group: [64, 1, 1]}
+outputs: [s]

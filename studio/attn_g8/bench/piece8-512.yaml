@@ -1,0 +1,16 @@
+# A prompt piece of 8 tokens at positions 512-519, runs as the dense gate sets them.
+name: attn_g8-piece8-512
+reference: attn_g8
+elements: 8
+buffers:
+  q: {bytes: 131072, fill: noise}
+  keys: {bytes: 1064960, fill: noise}
+  values: {bytes: 1064960, fill: noise}
+  step: {bytes: 128, words: [512, 0, 0, 0, 513, 0, 0, 0, 514, 0, 0, 0, 515, 0, 0, 0, 516, 0, 0, 0, 517, 0, 0, 0, 518, 0, 0, 0, 519, 0, 0, 0]}
+  partials: {bytes: 1188864}
+stages:
+  - kernel: attn_g8
+    grid: [2, 8, 9]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+outputs: [partials]

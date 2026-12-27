@@ -1,0 +1,15 @@
+name: asr-attn-first120-rows19
+reference: asr_decoder_attention
+elements: 38912
+buffers:
+  work: {bytes: 116736, fill: bf16}
+  keys: {bytes: 284672, fill: bf16}
+  values: {bytes: 284672, fill: bf16}
+  temp: {bytes: 81920, as: bf16}
+  scores: {bytes: 169024}
+stages:
+  - kernel: asr_decoder_attention
+    grid: [19, 16, 1]
+    group: [128, 1, 1]
+    args: [work, keys, values, temp, scores, 120, 19]
+outputs: [temp]

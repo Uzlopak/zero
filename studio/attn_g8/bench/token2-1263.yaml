@@ -1,0 +1,16 @@
+# An MTP check of 2 tokens at positions 1262-1263, 32 runs as the engine launches it.
+name: attn_g8-token2-1263
+reference: attn_g8
+elements: 2
+buffers:
+  q: {bytes: 32768, fill: noise}
+  keys: {bytes: 2588672, fill: noise}
+  values: {bytes: 2588672, fill: noise}
+  step: {bytes: 32, words: [1262, 0, 0, 0, 1263, 0, 0, 0]}
+  partials: {bytes: 1056768}
+stages:
+  - kernel: attn_g8
+    grid: [2, 2, 32]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+outputs: [partials]

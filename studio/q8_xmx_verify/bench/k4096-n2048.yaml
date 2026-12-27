@@ -1,0 +1,18 @@
+# q8_xmx_verify at an engine shape (MTP check), 5 live tokens: about 40 of the 190 dispatches of a round.
+name: q8_xmx_verify-k4096-n2048
+reference: q8_xmx
+elements: 10240
+buffers:
+  words: {bytes: 69632, fill: noise}
+  weights: {bytes: 8388608, fill: noise}
+  scales: {bytes: 524288, fill: fp16}
+  y: {bytes: 41088}
+  step: {bytes: 16, words: [0, 5, 0, 0]}
+stages:
+  - kernel: q8_xmx_verify
+    grid: [64, 1, 1]
+    group: [32, 1, 1]
+    args: [words, weights, scales, y, step, 5, 4096, 2048]
+    variants:
+      group-of-sixteen-threads: {grid: [16, 1, 1], group: [128, 1, 1]}
+outputs: [y]

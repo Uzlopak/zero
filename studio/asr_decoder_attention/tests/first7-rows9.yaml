@@ -1,0 +1,15 @@
+name: asr-attn-first7-rows9
+reference: asr_decoder_attention
+elements: 18432
+buffers:
+  work: {bytes: 55296, fill: bf16}
+  keys: {bytes: 32768, fill: bf16}
+  values: {bytes: 32768, fill: bf16}
+  temp: {bytes: 40960, as: bf16}
+  scores: {bytes: 9216}
+stages:
+  - kernel: asr_decoder_attention
+    grid: [9, 16, 1]
+    group: [128, 1, 1]
+    args: [work, keys, values, temp, scores, 7, 9]
+outputs: [temp]

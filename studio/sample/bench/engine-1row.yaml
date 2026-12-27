@@ -1,0 +1,93 @@
+# The sampler chain of one decoded token at Qwen4's vocabulary, temperature 0.7, top-p 0.9 (the server default).
+name: sample-engine-1row
+reference: sample
+elements: 248320
+buffers:
+  logits: {bytes: 993280, fill: noise}
+  partials: {bytes: 2008}
+  picks: {bytes: 64}
+  partial: {bytes: 15616}
+  params: {bytes: 16, words: [1060559726, 1063675494, 1056964608, 1]}
+  sampled: {bytes: 16}
+stages:
+  - kernel: greedy
+    grid: [243, 1, 1]
+    group: [8, 1, 1]
+    args: [logits, partials, picks, 248320, 0, 243]
+    variants:
+      shipped-128-items: {grid: [243, 1, 1], group: [128, 1, 1]}
+      simd16: {grid: [243, 1, 1], group: [128, 1, 1]}
+      vec4: {grid: [243, 1, 1], group: [128, 1, 1]}
+  - kernel: greedy
+    grid: [1, 1, 1]
+    group: [8, 1, 1]
+    args: [logits, partials, picks, 248320, 1, 243]
+    variants:
+      shipped-128-items: {grid: [1, 1, 1], group: [128, 1, 1]}
+      simd16: {grid: [1, 1, 1], group: [128, 1, 1]}
+      vec4: {grid: [1, 1, 1], group: [128, 1, 1]}
+  - kernel: sample
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 0]
+  - kernel: sample
+    grid: [61, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 3]
+  - kernel: sample
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 4]
+  - kernel: sample
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 5]
+outputs: [sampled]

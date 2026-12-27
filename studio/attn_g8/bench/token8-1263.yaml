@@ -1,0 +1,16 @@
+# The MTP check: eight tokens over 1,256 to 1,263 keys.
+name: attn_g8-token8-1263
+reference: attn_g8
+elements: 8
+buffers:
+  q: {bytes: 131072, fill: noise}
+  keys: {bytes: 2586624, fill: noise}
+  values: {bytes: 2586624, fill: noise}
+  step: {bytes: 128, words: [1255, 0, 0, 0, 1256, 0, 0, 0, 1257, 0, 0, 0, 1258, 0, 0, 0, 1259, 0, 0, 0, 1260, 0, 0, 0, 1261, 0, 0, 0, 1262, 0, 0, 0]}
+  partials: {bytes: 4227072}
+stages:
+  - kernel: attn_g8
+    grid: [2, 8, 32]
+    group: [128, 1, 1]
+    args: [q, partials, keys, values, step, 2]
+outputs: [partials]

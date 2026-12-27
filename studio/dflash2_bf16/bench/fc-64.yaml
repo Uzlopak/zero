@@ -1,0 +1,19 @@
+# Ingest, fc: 64 tap rows of 10240 to 2048.
+name: dflash2_bf16-fc-64
+reference: dense_bf16_prefill
+elements: 131072
+buffers:
+  x: {bytes: 2621440, fill: noise}
+  w: {bytes: 41943040, fill: bf16}
+  y: {bytes: 524288}
+stages:
+  - kernel: dflash2_bf16
+    grid: [128, 8, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 64, 10240, 2048]
+    variants:
+      tiles-first: {grid: [8, 128, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-streaming-converted: {grid: [8, 128, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-narrow-weights-converted: {grid: [8, 128, 1], group: [128, 1, 1]}
+      four-rows-weights-streaming-converted: {grid: [8, 128, 1], group: [64, 1, 1]}
+outputs: [y]

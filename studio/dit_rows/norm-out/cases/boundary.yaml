@@ -1,0 +1,13 @@
+# [17][4096] for --boundary 1: every buffer across a 4 GiB address boundary. Run with --kernels DIR.
+name: dit_rows-norm-out-boundary
+buffers:
+  h: {bytes: 278528, fill: noise}
+  a: {bytes: 278528, fill: noise}
+  factors: {bytes: 131072, fill: noise}
+  s: {bytes: 16384, fill: noise}
+stages:
+  - kernel: dit_norm_out
+    grid: [17, 1, 1]
+    group: [8, 1, 1]
+    args: [h, a, factors, s, 17, 4096, 28672, 0]
+outputs: [a]

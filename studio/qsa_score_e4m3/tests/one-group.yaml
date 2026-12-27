@@ -1,0 +1,16 @@
+# Small, for ctest: one group, 4 blocks kept. Tokens that see 35 blocks (partial last round), 21, 17 (one block in the second
+# round), 5 (the fewest that select), 4 (does not select) and 1.
+name: qsa_score_e4m3-one-group
+reference: qsa_score_e4m3
+elements: 6
+buffers:
+  q: {bytes: 12288, fill: edges}
+  pooled: {bytes: 5120, fill: bits}
+  scores: {bytes: 2048}
+  steps: {bytes: 96, words: [139, 0, 0, 0, 83, 0, 0, 0, 67, 0, 0, 0, 19, 0, 0, 0, 15, 0, 0, 0, 3, 0, 0, 0]}
+stages:
+  - kernel: qsa_score_e4m3
+    grid: [1, 1, 6]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 4, 40]
+outputs: [scores]

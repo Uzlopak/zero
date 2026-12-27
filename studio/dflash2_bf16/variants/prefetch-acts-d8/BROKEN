@@ -1,0 +1,2 @@
+Converts the BF16 weights in the matrix unit or multiplier, which changes a NaN's payload: other bits than the shipped
+kernel for NaN weights (tests/nan-payload.yaml), the same otherwise. Timings in ../../README.md. 2026-12-27.

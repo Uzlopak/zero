@@ -1,0 +1,67 @@
+# asr_decoder_linear, prefill: the four linears of one decoder layer (QKV, out, gate/up, down) over 28 rows.
+name: asr-decoder-linear-prefill-28
+buffers:
+  in0: {bytes: 57344, fill: bf16}
+  in1: {bytes: 114688, fill: bf16}
+  in2: {bytes: 57344, fill: bf16}
+  in3: {bytes: 172032, fill: bf16}
+  w0: {bytes: 8388608, fill: bf16}
+  w1: {bytes: 4194304, fill: bf16}
+  w2: {bytes: 12582912, fill: bf16}
+  w3: {bytes: 6291456, fill: bf16}
+  work0: {bytes: 176128}
+  work2: {bytes: 348160}
+  values: {bytes: 61440}
+  hidden1: {bytes: 61440, fill: bf16}
+  hidden3: {bytes: 61440, fill: bf16}
+  none: {bytes: 4096}
+stages:
+  - kernel: asr_decoder_linear
+    grid: [64, 1, 2]
+    group: [8, 8, 1]
+    args: [in0, w0, work0, none, values, 0, 28, 0, 0]
+    variants:
+      rows-first: {grid: [2, 1, 64], group: [8, 8, 1]}
+      rows-in-lanes: {grid: [2, 1, 64], group: [8, 8, 1]}
+      block-weights: {grid: [2, 1, 64], group: [8, 8, 1]}
+      two-ahead: {grid: [2, 1, 64], group: [8, 8, 1]}
+      x-lines-split: {grid: [2, 1, 64], group: [8, 8, 1]}
+      two-ahead-step: {grid: [2, 1, 64], group: [8, 8, 1]}
+      two-ahead-step-l1s: {grid: [2, 1, 64], group: [8, 8, 1]}
+  - kernel: asr_decoder_linear
+    grid: [16, 1, 2]
+    group: [8, 8, 1]
+    args: [in1, w1, none, hidden1, none, 0, 28, 1, 0]
+    variants:
+      rows-first: {grid: [2, 1, 16], group: [8, 8, 1]}
+      rows-in-lanes: {grid: [2, 1, 16], group: [8, 8, 1]}
+      block-weights: {grid: [2, 1, 16], group: [8, 8, 1]}
+      two-ahead: {grid: [2, 1, 16], group: [8, 8, 1]}
+      x-lines-split: {grid: [2, 1, 16], group: [8, 8, 1]}
+      two-ahead-step: {grid: [2, 1, 16], group: [8, 8, 1]}
+      two-ahead-step-l1s: {grid: [2, 1, 16], group: [8, 8, 1]}
+  - kernel: asr_decoder_linear
+    grid: [96, 1, 2]
+    group: [8, 8, 1]
+    args: [in2, w2, work2, none, none, 0, 28, 2, 0]
+    variants:
+      rows-first: {grid: [2, 1, 96], group: [8, 8, 1]}
+      rows-in-lanes: {grid: [2, 1, 96], group: [8, 8, 1]}
+      block-weights: {grid: [2, 1, 96], group: [8, 8, 1]}
+      two-ahead: {grid: [2, 1, 96], group: [8, 8, 1]}
+      x-lines-split: {grid: [2, 1, 96], group: [8, 8, 1]}
+      two-ahead-step: {grid: [2, 1, 96], group: [8, 8, 1]}
+      two-ahead-step-l1s: {grid: [2, 1, 96], group: [8, 8, 1]}
+  - kernel: asr_decoder_linear
+    grid: [16, 1, 2]
+    group: [8, 8, 1]
+    args: [in3, w3, none, hidden3, none, 0, 28, 3, 0]
+    variants:
+      rows-first: {grid: [2, 1, 16], group: [8, 8, 1]}
+      rows-in-lanes: {grid: [2, 1, 16], group: [8, 8, 1]}
+      block-weights: {grid: [2, 1, 16], group: [8, 8, 1]}
+      two-ahead: {grid: [2, 1, 16], group: [8, 8, 1]}
+      x-lines-split: {grid: [2, 1, 16], group: [8, 8, 1]}
+      two-ahead-step: {grid: [2, 1, 16], group: [8, 8, 1]}
+      two-ahead-step-l1s: {grid: [2, 1, 16], group: [8, 8, 1]}
+outputs: [work0, work2, values, hidden1, hidden3]

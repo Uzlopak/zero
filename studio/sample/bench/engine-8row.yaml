@@ -1,0 +1,93 @@
+# The sampler chain of an MTP check of 8 rows (rows side by side in grid y), Qwen4's vocabulary, temperature 0.7, top-p 0.9.
+name: sample-engine-8row
+reference: sample
+elements: 1986560
+buffers:
+  logits: {bytes: 7946240, fill: noise}
+  partials: {bytes: 15616}
+  picks: {bytes: 512}
+  partial: {bytes: 124928}
+  params: {bytes: 128, words: [1060559726, 1063675494, 1056964608, 1, 1060559726, 1063675494, 1056964608, 1, 1060559726, 1063675494, 1056964608, 1, 1060559726, 1063675494, 1056964608, 1, 1060559726, 1063675494, 1056964608, 1, 1060559726, 1063675494, 1056964608, 1, 1060559726, 1063675494, 1056964608, 1, 1060559726, 1063675494, 1056964608, 1]}
+  sampled: {bytes: 128}
+stages:
+  - kernel: greedy
+    grid: [243, 8, 1]
+    group: [8, 1, 1]
+    args: [logits, partials, picks, 248320, 0, 243]
+    variants:
+      shipped-128-items: {grid: [243, 8, 1], group: [128, 1, 1]}
+      simd16: {grid: [243, 8, 1], group: [128, 1, 1]}
+      vec4: {grid: [243, 8, 1], group: [128, 1, 1]}
+  - kernel: greedy
+    grid: [1, 8, 1]
+    group: [8, 1, 1]
+    args: [logits, partials, picks, 248320, 1, 243]
+    variants:
+      shipped-128-items: {grid: [1, 8, 1], group: [128, 1, 1]}
+      simd16: {grid: [1, 8, 1], group: [128, 1, 1]}
+      vec4: {grid: [1, 8, 1], group: [128, 1, 1]}
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 0]
+  - kernel: sample
+    grid: [61, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 1]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 2]
+  - kernel: sample
+    grid: [61, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 3]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 4]
+  - kernel: sample
+    grid: [1, 8, 1]
+    group: [128, 1, 1]
+    args: [logits, picks, partial, params, sampled, 248320, 5]
+outputs: [sampled]

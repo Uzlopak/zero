@@ -1,0 +1,17 @@
+# dense_q5k_verify, five groups and three tokens: an odd number of both.
+name: dense_q5k_verify-m3-n160
+reference: dense_q5k_verify
+elements: 160
+buffers:
+  x16: {bytes: 32768, fill: fp16}
+  x16lo: {bytes: 32768, fill: fp16_low}
+  weights: {bytes: 225280, fill: fp16}
+  y: {bytes: 8192}
+stages:
+  - kernel: dense_q5k_verify
+    grid: [5, 1, 1]
+    group: [32, 1, 1]
+    args: [x16, x16lo, weights, y, 160, 3]
+    variants:
+      panels-as-freed-dpasw-acts: {grid: [5, 1, 1], group: [32, 1, 1]}
+outputs: [y]

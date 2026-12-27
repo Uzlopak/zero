@@ -1,0 +1,12 @@
+# Mode 10 at the final gated add's shape, not an engine call: two inputs, what the memory allows for y += f(x).
+name: dit_rows-add-large
+buffers:
+  x: {bytes: 67108864, fill: noise}
+  p: {bytes: 65536, fill: noise}
+  y: {bytes: 67108864, fill: noise}
+stages:
+  - kernel: dit_rows
+    grid: [4096, 1, 1]
+    group: [8, 1, 1]
+    args: [x, p, y, 4096, 4096, 10, 0]
+outputs: [y]

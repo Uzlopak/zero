@@ -13,6 +13,17 @@ stages:
     group: [128, 1, 1]
     args: [x, up, words, step, 8192, 12288, 5]
     variants:
+      block-loads: {grid: [98304, 1, 1], group: [128, 1, 1]}
+      short: {grid: [98304, 1, 1], group: [128, 1, 1]}
+      addresses-in-load-wait: {grid: [98304, 1, 1], group: [128, 1, 1]}
+      addresses-in-load-wait-pair-scales: {grid: [98304, 1, 1], group: [128, 1, 1]}
+      addresses-before-silu-pair-scales: {grid: [98304, 1, 1], group: [128, 1, 1]}
+      short-rows1: {grid: [196608, 1, 1], group: [128, 1, 1]}
+      block-loads-inline: {grid: [98304, 1, 1], group: [128, 1, 1]}
+      block-loads-rows1-inline: {grid: [196608, 1, 1], group: [128, 1, 1]}
+      block-loads-rows1: {grid: [196608, 1, 1], group: [128, 1, 1]}
+      block-loads-cache6: {grid: [98304, 1, 1], group: [128, 1, 1]}
+      block-loads-cache2: {grid: [98304, 1, 1], group: [128, 1, 1]}
       rows1: {grid: [196608, 1, 1], group: [128, 1, 1]}
       grf256: {grid: [196608, 1, 1], group: [128, 1, 1]}
       pair:   {grid: [98304, 1, 1], group: [128, 1, 1]}
