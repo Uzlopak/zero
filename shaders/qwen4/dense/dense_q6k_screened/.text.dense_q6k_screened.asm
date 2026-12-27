@@ -7,55 +7,71 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
-(W)     shl (1|M0)               r2.5<1>:d     r105.1<0;1,0>:d   4:w               {A@1}
-(W)     add (1|M0)               r106.0<1>:d   r105.8<0;1,0>:ub  r2.5<0;1,0>:d    {I@1}
-(W)     cmp (8|M0)    (lt)f0.1   null<1>:ud    r106.0<0;1,0>:ud  r2.3<0;1,0>:ud   {I@1}
-(~f0.1) goto (8|M0)                          L4544                  L4544                
-L176:
-(W)     mov (2|M0)               r3.0<1>:f     r2.0<1;1,0>:f                    {Compacted}
-(W)     mov (8|M0)               r107.0<1>:w   0x76543210:v                              
-        sync.nop                             null                             {Compacted,F@1}
-(W)     send.ugm (1|M0)          r108     r3      null:0  0x0            0x02108580           {$1} // wr:1+0, rd:1; load.ugm.d32x1t.a64
-(W)     cmp (8|M0)    (lt)f0.0   null<1>:d     r108.0<0;1,0>:d   0:w               {$1.dst}
-(f0.0)  goto (8|M0)                          L480                  L480                
-L256:
-(W)     shl (1|M0)               r106.1<1>:d   r106.0<0;1,0>:d   2:w               {Compacted}
-(W)     shl (1|M0)               r4.0<1>:d     r108.0<0;1,0>:d   2:w               {Compacted}
-(W)     addc (1|M0)              r3.0<1>:ud    r106.1<0;1,0>:ud  r1.6<0;1,0>:ud   {AccWrEn,I@2}
-(W)     shr (1|M0)               r10.0<1>:ud   r108.0<0;1,0>:ud  30:w              
-(W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     addc (1|M0)              r7.0<1>:ud    r4.0<0;1,0>:ud    r1.6<0;1,0>:ud   {AccWrEn,I@4}
-(W)     shr (1|M0)               r106.2<1>:ud  r106.0<0;1,0>:ud  30:w              
-(W)     mov (1|M0)               r11.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
-(W)     mov (1|M0)               r12.0<2>:f    r7.0<0;1,0>:f                    {Compacted,I@3}
-(W)     add3 (1|M0)              r12.1<2>:ud   r11.0<0;0>:ud     r10.0<0;0>:ud     r1.7<0>:ud       {I@1}
-(W)     mov (1|M0)               r14.0<2>:f    r3.0<0;1,0>:f                    {Compacted}
-(W)     send.ugm (1|M0)          r13      r12     null:0  0x0            0x02108580           {A@1,$2} // wr:1+0, rd:1; load.ugm.d32x1t.a64
-(W)     add3 (1|M0)              r14.1<2>:ud   r6.0<0;0>:ud      r106.2<0;0>:ud    r1.7<0>:ud      
-(W)     send.ugm (1|M0)          r15      r14     null:0  0x0            0x02108580           {A@1,$3} // wr:1+0, rd:1; load.ugm.d32x1t.a64
-(W)     add (1|M0)               r16.0<1>:f    r13.0<0;1,0>:f    -r2.4<0;1,0>:f   {Compacted,$2.dst}
-        sync.nop                             null                             {Compacted,$3.dst}
-(W)     cmp (8|M0)    (ge)f1.1   null<1>:f     r15.0<0;1,0>:f    r16.0<0;1,0>:f   {F@1}
-(f1.1)  goto (8|M0)                          L480                  L640                
-L480:
-        join (8|M0)                          L640                                
-L496:
-        cmp (8|M0)    (eq)f1.0   null<1>:w     r107.0<1;1,0>:w   0:w              
-(~f1.0) goto (8|M0)                          L640                  L4544                
-L528:
-(W)     shl (1|M0)               r2.5<1>:d     r106.0<0;1,0>:d   2:w               {Compacted}
-(W)     shr (1|M0)               r4.0<1>:ud    r106.0<0;1,0>:ud  30:w              
-(W)     addc (1|M0)              r5.0<1>:ud    r2.5<0;1,0>:ud    r1.4<0;1,0>:ud   {AccWrEn,I@2}
-(W)     mov (1|M0)               r9.0<1>:f     -inf:f                               {Compacted}
-(W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     mov (1|M0)               r8.0<2>:f     r5.0<0;1,0>:f                    {Compacted,I@2}
-(W)     add3 (1|M0)              r8.1<2>:ud    r6.0<0;0>:ud      r4.0<0;0>:ud      r1.5<0>:ud       {I@1}
-(W)     send.ugm (1|M0)          null     r8      r9:1    0x0            0x02008584           {A@1,$4} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-        goto (8|M0)                          L640                  L4544                
+// Eight rows a thread, a lane a row: row = 128 * group + 8 * thread + lane. The threads of a fused pair loop over their
+// kept rows together: a thread without rows left has its lanes off, and its (W) loads then read the weights of the last
+// row it scored (row 0 before the first). A thread past the last row has no valid lane and loads nothing but best.
+(W)     shl (1|M0)               r119.1<1>:d   r105.1<0;1,0>:d   7:w               {A@1}
+(W)     mov (1|M0)               r119.2<1>:ud  r105.8<0;1,0>:ub                    {I@1}
+(W)     shl (1|M0)               r119.2<1>:d   r119.2<0;1,0>:d   3:w               {I@1}
+(W)     add (1|M0)               r119.0<1>:d   r119.1<0;1,0>:d   r119.2<0;1,0>:d   {I@1}
+(W)     mov (8|M0)               r107.0<1>:w   0x76543210:v                        {A@1}
+(W)     mov (2|M0)               r3.0<1>:f     r2.0<1;1,0>:f
+        mov (8|M0)               r121.0<1>:ud  r107.0<1;1,0>:uw                    {I@1}
+        add (8|M0)               r122.0<1>:d   r121.0<1;1,0>:d   r119.0<0;1,0>:d   {I@1}
+// Lanes past the last row load and store nothing.
+        cmp (8|M0)    (lt)f0.0   r123.0<1>:ud  r122.0<1;1,0>:ud  r2.3<0;1,0>:ud    {I@1}
+        shl (8|M0)               r124.0<1>:ud  r122.0<1;1,0>:ud  2:w               {I@2}
+        addc (8|M0)              r125.0<1>:ud  r124.0<1;1,0>:ud  r1.6<0;1,0>:ud    {AccWrEn,I@1}
+        mov (8|M0)               r8.0<2>:d     r125.0<1;1,0>:d                     {I@1}
+        add (8|M0)               r8.1<2>:ud    acc0.0<1;1,0>:ud  r1.7<0;1,0>:ud
+        addc (8|M0)              r125.0<1>:ud  r124.0<1;1,0>:ud  r1.4<0;1,0>:ud    {AccWrEn,I@2}
+        mov (8|M0)               r10.0<2>:d    r125.0<1;1,0>:d                     {I@1}
+        add (8|M0)               r10.1<2>:ud   acc0.0<1;1,0>:ud  r1.5<0;1,0>:ud
+// The token and then screen[token], while the lanes' own screen values are under way.
+(f0.0)  send.ugm (8|M0)          r13      r8      null:0  0x0            0x04100580           {A@1,$1} // wr:2+0, rd:1; load.ugm.d32x1.a64
+(W)     send.ugm (1|M0)          r14      r3      null:0  0x0            0x02108580           {A@1,$2} // wr:1+0, rd:1; load.ugm.d32x1t.a64
+        sync.nop                             null                             {Compacted,$2.dst}
+(W)     cmp (8|M0)    (ge)f1.1   r17.0<1>:d    r14.0<0;1,0>:d    0:w
+(W)     shl (1|M0)               r19.0<1>:ud   r14.0<0;1,0>:ud   2:w
+(W)     addc (1|M0)              r15.0<1>:ud   r19.0<0;1,0>:ud   r1.6<0;1,0>:ud    {AccWrEn,I@1}
+(W)     mov (1|M0)               r21.0<1>:ud   acc0.0<0;1,0>:ud
+(W)     mov (1|M0)               r24.0<2>:f    r15.0<0;1,0>:f                      {I@2}
+(W)     add (1|M0)               r24.1<2>:ud   r21.0<0;1,0>:ud   r1.7<0;1,0>:ud    {I@1}
+(W&f1.1) send.ugm (1|M0)         r19      r24     null:0  0x0            0x02108580           {A@1,$6} // wr:1+0, rd:1; load.ugm.d32x1t.a64
+        sync.nop                             null                             {Compacted,$6.dst}
+(W)     add (1|M0)               r15.3<1>:f    r19.0<0;1,0>:f    -r2.4<0;1,0>:f    {A@1}
+        sync.nop                             null                             {Compacted,$1.dst}
+(W)     cmp (8|M0)    (ge)f1.0   r16.0<1>:f    r13.0<1;1,0>:f    r15.3<0;1,0>:f    {A@1}
+// r16: the lanes to score; r18: the lanes to give -inf.
+        and (8|M0)               r16.0<1>:ud   r16.0<1;1,0>:ud   r123.0<1;1,0>:ud  {A@1}
+        and (8|M0)               r16.0<1>:ud   r16.0<1;1,0>:ud   r17.0<1;1,0>:ud   {I@1}
+        and (8|M0)               r18.0<1>:ud   r123.0<1;1,0>:ud  -r16.0<1;1,0>:ud  {I@1}
+        cmp (8|M0)    (ne)f0.1   null<1>:ud    r18.0<1;1,0>:ud   0x0:ud            {I@1}
+        mov (8|M0)               r12.0<1>:f    -inf:f
+(f0.1)  send.ugm (8|M0)          null     r10     r12:1   0x0            0x04000584           {A@1,$3} // wr:2+1, rd:0; store.ugm.d32x1.a64
+// r120: the kept lanes as bits.
+        mov (8|M0)               r18.0<1>:ud   0x1:ud                              {I@2}
+        shl (8|M0)               r18.0<1>:ud   r18.0<1;1,0>:ud   r121.0<1;1,0>:ud  {I@1}
+        and (8|M0)               r16.0<1>:ud   r16.0<1;1,0>:ud   r18.0<1;1,0>:ud   {I@1}
+(W)     or (4|M0)                r16.0<1>:ud   r16.0<1;1,0>:ud   r16.4<1;1,0>:ud   {I@1}
+(W)     or (2|M0)                r16.0<1>:ud   r16.0<1;1,0>:ud   r16.2<1;1,0>:ud   {I@1}
+(W)     or (1|M0)                r120.0<1>:ud  r16.0<0;1,0>:ud   r16.1<0;1,0>:ud   {I@1}
+// One kept row after another.
+(W)     mov (1|M0)               r106.0<1>:d   0:w                                  {A@1}
+(W)     cmp (8|M0)    (ne)f0.1   null<1>:ud    r120.0<0;1,0>:ud  0x0:ud            {A@1}
+(~f0.1) goto (8|M0)                          L4552                  L4552
 L640:
-        join (8|M0)                          L4544                                
+        sync.allwr null
+        sync.allrd null
+(W)     cmp (8|M0)    (ne)f0.1   null<1>:ud    r120.0<0;1,0>:ud  0x0:ud            {A@1}
+(W)     fbl (1|M0)               r119.3<1>:ud  r120.0<0;1,0>:ud
+(W)     add (1|M0)               r119.4<1>:d   r120.0<0;1,0>:d   -1:w
+(W)     and (1|M0)               r120.0<1>:ud  r120.0<0;1,0>:ud  r119.4<0;1,0>:ud  {I@1}
+(W&f0.1) add (1|M0)              r106.0<1>:d   r119.0<0;1,0>:d   r119.3<0;1,0>:d   {I@3}
+(W)     shl (1|M0)               r106.1<1>:d   r106.0<0;1,0>:d   2:w               {I@1}
+(W)     shr (1|M0)               r106.2<1>:ud  r106.0<0;1,0>:ud  30:w              {I@2}
 L656:
-(W)     shr (1|M0)               r106.3<1>:ud  r2.2<0;1,0>:ud    8:w              
+(W)     shr (1|M0)               r106.3<1>:ud  r2.2<0;1,0>:ud    8:w
         mov (8|M0)               r110.0<1>:d   r107.0<1;1,0>:uw                
 (W)     mul (1|M0)               acc0.0<1>:ud  r106.0<0;1,0>:ud  r106.6<0;1,0>:uw {I@2}
 (W)     mach (1|M0)              r4.0<1>:ud    r106.0<0;1,0>:ud  r106.3<0;1,0>:ud {AccWrEn}
@@ -343,25 +359,22 @@ L4296:
 (W)     mov (1|M0)               r106.7<1>:d   r116.0<0;1,0>:d                 
 (W)     jmpi                                 L1016                                
 L4336:
-        join (8|M0)                          L4544                                
+        join (8|M0)                          L4352
 L4352:
 (W)     mov (8|M0)               r3.0<1>:ud    0x0:ud                              {F@2}
-        mov (8|M0)               r3.0<1>:ud    r113.0<1;1,0>:ud                
-        cmp (8|M0)    (eq)f0.0   null<1>:w     r107.0<1;1,0>:w   0:w              
-(W)     mov (4|M0)               r4.0<1>:ud    r3.4<1;1,0>:ud                   {I@2}
+        mov (8|M0)               r3.0<1>:ud    r113.0<1;1,0>:ud
+(W)     mov (4|M0)               r4.0<1>:ud    r3.4<1;1,0>:ud                   {I@1}
 (W)     add (4|M0)               r5.0<1>:f     r3.0<1;1,0>:f     r4.0<1;1,0>:f    {I@1}
 (W)     add (1|M0)               r6.0<1>:f     r5.0<0;1,0>:f     r5.2<0;1,0>:f    {Compacted,F@1}
 (W)     add (1|M0)               r6.1<1>:f     r5.1<0;1,0>:f     r5.3<0;1,0>:f   
 (W)     add (1|M0)               r118.0<1>:f   r6.0<0;1,0>:f     r6.1<0;1,0>:f    {Compacted,F@1}
-(~f0.0) goto (8|M0)                          L4544                  L4544                
 L4480:
 (W)     addc (1|M0)              r3.0<1>:ud    r106.1<0;1,0>:ud  r1.4<0;1,0>:ud   {AccWrEn}
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     mov (1|M0)               r6.0<2>:f     r3.0<0;1,0>:f                    {Compacted,I@2}
 (W)     add3 (1|M0)              r6.1<2>:ud    r4.0<0;0>:ud      r106.2<0;0>:ud    r1.5<0>:ud       {A@1}
 (W)     send.ugm (1|M0)          null     r6      r118:1  0x0            0x02008584           {A@1,$3} // wr:1+1, rd:0; store.ugm.d32x1t.a64
-// best = max(best, key << 32 | ~row), the order of dense_q6k_head. A row the screen skipped posts nothing: the message keeps the
-// mask, because its thread runs through here too when the other thread of the pair scores a row.
+// best = max(best, key << 32 | ~row), the order of dense_q6k_head. A row the screen skipped posts nothing.
 (W)     not (1|M0)               r10.0<1>:ud   r106.0<0;1,0>:ud
 (W)     or (1|M0)                r10.1<1>:ud   r118.0<0;1,0>:ud  0x80000000:ud
 (W)     cmp (1|M0)    (lt)f0.0   null<1>:d     r118.0<0;1,0>:d   0:w
@@ -370,10 +383,14 @@ L4480:
 (W&f0.0) mov (1|M0)              r10.1<1>:d    -r118.0<0;1,0>:d                        {I@3}
 (W&~f0.1) mov (1|M0)             r10.1<1>:ud   0xFFFFFFFF:ud                           {F@1}
         send.ugm (1|M0)          null     r8      r10:2   0x0            0x04000791           {A@1,$4} // atomic_umax.ugm.d64.a64
+(W)     cmp (8|M0)    (ne)f0.1   null<1>:ud    r120.0<0;1,0>:ud  0x0:ud            {A@1}
+(f0.1)  goto.b (8|M0)                        L4544                  L640
 L4544:
-        join (8|M0)                          L4560                                
+        join (8|M0)                          L4552
+L4552:
+        join (8|M0)                          L4560
 L4560:
-(W)     mov (8|M0)               r127.0<1>:f   r105.0<1;1,0>:f                  {Compacted}
+(W)     mov (8|M0)               r127.0<1>:f   r105.0<1;1,0>:f                  {A@1}
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L4584:
 (W)     mov (16|M0)              null<1>:ud    0x216E121B:ud                             

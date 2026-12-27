@@ -1,0 +1,23 @@
+# About one row in two hundred kept, so most threads keep none.
+name: dense_q6k_screened-test-few
+reference: dense_q6k_screened
+elements: 3003
+buffers:
+  screen: {bytes: 12012, fill: noise}
+  x: {bytes: 8192, fill: noise}
+  weights: {bytes: 5093088, fill: fp16}
+  y: {bytes: 12076}
+  best: {bytes: 64, words: [0, 0, 4294967295, 1067913697]}
+  raised: {bytes: 8, words: [0, 0]}
+stages:
+  - kernel: dense_q6k_screened
+    grid: [24, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, screen, best, 2048, 3003, -7.35, raised]
+    variants:
+      shipped-one-row: {grid: [188, 1, 1], group: [128, 1, 1]}
+      rows8: {grid: [24, 1, 1], group: [128, 1, 1]}
+      rows8-fused: {grid: [24, 1, 1], group: [128, 1, 1]}
+      rows8-fused-load: {grid: [24, 1, 1], group: [128, 1, 1]}
+      rows16-fused: {grid: [12, 1, 1], group: [128, 1, 1]}
+outputs: [y, raised]

@@ -129,8 +129,8 @@ Status Qwen4ZeScreen::finish(ZeBatch& batch,const Buffers& b) const {
   const auto u=ZeArg::u32;
   ZERO_CHECK(check(b));
   ZERO_CHECK(choose(batch,ZeArg(best_,kScreenKey),best_));
-  // The rows near the screen's best, exactly; sixteen rows per group.
-  ZERO_CHECK(batch.add("screen rescore",kernel(rescore),{(rows_+15)/16,1,1},{128,1,1},
+  // The rows near the screen's best, exactly; eight rows a thread, 128 rows per group.
+  ZERO_CHECK(batch.add("screen rescore",kernel(rescore),{(rows_+127)/128,1,1},{128,1,1},
       {b.x,b.output,b.logits,scores_,best_,u(width_),u(rows_),ZeArg::f32(margin),ZeArg(best_,kRescoreKey)}));
   return choose(batch,ZeArg(best_,kRescoreKey),b.token);
 }

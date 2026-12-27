@@ -1,0 +1,23 @@
+# Every row kept, two blocks.
+name: dense_q6k_screened-test-all
+reference: dense_q6k_screened
+elements: 259
+buffers:
+  screen: {bytes: 1036, fill: noise}
+  x: {bytes: 8192, fill: noise}
+  weights: {bytes: 109816, fill: fp16}
+  y: {bytes: 1100}
+  best: {bytes: 64, words: [0, 0, 4294967295, 1067913697]}
+  raised: {bytes: 8, words: [0, 0]}
+stages:
+  - kernel: dense_q6k_screened
+    grid: [3, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, screen, best, 512, 259, 100.0, raised]
+    variants:
+      shipped-one-row: {grid: [17, 1, 1], group: [128, 1, 1]}
+      rows8: {grid: [3, 1, 1], group: [128, 1, 1]}
+      rows8-fused: {grid: [3, 1, 1], group: [128, 1, 1]}
+      rows8-fused-load: {grid: [3, 1, 1], group: [128, 1, 1]}
+      rows16-fused: {grid: [2, 1, 1], group: [128, 1, 1]}
+outputs: [y, raised]

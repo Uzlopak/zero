@@ -1,0 +1,32 @@
+# The first 64 rows kept and no others: kept rows in a row, the worst case for several rows a thread.
+# The engine's shape: 248320 vocabulary rows of 2048 values (8 blocks, 1696 bytes a row). tap_copy writes the screen,
+# so that it is in L2 as after the screen kernel in the model. screen_src comes first, so that
+# screen[0] (-3.38953376) does not depend on the other buffers: rows with screen >= screen[0] - margin are kept.
+name: dense_q6k_screened-cluster64
+reference: dense_q6k_screened
+elements: 248320
+buffers:
+  screen_src: {bytes: 993280, words: [1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216, 1065353216]}
+  screen: {bytes: 993280}
+  position: {bytes: 64, words: [0]}
+  x: {bytes: 8192, fill: noise}
+  weights: {bytes: 421150720, fill: fp16}
+  y: {bytes: 993344}
+  best: {bytes: 64, words: [0, 0, 4294967295, 3212836864]}
+  raised: {bytes: 8, words: [0, 0]}
+stages:
+  - kernel: tap_copy
+    grid: [1, 1940, 1]        # 128 floats a group
+    group: [128, 1, 1]
+    args: [screen_src, screen, position, 128, 1940, 1, 0]
+  - kernel: dense_q6k_screened
+    grid: [1940, 1, 1]
+    group: [128, 1, 1]
+    args: [x, weights, y, screen, best, 2048, 248320, 0.5, raised]
+    variants:
+      shipped-one-row: {grid: [15520, 1, 1], group: [128, 1, 1]}
+      rows8: {grid: [1940, 1, 1], group: [128, 1, 1]}
+      rows8-fused: {grid: [1940, 1, 1], group: [128, 1, 1]}
+      rows8-fused-load: {grid: [1940, 1, 1], group: [128, 1, 1]}
+      rows16-fused: {grid: [970, 1, 1], group: [128, 1, 1]}
+outputs: [y, raised]
