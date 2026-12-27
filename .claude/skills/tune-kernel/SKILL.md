@@ -24,14 +24,23 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
 
 ## 1. Know where it runs
 
-- Find which kernel the engine really picks for Qwen4 (16 key heads, 32 value heads), in which phase (prompt, plain decode, MTP verify)
-  and at how many tokens. Bench cases must have those shapes; a `1g` case may match no engine shape.
+- Find which kernel the engine really picks for Qwen4 (attention: 16 query and 2 KV heads; delta-net layers: 16 key and 32 value heads), in which
+  phase (prompt, plain decode, MTP verify) and at how many tokens. Bench cases must have those shapes; a `1g` case may match no engine shape.
+- Plain decode has two recordings. With an NVFP4 cache every generated token runs the one-token prefill recording (`prompt.cpp`, `exact_rows` ->
+  `chunk()`, which settles first); with f32 it runs `step()`. A host or kernel change "for decode" must cover both (`gdn_decode`, 2026-12-27).
+- Find every caller and its range of counts before calling a shape "not an engine shape": the MTP draft block (`draft_record.cpp`) runs
+  `attn_qsa_nvfp4` with any count. Kernels loaded through a name table and an enum (`layers/attn.cpp`) are not found by their name alone.
+- Take the tokens per dispatch from the host's formula and time its smallest, middle and largest result, re-ranking the variants at each. The
+  ASR linear runs 8-33 rows on long audio; the winner at 128 rows lost 8-16 % there.
+- Sweep the host's group count too (case copies, only `grid` changes): `qsa_score_e4m3` sends 64 groups whatever the rows, and fewer gave up to
+  2.7x, more than rewriting the kernel. Where the engine runs some modes through specialised kernels, time the candidate's modes against them.
 - Without drafting, images or several sequences, prompts have two recordings: one for 8 tokens and one made for 1,024 that takes every multiple of 8.
   The host changes only its group counts before a run, so arguments by value still say 1,024. A kernel takes the live count from its grid, the expert lists or
   the step header (`moe_group` reads `step[1]`). Test it with the arguments of 1,024 and the grid of 24 or 1,016 tokens.
 - Say how much of a token or round the kernel takes. That bounds what tuning can give.
 - Measure a baseline at the engine's shapes before building anything. `ple_conv_batch`'s old `1g` case favoured `simd16` by 20 %; at 4 tokens it lost.
-- Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left.
+- Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left. A kernel that reads and writes the same rows may level
+  off lower: a plain `y += x` reached about 52 GB/s, so time such an add at the same shape and take it as the limit.
   Rows that threads share come from the cache, not from memory: keeping them in registers saved `ple_conv_batch` nothing.
 - Moving less data and holding less intermediate memory is always preferred, and so is faster arithmetic that the memory limit hides (the user's
   rule, 2026-12-25). On battery or throttled, arithmetic sets the pace, and the faster kernel then keeps the throughput up. So the limit does not end the work:
@@ -62,8 +71,8 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   all blocks of tokens in flight and every block of output rows read all their activations again: 510 ms a layer at 3,072 tokens against 10 ms at 512.
   A third grid dimension that takes the tokens in passes of 7 MB of activations gave 65 ms with the same bits (`studio/text_gemm/README.md`). Passes
   that are too small read the weights again and are slower at few tokens.
-- A new grid order can change the time of the kernels that read the output, although their binaries are the same. The studio times one kernel and cannot
-  show it. In the vision encoder, rows first in `vl_qkv_packed64_slm` (1.4x) made `vl_rope_interleave` 1.5x slower and the attention 7 % slower at 1,024
+- A new grid order or store cache setting can change the time of the kernels that read the output, although their binaries are the same. Put the writer
+  and its reader in one case as two stages, each timed: one `--kernels` folder per version and an empty `--variants` folder. In the vision encoder, rows first in `vl_qkv_packed64_slm` (1.4x) made `vl_rope_interleave` 1.5x slower and the attention 7 % slower at 1,024
   patches, which took back the whole gain there; at 256 and 4,096 patches nothing was lost (2026-12-26, `studio/vl_qkv_packed64_slm/README.md`). After
   such a change, time every kernel of the step at several sizes, old against new. To prove that the order is the cause, run the old host code (old grids)
   with the new kernels in their old-order form.
@@ -96,10 +105,17 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   - Say what the gain is worth in the model before converting many kernels: 8 % of `q8_xmx_a16` is about 0.4 % of a prompt.
 - Cut such copies by hand and keep every wait. A script that dropped `mad`s also dropped their `$n.dst` waits, and the timing run with those copies
   hung the GPU three times. Run a copy once on a small case before looping it, and stop the loop at the first failure.
+  - Three more resets on 2026-12-27 came from probes that replaced `{$n.dst}` waits by `{A@1}` to see the ceiling of loading ahead, or that widened a
+    load's response while its registers were still read. Never drop a wait for a load. A copy that changes a response length is a new kernel:
+    all static checks, every `$n` read by hand. It finished the small case and hung on the larger one.
+  - A probe with wrong results runs alone in its own process, not beside the good variant.
+  - For the ceiling of loading ahead keep every message and wait, and change only addresses: all loads of one kind at one address, or the address
+    increments set to 0, or addresses masked into SLM. These are upper bounds.
 - A copy without a part shows what that part costs, not why. Do not promise a gain from it: "memory plus arithmetic equals the total" suggested
   27 % from overlapping the two, and four ways to overlap them gave nothing.
 - Sweep the number of rows, from one thread to far more than the GPU holds. If the time stays the same while the rows grow, each thread waits for its own
-  loads, and loading ahead helps. Once GB/s is flat near the limit, other threads already fill the wait, and it cannot. `q8_xmx_verify` took 20 us for 8 rows and
+  loads, and loading ahead helps. Once GB/s is flat near the limit, other threads already fill the wait, and it gives little: `dense_q5k_verify` still got
+  1.02-1.05x at 55-63 GB/s by sending each weight panel as soon as its registers were free. `q8_xmx_verify` took 20 us for 8 rows and
   for 512: loading ahead gave 1.7x and 1.1x there, and nothing from 1,024 rows on (4,096 x 2,048 excepted, cause unknown).
 
 ## 2. Check every claim of a review
@@ -128,8 +144,9 @@ group each load only four rows: the even thread rows 0-3, the odd one rows 4-7. 
   `dpasw` instead of `dpas`. The first register may be odd.
 - Both threads must run the same `dpasw` on the same tile at the same time. So the kernel needs threads in pairs (no `require_disable_eufusion`), an even number
   of threads a group, and jumps that go the same way in both.
-- It halves only the loads of the shared operand, so look at `read MB` in the counters. Two VAE kernels at the memory limit: `vae_attn_values` went from 2.35
-  to 1.23 GB a call and got 1.93x; `vae_attn_scores` read more, 2.24 instead of 2.06 GB, and lost 4 % (2026-12-26). Where a shipped kernel runs without
+- It halves only the loads of the shared operand, so look at `read MB` in the counters. `vae_attn_values` went from 2.35 to 1.23 GB a call and got 1.93x.
+  In `vae_attn_scores` `dpasw` alone read more and lost 4 %, but the grid order was the fault: after blocking the grid it is part of the 16x winner.
+  Count re-reads first. Time it at every engine shape: in `q8_xmx_verify` it gave 1.21-1.30x at 32-256 rows and 0.89x at 4,096 x 2,048. Where a shipped kernel runs without
   fusion, time fusion alone too: the vision projection was 1.55x with fusion and 1.91x with fusion and `dpasw`, at 4,096 patches.
 - Use the freed registers to have the next tile under way. One tile less ahead cost `moe_iq4xs_joint` 23 % at 1,024 tokens.
 - With eight tokens or fewer, let thread 2n convert the even tokens and 2n + 1 the odd ones: both then loop the same number of times, and token `t` is
@@ -262,6 +279,18 @@ Messages, fences and barriers (`studio/_opcodes/README.md`):
   issues an ALU instruction every 2.6 clocks and a `math` every 4. So `add3` and `bfn` save clocks over two instructions, a
   `:bf` operand of `mad` needs no `mov` first, and `invm`/`rsqtm` (22 clocks, one every 22) are no replacement for `inv`/`rsqt`.
 
+### Ideas that paid (2026-12-27; each kernel's studio README has the numbers)
+
+- Lanes as keys: one gather brings a thread's 8 bytes of each of eight value rows, not one key a gather (`attn_qsa_nvfp4` 1.27-1.73x).
+- One reduction and one `store.slm.d32x8t` for eight head sums instead of eight scalar stores. For a few scalar words a thread, one predicated
+  `(1|M0)` `d32x2t` store beat lane setup and a scatter (`q16_pack`).
+- Transpose 8 x 8 registers with integer `mov`s, so that scalar float adds become SIMD8 adds (`vl_attention_packed_out`).
+- A serial loop of waited gathers with mode tests inside: one loop per mode over 256-byte blocks loaded ahead (`dit_rows` 1.3-7x).
+- State read and written whole at every step: log the update, store every N-th step, replay in registers in the same order of additions, and stagger
+  the layers (`gdn_decode` 1.47x at N = 4). First show with copies without loads and without stores that each half is worth removing.
+- More output rows a thread halves the traffic of shared activations from L1 (`dflash2_bf16`); small shapes can lose.
+- The host's group count and grid (section 1): look at them before and after the kernel.
+
 ### Then
 
 1. Copy the shipped dump to `studio/<kernel>/variants/<name>/` and edit `.text.<kernel>.asm`. Name it after what it does,
@@ -270,9 +299,13 @@ Messages, fences and barriers (`studio/_opcodes/README.md`):
 2. List it under `variants:` in the case files, with its grid and group. The group must equal `reqd_work_group_size` in the
    variant's `.ze_info`: `ple_gate`'s `t4-g256`, built for 32, ran with 64 without complaint and said `same` (2026-12-25).
 3. `scripts/build-studio.sh` once, then `STUDIO_KERNEL=<kernel> scripts/studio_build.sh` after each edit.
-4. Run a new hand-written variant alone first, as a broken one can hang the GPU for everyone: put its `.bin` into `build/stage/<kernel>/<variant>/`, copy
-   the cases without their `variants:` blocks, run them with `--variants build/stage` and stop at the first failure. `studio_bench.sh` rebuilds every
-   variant folder, so keep a half-written one outside `studio/`.
+4. Run a new hand-written variant alone first, as a broken one can hang the GPU for everyone: put its `.bin` into `<kernel>/<variant>/` under a fresh
+   folder of your own (other sessions share `build/stage`), copy the cases with a `variants:` block that lists only this variant, with its grid and
+   group (an unlisted variant runs with the shipped ones, out of bounds if they differ), run them with `--variants FOLDER` and stop at the first
+   failure. `studio_bench.sh` rebuilds every variant folder, so keep a half-written one outside `studio/`.
+   - Diff the variant against its parent before the first run: in an unrolled loop each change has two places.
+   - `ocloc asm -dump DIR -file <kernel>.bin` takes the file name inside `DIR`: with an absolute `-file` it wrote nothing and returned 0. A copied
+     folder brings the old `.bin`, so `cmp` the new one against it, and against the one you timed.
 
 The `.cl` in the studio is a reference implementation and nothing more (the user, 2026-12-27): do not time it as a variant.
 Time variants down to small token counts, as a kernel that takes more tokens a group pads more: a `hc_up_mix_batch16` with
@@ -290,9 +323,32 @@ Beyond the pitfalls in the docs:
   checks all passed.
 - Carry from `acc0.0` arrives only in the same lane (`.0`), and only if the `addc` wrote its sum to `.0` too: `addc (1|M0) r4.2` loses it. The address is
   then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `scripts/check_ze_carry.sh` on every variant and
-  `build/ze_studio CASE --kernels DIR --boundary 1` on the winner.
-- Every variant folder runs in every case, listed or not, so all test shapes must fit all variants.
+  `build/ze_studio CASE --kernels DIR --boundary 1` on the winner. Neither proves much alone:
+  - `check_ze_carry.sh` sees only scalar `addc`, not a carry made with `cmp` and `add`.
+  - `--boundary` runs no variants. `DIR` is a copy of `build/ze` with the winner's `.bin` and `.asm` under the kernel's name; a winner with another
+    grid or group needs a case whose stage has it. Without a `reference:` it only compares the binary with itself.
+  - It splits each buffer once, at its middle rounded down to 256 bytes, with no view offset. A copy with all four +64 carries broken passed.
+    Break each advance site by hand and see it fail; else sweep splits and view offsets with `ZeBoundaryMemory` in a check program
+    (`studio/q8_xmx_verify/boundary-views/check.cpp`). A step that differs from round to round must be large enough to cross.
+- Every variant folder runs in every case, listed or not, so all test shapes must fit all variants; an unlisted one gets the shipped grid and group.
   A variant moved or deleted leaves its binary in `build/studio/<kernel>/`, and that still runs: remove its folder there.
+- Registers of a message are busy until it is waited for, payload too. Before anything writes a register that an earlier send, load or store takes
+  as source or address, wait `$n.src` or `$n.dst`, in straight-line code as before a jump; before reading a result, `$n.dst`.
+  `check_ze_waits` covers neither sends nor `dpas` tokens: a `gdn_decode` variant that rewrote the addresses of 10 of 16 state loads passed
+  every static check and 1,154 bit checks. Run `python3 -I check_tokens.py FILE.asm` in this folder (`--selftest` first).
+  - A line marked `straight code` is a real missing wait. It found one in the shipped `expert_lists` (a store's addresses overwritten by the next
+    instruction, 2026-12-27).
+  - The other lines depend on the jumps, and the tool knows only the flags of scalar `(W&f)` jumps and sends. Read each. 20 shipped kernels still list such
+    lines (2026-12-27); only a few were traced, and none of them is settled.
+  - So also read every `$n` of the kernel by hand, across labels and back edges. It does not check indirect operands, or loads whose result is never
+    read: see which instruction completes them before the token is reused and before the end message.
+  - It knows what Intel's compiler relies on: a later message of the same function that reads the same register covers the earlier one, and a fence's
+    answer means the earlier messages to that memory are done.
+- A load moved above a jump that sends some threads to the end message leaves them ending with a load open. Issue it after the split.
+- `:uw` subregisters count words: `r7.2:uw` is the second word of `r7.1`, not of `r7.2`. `check_ze_waits`, pointer and carry pass such a slip.
+- `mov (8|M0) r20.0<1>:f r[a0.0]<1,0>:f` (indirect per lane, float type) returned wrong values without an error; with `:ud` on both sides it was
+  right (`sample`, one kernel, not probed in `ze_opcodes`). No shipped kernel uses the float form.
+- Wider messages raise the alignment the arguments need (`d32x*t` 4 bytes, `d64` 8): compare with what the host's record function rejects.
 - A kernel with other arguments is no variant. Give it its own folder with a check program (`studio/moe_q4k_f16/rounding-errors/`).
   - The build script skips it. Assemble a copy in `build/` with `ocloc asm -file <kernel>.bin -dump COPY -device arl-h`, which writes into COPY, and read what
     it prints: `ocloc` returns 0 and writes a file even when it rejected an instruction.
@@ -312,6 +368,11 @@ Beyond the pitfalls in the docs:
 - A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a
   dispatch. Remove `per_thread_payload_arguments` and `offset_to_skip_per_thread_data_load` from `.ze_info` with it.
 - Keep short dispatches short in code too: 240 instructions started 0.8 us later than 102, even with nothing to do.
+  - What a thread jumps over counts: move rare paths behind the end message (`q16_pack`: 1.27x at one row against 1.00x with 65 `nop`s in the way),
+    and let a group with nothing to do end with its own end message (`attn_g8` 1.29x at one key).
+- Where code sits matters, without compaction too. Removing 63 unread `add3` made `asr_decoder_attention` 16-20 % slower, and 63 `nop` restored it.
+  After removing dead code, or a block that a `jmpi` skips (delete it before shipping), prove and time again. Check a small gain against a copy
+  shifted by `nop`s.
 - Registers read by one instruction can collide. Measured on the Arc 140T with 640 instructions in a row, loop overhead included:
 
   | Reads of one `mul`, `mad` or `add` | Time |
@@ -336,11 +397,13 @@ Beyond the pitfalls in the docs:
     1,024 tokens, every time, cause unknown.
   - The sign is a low `act%` with a high `stall%` although the arithmetic got cheaper. Compare the size of the `.bin` files, not only the instruction count.
   - `ocloc asm` stops with "unable to compact instruction" and gives no line. `libiga64` can choose for you: assemble with
-    `IGA_ENCODER_OPT_AUTO_COMPACT` for `XE_VER(1,2)`; bit 29 of an instruction's first word says whether it was compacted.
+    `IGA_ENCODER_OPT_AUTO_COMPACT` for `XE_VER(1,2)`; bit 29 of an instruction's first word says whether it was compacted. `igacompact.cpp` in
+    this folder does that (build line at its top).
   - A test loop of a few hundred instructions does not show this. Check a result from such a loop in the real kernel.
 - Cheap to try on any kernel, same bits, one number each:
   - The cache setting of a message, bits 17-19 of its descriptor (0 = default). Writes set to 6 (stream past L1) gave `dense_q5k_prefill` 1-3 %; 4 and 2
-    gave nothing, and no setting helped its reads.
+    gave nothing, and no setting helped its reads. Elsewhere it did: setting 6 on weights read once gave 1.03-1.06x (`dflash2_bf16`), and setting 5 on
+    whole-line stores of `attn_g8` took 1.42x to 1.89x, where setting 1 gave nothing.
     State that is stored once and next read a round later: setting 1 on its stores gave `gdn_prefill`, `gdn_decode` and `gdn_replay` 2-8 % in short
     dispatches (up to 128 tokens) and 0-1 % in long ones. Not a rule: the history of `conv` got 15 % slower at one token.
   - The order of the grid. Tokens first, so that neighbouring groups share weights, is right for `dense_q5k_prefill`: rows first was up to 27 % slower.
@@ -359,6 +422,8 @@ Beyond the pitfalls in the docs:
     - It cannot be predicted, so sweep the sizes (4096 to 65536): `dit_dense` got 3x slower, `vae_dup` up to 6x, and in the text encoder no
       kernel gained (`text_gemm` cost 24 % of the whole encode). The best size is sharp: `dit_norm_pack` lost at 32768.
     - It cannot help where one group already fills an Xe core (64 threads with 256 registers).
+    - Start the sweep at 1024, and time every mode and row counts in small steps: one binary has one `slm_size`. 4096 gave `dit_rows` its best
+      LayerNorm and made GELU at 512 rows 48 % slower than without. Raising a kernel's `slm_size` from 32 to 64 KB cost `sample` 20-35 %.
     - Sweep all kernels of a stage in one folder, as each is timed separately, then time the winner alone.
 - Fewer instructions help only in the unit that is busy. Integer `mov`s run beside float work: dropping a tenth of all instructions gave 0-2 %.
 - Put in the lanes what is summed separately (output rows), not what is summed together (channels). Then the sum needs no moves between lanes.
@@ -438,7 +503,8 @@ Beyond the pitfalls in the docs:
   - A performance note, not measured here for `dpasw`: keep `src0` and `src2` out of the same register bank.
 - A kernel for one token needs `dpas.8x1`, not `dpas.8x8` with seven unused rows. Same bits, 0-1 % faster in four kernels (2026-12-24); a scan of all
   other shipped kernels found no further unused rows. First check that the kernel is built (`build/ze/<kernel>.bin`): `shaders/` also holds unused ones.
-- Write whole 64-byte lines where the results are contiguous: one store instead of two halves gave the same kernel another 1 %.
+- Write whole 64-byte lines where the results are contiguous: one store instead of two halves gave the same kernel another 1 %. Check every output
+  stride: records of 1,032 bytes share lines, and storing whole lines through SLM, with the end pieces apart, gave `attn_g8` 1.41x.
 - A `(16|M0)` instruction in a SIMD8 kernel needs `(W)`: without it lanes 8-15 stay off and half of the register keeps its old value.
 - `F@n` counts back from the reader. In an unrolled loop the distance can shrink from one copy to the next: use the smallest.
 - Wait for a store's source registers (`sync.allrd`) before a jump to code that loads into them.
@@ -446,10 +512,16 @@ Beyond the pitfalls in the docs:
   - Reuse the same registers: issue the next load right after the last instruction that reads the current values. No second set is needed. In the token loop of
     `hc_up_mix_batch16` and `hc_up_mix_gdn` this gave 2-4 % at 256 and 512 tokens.
   - A second set of registers, the loop unrolled twice. With 256 registers only half the threads fit: time the old code with 256 registers too, to see that
-    cost alone. It was 0-2 % at the engine's shapes and up to 12 % elsewhere.
+    cost alone. It was 0-2 % at the engine's shapes for some kernels, but 12 % at MTP and short prompts for `attn_qsa`: measure it, do not assume.
   - Wait ids run out before registers do. One message of 512 bytes instead of two of 256 frees one. An id also used by `math` inside the loop cannot
     stay open across it.
-  - The last step must load nothing, or it reads past the buffer.
+  - The last step must load nothing, or it reads past the buffer. Or predicate the address advance, so that the last load repeats a group in range
+    and is never used: one loop body, no tail path.
+  - Try one gather whose result is not used, a step or two ahead, before a second register set: it pulls the lines into L1. It also pays for lines a
+    thread reads alone (`vl_attention_packed_out` 2.3x to 3.9x at 1,024 rows) and in plain `mad` kernels (`dflash2_bf16`), and a transposed block
+    load does it too. It can lose at small counts, so time the smallest. Wrong addresses in such loads change no output: check their bounds by
+    arithmetic over all counts.
+  - A token that is busy can be taken over: giving it to a new instruction waits for the old one. Comment the places that rely on it.
   - Longer code can cost more than the wait: the short path of `q8_xmx_row` lost 1 %.
   - Ask for the next row as soon as the current one has been read, before unpacking it, not after: 2-4 % in `attn_full_prefill_nvfp4`, where the
     load used to be waited for at once, and 0.1-0.6 % in `attn_qsa_prefill_nvfp4`, which already loaded one row ahead. Two rows ahead gave nothing there.
@@ -474,6 +546,8 @@ Beyond the pitfalls in the docs:
 - A float instruction that writes to `.0` reads a source at `.4` or `.2` from `.0`. Bring the upper half down with an integer `mov (4|M0)` first.
   Scalars (`<0;1,0>`) are fine at any position.
 - A `d8u32` load leaves only the low byte of a lane defined. Read it with `<4;1,0>:ub`; the low 16 bits gave some rows a negative scale.
+- An error the size of a denormal (5.0e-42) is usually an integer read as a float, from a register this path never wrote: divide by
+  1.4e-45 to get the integer and find where it came from.
 - Results that are exactly negated point to a stray sign bit, not to wrong data. A case with one key is right whatever the scores are, as its weight
   is 1: test two or three keys next.
 - Offsets in an indirect operand (`r[a0.4,off]`) go from -512 to 511 bytes.
@@ -495,8 +569,9 @@ Beyond the pitfalls in the docs:
     gets the full tile of the partner: `q8_xmx_a16` needed a fourth vector there.
   - A split by thread number is safe between pairs (after thread 3), not inside one.
   - One-thread groups pair with the neighbouring group, so there a value of the group is not safe either (`vision_expert_rank`).
-  - In compiled code, checking the jumps is not enough. Where only one thread of a pair takes a `goto` region, the other runs along with its lanes off,
-    and its `(W)` instructions still execute. Check every `(W) send` there (`grep -nE '^\(W[^)]*\) +send' FILE.asm`), and `(W)` writes of anything that
+  - In compiled code, checking the jumps is not enough. Where only one thread of a pair takes a `goto` region, the other may run along with its lanes
+    off, and then its `(W)` instructions execute. In `asr_decoder_attention` a marker set by `(W) mov` in such a region did not appear in the other
+    threads (2026-12-27), so keep sends off `(W)` there, and probe (with a control) before calling either outcome a fact. Check every `(W) send` there (`grep -nE '^\(W[^)]*\) +send' FILE.asm`), and `(W)` writes of anything that
     thread needs later. In `vl_attention_packed_out` the ninth head's loop (threads with `thread % 4 == 0`) holds `(W)` key loads: the partner would
     load a tenth head, past the last key block. A one-lane load without `(W)` sends nothing there. What the partner loads is
     never used, so matching output bytes would not show it: this was found by reading, and the fault was not provoked (2026-12-26).
@@ -511,13 +586,22 @@ Beyond the pitfalls in the docs:
   `sync.allwr` or `{$n.dst}`. With `allrd` there the probe kernels' stores went nowhere: the output kept its fill (2026-12-26).
 - Contiguous data (`x[t][c]` over the lanes) needs one block message with a scalar pointer, not an address a lane: with the next token loaded ahead
   `conv` became 2-8 % faster at 1-4 tokens, 20 % at 64 and 6 % at 1,024. To see what a barrier costs, time the kernel on inputs that skip it.
-- 64-bit pointers save 4-5 us a dispatch, which helps short dispatches; surfaces were faster for long ones. Measure both.
+- 64-bit pointers saved 4-5 us a dispatch in one kernel, with surfaces faster for long ones; in `q8_xmx_verify` pointers lost on a lone dispatch and
+  won back to back, long ones too. Measure both, back to back as the engine records them (section 5). Such a change keeps the arguments, so it is
+  an ordinary variant.
+- `pair_jumps.py` also flags jumps that are safe: a split between pairs (`thread >> 1`, `(thread & 3) < 2`), or a count loaded through an address
+  register that once held per-thread data. Trace each report by hand; it is not yet a defect.
 
 ## 4. Prove the bits
 
     build/ze_studio studio/<kernel>/tests/<case>.yaml --kernels build/ze --variants build/studio
 
 - The `shipped` column must say `same`. Run it several times: a missing wait can fail only now and then.
+- The static checks (`check_ze_waits`, `check_ze_pointer.sh`, `check_ze_carry.sh`) print nothing when they pass: read their exit status, not
+  through `| tail`. A case without `reference:` says `exact` when the output equals the shipped kernel's, so `exact` and `same` are then one
+  comparison, not two.
+- Random inputs cannot see two swapped neighbouring `mad`s behind a 16-bit output: a wrong copy said `exact` and `same`. Give each output row
+  the terms 2^24, 1, -2^24 at chosen places (one result when in order, another when swapped), and see a deliberately wrong copy fail.
 - A check that prints nothing has not passed. A case that names a variant which is not built stops before the first line; let scripts report "nothing ran".
 - A variant that needs its input in another order shows `WRONG`, because all variants get the same input. Prove it in a small program: old kernel on the
   old order, new kernel on the repacked input, compare the bits.
@@ -538,6 +622,28 @@ Beyond the pitfalls in the docs:
   To measure one step alone, feed the kernel inputs that make everything before it exact (`studio/hc_down_prefill/compare/silu.cpp`: one live
   channel), and keep one case exact for the part that is.
 - A shortcut in the arithmetic (a dropped scaling, a clamp) needs the old kernel's bits for every float, not only for the test noise.
+  Reading a value through a one-hot matrix product is no copy: a NaN in any other row arrives, and `-0` becomes `+0`.
+- Make several wrong copies, one per kind of risk, and each must fail in every output path and mode. What the usual inputs miss:
+  - Exact equality: `lt` turned to `le` passed 360 random seeds. Use ties, draws k/8 and limits 1/2^k beside the random ones.
+  - Order of additions behind a BF16 output or an added residual: two keys swapped passed 12 tests. Use a cancellation fill (equal weights, a few
+    values of +-2^20 among values in [1,2)). Some orders never show: then say that they are proven by reading only.
+  - `dpasw`: rows 4-7 need more than 4 tokens. The odd thread's offset set to 0 was `exact` at 1 and 3 tokens.
+  - Loops that load ahead need at least 4-5 rounds, grids with passes or blocks a case above each split with a short, odd last one, and a branch on a
+    count tests at n-1, n and n+1.
+  - `mad` keeps src1's NaN payload: a `:bf` source that swaps the operand order differs only where both are NaN with different payloads.
+  - No fill gives BF16 or FP32 NaN, infinity or denormals except `bits`, by chance: list them in `words:`, and also run the wrong copy on noise, as
+    special values can hide a defect.
+- What `ze_studio` does and does not show:
+  - It exits 1 on any `WRONG`, `same` or not. Judge each variant's result line, and count the lines: a missing one is a hang or a load failure, and
+    later stages print as `kernel#2`.
+  - `same` covers only the case's `outputs:`: list every buffer the kernel writes. A `WRONG` of denormal size is often a register never written.
+  - A variant row replaces one stage at a time, so a fault that needs the variant in two stages shows nowhere.
+  - `fill: zero` inputs are not passed to the CPU reference; use `words: [0]`. A case cannot pass a buffer at an offset, as the engine does: use a
+    check program with `ZeBuffer::view`, and compare with `memcmp`.
+  - A new mode value is not a variant: the shipped kernel runs it as another mode. Compare it with what it replaces; host and binary ship together.
+- A second proof that costs no build: copy `build/ze`, swap in the `.bin`, and run the kernel's C++ tests on that folder.
+- A buffer that one kernel writes and another reads (a log, a state, a packed tile) is tested in both directions.
+- A kernel whose launch payload changed (inline data, no local ids, `group_count`) is also launched indirectly, as below for `group_count`.
 - Soak in the model: `repeat.cpp` in this folder keeps the model loaded, repeats one prompt and compares the logits' bits.
   - At least 80 rounds a length, and the old build's hash as the reference. Choose lengths that reach every path of the kernel. It needs the GPU: ask first.
   - One run a prompt, as text and `--prompt-cache` comparisons do, misses an error that comes in 1 of 30 runs. Text can stay the same while the
@@ -612,6 +718,21 @@ Beyond the pitfalls in the docs:
     not either: a bit check ran into a second session's timing that way (2026-12-26).
 - The studio resets a buffer that is input and output before every run, which leaves the caches cold: four tokens of `ple_conv_batch` took
   55-90 us there and 16 in a loop without the reset. Time short dispatches in such a loop too, as the engine's inputs were just written.
+- Read-only inputs stay in L2 between rounds, unlike the engine's weights. Put stages before the timed one: a read of 32-42 MB empties the L2, then
+  rewrite or read the input that the engine has hot. With cold weights a rejected weight prefetch won (1.48x), and another variant's gain vanished.
+  **Every stage runs its own kernel's variants too**, with the grid of your case: give such a case a `--variants` folder that holds only the timed
+  kernel, or a variant of `read_bw`, `add` or a projection is dispatched with launch values it was not built for.
+- The studio times one dispatch from idle. Back to back, with fresh weights and barriers, a ratio can change sides (`q8_xmx_verify`: 0.96x alone,
+  1.06x in a batch), and the first dispatch of a submission carries a cost of its own. For a kernel recorded once per layer, time it in a chain
+  between its real neighbours before calling a gain (`gdn_decode/scalars-late`: 1.03x alone, 1.00x in the chain).
+- Times print in steps of 1 us: repeat the stage in the case and sum for short kernels. Two copies of one binary differed by 7 % within a run, so put
+  an unchanged copy in every run and read smaller differences as noise.
+- A variant's gain can depend on how many others run in the case: confirm short shapes with the variant alone. Time probe copies apart from real ones.
+- Counters for a studio case: `studio_bench.sh` prints them where the Metrics Library is installed. `unitrace -q -g ComputeBasic` also runs on
+  `ze_studio` (rows in order: shipped, then variants by name); its clock and times for dispatches of a few ten microseconds are no evidence.
+- A reset by another session need not fail your run. After each timing or proof window run
+  `journalctl -k --since "YYYY-MM-DD HH:MM" | grep -E "Engine reset|Timedout job"` (it names program and pid) and repeat what overlapped. A loop
+  stops on a reset, on `differs` or on a missing result line, not on the exit status of a `grep`.
 - A kernel without a studio case can be timed in the engine's own recording: put the variant's `.bin` into a copy of `build/ze`, build the stage
   in a small program and sum `ZeBatch::timings()` by dispatch name. It gives the engine's shapes and real weights.
   - Keep only the one change in a folder whose step totals are compared. Two other throttled kernels left in one made a gain look like a
@@ -631,6 +752,11 @@ Beyond the pitfalls in the docs:
   1-3 us, twelve alternating pairs at 5.1 us, faster in 11.
 - Take test buffers from `ZeArena`, as the engine does. Separate buffers under 2 MB get small pages and read at 20-38 GB/s instead of 61-71. That
   gave two false results: a SIMD8 `dense_proj_q8` 1.06x faster (0.945-1.02x in truth) and a loss of 25 % for a small matrix.
+- That holds for `ze_studio` too: the first variant after shipped timed up to 5 % slower than the same binary placed later, which looked like a
+  real loss. Order them warm-up copy, new, old, new, old.
+- To sweep grids or groups in one run, copy one `.bin` into variant folders (`g4`, `g8`, ...) and give each its grid under `variants:`.
+- A host function that picks a grid often serves several kernels (`qwen4_qsa_groups`: E4M3 and FP32 scores). Time a new rule with every kernel
+  behind it, at every row count its callers send and several positions. A rule that depends on the position cannot go into a recorded grid.
 - In a program with several versions, compare only the same position in the run. With small shapes the version after one with other buffers looked up
   to 1.6x slower, even with the cache cleared in between.
 - Use fresh weights for each dispatch, as the engine does (`gdn_proj`: 30 layers of them). Repeating one matrix reads it from the cache and hides the
@@ -653,6 +779,16 @@ gain. A gain at one shape with a loss at another ships only if the engine picks 
    computes, so change it only when the result itself changes, not for another work split, grid or load order.
 2. Build with `--parallel 4` and search its output for `Error while assembling`: `ocloc` returns 0 on a rejected instruction, so the build and the
    `ze_asm` tests pass, and the kernel fails only when it is loaded. Then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
+   - The full `ctest` does not reach every kernel: the Qwen-VL GPU tests need `ZERO_BUILD_QWEN_VL_TESTS=ON` (off by default).
+   - With `ZERO_STUDIO` on, `ze_studio_case_*` runs every `studio/<kernel>/tests/*.yaml` on `build/ze`, also with `--boundary 1`, with the yaml's grid
+     and group. A new grid or group must reach every `tests/` and `bench/` case in the same step: the old grid can write out of bounds. The old
+     side stays as `shipped-<what>` with the old launch.
+   - A test there must pass for the shipped kernel. To keep the reference where the GPU uses `math.inv` and the CPU divides, choose inputs that make
+     the step exact (power-of-two block peaks), and keep a second case on noise without `reference:`. Move proofs of new paths from scratch folders into `tests/` when they ship, so that each new loop
+     runs past its ring, and check that a wrong copy fails there.
+   - A dump's `.spv` is still the compiler's code, not the edited `.asm`: another device would be rebuilt from it (section 3).
+     Remove a `.rel.text` that the new dump no longer has.
+   - Read the winner's comments against its code; they go stale when sends move.
 3. Soak the kernel in the model (section 4). If the engine changed, also compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--draft`,
    `-md <DFlash 2 folder>` with `-ctk nvfp4 -ctv nvfp4`, f32 greedy, checkpoints. First check that the old and new kernel files differ. Say
    which paths were not run.
@@ -678,7 +814,10 @@ gain. A gain at one shape with a loss at another ships only if the engine picks 
 - A dump copied from a variant: rename `.text.<name>.asm`, `.rel.text.<name>`, and the names in `sections.txt`, `.symtab` and
   both entries of `.ze_info`. From `studio/<name>/<name>.cl`, `scripts/ze_bootstrap.sh <group>/<name>` makes the folder.
 - Add `zero_ze_kernel(<name>)` and the test's `add_dependencies` in `CMakeLists.txt`, the name in the engine's load list
-  (`prefill.cpp`, `verify.cpp`) and the call. Give it a test against the kernel it stands beside.
+  (`prefill.cpp`, `verify.cpp`) and the call. Give it a test against the kernel it stands beside. Other engines list their kernels elsewhere
+  (`cmake/QwenAsr.cmake`, `qwen-asr/decoder_weights.cpp`): `grep -rn <old name> CMakeLists.txt cmake src`.
+- A copy for one phase or token count keeps the other path as dead code, with its `barrier_count` and `slm_size`: remove them by hand, then prove
+  and time again, and give the new phase a test of its own.
 
 ## 7. Record it
 
