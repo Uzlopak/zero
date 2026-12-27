@@ -237,6 +237,8 @@ Messages, fences and barriers (`studio/_opcodes/README.md`):
   the float's stride (lane `i` takes word `2i`, byte `4i`): convert int to float from a dword. The same holds for `:hf`, where a subregister offset is ignored too
   and 16 lanes repeat the first 8 (`int-to-hf` variants). A `:b`/`:ub` second source of
   `add` is read as words. Bytes into `:w`/`:d` by `mov`, and a byte first source, are right.
+- A register's even words followed by its odd words is one `mov (16|M0) :uw <- r<1;8,2>:uw`, also in place. The same with `:hf` copies
+  the register unchanged.
 - `mac :d <- :d, :d` does not hang (unlike `mul :d*:d`) and is not 32x32: `acc0 + src0 * src1[16:0]`, `src1` a 17-bit signed
   number (kernel `_opcodes/mac_dd`).
 - Hangs: LSC typed (`load_quad.tgm`, `store_quad.tgm`), `fence.ugm.*.sysrel`.

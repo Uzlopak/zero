@@ -71,6 +71,12 @@ assembler takes every form (`int-to-hf`, `int-to-hf-strided`). Byte sources of a
 `<4;2,1>` with 8 and 16 lanes (`byte-to-word`). So `dense_q5k_row` cannot replace its `mul 257`, `bfn`, `add -1024` by `mov`s
 (`studio/dense_q5k_row`).
 
+### Even then odd words of a register (`regions/variants/interleaved-words`, 2026-12-27)
+
+`mov (16|M0) :uw <- r<1;8,2>:uw` gives a register's even words in lanes 0-7 and its odd words in lanes 8-15, also onto the same
+register. So one `mov` replaces a pair of 8-lane `mov`s from `.0<2;1,0>` and `.1<2;1,0>`. With `:hf` for both, the same region is
+ignored without an error: the register comes out unchanged.
+
 ## Messages, fences and barriers (`tool/messages.cpp`)
 
 All run only when named. 2026-12-26:
