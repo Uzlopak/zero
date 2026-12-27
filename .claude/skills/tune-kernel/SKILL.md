@@ -274,9 +274,9 @@ Messages, fences and barriers (`studio/_opcodes/README.md`):
    the cases without their `variants:` blocks, run them with `--variants build/stage` and stop at the first failure. `studio_bench.sh` rebuilds every
    variant folder, so keep a half-written one outside `studio/`.
 
-Time the compiled `.cl` as a variant too, down to small token counts. A hand-written kernel that takes more tokens a group pads
-more: the `.cl` of `hc_up_mix_batch16` (16 tokens a group, the assembly 32) was 1.38x at 16 tokens and 1.07-1.13x at 32-48, and
-is now `hc_up_mix_short` (2026-12-25).
+The `.cl` in the studio is a reference implementation and nothing more (the user, 2026-12-27): do not time it as a variant.
+Time variants down to small token counts, as a kernel that takes more tokens a group pads more: a `hc_up_mix_batch16` with
+16 tokens a group beat the one with 32 by 1.38x at 16 tokens, and is now `hc_up_mix_short` (2026-12-25).
 
 Beyond the pitfalls in the docs:
 
@@ -648,9 +648,9 @@ but it must show no loss. A loss there means the new kernel does not fit the one
 gain. A gain at one shape with a loss at another ships only if the engine picks by shape.
 
 1. Keep the old `zero` with its `ze` folder for step 3. If arguments change, keep `libqwen4_ze.a` too: `repeat.cpp` records through the engine, so
-   the old side of the soak is a second program linked against the old library. Copy the variant over `shaders/<group>/<kernel>/`, update
-   `studio/<kernel>/<kernel>.cl`, and update grid and arguments in every caller and test. Compile the `.cl` and check that it gives the
-   assembly's bits.
+   the old side of the soak is a second program linked against the old library. Copy the variant over `shaders/<group>/<kernel>/` and
+   update grid and arguments in every caller and test. Leave `studio/<kernel>/<kernel>.cl` alone: it is a reference for what the kernel
+   computes, so change it only when the result itself changes, not for another work split, grid or load order.
 2. Build with `--parallel 4` and search its output for `Error while assembling`: `ocloc` returns 0 on a rejected instruction, so the build and the
    `ze_asm` tests pass, and the kernel fails only when it is loaded. Then run the full `ctest`. Leave `ZERO_STUDIO` off for it.
 3. Soak the kernel in the model (section 4). If the engine changed, also compare real-model tokens and states with one-at-a-time decoding: greedy, sampled, `--draft`,
