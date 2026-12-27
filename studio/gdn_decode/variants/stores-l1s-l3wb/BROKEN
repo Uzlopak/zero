@@ -1,0 +1,2 @@
+Takes the 8 arguments of gdn_decode before lazy state writes; the shipped kernel and the cases take 10 (log, pending).
+It last ran in these cases at commit b99de56f.

@@ -66,7 +66,7 @@ In the order I would try them. None is measured in this form.
 | 2 | `vae_attn_scores` | a third grid axis that blocks the query tiles | 2.06 GB read for 19 MB; guess about 10 ms from 31.5. Checked: two-axis grid. In `vae_attn_values` the same step shipped on 2026-12-27 (34.4 to 3.37 ms with `dpasw` and two tiles a thread) | small |
 | 3 | `sample`, mode 1 (server default, every sampled token) | own kernel: smaller SLM, load-ahead, histogram in registers | 6 passes over 248,320 logits, derived about 0.75 ms a token | medium |
 | 4 | `dense_q6k_screened` (MTP draft, on by default) | **done 2026-12-27** (`204ae55b`): 8 vocabulary rows a thread | 0.205 to 0.080 ms at 3 kept rows | done |
-| 5 | `gdn_decode` | store the 2 MB state every Nth token, replay the logged updates in registers | derived about 0.65 ms of memory time a token at N=4, less the extra arithmetic | large |
+| 5 | `gdn_decode` | **done 2026-12-27**: the state is stored every 4th token a layer, the logged updates are replayed in registers | measured: tg +1.3 % with NVFP4 KV, level with FP32 KV | done |
 | 6 | `qsa_score_e4m3_pair`, `qsa_score_e4m3` | send the 32 query loads of the setup together; shorter E4M3 decode; load ahead in the single kernel | checked: the setup loads share one token and so run one after another; about 20 % of the loop instructions removable (static count) | small to medium |
 | 7 | `attn_g8`, `attn_qsa` (FP32 KV, the CLI default) | key and value rows asked ahead | eight round trips in series a key; matters less if NVFP4 is what you run | medium |
 | 8 | `q8_xmx_verify`, `dense_q5k_verify` (MTP check) | load further ahead | one step ahead gave 1.11-1.51x before; 93 registers are free | medium |
@@ -2394,7 +2394,7 @@ All keep the bits. Sizes are derived or cited where said, else guesses.
 
 | rank | kernel | idea | why | expected size | effort | bit-exact |
 |---|---|---|---|---|---|---|
-| 1 | gdn_decode | Write the recurrent state only every Nth token; keep a log of K, decay and deltas and apply pending updates in registers | decode is memory-bound on 2.1 MB read and 2.1 MB written per layer and token | derived: N=4 saves about 0.65 ms of memory time per plain-decode token; net of the extra work unmeasured | large | yes |
+| 1 | gdn_decode | **Done 2026-12-27** (`studio/gdn_decode/README.md`). Write the recurrent state only every Nth token; keep a log of K, decay and deltas and apply pending updates in registers | decode is memory-bound on 2.1 MB read and 2.1 MB written per layer and token | derived: N=4 saves about 0.65 ms of memory time per plain-decode token; net of the extra work unmeasured | large | yes |
 | 2 | dflash2_bf16 (context ingest) | Make the token tile the fast grid dimension (`.asm:11-12` and the host grid) | a 64-row call reads `fc` (42 MB) 8 times | derived: 336 MB to 42 MB per call for `fc`; after a long prompt about 0.1 s before the first draft, unmeasured | small | yes |
 | 3 | dflash2_attn_ze | Keep 4-8 iterations of the value loop in flight (`:859-906`), then a row pointer and block loads | `context / 2` memory round trips in series per thread, loads waited at once, `r28-r97` free | up to most of 1.0 ms a step at 400 tokens, about 4x that at a full window (guess) | medium | yes |
 | 4 | dflash2_topk_ze | Replace the 16 nested `goto` levels that copy the 32-register list (`:161-904`) by a `sel` chain | nearly every SIMD8 element has a lane that inserts: about 280-420 instructions against about 80 | a few tenths of 0.7 ms a step (guess) | medium | yes |

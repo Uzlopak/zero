@@ -2,6 +2,8 @@
 #include "layers/attn_policy.hpp"
 #include "runner/prefill.hpp"
 #include "runner/prefill_scratch.hpp"
+#include "speculation/gdn_pending.hpp"
+#include "layers/gdn.hpp"
 #include "layers/ple.hpp"
 
 #include <algorithm>
@@ -48,6 +50,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
                     pair.peer==&weights || weights.experts() || pair.peer->experts()))
     return failure("invalid paired prompt graph");
   p->pair_=pair;
+  if (width==1 && Qwen4ZeGdn::lazy_heads(config.key_heads,config.value_heads)) {
+    ZERO_ASSIGN(owed,weights.pending_gdn(directory,config));
+    p->gdn_lazy_=owed;
+  }
   if (vision) {
     if (config.rope_dims!=64) return failure("unsupported vision attention configuration");
     ZERO_ASSIGN(overlay,Qwen4ZeKernel::load(context,directory,"vision_embed"));
@@ -279,7 +285,7 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   const bool part=flexible_ && !peer.size() && tokens.size() && tokens.size()<width && tokens.size()%widths.back()==0;
   if (!part && (tokens.size()!=(pair_.peer?pair_.split:width) || peer.size()!=width-tokens.size()))
     return failure("Qwen4: a prompt chunk has a fixed width");
-  if (w_.gdn_owed() || (pair_.peer && pair_.peer->gdn_owed()))
+  if ((!gdn_lazy_ && w_.gdn_owed()) || (pair_.peer && pair_.peer->gdn_owed()))
     return failure("Qwen4: unsettled delta-net state",ErrorCode::internal);
   std::memcpy(ids_.mapped(),tokens.data(),tokens.size_bytes());
   uint32_t* step=step_.data<uint32_t>();
@@ -335,6 +341,14 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     auto& half=adjacent_->halves[i];
     ZERO_CHECK(open(*half.dense,*half.sparse,*half.full,*half.merge,*half.list,adjacent_chunk,position+(i+1)*adjacent_chunk-1));
   } else ZERO_CHECK(open(*dense_gate_,*sparse_gate_,*full_gate_,*merge_gate_,*list_gate_,live_,end-1));
+  if (gdn_lazy_) gdn_lazy_->before_decode(position);
+  ZERO_CHECK(submit(position,end,profile,yield,observer));
+  if (gdn_lazy_) gdn_lazy_->decoded();
+  return {};
+}
+
+Status Qwen4ZePrefill::submit(uint32_t position,uint32_t end,ZeProfile* profile,const std::function<void()>& yield,
+                              const Observer* observer) {
   if (yield) {
     if (!midpoint_ || profile) return failure("invalid prefill layer yield",ErrorCode::internal);
     ZERO_CHECK(batches_.front().run());

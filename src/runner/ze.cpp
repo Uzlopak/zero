@@ -229,7 +229,8 @@ Status Qwen4Ze::settle() {
 }
 
 Status Qwen4Ze::step(uint32_t token, bool last, bool decode) {
-  ZERO_CHECK(settle());
+  // The trunk's gdn_decode applies what is owed by itself; without it gdn needs a settled state.
+  if (!gdn_lazy_) ZERO_CHECK(settle());
   // The trunk's embedding replaces the residual the block reads.
   ZERO_CHECK(follow(token,tokens_.size()));
   tokens_.push_back(token);
@@ -243,12 +244,14 @@ Status Qwen4Ze::step(uint32_t token, bool last, bool decode) {
   if(decode_head_gate_) {
     if(last)ZERO_CHECK(decode_head_gate_->open());else ZERO_CHECK(decode_head_gate_->close());
   }
+  if (gdn_lazy_) gdn_lazy_->before_decode(position);
   if (options_.trace) {
     ZERO_CHECK(engram_.read(rows,{rows_.data<uint8_t>(),rows_.size()}));
     for (size_t b=0;b<trunk_.size();++b) {
       ZERO_CHECK(submit(trunk_[b]));
       if (b) ZERO_CHECK(keep_residual(uint32_t(b-1)));
     }
+    if (gdn_lazy_) gdn_lazy_->decoded();
   } else {
     // Start I/O before queue submission, overlapping both its CPU setup and the layers before PLE.
     // Always drain the borrowed spans; an I/O failure still releases and finishes a submitted GPU batch.
@@ -259,6 +262,7 @@ Status Qwen4Ze::step(uint32_t token, bool last, bool decode) {
     ZERO_CHECK(launched);
     ZERO_CHECK(trunk.release());
     ZERO_CHECK(trunk.finish());
+    if (gdn_lazy_) gdn_lazy_->decoded();
     ZERO_CHECK(read);
     ZERO_CHECK(collect(trunk));
   }

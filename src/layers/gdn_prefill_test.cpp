@@ -67,9 +67,10 @@ int main(int argc,char** argv) {
     // Replay the same recorded step against changing recurrent state. Include the
     // zero-token case and the guard after the last row in both comparisons.
     auto pair_state=upload(initial), pair_out=upload(filled);
+    auto log=upload(std::vector<float>(size_t(2)*8*heads*272,0.f)), store=upload(std::vector<uint32_t>{0,0,1});
     auto single=test_value(ZeBatch::create(*context,1));
     test_ok(single.add("gdn_decode",paired.kernel,{2,heads,1},{128,1,1},
-        {x,bias,a,pair_out,pair_state,alpha,beta,step}));
+        {x,bias,a,pair_out,pair_state,alpha,beta,step,log,store}));
     test_ok(single.prepare());
     for (unsigned pass=0;pass<3;++pass) {
       if (pass) test_ok(batch.run());

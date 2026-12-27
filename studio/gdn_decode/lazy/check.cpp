@@ -1,6 +1,6 @@
-// Bits of a lazy-state gdn_decode against the shipped kernel, one layer, token by token. Not part of the build.
-// Usage: check SHIPPED_DIR LAZY_DIR [alone]
-//   SHIPPED_DIR holds gdn_decode.bin and gdn_replay.bin, LAZY_DIR a lazy gdn_decode.bin. `alone` runs one short
+// Bits of a lazy-state gdn_decode against gdn, which writes the state every token, one layer, token by token. Not part
+// of the build. Usage: check SHIPPED_DIR LAZY_DIR [alone]
+//   SHIPPED_DIR holds gdn.bin and gdn_replay.bin, LAZY_DIR a lazy gdn_decode.bin (build/ze is both). `alone` runs one short
 //   sequence first and stops: for a kernel that has not run before.
 // Checked, for every period N (the state goes to memory every Nth token) and both log halves: y of every token, the
 // state after every storing token, the state after gdn_replay settles what is owed, a verify pass (gdn_replay) that
@@ -69,7 +69,7 @@ struct Sim {
   }
   void reference(uint32_t t) {
     const Token& tok=tokens[t];
-    run(ref,"gdn_decode",{tok.x,dt,a,ref_y,ref_state,tok.alpha,tok.beta,step},2);
+    run(ref,"gdn",{tok.x,dt,a,ref_y,ref_state,tok.alpha,tok.beta,step,ZeArg::u32(H),ZeArg::u32(K)},2);
   }
   // One token of each; the lazy one stores its state when `period` tokens are owed with this one.
   void decode(uint32_t t,uint32_t period,const std::string& what) {
@@ -105,7 +105,7 @@ int main(int argc,char** argv) {
   const bool alone=argc>3;
   auto context=test_value(ZeContext::create());
   auto& c=*context;
-  const auto ref=test_value(Qwen4ZeKernel::load(c,argv[1],"gdn_decode"));
+  const auto ref=test_value(Qwen4ZeKernel::load(c,argv[1],"gdn"));
   const auto replay=test_value(Qwen4ZeKernel::load(c,argv[1],"gdn_replay"));
   const auto lazy=test_value(Qwen4ZeKernel::load(c,argv[2],"gdn_decode"));
   std::mt19937 rng(11);

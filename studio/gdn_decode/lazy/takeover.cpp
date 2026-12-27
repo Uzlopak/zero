@@ -18,7 +18,7 @@ int main(int argc,char** argv) {
   constexpr size_t state_floats=size_t(rows)*W,x_floats=(2*K+H)*W,log_floats=2*8*H*272;
   auto context=test_value(ZeContext::create());
   auto& c=*context;
-  const auto ref=test_value(Qwen4ZeKernel::load(c,argv[1],"gdn_decode"));
+  const auto ref=test_value(Qwen4ZeKernel::load(c,argv[1],"gdn"));
   const auto replay=test_value(Qwen4ZeKernel::load(c,argv[1],"gdn_replay"));
   const auto lazy=test_value(Qwen4ZeKernel::load(c,argv[2],"gdn_decode"));
   std::mt19937 rng(23);
@@ -61,7 +61,7 @@ int main(int argc,char** argv) {
     upload(beta,betas[t]);
     set(step,39,1,0);
     // The step buffer is {position, count}: set() writes words 0..2.
-    run(ref,"gdn_decode",{x,dt,a,ref_y,ref_state,alpha,beta,step});
+    run(ref,"gdn",{x,dt,a,ref_y,ref_state,alpha,beta,step,ZeArg::u32(H),ZeArg::u32(K)});
   };
   int rounds=0;
   std::from_chars(argv[3],argv[3]+std::strlen(argv[3]),rounds);

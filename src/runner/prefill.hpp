@@ -144,6 +144,8 @@ class Qwen4ZePrefill {
   // Any multiple of eight tokens up to the width: the host sets every dispatch's group count before a run.
   bool flexible() const { return flexible_; }
   uint32_t live() const { return live_; }  // rows of the last run
+  // The one-token graph applies the delta-net records still owed by itself (gdn_pending.hpp): no settle() before it.
+  bool lazy_state() const { return gdn_lazy_!=nullptr; }
   // Device address of token t's residual after the last run(), hidden * streams floats.
   const void* residual(uint32_t t) const;
   const ZeBuffer& residuals() const { return *buffers_.at("residual"); }
@@ -163,11 +165,14 @@ class Qwen4ZePrefill {
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer, uint32_t layers, Qwen4ZeVerify* pending=nullptr,
                                     PrefillHalf* half=nullptr);
   [[nodiscard]] Status record_adjacent(ZeBatch&,uint32_t layer,uint32_t layers);
+  // The submission part of run(), whose tokens end before `end`.
+  [[nodiscard]] Status submit(uint32_t position,uint32_t end,ZeProfile*,const std::function<void()>& yield,const Observer*);
   ZeContext& context_;
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;
   const Qwen4ZeTaps* taps_=nullptr;
   const VisionBuffers* vision_=nullptr;
+  GdnPending* gdn_lazy_=nullptr;  // set in the width 1 graph, see lazy_state()
   Pair pair_{};
   [[nodiscard]] Status pair_attention(ZeBatch&,const std::string&,const ZeBuffer&,const ZeBuffer&,
                                       const ZeBuffer&,const ZeBuffer&);

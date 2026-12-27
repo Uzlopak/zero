@@ -73,8 +73,22 @@ kernels:
         addrmode:        stateless
         addrspace:       global
         access_type:     readonly
-      - arg_type:        const_base
+      - arg_type:        arg_bypointer
         offset:          64
+        size:            8
+        arg_index:       8
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          72
+        size:            8
+        arg_index:       9
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readonly
+      - arg_type:        const_base
+        offset:          80
         size:            8
   - name:            Intel_Symbol_Table_Void_Program
     execution_env:
@@ -134,6 +148,18 @@ kernels_misc_info:
         type_qualifiers: const
       - index:           7
         name:            step
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'uint*;8'
+        type_qualifiers: const
+      - index:           8
+        name:            log
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float*;8'
+        type_qualifiers: NONE
+      - index:           9
+        name:            pending
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'uint*;8'

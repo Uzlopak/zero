@@ -7,6 +7,7 @@
 #include "runner/shared.hpp"
 #include "runner/model_sampler.hpp"
 #include "runner/sampling.hpp"
+#include "speculation/gdn_pending.hpp"
 #include <iostream>
 
 namespace zero {
@@ -55,9 +56,15 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(norm,w.plain(p+"ssm_norm.weight",GgufType::F32,1,c_.state_size));
     ZERO_ASSIGN(history,w.state(p+"history",size_t(channels)*(c_.conv_taps-1)*4));
     ZERO_ASSIGN(memory,w.state(p+"memory",size_t(c_.value_heads)*c_.state_size*c_.state_size*4));
+    std::optional<Qwen4ZeGdn::Lazy> lazy;
+    if (gdn_lazy_) {
+      ZERO_ASSIGN(args,gdn_lazy_->lazy(p,{dt,a,memory}));
+      lazy.emplace(Qwen4ZeGdn::Lazy{args.log,args.pending});
+    }
     return gdn_->record(batch,{c_.hidden,c_.key_heads,c_.value_heads},*s.mixed,project_residual?*s.residual:*s.block,
         {*qkv,*rates.words,*rates.scales,*out.words,*out.scales,*conv,*dt,*a,*norm},{*history,*memory},
-        {*s.projected,*s.rates,*s.conv,*s.delta,*s.gated},step_,project_residual?s.low:nullptr);
+        {*s.projected,*s.rates,*s.conv,*s.delta,*s.gated},step_,project_residual?s.low:nullptr,
+        lazy?&*lazy:nullptr);
   };
   const auto attention=[&]()->Status {
     const uint32_t d=c_.head_dim;
@@ -166,6 +173,10 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   phase.emplace("Load kernels and record graphs");
   ZERO_ASSIGN(hc,Qwen4ZeHc::create(ze,directory)); hc_.emplace(std::move(hc));
   ZERO_ASSIGN(gdn,Qwen4ZeGdn::create(ze,directory)); gdn_.emplace(std::move(gdn));
+  if (Qwen4ZeGdn::lazy_heads(c_.key_heads,c_.value_heads)) {
+    ZERO_ASSIGN(owed,weights_->pending_gdn(directory,c_));
+    gdn_lazy_=owed;
+  }
   ZERO_ASSIGN(attn,Qwen4ZeAttn::create(ze,directory,options_.nvfp4_kv)); attn_.emplace(std::move(attn));
   ZERO_ASSIGN(moe,Qwen4ZeMoe::create(ze,directory)); moe_.emplace(std::move(moe));
   ZERO_ASSIGN(ple,Qwen4ZePle::create(ze,directory,engram_.type())); ple_.emplace(std::move(ple));

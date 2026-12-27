@@ -21,7 +21,8 @@ int main(int argc,char** argv) {
   const auto x=upload(qwen4_test_noise(rng,channels,0.12f)), bias=upload(std::vector<float>(heads,0.5f)),
              a=upload(std::vector<float>(heads,-0.3f)), alpha=upload(qwen4_test_noise(rng,heads,2.f)),
              beta=upload(qwen4_test_noise(rng,heads,2.f)), step=upload(std::vector<uint32_t>{31,1,0,0}),
-             pending=upload(std::vector<uint32_t>{0,0}), log=upload(std::vector<float>(size_t(2)*8*heads*272,0.f));
+             pending=upload(std::vector<uint32_t>{0,0}), log=upload(std::vector<float>(size_t(2)*8*heads*272,0.f)),
+             store=upload(std::vector<uint32_t>{0,0,1});
   const auto normal=test_value(ZeBuffer::create(*ze,bytes,ZeMemory::device));
   // Before, inside and after the middle head's rows.
   for (const size_t below:{size_t(256),ZeBoundaryMemory::middle(bytes),bytes/2+17*512+256}) {
@@ -39,7 +40,7 @@ int main(int argc,char** argv) {
         if (name=="gdn_replay") test_ok(batch.add(name,kernel.kernel,{2,heads,1},{128,1,1},
             {x,bias,a,out,state,alpha,beta,log,step,pending,u(heads),u(keys)}));
         else if (name=="gdn_decode") test_ok(batch.add(name,kernel.kernel,{2,heads,1},{128,1,1},
-            {x,bias,a,out,state,alpha,beta,step}));
+            {x,bias,a,out,state,alpha,beta,step,log,store}));
         else test_ok(batch.add(name,kernel.kernel,{2,heads,1},{128,1,1},
             {x,bias,a,out,state,alpha,beta,step,u(heads),u(keys)}));
         test_ok(batch.prepare());

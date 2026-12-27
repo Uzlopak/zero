@@ -342,8 +342,8 @@ class Qwen4Ze {
   [[nodiscard]] Status prefill_impl(std::span<const uint32_t>,size_t following,bool select_last,bool decode=false,
                                     const std::function<void()>& yield={});
   [[nodiscard]] Status exact_prefix(std::span<const uint32_t>,bool select_last=false);
-  // Puts the delta-net tokens of the last speculative round into the state (gdn_pending.hpp), before anything but the
-  // next round reads it.
+  // Puts the delta-net tokens still owed by a speculative round or by one-token decoding into the state
+  // (gdn_pending.hpp), before anything but those two reads it.
   [[nodiscard]] Status settle();
   [[nodiscard]] Status step(uint32_t token, bool last, bool decode=false);
   [[nodiscard]] Status chunk(Qwen4ZePrefill&,std::span<const uint32_t> tokens,
@@ -384,6 +384,7 @@ class Qwen4Ze {
   bool penalized_=false;
   std::optional<Qwen4ZeHc> hc_;
   std::optional<Qwen4ZeGdn> gdn_;
+  GdnPending* gdn_lazy_=nullptr;  // owned by weights_; set when the trunk's delta nets are gdn_decode
   std::optional<Qwen4ZeAttn> attn_;
   std::optional<Qwen4ZeMoe> moe_;
   std::optional<Qwen4ZePle> ple_;

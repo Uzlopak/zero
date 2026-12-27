@@ -1,6 +1,7 @@
 # gdn_decode
 
-One token. Ships `rows4-a64` (2026-12-23), see "Rows a thread". The softplus is log1p(e) = log(w) * e / (w - 1) with w = 1 + e, which keeps the digits `log(1 + e^x)` loses for very
+One token. Ships `lazy/two-ahead-log-uncached` (2026-12-27): `rows4-a64` with the state written only every 4th token a
+layer, see "Lazy state writes". The softplus is log1p(e) = log(w) * e / (w - 1) with w = 1 + e, which keeps the digits `log(1 + e^x)` loses for very
 negative x. At ssm_a -237 the decay error falls from 1.3e-5 to
 3.1e-6 (`tests/gdn_decode_softplus.yaml`). Its bits must match `gdn`, `gdn_replay` and `gdn_prefill`.
 
@@ -86,9 +87,9 @@ and state), then the same `gdn_decode` calls back to back. 60 rounds, 2026-12-27
 
 The lazy kernel is `lazy/two-ahead-log-uncached`. So the gain stays between the other kernels.
 
-## Lazy state writes (2026-12-27, built and measured, not shipped: needs the host)
+## Lazy state writes (2026-12-27, shipped)
 
-`lazy/`: the state goes to memory every Nth token. In between, K (128 floats), the deltas and the decay of each token go to
+`lazy/` (shipped: `two-ahead-log-uncached`): the state goes to memory every Nth token. In between, K (128 floats), the deltas and the decay of each token go to
 a log, and the next token applies the logged records to the state in registers before its own, in the same FP32 operations
 in the same order, so the bits are the same. The log is `gdn_replay`'s format, so `gdn_replay` settles the state (step of
 0 tokens) and a verify pass takes over with records owed, without a settle first.
@@ -127,32 +128,41 @@ Bits, both directions, on the fixed kernels:
 
 `one-record`, `two-ahead` and `two-ahead-log-uncached` pass both.
 
-### What the host would need
+### In the engine
 
-No model run or `zero bench` was done. Which recording plain decode uses (`forward` → `prefill_impl`, `ze.hpp:151`):
-- with `-ctk nvfp4` (batched, all layers: `packed_trunk`, `ze.hpp:256`): `exact_rows` (`prompt.cpp:117`) → `chunk()` with the
-  one-token prefill recording, not `step()`;
-- with f32, the CLI default: `exact_rows` → `step()`;
-- with images, either KV type: `vision_prefill` (`vision.cpp`) → `chunk()` with a one-token graph of `vision_graphs_`.
+`GdnPending` (`speculation/gdn_pending.hpp`) keeps one {owed, half, store} a layer. `before_decode` sets `store` when
+`owed + 1 >= period` (4) or `(position + slot) % period == 0`, so that the layers take turns; `decoded` counts. Both
+one-token recordings bind it: the trunk of `step()` (f32, the CLI default) and the one-token prefill graph (`-ctk nvfp4`,
+images). Neither settles first; every other reader of the state still calls `settle()`, and what replaces the state calls
+`discard()`. Head counts other than 16/32 run `gdn` and write every token.
 
-So:
-1. The one-token prefill recordings (`prefill_record.cpp:287`, `gdn_dispatch(1)` is `gdn_decode`) bind `log` and `pending`.
-2. `chunk()` (`prompt.cpp:10`) does not settle for a one-token graph; other widths still must. The guard in
-   `Qwen4ZePrefill::run` (`prefill.cpp:282`) lets width 1 through.
-3. `step()` (`ze.cpp:232`) stops settling on the 16/32-head path (`layers/gdn.cpp:69`, bound to `log` and `pending` there).
-   Other head counts run `gdn`, which needs a settled state.
-4. One `pending` word a layer. `GdnPending` has one `word_` for all layers; `add()` (which verify, joint and settle all go
-   through) binds the layer's, and `accept`, `passed`, `discard` and `owed` cover all layers.
-5. `GdnPending`, the logs and the words exist when the decode recordings are made. Today `pending_gdn()` creates it with the
-   first verify graph (`verify.cpp:49`, `verify_joint.cpp:26`).
-6. The host stores when `owed+1 >= N` or `(position+layer) % N == 0`, with N at most 9, and counts `owed` (0 after a store).
-   The second term staggers the layers, also after `accept()` has given all of them the same count. The kernel checks
-   nothing: `owed` = 8 with `store` = 0 writes record 8 past its half (into the other half, or past the buffer).
-7. The existing `settle()` callers (`paired_prompt.cpp:33`, `vision.cpp:72`, `state.cpp:157` in `capture`,
-   `verify_run.cpp:45`) and `discard()` callers (`clear_sequence_metadata`, `restore_vision`) then cover the lazy state.
-8. `src/ze/boundary_test.cpp:41` and `src/layers/gdn_prefill_test.cpp:71` pass 8 arguments to `gdn_decode`.
+Period 4 takes most of the gain (1.47x for 30 layers in `chain.cpp`; 9, the most the log holds, 1.53x). A verify pass that
+left more than 3 tokens owed makes the next decode token store.
 
-Then measure tg with both KV types.
+The old kernel is `variants/shipped-eager-state`. It and the other 8-argument variants have `BROKEN` files, as a case gives
+every variant the same arguments. The cases pass an empty log and `pending = {0, 0, 1}`, and the CPU reference covers that
+alone. The records are covered by `lazy/check.cpp`, `lazy/takeover.cpp` (both now against `gdn`: `check ZE ZE` with
+`build/ze` twice) and the ctest `qwen4_ze_gdn_lazy` (`GdnPending` over three layers against `gdn`: decode, settle, a
+verify pass at 1 to 5 tokens owed, discard).
+
+### In the model (2026-12-27)
+
+Old is the build of `b99de56f`. Bits, all the same: prompt logits (80 rounds at 57 and 1,144 tokens), logits of prompt and
+40 greedy steps (40 rounds at both lengths, both KV types), saved states, generated tokens (plain and MTP, greedy and
+sampled, both KV types, 2,048 a combination), DFlash 2, ngram, and prompt cache files after an answer, byte for byte.
+
+`zero bench -n 128 -r 5`, unprofiled, tg128 in tokens/s:
+
+| | old | new |
+|---|---|---|
+| NVFP4 KV, `-p 64`, four pairs, order swapped | 23.09, 23.17, 23.06, 23.12 | 23.36, 23.42, 23.46, 23.40 (+1.3 %) |
+| NVFP4 KV, `-p 1024` | 23.25 | 22.99 (disturbed: pp, which did not change, fell too) |
+| FP32 KV, `-p 64` | 22.17, 22.02 (spread 21.6-22.3), 22.27 | 22.29, 22.35, 22.29 |
+| FP32 KV, `-p 1024` | 22.26 | 22.26 |
+| MTP decode, code prompt | 45.8 (45.7-45.9) | 46.2 (46.0-46.3) |
+| MTP decode, prose prompt | 26.34 | 26.30 |
+
+With FP32 KV the clean pairs show at most 0.5 %, not explained: per-kernel times in the model were not taken.
 
 ## Loads, cache settings (2026-12-27)
 

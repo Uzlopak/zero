@@ -20,7 +20,7 @@ Result<Qwen4ZeGdn> Qwen4ZeGdn::create(ZeContext& context, const std::string& dir
 
 Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuffer& x, const ZeBuffer& y,
                           const Weights& w, const State& state, const Scratch& t, const ZeBuffer& step,
-                          const ZeBuffer* low) const {
+                          const ZeBuffer* low, const Lazy* lazy) const {
   // Everything is checked here, so a refused call leaves the batch as it was. A layer has at most
   // 4 * value_heads heads of 128.
   if (!s.key_heads || !s.value_heads || s.value_heads>UINT32_MAX/(4*width) || s.value_heads%s.key_heads ||
@@ -47,7 +47,7 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
         w.out_words.size()>UINT32_MAX || w.out_scales.size()>UINT32_MAX)
       return failure("Qwen4: invalid fused GDN residual projection");
   }
-  const bool paired_heads=s.key_heads==16 && s.value_heads==32;
+  const bool paired_heads=lazy_heads(s.key_heads,s.value_heads);
   // Eight SIMD8 rows per group. The first 64 rows project Q8 rates, then 12288 Q5_K rows
   // project Q, K, V and gate. All six surfaces use 32-bit offsets.
   if (paired_heads && s.hidden==2048 && x.size()<=UINT32_MAX && w.qkv_gate.size()<=UINT32_MAX &&
@@ -66,10 +66,10 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
   ZERO_CHECK(batch.add("gdn_conv",kernel(conv),{heads,1,1},group,
       {t.projected,w.conv,t.mixed,state.history,step,ZeArg::u32(heads),ZeArg::u32(2*s.key_heads),ZeArg::u32(0)}));
   const ZeArg alpha(t.beta_alpha,s.value_heads*sizeof(float));
-  if (paired_heads) {
+  if (paired_heads && lazy) {
     // Sixteen SIMD8 subgroups advance four adjacent state rows each.
     ZERO_CHECK(batch.add("gdn_decode",kernel(paired),{width/64,s.value_heads,1},group,
-        {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,step}));
+        {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,step,lazy->log,lazy->pending}));
   } else {
     ZERO_CHECK(batch.add("gdn",kernel(update),{width/64,s.value_heads,1},group,
         {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,step,

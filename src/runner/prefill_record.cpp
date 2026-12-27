@@ -4,6 +4,7 @@
 #include "runner/prefill.hpp"
 #include "runner/hc_prefill.hpp"
 #include "runner/prefill_scratch.hpp"
+#include "speculation/gdn_pending.hpp"
 #include "layers/moe.hpp"
 #include "layers/dense.hpp"
 #include <bit>
@@ -284,6 +285,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
           u(2*c_.key_heads),u(pending?2:0)}));
       if (pending) {
         ZERO_CHECK(pending->defer_gdn(batch,p,*input,*mixed,*alpha,*history,*memory,*dt,*a));
+      } else if (gdn_lazy_) {
+        ZERO_ASSIGN(lazy,gdn_lazy_->lazy(p,{dt,a,memory}));
+        ZERO_CHECK(add(gdn_dispatch(1).kernel,{gdn_dispatch(1).groups_per_head,vh,1},128,{*mixed,*dt,*a,buffer("delta"),
+            *memory,*alpha,buffer("beta"),chunk,lazy.log,lazy.pending}));
       } else if (const auto gdn=gdn_dispatch(half?adjacent_chunk:width); kernels_.contains(gdn.kernel)) {
         ZERO_CHECK(add(gdn.kernel,{gdn.groups_per_head,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,
             *alpha,buffer("beta"),chunk}));
