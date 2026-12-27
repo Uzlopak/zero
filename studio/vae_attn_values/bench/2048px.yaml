@@ -1,0 +1,17 @@
+# The VAE's attention of a 2048x2048 picture: 16384 tokens of 1152 channels. Compared with the shipped bytes.
+name: vae_attn_values-2048px
+elements: 18874368
+buffers:
+  p: {bytes: 536870912, fill: fp16_low}
+  v: {bytes: 37748736, fill: fp16}
+  y: {bytes: 38937600}
+stages:
+  - kernel: vae_attn_values
+    grid: [32, 36, 64]
+    group: [16, 1, 1]
+    args: [p, v, y, 1024, 72, 128, 128, 9360, 130]
+    variants:
+      shipped-simd8: {grid: [2048, 72, 1], group: [8, 1, 1]}
+      tile-blocks: {grid: [32, 72, 64], group: [8, 1, 1]}
+      dpasw-pairs: {grid: [2048, 36, 1], group: [16, 1, 1]}
+outputs: [y]

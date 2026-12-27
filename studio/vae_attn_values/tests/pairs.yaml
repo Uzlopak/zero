@@ -1,4 +1,4 @@
-# An odd number of channel groups for the two-thread groups (dpasw-pairs): the last group is done twice. Compared with
+# An odd number of channel groups for the two-thread groups: the last group is done twice. Compared with
 # the shipped bytes.
 name: vae_attn_values-pairs
 buffers:
@@ -7,9 +7,11 @@ buffers:
   y: {bytes: 16320}
 stages:
   - kernel: vae_attn_values
-    grid: [6, 3, 1]
-    group: [8, 1, 1]
+    grid: [2, 2, 3]
+    group: [16, 1, 1]
     args: [p, v, y, 3, 3, 16, 13, 34, 170]
     variants:
+      shipped-simd8: {grid: [6, 3, 1], group: [8, 1, 1]}
+      tile-blocks: {grid: [2, 3, 3], group: [8, 1, 1]}
       dpasw-pairs: {grid: [6, 2, 1], group: [16, 1, 1]}
 outputs: [y]

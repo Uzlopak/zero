@@ -32,7 +32,6 @@ The cheapest gains. Each still needs the shapes the engine uses, a bit check and
 
 | Kernel | Variant | Measured | Open | Checked |
 |---|---|---|---|---|
-| `vae_attn_values` | `dpasw-pairs` | **1.93x** (34.4 to 17.8 ms) | only 1024x1024 timed; half the groups along y | yes |
 | `vl_resize`, `vl_resize_patch`, `vl_patch_input` | `simd16`, `sg16`, `sg16` | **1.69x, 1.33x, 1.23x** on the 1 GB cases | engine shapes; images only | yes |
 | `vl_mlp_down` | `rows-pass16-dpasw-ahead` | 1.23x at 1,024, 1.26x at 4,096 patches, **0.75x at 32** | the engine would have to pick by size | |
 | `dflash2_conv_ze` | `simd16` | 1.28-1.33x | time it at 8 rows | |
@@ -64,7 +63,7 @@ In the order I would try them. None is measured in this form.
 | # | Kernel | Idea | Why it might be large | Effort |
 |---|---|---|---|---|
 | 1 | `attn_qsa_nvfp4` (NVFP4 decode, MTP check, short pieces) | ask for the next values before summing | the same change gave `attn_g8_nvfp4` 1.26-1.58x; checked: each load is waited at once | medium |
-| 2 | `vae_attn_values`, `vae_attn_scores` | a third grid axis that blocks the query tiles | 2.4 GB read for 43 MB and 2.06 GB for 19 MB; guess about 10 ms each from 34.4 and 31.5. Checked: two-axis grid. It attacks the same re-reads as `dpasw-pairs`, so the gains do not multiply | small |
+| 2 | `vae_attn_scores` | a third grid axis that blocks the query tiles | 2.06 GB read for 19 MB; guess about 10 ms from 31.5. Checked: two-axis grid. In `vae_attn_values` the same step shipped on 2026-12-27 (34.4 to 3.37 ms with `dpasw` and two tiles a thread) | small |
 | 3 | `sample`, mode 1 (server default, every sampled token) | own kernel: smaller SLM, load-ahead, histogram in registers | 6 passes over 248,320 logits, derived about 0.75 ms a token | medium |
 | 4 | `dense_q6k_screened` (MTP draft, on by default) | 8 vocabulary rows a thread, not 1 | checked: one thread per row, about 248,000 a draft head, mostly to store `-inf` | medium |
 | 5 | `gdn_decode` | store the 2 MB state every Nth token, replay the logged updates in registers | derived about 0.65 ms of memory time a token at N=4, less the extra arithmetic | large |
@@ -3648,7 +3647,7 @@ Sizes marked "guess" or "derived" are not measurements.
 
 | Rank | Kernel | Idea | Why | Expected size | Effort | Bit-exact |
 |---:|---|---|---|---|---|---|
-| 1 | `vae_attn_values` | Block the query tiles with a third grid axis | `p` is re-read for every channel group: 2.4 GB for 43 MB of data | Measured 34.4 ms now; guess about 10 | small | yes |
+| 1 | `vae_attn_values` | **Shipped 2026-12-27**: tile blocks, `dpasw`, two tiles a thread | `p` was re-read for every channel group: 2.4 GB for 43 MB of data | 34.4 to 3.37 ms measured | done | yes |
 | 2 | `vae_attn_scores` | The same for the query tiles | 2.06 GB read for 19 MB | Measured 31.5 ms now; guess about 10 | small | yes |
 | 3 | `asr_decoder_linear` (prefill) | Row tiles as the fastest grid axis | All weights (30 MB a layer) re-read every 16 rows | Guess 4.9 to 2.5 ms a layer at 158 positions | small | yes |
 | 4 | `asr_decoder_attention` value loop | 8 or 16 keys a time, block loads sent ahead | One key and two serial round trips an iteration | Unmeasured; grows with prompt length | small | yes |
@@ -3828,6 +3827,10 @@ Findings:
 1. asm 54-86 and 89-112: each pair of `mov(8)` writes two halves of one register and can be one `mov(16)`, as commit 0c9a65bf did elsewhere. Saves about 24 instructions of about 90 per thread; the kernel is at the memory limit (66-69 GB/s, README), so no time gain is expected. Bit-exact, small.
 
 #### vae_attn_values
+
+**Shipped 2026-12-27** (`studio/vae_attn_values/README.md`): tile blocks, `dpasw` and two query tiles a thread, 34.4 to
+3.37 ms at 1024x1024. Findings 1 to 3 are done (only the values are loaded ahead, up to 224 key groups, or 384 with blocks of 12 tiles or more; where the rows in use do not fit the 8 MB L2, loading ahead reads more). The text
+below is about the kernel before.
 
 Runs: VAE decoder middle attention, grid (512 query tiles, 72 channel groups) at 1024x1024.
 

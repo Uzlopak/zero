@@ -1,0 +1,17 @@
+# 289 key groups: one more than the kernel loads ahead for, so it takes its other loop. 578 query tiles of a 16-wide
+# picture, 3 channel groups. Compared with the shipped bytes.
+name: vae_attn_values-many-key-groups
+buffers:
+  p: {bytes: 42755072, fill: fp16_low}
+  v: {bytes: 443904, fill: fp16}
+  y: {bytes: 502848}
+stages:
+  - kernel: vae_attn_values
+    grid: [17, 2, 34]
+    group: [16, 1, 1]
+    args: [p, v, y, 289, 3, 16, 13, 54, 18]
+    variants:
+      shipped-simd8: {grid: [578, 3, 1], group: [8, 1, 1]}
+      tile-blocks: {grid: [17, 3, 34], group: [8, 1, 1]}
+      dpasw-pairs: {grid: [578, 2, 1], group: [16, 1, 1]}
+outputs: [y]

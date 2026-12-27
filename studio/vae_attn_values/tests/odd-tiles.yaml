@@ -1,0 +1,17 @@
+# An odd number of query tiles (15) for threads that take two: the last tile is done twice. 8 key groups. Compared with
+# the shipped bytes.
+name: vae_attn_values-odd-tiles
+buffers:
+  p: {bytes: 30720, fill: fp16_low}
+  v: {bytes: 12288, fill: fp16}
+  y: {bytes: 17472}
+stages:
+  - kernel: vae_attn_values
+    grid: [5, 2, 3]
+    group: [16, 1, 1]
+    args: [p, v, y, 8, 3, 24, 18, 78, 26]
+    variants:
+      shipped-simd8: {grid: [15, 3, 1], group: [8, 1, 1]}
+      tile-blocks: {grid: [5, 3, 3], group: [8, 1, 1]}
+      dpasw-pairs: {grid: [15, 2, 1], group: [16, 1, 1]}
+outputs: [y]

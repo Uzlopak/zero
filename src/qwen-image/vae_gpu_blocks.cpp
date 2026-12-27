@@ -151,9 +151,13 @@ Status VaeRecorder::attend(std::span<const float> gamma, const Conv& to_qkv, con
       {*score,*p,ZeArg::u32(tokens),ZeArg::u32(wide),ZeArg::u32(shape.width)}));
   ZERO_CHECK(release(score));
   ZERO_ASSIGN(mixed,acquire(shape,2));
-  ZERO_CHECK(dispatch("vae_attn_values",values,{tiles,groups,1},
+  // Two threads a group take two channel groups and, each, two query tiles. The kernel counts the tiles as grid x times
+  // grid z, so the block width must divide them; 32 keeps a block's weights in the cache.
+  uint32_t block=std::min(tiles,32u);
+  while (tiles%block) --block;
+  ZERO_CHECK(dispatch("vae_attn_values",values,{block,(groups+1)/2,tiles/block},
       {*p,*value,*mixed,ZeArg::u32(key_groups),ZeArg::u32(groups),ZeArg::u32(wide),ZeArg::u32(shape.width),
-       ZeArg::u32(shape.stride()),ZeArg::u32(uint32_t(shape.plane()))}));
+       ZeArg::u32(shape.stride()),ZeArg::u32(uint32_t(shape.plane()))},16));
   ZERO_CHECK(convolve("attention.projection",projection,*mixed,shape,x,true));
   ZERO_CHECK(release(mixed));
   return {};
