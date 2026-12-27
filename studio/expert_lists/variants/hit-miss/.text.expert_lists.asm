@@ -45,6 +45,8 @@ L360:
         add (8|M0)               r67.1<2>:ud   r66.0<1;1,0>:ud   r4.3<0;1,0>:ud   {A@1}
         mov (8|M0)               r67.0<2>:ud   r65.0<1;1,0>:ud                 {A@1}
         send.ugm (8|M0)          null     r67     r11:1   0x0            0x04000584           {A@1,$13} // wr:2+1, rd:0; store.ugm.d32.a64
+// The addresses of that store are r67 and r68 (lanes 4-7): wait until it has read them before r68 is reused.
+        sync.nop                             null                             {$13.src}
         add (8|M0)               r68.0<1>:ud   r64.0<1;1,0>:ud   r63.0<1;1,0>:ud   {A@1}
         addc (8|M0)              r69.0<1>:ud   r68.0<1;1,0>:ud   r4.2<0;1,0>:ud   {AccWrEn,A@1}
         mov (8|M0)               r70.0<1>:ud   acc0.0<1;1,0>:ud                 {A@1}
