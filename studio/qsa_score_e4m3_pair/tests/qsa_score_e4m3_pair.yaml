@@ -1,0 +1,19 @@
+# Small, for ctest: three rows that select (512 blocks is the budget), one group of threads each.
+name: qsa_score_e4m3_pair
+buffers:
+  q: {bytes: 6144, fill: noise}
+  pooled: {bytes: 1048576, fill: bits}
+  scores: {bytes: 98304}
+  steps: {bytes: 48, words: [2050, 0, 0, 0, 2051, 0, 0, 0, 2052, 0, 0, 0]}
+stages:
+  - kernel: qsa_score_e4m3_pair
+    grid: [8, 1, 2]
+    group: [128, 1, 1]
+    args: [q, pooled, scores, steps, 512, 8192, 3]
+    variants:
+      shipped-scratch-word-moves: {grid: [8, 1, 2], group: [128, 1, 1]}
+      shipped-serial-sums: {grid: [8, 1, 2], group: [128, 1, 1]}
+      load-ahead: {grid: [8, 1, 2], group: [128, 1, 1]}
+      interleaved-chains: {grid: [8, 1, 2], group: [128, 1, 1]}
+      direct-results: {grid: [8, 1, 2], group: [128, 1, 1]}
+outputs: [scores]
