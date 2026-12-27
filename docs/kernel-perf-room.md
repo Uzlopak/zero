@@ -40,7 +40,7 @@ The cheapest gains. Each still needs the shapes the engine uses, a bit check and
 | `q16_pack` | `rows1` when m <= 8 | 1.03-1.10x of those dispatches | host picks by row count | |
 | `screen_pair` | `unroll2` | 1.057x | size check; joint drafting only | |
 | `vision_embed`, `add`, `tap_copy` | `vec4`, `block8`/`load256`, `vec4` | 1.07x, 1.05x, 1.037x | small cases | |
-| `dense_q6k_m8` | `rows2` | 1.023x, about 0.13 ms a head call | rebase on the atomic `best` | |
+| `dense_q6k_m8` | `rows2` | 1.023x, about 0.13 ms a head call (against the kernel before the atomic `best`) | **To be reviewed** (2026-12-27): `rows2` and `block4` do not write `best`, which `head_choice` reads, and the studio cases compare only the logits. Do not ship as they are. A port needs a rewrite: all 128 registers are named, and 8 tokens of 2 rows must stay live; expected gain in the model about 0.2 % with MTP at most | |
 | `moe_q4k_f16` | `write-back-stores` | 1.7-2 % at 2,048 tokens, nothing below 1,024 | rebase | |
 | `moe_iq4xs_joint` | `gather16` | 1.010x on an older kernel | port and time again | |
 
@@ -65,7 +65,7 @@ In the order I would try them. None is measured in this form.
 | 1 | `attn_qsa_nvfp4` (NVFP4 decode, MTP check, short pieces) | ask for the next values before summing | the same change gave `attn_g8_nvfp4` 1.26-1.58x; checked: each load is waited at once | medium |
 | 2 | `vae_attn_scores` | a third grid axis that blocks the query tiles | 2.06 GB read for 19 MB; guess about 10 ms from 31.5. Checked: two-axis grid. In `vae_attn_values` the same step shipped on 2026-12-27 (34.4 to 3.37 ms with `dpasw` and two tiles a thread) | small |
 | 3 | `sample`, mode 1 (server default, every sampled token) | own kernel: smaller SLM, load-ahead, histogram in registers | 6 passes over 248,320 logits, derived about 0.75 ms a token | medium |
-| 4 | `dense_q6k_screened` (MTP draft, on by default) | 8 vocabulary rows a thread, not 1 | checked: one thread per row, about 248,000 a draft head, mostly to store `-inf` | medium |
+| 4 | `dense_q6k_screened` (MTP draft, on by default) | **done 2026-12-27** (`204ae55b`): 8 vocabulary rows a thread | 0.205 to 0.080 ms at 3 kept rows | done |
 | 5 | `gdn_decode` | store the 2 MB state every Nth token, replay the logged updates in registers | derived about 0.65 ms of memory time a token at N=4, less the extra arithmetic | large |
 | 6 | `qsa_score_e4m3_pair`, `qsa_score_e4m3` | send the 32 query loads of the setup together; shorter E4M3 decode; load ahead in the single kernel | checked: the setup loads share one token and so run one after another; about 20 % of the loop instructions removable (static count) | small to medium |
 | 7 | `attn_g8`, `attn_qsa` (FP32 KV, the CLI default) | key and value rows asked ahead | eight round trips in series a key; matters less if NVFP4 is what you run | medium |
@@ -849,7 +849,7 @@ Ranked by what the engine could gain, with NVFP4 and prompts first. "Energy" ite
 
 | # | kernel | idea | why | expected size | effort | bit-exact |
 |--:|---|---|---|---|---|---|
-| 1 | dense_q6k_screened | test 8 vocabulary rows a thread, not 1 | about 248,000 threads a draft, nearly all load 3 dwords and store one `-inf` | unmeasured; possibly large for the MTP draft head | medium | yes |
+| 1 | dense_q6k_screened | **done 2026-12-27** (`204ae55b`): 8 vocabulary rows a thread | `studio/dense_q6k_screened/README.md` | 2.6x at 3-74 kept rows, 1.9x at 519 | done | yes |
 | 2 | q8_xmx_verify | load two steps ahead (93 registers are free) | threads still wait for memory in every step | unmeasured; one step ahead gave 1.11-1.51x | medium | yes |
 | 3 | dense_q5k_verify | send chunk 0's activations and the next header a block earlier | the two places where a load is waited soon after its send | unmeasured; may be part of the 6 % against `dense_q5k_row` | small-medium | yes |
 | 4 | q16_pack | direct loads, byte regions instead of shift and move, a shift instead of the division | up to 65,536 threads a prompt chunk, about 60 of 230 instructions removable | unmeasured | small-medium | yes |
@@ -2853,7 +2853,7 @@ Order: default paths first, then measured wins, then opt-in features. "yes" mean
 | 1 | sample (mode 1) | own kernel with 32 KB SLM, load-ahead, histogram in GRF | server and chat default (top_p 0.9, temperature 0.7) runs 6 full-vocabulary histogram passes a token; 50,048 B SLM allocated, every load and SLM add waited | derived cost ~126 us a pass, ~0.75 ms a token; gain unmeasured | medium | yes |
 | 2 | sample_mass, sample_pick_pairs | use them in the MTP-verify, penalty and grammar paths (today the slow `sample` modes 3/5) | same OpenCL loop, 0.39 ns vs 0.088 ns a logit | derived ~75 us a sampled row, up to ~0.6 ms an 8-row sampled MTP round (mode 3 only) | small-medium | yes |
 | 3 | penalties | adjust only the history-window tokens; drop the clear pass and the full raw copy | at most `repeat_last_n` (64) logits change, yet 248,320 are cleared, copied, read | derived ~65 us a row (clear 15, adjust 50) plus one dispatch | medium | yes |
-| 4 | dense_q6k_m8 | ship `rows2` (rebased on the atomics) | built and measured in the studio | 1.023x measured; head ~5.8 ms, so ~0.13 ms a call | small-medium | yes (re-prove with `best`) |
+| 4 | dense_q6k_m8 | **to be reviewed** (note in the table at the top): ship `rows2` (rebased on the atomics) | built and measured in the studio | 1.023x measured; head ~5.8 ms, so ~0.13 ms a call | small-medium | yes (re-prove with `best`) |
 | 5 | grammar_mask | cache the allowed-token bitmask per DFA state | each constrained token walks all 248,320 tokens byte by byte | unmeasured, large share of the constrained-token GPU time (guess) | medium | yes |
 | 6 | grammar_stack | hoist six invariant loads and the range test; carry row/token instead of two emulated divisions | every loop load is waited; 869 static instructions a token turn | unmeasured | small (source) | yes |
 | 7 | grammar_stack | `stack_workers` 2048 -> 8192 (16 -> 64 groups) | 256 threads where about 1,024 fit | unmeasured, at most ~4x if compute-bound (guess); +192 MB scratch | small | yes |
