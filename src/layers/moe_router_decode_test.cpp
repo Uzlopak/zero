@@ -25,7 +25,8 @@ int main(int argc,char** argv) {
     return upload(high);
   };
   const auto w=weights(experts), gate=weights(1);
-  for (const uint32_t m:{1u,16u}) {
+  // The engine records the fused kernel for one token and for short pieces and MTP checks below 16 rows.
+  for (const uint32_t m:{1u,2u,3u,5u,8u,9u,15u,16u}) {
     auto x=upload(qwen4_test_noise(rng,width*m,1.f));
     const std::vector<float> logits(m*experts+16,-774.f), scalar(m*16,-775.f);
     auto ref=upload(logits), ref_gate=upload(scalar), result=upload(logits), result_gate=upload(scalar);
@@ -40,10 +41,10 @@ int main(int argc,char** argv) {
           {input,gate,ZeArg(ref_gate,t*16*4),u(width),u(0x80000001u)}));
     }
     test_ok(batch.add("moe_router_decode",fused.kernel,{17,m,1},{128,1,1},{x,w,gate,result,result_gate}));
-    if (m==16) {
-      test_ok(batch.add("router prefill",prefill.kernel,{16,m/8,1},{128,1,1},
+    if (m>1) {
+      test_ok(batch.add("router prefill",prefill.kernel,{16,(m+7)/8,1},{128,1,1},
           {x,w,packed,u(m),u(width),u(experts|0x80000000u),u(experts)}));
-      test_ok(batch.add("shared prefill",prefill.kernel,{1,m/8,1},{128,1,1},
+      test_ok(batch.add("shared prefill",prefill.kernel,{1,(m+7)/8,1},{128,1,1},
           {x,gate,packed_gate,u(m),u(width),u(0x80000001u),u(16)}));
     }
     test_ok(batch.prepare());
@@ -59,7 +60,7 @@ int main(int argc,char** argv) {
       test_ok(batch.run());
       test_require(!std::memcmp(ref.mapped(),result.mapped(),ref.size()),"router logits differ");
       test_require(!std::memcmp(ref_gate.mapped(),result_gate.mapped(),ref_gate.size()),"shared gate differs");
-      if (m==16) {
+      if (m>1) {
         test_require(!std::memcmp(packed.mapped(),result.mapped(),packed.size()),"router differs from prefill");
         test_require(!std::memcmp(packed_gate.mapped(),result_gate.mapped(),packed_gate.size()),"gate differs from prefill");
       }

@@ -450,7 +450,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_ASSIGN(sg,w_.q8_tiled(p+"ffn_gate_shexp.weight",shared,hidden));
     ZERO_ASSIGN(su,w_.q8_tiled(p+"ffn_up_shexp.weight",shared,hidden));
     ZERO_ASSIGN(sd,w_.q8_tiled(p+"ffn_down_shexp.weight",hidden,shared));
-    const bool routed=live==1 && hidden==2048 && router_rows==(high_words|256u) && shared_rows==(high_words|1u);
+    // 256 router rows and the shared row, all BF16: moe_router_decode computes both, with the bits of the pair below.
+    const bool compact=hidden==2048 && router_rows==(high_words|256u) && shared_rows==(high_words|1u);
+    const bool routed=live==1 && compact;
     const bool picks=routed && kernels_.contains("moe_route_decode");
     if (picks) {
       // moe_router_decode and moe_top in one launch: the last row to store its logit picks the experts.
@@ -465,7 +467,15 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       // one, about twice from 64. A recording that serves any length holds both, and the live tokens start one of them.
       constexpr uint32_t dense_router_from=16;
       const bool dense_router=(router_rows&high_words) && hidden%64==0;
-      if (!dense_router || (live>1 && live<dense_router_from) || batch.follows_rows()) {
+      // Below it, short pieces and MTP checks take one launch for both: a row is 16 groups of experts and one for the gate.
+      // Studio, 8 rows: 33 us a layer, against 38 us for moe_router_batch's router and 36 us for its one-row gate.
+      const bool few=compact && kernels_.contains("moe_router_decode");
+      if (few && (live<dense_router_from || batch.follows_rows())) {
+        spread({.axis=1,.below=dense_router_from});
+        ZERO_CHECK(add("moe_router_decode",{17,std::min(live,dense_router_from-1),1},128,
+            {buffer("mixed"),*router,*shared_row,buffer("logits"),buffer("gate_sum")}));
+      }
+      if (!few && (!dense_router || (live>1 && live<dense_router_from) || batch.follows_rows())) {
         spread({.axis=1,.per=8,.below=dense_router?dense_router_from:UINT32_MAX});
         ZERO_CHECK(add("moe_router_batch",{(n+15)/16,m/8,1},128,
             {buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(router_rows),u(n)},false));
@@ -473,9 +483,11 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       if (dense_router && (live==1 || live>=dense_router_from))
         ZERO_CHECK(project(buffer("mixed"),*router,buffer("logits"),n,false,dense_router_from));
       // One row per token with a stride of 16 floats, as moe_sum reads it.
-      spread({.axis=1,.per=8});
-      ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
-          {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(shared_rows),u(16)}));
+      if (!few || live>=dense_router_from || batch.follows_rows()) {
+        spread({.axis=1,.per=8,.from=few?dense_router_from:0});
+        ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
+            {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(shared_rows),u(16)}));
+      }
     }
     if (!picks) {
       spread({.axis=0});
