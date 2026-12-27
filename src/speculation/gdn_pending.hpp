@@ -2,9 +2,9 @@
 // The delta-net tokens of one sequence that are not in its state yet. Two writers leave them in a log, a record a
 // token and layer. A verify pass may not write the state, because its tokens can still be rejected: the accepted ones
 // stay owed. One-token decoding (gdn_decode) writes each layer's state only every `period` tokens, the layers in turn,
-// which halves its memory traffic. The next of either applies what is owed before its own tokens (gdn_replay, or
-// gdn_decode in registers), with the same bits. Until then the state in memory lacks those tokens, so everything else
-// that reads it calls settle() first, and what replaces the state calls discard().
+// which takes away most of its writes, about half its memory traffic. The next of either applies what is owed before
+// its own tokens (gdn_replay, or gdn_decode in registers), with the same bits. Until then the state in memory lacks
+// those tokens, so everything else that reads it calls settle() first, and what replaces the state calls discard().
 #include "model/config.hpp"
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
@@ -20,7 +20,7 @@ class GdnPending {
  public:
   static constexpr uint32_t max_tokens=8;
   // Decoding owes at most period - 1 tokens a layer. At most max_tokens + 1, or a record would not fit the log.
-  static constexpr uint32_t period=4;
+  static constexpr uint32_t period=9;
   static_assert(period>=1 && period<=max_tokens+1);
   // The log and the state live in `weights`, the sequence's own, which owns this object.
   [[nodiscard]] static Result<std::unique_ptr<GdnPending>> create(ZeContext&,const std::string& directory,

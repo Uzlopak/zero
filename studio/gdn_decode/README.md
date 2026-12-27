@@ -1,7 +1,8 @@
 # gdn_decode
 
-One token. Ships `lazy/two-ahead-log-uncached` (2026-12-27): `rows4-a64` with the state written only every 4th token a
-layer, see "Lazy state writes". The softplus is log1p(e) = log(w) * e / (w - 1) with w = 1 + e, which keeps the digits `log(1 + e^x)` loses for very
+One token. Ships `group-bases-kq-compacted` (2026-12-27) with `GdnPending::period` 9: `rows4-a64` with the state written
+only every 9th token a layer (see "Lazy state writes"), group bases for the state, K and Q addresses, and compacted
+instructions (see "Code size and instruction count"). `shipped-address-per-load` is the kernel before it. The softplus is log1p(e) = log(w) * e / (w - 1) with w = 1 + e, which keeps the digits `log(1 + e^x)` loses for very
 negative x. At ssm_a -237 the decay error falls from 1.3e-5 to
 3.1e-6 (`tests/gdn_decode_softplus.yaml`). Its bits must match `gdn`, `gdn_replay` and `gdn_prefill`.
 
@@ -163,6 +164,103 @@ sampled, both KV types, 2,048 a combination), DFlash 2, ngram, and prompt cache 
 | MTP decode, prose prompt | 26.34 | 26.30 |
 
 With FP32 KV the clean pairs show at most 0.5 %, not explained: per-kernel times in the model were not taken.
+
+## Code size and instruction count (2026-12-27)
+
+One layer's dispatch in ms, three rounds of 200 alternating with the shipped kernel. {owed, store} are the `pending` words.
+
+| {owed, store} | shipped | compacted | `group-bases` |
+|---|---|---|---|
+| 0, store | 0.121-0.124 | 0.122-0.123 | 0.122-0.124 |
+| 0, log | 0.078-0.081 | 0.079 | 0.079-0.081 |
+| 1, log | 0.085-0.086 | 0.083-0.084 | 0.085 |
+| 2, log | 0.086-0.089 | 0.085-0.088 | 0.084-0.085 |
+| 3, store | 0.131-0.137 | 0.130-0.135 | 0.128-0.130 |
+
+- **Compacted** (`igacompact` of the shipped text, the binary spliced in, no variant folder): 23,872 to 19,488 bytes of
+  binary, same bits, 0.98-1.02x. Not worth about 1,000 `{Compacted}` tags by hand.
+- **`group-bases`**: the state addresses come from the 64-bit bases of its 16 groups of 128 bytes, made once for the
+  loads and once for the stores; a lane's offset is added without carry (the state is at least 128-byte aligned).
+  2 instructions an address for 6, 918 instructions for 1,030. Same bits, also with owed records and with the buffers
+  across 4 GiB. About 1.4 % over one period (0, 1, 2 and 3 owed), nothing with nothing owed. Not shipped yet: not
+  soaked in the model.
+- **`group-bases-compacted`** (variant folder, tags written by hand): 22,080 to 18,112 bytes (496 of about 930
+  instructions), same bits. A second run, mean of three rounds, ms: shipped, `group-bases`, `group-bases-compacted`.
+  {0, store} 0.122, 0.123, 0.123; {0, log} 0.080, 0.080, 0.079; {1, log} 0.085, 0.085, 0.083;
+  {2, log} 0.089, 0.087, 0.085; {3, store} 0.132, 0.130, 0.128. Over one period both together give about 3 %, more
+  than either alone. The times were measured on the same binary, built by splicing before the folder existed. Not
+  shipped yet: not soaked in the model.
+- **`group-bases-kq-compacted`**: the 8 K and Q loads from 8 group bases as well, 24 instructions for 43 (911 in
+  all), 17,912 bytes. K and Q (`x`) must be at least 128-byte aligned; the engine passes an arena buffer of its own.
+  Same bits, also with owed records and across 4 GiB. Twelve rounds, the two variants in either order, mean ms:
+  shipped, `group-bases-compacted`, this one. {0, store} 0.1226, 0.1231, 0.1223; {0, log} 0.0796, 0.0798, 0.0784;
+  {1, log} 0.0858, 0.0831, 0.0832; {2, log} 0.0881, 0.0852, 0.0851; {3, store} 0.1320, 0.1293, 0.1293. Over one
+  period 2.5 % under shipped and 0.4 % under `group-bases-compacted`. Not shipped yet: not soaked in the model.
+
+**Back to back these gains mostly disappear** (`chain.cpp`, 30 layers, two runs of 120 and 200 rounds): the kernel waits
+for memory there. Speed against the shipped kernel at period 4, an unchanged copy 0.996-0.998x:
+
+| kernel | period 4 | period 6 | period 9 |
+|---|---|---|---|
+| shipped | 1.000 (1.275-1.302 ms) | 1.017 | 1.033-1.040 |
+| `group-bases-compacted` | 1.005-1.012 | | |
+| `group-bases-kq-compacted` | 1.007-1.013 | 1.030 | 1.047-1.053 |
+
+The percentages above are for a lone dispatch. A longer period is one constant in the engine (`GdnPending::period`); a
+settle or a verify pass then has up to 8 records to apply, whose cost in MTP decoding was not measured. The kernels
+take up to 8 records unchanged, so period 9 needs no kernel of its own.
+
+**What an owed record costs** (chain, `group-bases-kq-compacted`, all layers owing the same, no store): 0, 1, 2, 3, 4,
+6, 7 records take 1.037, 1.055, 1.078, 1.106, 1.131, 1.191, 1.224 ms, about 0.9 us a layer and record, with no step
+between one and two records that share a load. The replay runs after the state is in, so nothing hides it.
+
+**`group-bases-kq-replay16`**: the replay written in 16 lanes, 128 instructions for two records instead of 256. Same
+bits (`lazy/check.cpp`, 1154 checks, N = 1..9), same size, and **no gain**: 1.037, 1.130, 1.222 ms at 0, 4, 7 records
+against 1.036, 1.131, 1.223, and 1.050x against 1.049x at period 9. So the FPU's work sets the replay's pace, not the
+number of instructions, and the operations are fixed by the bits.
+
+**`group-bases-kq-replay-rows`**: the replay while the state rows still load. All owed records are loaded at once into
+r128..255, and each row takes them as soon as it is in; 256 registers. This chip has 16 scoreboard tokens in either
+register mode (IGC's `GRFMode` table for ARL), so rows 2 and 3 are asked for late, on tokens of loads that are done.
+Same bits (`lazy/check.cpp`, 1154 checks, N = 1..9; owed cases and tests `same`), and **slower everywhere**.
+`group-bases-kq-grf256` is the control: `group-bases-kq-compacted` with 256 registers and nothing else.
+
+| chain, 200 rounds, ms | kq-compacted | control, 256 GRF | replay-rows |
+|---|---:|---:|---:|
+| 0 records owed | 1.040 | 1.076 | 1.081 |
+| 4 owed | 1.133 | 1.162 | 1.206 |
+| 7 owed | 1.227 | 1.268 | 1.238 |
+| period 9, staggered | 1.217 | 1.248 | 1.275 |
+| period 4, staggered | 1.268 | 1.297 | 1.333 |
+
+- 256 registers alone cost 3 % (512 threads resident instead of 1024), before any change to the replay.
+- The overlap shows only at 7 owed, 0.030 ms below the control, which does not pay for the registers. At 4 owed it is
+  0.044 ms above the control; why it does worse there than at 7 was not examined.
+- Not tried: compacting the new replay code (25.7 KB against 17.9 KB), another order of the loads, and 2 rows a thread
+  with 128 registers, so that a second wave of threads loads meanwhile.
+
+## Period 4 and 9 in the model (2026-12-27)
+
+`GdnPending::period` 4 and 9, each with the shipped kernel and with `group-bases-kq-compacted` (chosen through
+`ZERO_KERNELS`). Tokens/s, mean of two rounds in mirrored order, NVFP4 cache, all experts resident; `zero bench -p 1024
+-n 128 -r 5` and `zero bench --generate --modes plain,mtp -n 128 -r 3` on `prompts/bench-code.txt` and `bench-prose.txt`
+(decode tokens/s).
+
+| | 4, shipped | 4, kq | 9, shipped | 9, kq |
+|---|---:|---:|---:|---:|
+| pp1024 | 927 | 943 | 946 | 943 |
+| tg128 | 23.31 | 23.30 | 23.35 | 23.43 |
+| decode, code | 23.30 | 23.32 | 23.33 | 23.33 |
+| decode, prose | 23.31 | 23.47 | 23.43 | 23.43 |
+| MTP, code | 46.49 | 46.68 | 46.67 | 46.80 |
+| MTP, prose | 26.30 | 26.39 | 26.41 | 26.46 |
+
+- **No difference that can be told from noise, and no loss.** The same configuration moves by up to 1.5 % between the
+  two rounds. `gdn_decode` is about 3 % of a token, so the chain's 4 % for period 9 is about 0.1 % of a token.
+- All 8 runs gave the same output token ids, plain and MTP.
+- `gdn_lazy_test` passes for both periods with both kernels.
+- Not measured: the cost of `settle()` with up to 8 records instead of 3.
+- **To be reviewed:** both shipped without a soak in the model. `ctest` was stopped after 394 of 545 tests, all passed.
 
 ## Loads, cache settings (2026-12-27)
 

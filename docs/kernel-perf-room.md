@@ -66,7 +66,7 @@ In the order I would try them. None is measured in this form.
 | 2 | `vae_attn_scores` | a third grid axis that blocks the query tiles | 2.06 GB read for 19 MB; guess about 10 ms from 31.5. Checked: two-axis grid. In `vae_attn_values` the same step shipped on 2026-12-27 (34.4 to 3.37 ms with `dpasw` and two tiles a thread) | small |
 | 3 | `sample`, mode 1 (server default, every sampled token) | own kernel: smaller SLM, load-ahead, histogram in registers | 6 passes over 248,320 logits, derived about 0.75 ms a token | medium |
 | 4 | `dense_q6k_screened` (MTP draft, on by default) | **done 2026-12-27** (`204ae55b`): 8 vocabulary rows a thread | 0.205 to 0.080 ms at 3 kept rows | done |
-| 5 | `gdn_decode` | **done 2026-12-27**: the state is stored every 4th token a layer, the logged updates are replayed in registers | measured: tg +1.3 % with NVFP4 KV, level with FP32 KV | done |
+| 5 | `gdn_decode` | **done 2026-12-27**: the state is stored every 9th token a layer (4th at first), the logged updates are replayed in registers | measured at 4: tg +1.3 % with NVFP4 KV, level with FP32 KV; 9 against 4: no difference in `zero bench` | done |
 | 6 | `qsa_score_e4m3_pair`, `qsa_score_e4m3` | send the 32 query loads of the setup together; shorter E4M3 decode; load ahead in the single kernel | checked: the setup loads share one token and so run one after another; about 20 % of the loop instructions removable (static count) | small to medium |
 | 7 | `attn_g8`, `attn_qsa` (FP32 KV, the CLI default) | key and value rows asked ahead | eight round trips in series a key; matters less if NVFP4 is what you run | medium |
 | 8 | `q8_xmx_verify`, `dense_q5k_verify` (MTP check) | load further ahead | one step ahead gave 1.11-1.51x before; 93 registers are free | medium |
