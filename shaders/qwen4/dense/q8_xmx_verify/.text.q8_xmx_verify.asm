@@ -1,31 +1,32 @@
 // One native SIMD8 subgroup per eight Q8_0 outputs. Lane l owns row
 // 32*group + 8*subgroup + l. The eight DPAS results are token rows.
+// 64-bit pointers instead of surfaces. Inline payload r1: words r1.0, weights r1.2, scales r1.4, k r1.6,
+// n r1.7. y's pointer (r124.0) and live (r124.4) come with the cross-thread data, loaded into r124 ($8) and
+// waited for before the first dpas. Address payloads: r180 weights, r182 weights + 32, r184 weight scales,
+// r186/r187 activations, r188 token scales; r189/r190 take low words and carries. After the first step's
+// addresses, all but the weight scales move on in place, the carry taken by a compare (f1.1).
 L0:
-// Fetch the cross-thread constants (arguments) into r2..r3.
+(W)      or (1|M0) cr0.0<1>:ud cr0.0<0;1,0>:ud 0x4C0:uw {A@1}
+        sync.nop null {Compacted,A@1}
+
+(W)      mov (1|M0) r3.2<1>:ud r0.8<0;1,0>:ub
+(W)      shl (1|M0) r3.3<1>:ud r0.1<0;1,0>:ud 2:w
+(W)      add (1|M0) r3.4<1>:d r3.3<0;1,0>:d r3.2<0;1,0>:d {A@1}
+(W)      shl (1|M0) r3.4<1>:ud r3.4<0;1,0>:ud 3:w {A@1}
+(W)      cmp (8|M0) (lt)f1.0 null<1>:ud r3.4<0;1,0>:ud r1.7<0;1,0>:ud {A@1}
+(W&~f1.0)jmpi Lend
+(W)     shr (1|M0) r3.5<1>:ud r1.6<0;1,0>:ud 6:w
+(W)     cmp (1|M0) (eq)f0.0 null<1>:ud r3.5<0;1,0>:ud 0:ud {I@1}
+(W&f0.0) jmpi Lend
+// y's pointer and live, waited for before the first dpas.
 (W)      mov (8|M0) r126.0<1>:ud 0x0:ud
 (W)      and (1|M0) r126.2<1>:ud r0.0<0;1,0>:ud 0xFFFFFFC0:ud
 (W)      add (1|M0) r126.2<1>:ud r126.2<0;1,0>:ud 0x0:ud {I@1}
-(W)      send.dc0 (8|M0) r2 r126 null:0 0x0 0x022843FD {A@1,$0}
-(W)      mov (8|M0) r1.0<1>:ud r0.0<1;1,0>:ud
-(W)      or (1|M0) cr0.0<1>:ud cr0.0<0;1,0>:ud 0x4C0:uw {A@1}
-        sync.nop null {Compacted,A@1}
-        sync.nop null {Compacted,$0.dst}
-
-(W)      mov (1|M0) r3.2<1>:ud r1.8<0;1,0>:ub
-(W)      shl (1|M0) r3.3<1>:ud r1.1<0;1,0>:ud 2:w
-(W)      add (1|M0) r3.4<1>:d r3.3<0;1,0>:d r3.2<0;1,0>:d {A@1}
-(W)      shl (1|M0) r3.4<1>:ud r3.4<0;1,0>:ud 3:w {A@1}
-(W)      cmp (8|M0) (lt)f1.0 null<1>:ud r3.4<0;1,0>:ud r2.4<0;1,0>:ud {A@1}
-(W&~f1.0)jmpi Lend
-// Surfaces for the loads and the stores.
-(W)      mov (1|M0) a0.0<1>:ud r2.5<0;1,0>:d
-(W)      mov (1|M0) a0.1<1>:ud r2.6<0;1,0>:d
-(W)      mov (1|M0) a0.2<1>:ud r2.7<0;1,0>:d
-(W)      mov (1|M0) a0.3<1>:ud r3.0<0;1,0>:d
+(W)      send.dc0 (8|M0) r124 r126 null:0 0x0 0x022843FD {A@1,$8}
 
         mov (8|M0) r7.0<1>:w 0x76543210:v
 // The eight rows share a tile: 128 bytes of weights and 16 bytes of scales a lane.
-(W)     mul (1|M0) r105.0<1>:ud r3.4<0;1,0>:ud r2.6<0;1,0>:uw {A@1}
+(W)     mul (1|M0) r105.0<1>:ud r3.4<0;1,0>:ud r1.12<0;1,0>:uw {A@1}
         shl (8|M0) r106.0<1>:ud r7.0<1;1,0>:uw 7:w
         shl (8|M0) r107.0<1>:ud r7.0<1;1,0>:uw 4:w
 (W)     shr (1|M0) r105.1<1>:ud r105.0<0;1,0>:ud 4:w {I@3}
@@ -35,17 +36,37 @@ L0:
         add (8|M0) r5.0<1>:ud r106.0<1;1,0>:ud 32:w
         mov (8|M0) r6.0<1>:ud r107.0<1;1,0>:ud {I@3}
 (W)     mov (1|M0) r7.0<1>:ud 0:ud
-(W)     shr (1|M0) r3.5<1>:ud r2.3<0;1,0>:ud 6:w
-(W)     cmp (1|M0) (eq)f0.0 null<1>:ud r3.5<0;1,0>:ud 0:ud {I@1}
-(W&f0.0) jmpi Lend
 (W)     shl (1|M0) r3.6<1>:ud r3.4<0;1,0>:ud 2:w
-(W)     shl (1|M0) r3.7<1>:ud r2.4<0;1,0>:ud 2:w
+(W)     shl (1|M0) r3.7<1>:ud r1.7<0;1,0>:ud 2:w
 // The fixed eight-token pack begins with K bytes of FP32 scales. Each
 // 32-channel block has 256 signed high bytes followed by 256 unsigned lows.
-(W)     add (1|M0) r8.0<1>:ud r2.3<0;1,0>:ud 0:w
-(W)     add (1|M0) r9.0<1>:ud r2.3<0;1,0>:ud 256:w
-(W)     add (1|M0) r10.0<1>:ud r2.3<0;1,0>:ud 512:w
-(W)     add (1|M0) r11.0<1>:ud r2.3<0;1,0>:ud 768:w
+(W)     add (1|M0) r8.0<1>:ud r1.6<0;1,0>:ud 0:w
+(W)     add (1|M0) r10.0<1>:ud r1.6<0;1,0>:ud 512:w
+// The first step's addresses.
+        addc (8|M0) r189.0<1>:ud r4.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,A@1}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.3<0;1,0>:ud {I@1}
+        mov (8|M0) r180.0<2>:ud r189.0<1;1,0>:ud {I@3}
+        mov (8|M0) r180.1<2>:ud r190.0<1;1,0>:ud {I@2}
+        addc (8|M0) r189.0<1>:ud r5.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,A@1}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.3<0;1,0>:ud {I@1}
+        mov (8|M0) r182.0<2>:ud r189.0<1;1,0>:ud {I@3}
+        mov (8|M0) r182.1<2>:ud r190.0<1;1,0>:ud {I@2}
+        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
+        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud {I@3}
+        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@2}
+(W)     addc (1|M0) r186.0<1>:ud r8.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r186.1<1>:ud r190.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r187.0<1>:ud r10.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r187.1<1>:ud r190.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r188.0<1>:ud r7.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r188.1<1>:ud r190.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
         mov (8|M0) r16.0<1>:f 0.0:f
         mov (8|M0) r17.0<1>:f 0.0:f
         mov (8|M0) r18.0<1>:f 0.0:f
@@ -59,51 +80,80 @@ L0:
 // Loads of the activations and of the weights alternate. All threads read the same activations, and with the weights
 // first they ask for them at the same moment, which was up to 1.26x slower.
         sync.nop null {A@1}
-(W)     send.ugm (1|M0) r56 r10 null:0 a0.0 0x2300F700 {ExBSO,$5}
-        send.ugm (8|M0) r24 r4 null:0 a0.1 0x22804500 {ExBSO,$0}
-(W)     send.ugm (1|M0) r40 r8 null:0 a0.0 0x2300F700 {ExBSO,$4}
-(W)     send.ugm (1|M0) r14 r7 null:0 a0.0 0x2220D500 {ExBSO,$3}
-        send.ugm (8|M0) r32 r5 null:0 a0.1 0x22804500 {ExBSO,$1}
-        send.ugm (8|M0) r12 r6 null:0 a0.2 0x22100500 {ExBSO,$2}
+(W)     send.ugm (1|M0) r56 r187 null:0 0x0 0x0300F780 {$5}
+        send.ugm (8|M0) r24 r180 null:0 0x0 0x04804580 {$0}
+(W)     send.ugm (1|M0) r40 r186 null:0 0x0 0x0300F780 {$4}
+(W)     send.ugm (1|M0) r14 r188 null:0 0x0 0x0220D580 {$3}
+        send.ugm (8|M0) r32 r182 null:0 0x0 0x04804580 {$1}
+        send.ugm (8|M0) r12 r184 null:0 0x0 0x04100580 {$2}
         sync.allrd ($0,$1,$2,$3,$4,$5)
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
-// r7 counts 64 a step: two steps to a weight piece, four to a scale piece.
-(W)     and (1|M0) r108.0<1>:ud r7.0<0;1,0>:ud 64:w {I@1}
-(W)     and (1|M0) r108.1<1>:ud r7.0<0;1,0>:ud -128:w
-(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w
+// The next step's scale piece: r107 + 4 (s & 3) + 128 (s >> 2) for step s = r7 / 64.
+(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w {I@1}
 (W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w
-(W)     shl (1|M0) r108.1<1>:ud r108.1<0;1,0>:ud 3:w {I@3}
-(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@3}
-(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@3}
-        add3 (8|M0) r4.0<1>:d r106.0<1;0>:d r108.0<0;0>:d r108.1<0>:d {I@3}
-        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@2}
-        add (8|M0) r5.0<1>:ud r4.0<1;1,0>:ud 32:w {I@2}
-(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 1024:w
-(W)     add (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 1024:w
+(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@2}
+(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@2}
+        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@1}
+        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
+        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud {I@3}
+        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@2}
+// The other addresses move on in place: weights by 64 bytes here (even step to odd), activations by 1024,
+// token scales by 64. A new low word below the increment has carried.
+        add (8|M0) r180.0<2>:ud r180.0<2;1,0>:ud 64:ud {A@1}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r180.0<2;1,0>:ud 64:ud {I@1}
+(f1.1)  add (8|M0) r180.1<2>:ud r180.1<2;1,0>:ud 1:ud {I@2}
+        add (8|M0) r182.0<2>:ud r182.0<2;1,0>:ud 64:ud {A@1}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r182.0<2;1,0>:ud 64:ud {I@1}
+(f1.1)  add (8|M0) r182.1<2>:ud r182.1<2;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 1024:uw {A@1}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r186.0<0;1,0>:ud 1024:ud {I@1}
+(W&f1.1) add (1|M0) r186.1<1>:ud r186.1<0;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 1024:uw {A@1}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r187.0<0;1,0>:ud 1024:ud {I@1}
+(W&f1.1) add (1|M0) r187.1<1>:ud r187.1<0;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 64:uw {A@1}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r188.0<0;1,0>:ud 64:ud {I@1}
+(W&f1.1) add (1|M0) r188.1<1>:ud r188.1<0;1,0>:ud 1:ud {I@2}
 Lloop:
         sync.nop null {A@1}
-(W)     send.ugm (1|M0) r160 r10 null:0 a0.0 0x2300F700 {ExBSO,$15}
-        send.ugm (8|M0) r128 r4 null:0 a0.1 0x22804500 {ExBSO,$6}
-(W)     send.ugm (1|M0) r144 r8 null:0 a0.0 0x2300F700 {ExBSO,$14}
-(W)     send.ugm (1|M0) r178 r7 null:0 a0.0 0x2220D500 {ExBSO,$13}
-        send.ugm (8|M0) r136 r5 null:0 a0.1 0x22804500 {ExBSO,$7}
-        send.ugm (8|M0) r177 r6 null:0 a0.2 0x22100500 {ExBSO,$12}
+(W)     send.ugm (1|M0) r160 r187 null:0 0x0 0x0300F780 {$15}
+        send.ugm (8|M0) r128 r180 null:0 0x0 0x04804580 {$6}
+(W)     send.ugm (1|M0) r144 r186 null:0 0x0 0x0300F780 {$14}
+(W)     send.ugm (1|M0) r178 r188 null:0 0x0 0x0220D580 {$13}
+        send.ugm (8|M0) r136 r182 null:0 0x0 0x04804580 {$7}
+        send.ugm (8|M0) r177 r184 null:0 0x0 0x04100580 {$12}
         sync.allrd ($6,$7,$12,$13,$14,$15)
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
-// r7 counts 64 a step: two steps to a weight piece, four to a scale piece.
-(W)     and (1|M0) r108.0<1>:ud r7.0<0;1,0>:ud 64:w {I@1}
-(W)     and (1|M0) r108.1<1>:ud r7.0<0;1,0>:ud -128:w
-(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w
+(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w {I@1}
 (W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w
-(W)     shl (1|M0) r108.1<1>:ud r108.1<0;1,0>:ud 3:w {I@3}
-(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@3}
-(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@3}
-        add3 (8|M0) r4.0<1>:d r106.0<1;0>:d r108.0<0;0>:d r108.1<0>:d {I@3}
-        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@2}
-        add (8|M0) r5.0<1>:ud r4.0<1;1,0>:ud 32:w {I@2}
-(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 1024:w
-(W)     add (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 1024:w
+(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@2}
+(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@2}
+        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@1}
+        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
+        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud {I@3}
+        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@2}
+// Odd step to even: the weights move on by 960 bytes.
+        add (8|M0) r180.0<2>:ud r180.0<2;1,0>:ud 960:ud {A@1}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r180.0<2;1,0>:ud 960:ud {I@1}
+(f1.1)  add (8|M0) r180.1<2>:ud r180.1<2;1,0>:ud 1:ud {I@2}
+        add (8|M0) r182.0<2>:ud r182.0<2;1,0>:ud 960:ud {A@1}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r182.0<2;1,0>:ud 960:ud {I@1}
+(f1.1)  add (8|M0) r182.1<2>:ud r182.1<2;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 1024:uw {A@1}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r186.0<0;1,0>:ud 1024:ud {I@1}
+(W&f1.1) add (1|M0) r186.1<1>:ud r186.1<0;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 1024:uw {A@1}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r187.0<0;1,0>:ud 1024:ud {I@1}
+(W&f1.1) add (1|M0) r187.1<1>:ud r187.1<0;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 64:uw {A@1}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r188.0<0;1,0>:ud 64:ud {I@1}
+(W&f1.1) add (1|M0) r188.1<1>:ud r188.1<0;1,0>:ud 1:ud {I@2}
         sync.allwr ($0,$4)
+        sync.nop null {$8.dst}
         dpas.8x8 (8|M0) r72:d null:d r24:b r40.0:b {$8}
         sync.allwr ($1,$5)
         dpas.8x8 (8|M0) r80:d null:d r32:b r56.0:b {$9}
@@ -193,27 +243,42 @@ Lloop:
 (W)     cmp (8|M0) (gt)f0.1 null<1>:d r3.5<0;1,0>:d 0:w {A@1}
         sync.nop null {A@1}
 (W&~f0.1) jmpi Llast
-(W)     send.ugm (1|M0) r56 r10 null:0 a0.0 0x2300F700 {ExBSO,$5}
-        send.ugm (8|M0) r24 r4 null:0 a0.1 0x22804500 {ExBSO,$0}
-(W)     send.ugm (1|M0) r40 r8 null:0 a0.0 0x2300F700 {ExBSO,$4}
-(W)     send.ugm (1|M0) r14 r7 null:0 a0.0 0x2220D500 {ExBSO,$3}
-        send.ugm (8|M0) r32 r5 null:0 a0.1 0x22804500 {ExBSO,$1}
-        send.ugm (8|M0) r12 r6 null:0 a0.2 0x22100500 {ExBSO,$2}
+(W)     send.ugm (1|M0) r56 r187 null:0 0x0 0x0300F780 {$5}
+        send.ugm (8|M0) r24 r180 null:0 0x0 0x04804580 {$0}
+(W)     send.ugm (1|M0) r40 r186 null:0 0x0 0x0300F780 {$4}
+(W)     send.ugm (1|M0) r14 r188 null:0 0x0 0x0220D580 {$3}
+        send.ugm (8|M0) r32 r182 null:0 0x0 0x04804580 {$1}
+        send.ugm (8|M0) r12 r184 null:0 0x0 0x04100580 {$2}
         sync.allrd ($0,$1,$2,$3,$4,$5)
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
-// r7 counts 64 a step: two steps to a weight piece, four to a scale piece.
-(W)     and (1|M0) r108.0<1>:ud r7.0<0;1,0>:ud 64:w {I@1}
-(W)     and (1|M0) r108.1<1>:ud r7.0<0;1,0>:ud -128:w
-(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w
+// The next step's scale piece: r107 + 4 (s & 3) + 128 (s >> 2) for step s = r7 / 64.
+(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w {I@1}
 (W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w
-(W)     shl (1|M0) r108.1<1>:ud r108.1<0;1,0>:ud 3:w {I@3}
-(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@3}
-(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@3}
-        add3 (8|M0) r4.0<1>:d r106.0<1;0>:d r108.0<0;0>:d r108.1<0>:d {I@3}
-        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@2}
-        add (8|M0) r5.0<1>:ud r4.0<1;1,0>:ud 32:w {I@2}
-(W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 1024:w
-(W)     add (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 1024:w
+(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@2}
+(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@2}
+        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@1}
+        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
+        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud {I@3}
+        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@2}
+// The other addresses move on in place: weights by 64 bytes here (even step to odd), activations by 1024,
+// token scales by 64. A new low word below the increment has carried.
+        add (8|M0) r180.0<2>:ud r180.0<2;1,0>:ud 64:ud {A@1}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r180.0<2;1,0>:ud 64:ud {I@1}
+(f1.1)  add (8|M0) r180.1<2>:ud r180.1<2;1,0>:ud 1:ud {I@2}
+        add (8|M0) r182.0<2>:ud r182.0<2;1,0>:ud 64:ud {A@1}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r182.0<2;1,0>:ud 64:ud {I@1}
+(f1.1)  add (8|M0) r182.1<2>:ud r182.1<2;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 1024:uw {A@1}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r186.0<0;1,0>:ud 1024:ud {I@1}
+(W&f1.1) add (1|M0) r186.1<1>:ud r186.1<0;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 1024:uw {A@1}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r187.0<0;1,0>:ud 1024:ud {I@1}
+(W&f1.1) add (1|M0) r187.1<1>:ud r187.1<0;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 64:uw {A@1}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r188.0<0;1,0>:ud 64:ud {I@1}
+(W&f1.1) add (1|M0) r188.1<1>:ud r188.1<0;1,0>:ud 1:ud {I@2}
 Llast:
         sync.allwr ($6,$14)
         dpas.8x8 (8|M0) r72:d null:d r128:b r144.0:b {$8}
@@ -303,47 +368,63 @@ Llast:
         sync.nop null {A@1}
 (W&f0.1) jmpi Lloop
 // The packed inputs are padded. Store only the live verification prefix.
-(W)     cmp (8|M0) (le)f0.0 null<1>:ud r2.2<0;1,0>:ud 0:ud
+(W)     cmp (8|M0) (le)f0.0 null<1>:ud r124.4<0;1,0>:ud 0:ud
         sync.nop null {A@1}
 (W&f0.0) jmpi Lend
-(W)     mov (1|M0) r40.0<1>:ud r3.6<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) null r40 r16:1 a0.3 0x2200C504 {ExBSO,A@1,$0}
+(W)     addc (1|M0) r200.0<1>:ud r3.6<0;1,0>:ud r124.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r200.1<1>:ud r190.0<0;1,0>:ud r124.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) null r200 r16:1 0x0 0x0200C584 {A@1,$0}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud
-(W)     cmp (8|M0) (le)f0.0 null<1>:ud r2.2<0;1,0>:ud 1:ud
+(W)     cmp (8|M0) (le)f0.0 null<1>:ud r124.4<0;1,0>:ud 1:ud
         sync.nop null {A@1}
 (W&f0.0) jmpi Lend
-(W)     mov (1|M0) r41.0<1>:ud r3.6<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) null r41 r17:1 a0.3 0x2200C504 {ExBSO,A@1,$1}
+(W)     addc (1|M0) r201.0<1>:ud r3.6<0;1,0>:ud r124.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r201.1<1>:ud r190.0<0;1,0>:ud r124.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) null r201 r17:1 0x0 0x0200C584 {A@1,$1}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud
-(W)     cmp (8|M0) (le)f0.0 null<1>:ud r2.2<0;1,0>:ud 2:ud
+(W)     cmp (8|M0) (le)f0.0 null<1>:ud r124.4<0;1,0>:ud 2:ud
 (W&f0.0) jmpi Lend
-(W)     mov (1|M0) r42.0<1>:ud r3.6<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) null r42 r18:1 a0.3 0x2200C504 {ExBSO,A@1,$2}
+(W)     addc (1|M0) r202.0<1>:ud r3.6<0;1,0>:ud r124.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r202.1<1>:ud r190.0<0;1,0>:ud r124.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) null r202 r18:1 0x0 0x0200C584 {A@1,$2}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud
-(W)     cmp (8|M0) (le)f0.0 null<1>:ud r2.2<0;1,0>:ud 3:ud
+(W)     cmp (8|M0) (le)f0.0 null<1>:ud r124.4<0;1,0>:ud 3:ud
 (W&f0.0) jmpi Lend
-(W)     mov (1|M0) r43.0<1>:ud r3.6<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) null r43 r19:1 a0.3 0x2200C504 {ExBSO,A@1,$3}
+(W)     addc (1|M0) r203.0<1>:ud r3.6<0;1,0>:ud r124.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r203.1<1>:ud r190.0<0;1,0>:ud r124.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) null r203 r19:1 0x0 0x0200C584 {A@1,$3}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud
-(W)     cmp (8|M0) (le)f0.0 null<1>:ud r2.2<0;1,0>:ud 4:ud
+(W)     cmp (8|M0) (le)f0.0 null<1>:ud r124.4<0;1,0>:ud 4:ud
 (W&f0.0) jmpi Lend
-(W)     mov (1|M0) r44.0<1>:ud r3.6<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) null r44 r20:1 a0.3 0x2200C504 {ExBSO,A@1,$4}
+(W)     addc (1|M0) r204.0<1>:ud r3.6<0;1,0>:ud r124.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r204.1<1>:ud r190.0<0;1,0>:ud r124.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) null r204 r20:1 0x0 0x0200C584 {A@1,$4}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud
-(W)     cmp (8|M0) (le)f0.0 null<1>:ud r2.2<0;1,0>:ud 5:ud
+(W)     cmp (8|M0) (le)f0.0 null<1>:ud r124.4<0;1,0>:ud 5:ud
 (W&f0.0) jmpi Lend
-(W)     mov (1|M0) r45.0<1>:ud r3.6<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) null r45 r21:1 a0.3 0x2200C504 {ExBSO,A@1,$5}
+(W)     addc (1|M0) r205.0<1>:ud r3.6<0;1,0>:ud r124.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r205.1<1>:ud r190.0<0;1,0>:ud r124.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) null r205 r21:1 0x0 0x0200C584 {A@1,$5}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud
-(W)     cmp (8|M0) (le)f0.0 null<1>:ud r2.2<0;1,0>:ud 6:ud
+(W)     cmp (8|M0) (le)f0.0 null<1>:ud r124.4<0;1,0>:ud 6:ud
 (W&f0.0) jmpi Lend
-(W)     mov (1|M0) r46.0<1>:ud r3.6<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) null r46 r22:1 a0.3 0x2200C504 {ExBSO,A@1,$6}
+(W)     addc (1|M0) r206.0<1>:ud r3.6<0;1,0>:ud r124.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r206.1<1>:ud r190.0<0;1,0>:ud r124.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) null r206 r22:1 0x0 0x0200C584 {A@1,$6}
 (W)     add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r3.7<0;1,0>:ud
-(W)     cmp (8|M0) (le)f0.0 null<1>:ud r2.2<0;1,0>:ud 7:ud
+(W)     cmp (8|M0) (le)f0.0 null<1>:ud r124.4<0;1,0>:ud 7:ud
 (W&f0.0) jmpi Lend
-(W)     mov (1|M0) r47.0<1>:ud r3.6<0;1,0>:ud {A@1}
-(W)     send.ugm (1|M0) null r47 r23:1 a0.3 0x2200C504 {ExBSO,A@1,$7}
+(W)     addc (1|M0) r207.0<1>:ud r3.6<0;1,0>:ud r124.0<0;1,0>:ud {AccWrEn,A@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r207.1<1>:ud r190.0<0;1,0>:ud r124.1<0;1,0>:ud {I@1}
+(W)     send.ugm (1|M0) null r207 r23:1 0x0 0x0200C584 {A@1,$7}
 Lend:
-(W)      mov (8|M0) r127.0<1>:f r1.0<1;1,0>:f
+(W)      mov (8|M0) r127.0<1>:f r0.0<1;1,0>:f
 (W)      send.gtwy (1|M0) null r127 null:0 0x0 0x02000010 {EOT,A@1}
