@@ -64,7 +64,7 @@ This predicts about 0.2 % for prompts. Not measured in the model.
 - `early-activation-loads` (2026-12-24): the second pair of activation loads of a tile starts as soon as the products have read the old values, 16 sums
   earlier. 0.99-1.01x at 512 tokens, 8,192 rows, 0.98-1.01x at 4,096 rows, 0.98-1.00x at 64 tokens; three runs each.
   Separate wait ids for the value and the error products cannot help: all of them read the same `r92`-`r107`, which the wait protects.
-- `dpasw-activations` (2026-12-25, **faster, not shipped yet**): the loop's 64 `dpas` are `dpasw`, so threads 2n and 2n + 1 share each activation tile.
+- `dpasw-activations` (2026-12-25, shipped the same day, see below): the loop's 64 `dpas` are `dpasw`, so threads 2n and 2n + 1 share each activation tile.
   A thread loads four of its eight token rows (128 B from shared local memory instead of 256, at `r6.7` = `r3.5` + 128 for the odd thread). Same bits,
   also in the test case (70 tokens, 384 rows, half a row group). Speed against the shipped kernel, 40 rounds a run, alone on the GPU:
   1.017-1.040x at 512 tokens, 8,192 rows (five runs), 1.017-1.032x at 4,096 rows (four runs, one more 0.98x with the clock unsteady), 1.008x at
@@ -249,3 +249,128 @@ Tried on the same day, no gain: `weight-prefetch` (the next step's nibbles to L2
 `add (8|M0)` on `:hf` fills half a register; one `(W) add (16|M0)` does two (`studio/dense_q5k_row`). 64 adds became 32. The one
 before is `variants/shipped-8-lane-add`. Same bits in the test case. Three rounds of 30 runs against the old kernel: 512 tokens
 1.008-1.021x, 128 tokens 0.997-1.020x, 64 and 8 tokens 0.997-1.008x, the test case 0.993-1.000x. Not soaked in the model.
+
+## Odd scale register (2026-12-28): no gain, not shipped
+
+`variants/scale-odd-register`: the first row set's scales are in `r113` instead of `r114`, and the second set's decode uses `r114` as its scratch. Then no `mad`
+reads three registers of one parity (30 lines before), and `asm-check --only banks` counts 22 lost clocks a loop step instead of 38. The 38 collisions of two
+registers stay: no register is free across the loop.
+
+Same bits (`asm-check --renamed`, the test case, every bench shape). Three runs of 30 rounds a shape against the shipped kernel, medians, with an unchanged
+copy beside it:
+
+| Tokens x rows | `scale-odd-register` | Unchanged copy |
+|---|---:|---:|
+| 8 x 8,192 | 0.999x | 1.000x |
+| 64 x 8,192 | 0.998x | 0.996x |
+| 128 x 8,192 | 1.000x | 0.997x |
+| 512 x 4,096 | 0.998x | 0.999x |
+| 512 x 8,192 | 1.002x | 0.998x |
+
+The matrix units set the pace, so fewer clocks on the float unit do not show.
+
+## `asm-check` findings (2026-12-28): shipped
+
+`variants/uniform-jumps-bfn-banks`, on top of `scale-odd-register`, shipped; the kernel before is `variants/shipped-jumped-guards`. Same bits.
+
+- **The two jumps that could split an EU pair are gone.** A row slice past the count was skipped with a `jmpi`, and so were the final stores. The first is a
+  predicated `mov`, the second a predicate on each store.
+- **One `bfn` for each two-instruction logic expression.** On this chip `bfn.0xF8` is `(src0 & src1) | src2`.
+- **Fewer float bank collisions:** the token sum is in `r97` instead of `r108`, and two pairs of accumulators swapped places. `asm-check --only banks`: 38 to
+  22 collisions, 22 to 12 clocks a loop step. The rest are a scalar against an accumulator, and the 64 accumulator pairs cover every bank class.
+- **The integer collisions of the bias `bfn` are gone**, and 48 of the accumulator zeroings fill the waits of the setup, with `{I@n}` for the three `{A@1}`
+  waits there.
+
+`variants/early-tile-loads` adds one more step: the next step's sums are computed before the barrier, so that the first tile's five loads go out as soon as
+it opens. Same bits (also 60 runs in a row), no faster than the above, and the `latency` note stays. Not shipped.
+
+Medians against the old kernel; three runs of 30 rounds, and six more of 40 from 128 tokens on. The controls are an unchanged copy and
+`probes/shifted-copy`, the old kernel with 32 `nop`s in front (does code position explain a small gain?).
+
+| Tokens x rows | Shipped | `early-tile-loads` | Unchanged copy | Shifted copy |
+|---|---:|---:|---:|---:|
+| 8 x 8,192 | 1.002x | 1.002x | 1.000x | |
+| 64 x 8,192 | 1.003x | 1.000x | 1.000x | |
+| 128 x 8,192 | 1.004x | 1.006x | 1.001x | 0.999x |
+| 512 x 4,096 | 1.002x | 1.004x | 0.999x | 0.998x |
+| 512 x 8,192 | 1.002x | 1.001x | 0.999x | 0.999x |
+
+About 0.3 %, close to what this timing resolves. Not measured with `zero bench`.
+
+Left as they are: `passes` (the engine already gives this kernel 512 tokens at a time, whose 4 MB of activations stay in the L2), `cache` (the settings
+were timed, above), `barrier` (groups of 512 rows were 0.90-0.95x) and `latency`.
+
+## No float bank collisions (2026-12-28): no gain alone, shipped on 2026-12-29 with the next section
+
+`variants/sums-off-scalar-banks` renames 29 registers of what shipped then, so that `asm-check` has no `banks` line left (22 collisions before). Banks 8 and 14
+hold the values every tile reads: the token sum (`r112`), the scales (`r113`, `r16`) and the minima (`r29`, `r253`). The fourteen row tiles that were in
+those banks moved to registers that held addresses and scratch values, and those took their places. `asm-check --map` shows no register free across the
+loop, so it is a swap. The second minima in `r28`, an even register, gave 64 `mad`s with three registers of one parity; `r29` has none.
+
+Same bits (`asm-check --renamed` against what ships, the test case, every bench shape). Medians against what ships; three runs of 30 rounds, and six more
+of 40 from 128 tokens on:
+
+| Tokens x rows | `sums-off-scalar-banks` | Unchanged copy |
+|---|---:|---:|
+| 8 x 8,192 | 0.998x | 0.999x |
+| 64 x 8,192 | 0.998x | 1.000x |
+| 128 x 8,192 | 1.001x | 1.002x |
+| 512 x 4,096 | 0.999x | 1.000x |
+| 512 x 8,192 | 1.001x | 1.000x |
+
+Is the float code faster and only hidden? Probes, each alone in its process, 512 tokens, wrong results on purpose; the fast clock's time in ms:
+
+| 4,096 / 8,192 rows | What ships | `sums-off-scalar-banks` |
+|---|---:|---:|
+| no `dpas`, `dpasw` | 0.485 / 0.908 | 0.487 / 0.909 |
+| no `dpas`, `dpasw`, global load or store (`probes/alu-only-*`) | 0.327 / 0.642 | 0.329 / 0.646 |
+
+No: the collisions cost nothing that shows here.
+
+## Cache setting and decode tail (2026-12-29): shipped
+
+`variants/decode-tail-after-loads` shipped, with the `{Compacted}` tags below; the kernel before is `variants/uniform-jumps-bfn-banks`. Same bits,
+no faster. On top of `sums-off-scalar-banks`:
+
+- The activation loads take cache setting 4 (cached at both levels, `0x0288F580`) instead of the default.
+- The last 16 decode `add`s of rows 8..15 run behind the five loads of the first tile, not before the barrier.
+
+`asm-check --report` shows only `passes` and `barrier`. `passes` needs a third grid dimension and a host change, and the engine already gives the
+kernel 512 tokens at a time, whose 4 MB of activations stay in the L2. `barrier` names every barrier in a loop, so only another design removes it;
+group sizes were tried (groups of 512 rows: 0.90-0.95x).
+
+Medians against the kernel before (three runs of 30 rounds, nine of 40 from 128 tokens on):
+
+| Variant | 8 x 8,192 | 64 x 8,192 | 128 x 8,192 | 512 x 4,096 | 512 x 8,192 |
+|---|---:|---:|---:|---:|---:|
+| `decode-tail-after-loads` | 0.998x | 1.000x | 1.003x | 1.000x | 1.001x |
+| `activations-cached` (setting 4 alone) | 1.000x | 1.000x | 0.999x | 0.999x | 1.001x |
+| `activations-cached-loads-early` | 0.998x | 0.998x | 0.999x | 0.993x | 0.998x |
+| `loads-before-decode-tail` | 0.997x | 0.998x | 0.996x | 0.991x | 1.001x |
+| `activations-past-l1` (setting 2, on the line above) | 0.977x | 0.993x | 0.997x | 0.972x | 0.987x |
+| unchanged copy | 0.998x | 0.998x | 1.001x | 1.002x | 0.999x |
+
+`loads-before-decode-tail` computes the next step's sums before the barrier, so that the first tile's loads go out right behind it. It clears the
+`latency` line too, but it is slower at 512 x 4,096 in two runs, probably because every thread now waits for those two products at the barrier.
+
+### `{Compacted}`: shipped
+
+`variants/compacted` is what ships: `decode-tail-after-loads` with 570 more `{Compacted}` tags, added by `scripts/studio_add_compacted.sh`. The code is
+18,992 instead of 23,552 bytes. Same bits.
+
+The position test: both kernels as they are and with 32 `nop`s behind the third instruction (`probes/shifted-*`), against the kernel without the tags.
+The third instruction carries the kernel's one relocation, so the `nop`s must not come before it.
+
+| Tokens x rows | `compacted` | shifted `compacted` | shifted, no tags | Unchanged copy |
+|---|---:|---:|---:|---:|
+| 8 x 8,192 | 1.004x | 1.004x | 1.000x | 1.003x |
+| 64 x 8,192 | 1.003x | 1.003x | 1.001x | 1.002x |
+| 128 x 8,192 | 1.002x | 0.997x | 0.996x | 0.999x |
+| 512 x 4,096 | 1.005x | 1.002x | 0.999x | 0.998x |
+| 512 x 8,192 | 1.003x | 1.006x | 0.999x | 1.002x |
+
+An earlier run gave 1.002-1.006x. So 0.2-0.5 %, about what this timing resolves, and no size slower at either position. A later edit that adds an
+instruction needs no tag; one that changes a tagged instruction into one that cannot be compacted makes `ocloc asm` stop with "unable to compact
+instruction", without a line number.
+
+Not measured with `zero bench`.

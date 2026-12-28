@@ -14,4 +14,13 @@ stages:
     args: [x16, x16lo, weights, y, 8, 2048, 8192]
     variants:
       early-activation-loads: {grid: [1, 32, 1], group: [128, 1, 1]}
+      scale-odd-register: {grid: [1, 32, 1], group: [128, 1, 1]}
+      uniform-jumps-bfn-banks: {grid: [1, 32, 1], group: [128, 1, 1]}
+      early-tile-loads: {grid: [1, 32, 1], group: [128, 1, 1]}
+      sums-off-scalar-banks: {grid: [1, 32, 1], group: [128, 1, 1]}
+      loads-before-decode-tail: {grid: [1, 32, 1], group: [128, 1, 1]}
+      activations-past-l1: {grid: [1, 32, 1], group: [128, 1, 1]}
+      activations-cached: {grid: [1, 32, 1], group: [128, 1, 1]}
+      activations-cached-loads-early: {grid: [1, 32, 1], group: [128, 1, 1]}
+      decode-tail-after-loads: {grid: [1, 32, 1], group: [128, 1, 1]}
 outputs: [y]
