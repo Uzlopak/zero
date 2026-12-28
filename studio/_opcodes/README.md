@@ -93,6 +93,7 @@ All run only when named. 2026-12-26:
 | `barrier split_barrier` | a group of 8 threads; signal and wait apart | right |
 | `barrier_control` | the same without the barrier | reads early, as it must |
 | `barrier_count2 named_barrier` | more than one barrier a group | the driver aborts at dispatch (`lookup_array.h`): one barrier a group |
+| `slm_a16` | SLM gathers with 16-bit addresses (`load.slm.d32.a16`, 16 packed words) beside a 32-bit control | **reset the GPU** (2026-12-28, job timeout). The 16-bit gather is the one message in it that no shipped kernel sends, so it is the likely cause; not isolated |
 
 A fence's ordering effect is not observed, only that it returns. Atomics on UGM and `atomic_iinc` have no probe (shipped
 kernels use them). Threads `2n` and `2n+1` run fused: a test that delays one of them delays both, which is why the barrier
@@ -113,6 +114,11 @@ once. All run only when named. 2026-12-26:
 | `flow_halt`, `/join` | `halt` by the odd lanes | they skip and never run again; `join` does not bring them back, and a second `halt` without a predicate turns off the other lanes too |
 | `flow_brd` and variants | `brd`, `brc` | right when all lanes or none take it. Mixed lanes: `brd` moves the taking lanes and turns the others off; `brc` turns the taking lanes off and runs on with the others. A `join` behind it brought none back |
 | `flow_sync_host` | `sync.host` | hangs the GPU |
+| `wait_jump` | a write and its read with no wait, 1,000 rounds, behind a taken jump or behind 0 to 10 other instructions | 2026-12-28, five runs: right behind a taken `jmpi` (back, forward; `:d`, `:f`, `:f` to `:d`), `while` and `goto`; stale with 0 to 4 instructions and no jump between, right with 5, 6, 8 and 10 |
+
+`wait_jump`'s slots without a jump say `WRONG` on purpose: the stale value is the result. So it shows 10 of 16 as expected. It is
+one kernel alone on the GPU; the distance-8 errors of the split Q5_K kernels appeared only with other kernels beside them
+(`tune-kernel` skill), so this does not prove that a jump covers a wait under load.
 
 Of the `math` functions the assembler takes (`inv log exp sqt rsqt sin cos invm rsqtm`) and of `sync.nop allrd allwr bar
 host`, each has run. Messages to the sampler, the render cache, the URB and ray tracing have no probe.

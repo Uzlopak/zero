@@ -125,4 +125,9 @@ More SLM costs time, presumably because fewer groups are resident.
 - Fewer or wider load messages (SIMD16 gathers, two rounds a message; block loads): the loads set the pace now.
 - A 16 KB, two-phase SLM layout for the later passes and the fold (more groups resident).
 - Loading logits before `params` and `state` have arrived (one latency a thread).
-- `{Compacted}` instructions.
+(`{Compacted}` instructions were tried on 2026-12-28: see below.)
+
+## Compaction (2026-12-28): no gain
+
+The shipped text assembled with `igacompact` (automatic compaction, 648 instructions, 18 % less code) gives the same bits and,
+against a second copy of the shipped binary, the same time at 1 row and 0-1.5 % more at 8 and at 1 row in one of three runs.

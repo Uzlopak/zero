@@ -132,6 +132,23 @@ Family image_family(const char* name, std::vector<Probe> probes) {
   return family;
 }
 uint32_t texel(const Inputs& in, uint32_t i) { return in.a[in.b[24+i]*8+in.b[i]]; }
+
+// SLM gathers with 16-bit addresses, 16 packed words in one register. The kernel stores the 32 words of a at byte 0
+// and at 0x1F80 of an 8 KB SLM; lane l gathers word b[l], lanes 8..15 word 16 + b[24 + l - 8].
+Family slm_a16() {
+  const auto gather=[](std::string name, uint32_t slot) {
+    return words(std::move(name),slot,16,[](const Inputs& in, uint32_t, uint32_t* out) {
+      for (uint32_t i=0;i<16;++i) out[i]=in.a[i<8 ? in.b[i] : 16+in.b[24+i-8]];
+    });
+  };
+  // The addresses moe_iq4xs_joint would make: bytes 0 (lanes 0..7) and 2 (8..15) of a register, times 32, plus
+  // the lane's copy of the table.
+  const auto made=words("shl and add :uw",6,16,[](const Inputs& in, uint32_t, uint32_t* out) {
+    for (uint32_t i=0;i<16;++i) out[i]=((in.a[i&7]>>(i<8?0:16))&0xff)*32+4*(i&7);
+  });
+  return {"slm_a16",1,8*32,data(32),{gather("control: a32 gather",0),gather("a16 gather",2),
+                                     gather("a16 gather at 0x1f80",4),made},true};
+}
 }
 
 std::vector<Family> message_families() {
@@ -157,6 +174,7 @@ std::vector<Family> message_families() {
     families.push_back(fence(name,5));
   for (const char* name:{"fence_ugm_group","fence_ugm_local","fence_ugm_tile","fence_ugm_gpu","fence_ugm_sysrel"})
     families.push_back(fence(name,6));
+  families.push_back(slm_a16());
   return families;
 }
 }

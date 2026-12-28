@@ -49,6 +49,11 @@ value, worst when it is almost closed; the FP32 reference is itself up to 9.3e-7
 The first variants moved the carry of the 64-bit address from `acc0.0` to `r5.4`. It arrives only in the same lane (`.0`); the wrong lane held leftovers, mostly
 0, so the kernels failed only now and then, after the GPU had been idle, with parts of the sums missing. Extra waits did not help.
 
+## `ple_gate_prefill` compacted (2026-12-28): no gain
+
+The shipped text assembled with the skill's `igacompact` (1,183 instructions, 31 % less code) gives the same bits and the same time at
+128 and 1,024 tokens; at 32 tokens it is 1-2 % (about 1 us) faster in three runs. Not shipped.
+
 ## The prompt gate (2026-12-25): `t4-g256` ships as `ple_gate_prefill`
 
 `t4-g256` and `t8-nowait` predated the address-carry fix; `t4-g256` now has it (`t8-nowait` is BROKEN). Same bits, also across a

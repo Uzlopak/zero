@@ -92,3 +92,103 @@ Other claims of the same review:
   adds none.
 - Odd first source register of `dpasw` (`r119`, `r111`): works, bit for bit.
 - "`dpasw` takes half the matrix time": no. Each thread does the same matrix work; only the activation loads are halved.
+
+## Variant `renamed-registers`: no bank collisions in 256 registers (2026-12-28): no gain
+
+The shipped kernel's instructions with other register numbers only. The sums of tile t are in `r112+16t` (gate) and `r120+16t` (up), the gate
+scales in `r56`, the up scales in `r52`. `asm-check` no longer reports `banks` (shipped: 144 lines, 104 of 388 float `add`/`mul`/`mad` colliding,
+40 with three registers of one parity, an estimated 59 clocks a pass in the loop). Its other warnings are the shipped kernel's (44 `tokens`, 7
+`pairs`), and the `.bin` has the same size.
+
+Same bits: both test cases, and `timing/threads_in_pairs.cpp` at 64 to 2,048 tokens. Time against shipped: 0.999-1.002x. A second pair of copies
+with all activation loads at one address and the K-step and panel-block advances at 0 (old and new alike, results not checked) gave 0.997-1.006x
+in three runs, two of them with the sides swapped: the collisions do not set the pace there either. `compare/beside.cpp`, `bench/m1024.yaml` and
+the model were not run.
+
+It uses 240 registers against the shipped kernel's 232: the sums no longer lie on registers that only the setup needs. 128 registers are out of
+reach with 8 rows a thread, as the sums of the eight tiles alone take 128.
+
+## Tuning from `renamed-registers` (2026-12-28): 16-lane codebook gathers ship, a small gain
+
+`renamed-gather16` is now the kernel; `shipped-gather8` is the one before. A K step's 64 gathers of the codebook at 8 lanes are 32 at 16 lanes
+(`0x04200500`, two address registers each), with the wait structure of the older `gather16` variant and one `sync.allrd` more before the
+fourth group of each block. Same bits in both test cases, at 64 to 2,048 tokens, with `--boundary 1` and in `compare/beside.cpp` (0 of 4,000
+dispatches differ). The `.bin` went from 51,720 to 50,504 bytes; `asm-check` reports what it reported before.
+
+| Tokens (23 paired runs, `timing/threads_in_pairs.cpp`) | 64 | 256 | 512 | 1,024 | 2,048 |
+|---|---:|---:|---:|---:|---:|
+| Speed, mean | 1.002 | 0.997 | 0.999 | 1.006 | 1.008 |
+
+The pairs spread over 0.94-1.06 at 256 tokens and 0.99-1.02 at 2,048, most of it in runs on a busy machine. In the three quiet runs against the
+shipped binary, 64 to 512 tokens were 0.999-1.002x, 1,024 1.005-1.006x and 2,048 1.006-1.009x. The gain stays with both kernels shifted by 1-3
+`nop`s. `bench/m1024.yaml` and `bench/1g.yaml`: level (1.000-1.002, 68.6-69.3 GB/s).
+
+The other variants, all with the same bits, against the shipped kernel:
+
+| Variant | Change | Speed |
+|---|---|---|
+| `renamed-dpasw-pairs` | each tile's four `dpasw` as two `{Atomic}` pairs | 0.996-1.002x |
+| `renamed-slm4k`, `renamed-slm8k` | `slm_size` 4096 and 8192 | level, about 0.99x at 2,048 |
+| `renamed-act-l1uc` | activation loads L1UC/L3C | 0.99x at 512, 0.96x at 1,024, 0.93x at 2,048 |
+| `renamed-act-l1c` | activation loads L1C/L3C | level in three runs |
+| `renamed-panel-l1default`, `renamed-panel-l1stream` | weight panels at the default and at L1S/L3C | level |
+| `renamed-store-l1uc`, `renamed-store-stream` | output stores L1UC/L3C and L1S/L3C | level |
+
+Probe, no variant: the code compacted by `libiga64` (23,440 bytes for 26,944) ran at 0.999-1.007x on the same bits.
+
+`moe_iq4xs_row`, `moe_iq4xs_verify` and `moe_iq4xs_f16` still gather at 8 lanes (128, 64 and 32 sends); the change was not tried there. With it in `shaders/` the full `ctest` passed (593 of 593). Not run for this kernel: the model and `zero bench`.
+
+## Arithmetic: the codebook gathers and SLM banks (2026-12-28): 1.16x without memory traffic, 1-2 % slower with it, not shipped
+
+At full clock the kernel is memory-bound, so arithmetic was measured on a copy whose activation loads keep one address and whose tile and panel
+pointers do not advance (wrong results, 11 MB read for 319 MB). At 1,024 tokens (`bench/m1024.yaml`):
+
+| Copy | Time | Stalls |
+|---|---:|---:|
+| shipped | 3.42 ms | 66 % |
+| no gathers (a `mov` instead) | 1.52 ms | 30 % |
+| lane `l` gathers address `4l` (16 banks) | 1.59 ms | 34 % |
+| all lanes gather address 0 (one bank) | 2.31 ms | 52 % |
+| variant `table-copies` | 2.94 ms | 57 % |
+
+So the gathers set the arithmetic's pace, by bank conflicts: 16 random indices put about three requests on the fullest of the 16 banks.
+`slm_size` without any other change, on the bank probe: 8 KB kept the thread occupancy (91 %), 16 KB halved it, 32 KB quartered it.
+
+| Variant | Change | Bits | Against shipped, with memory |
+|---|---|---|---|
+| `table-copies` | eight copies of the table in 8 KB, lane `l` reads copy `l & 7`: at most two requests a bank; one `add` a address register | same | `bench` 1.00x; `timing/` 0.99x at 1,024 and 0.98x at 2,048 tokens, level to 512 |
+| `table-copies-simd16` | the same addresses from one 16-lane `shl` and `add` for two registers | same | the same: 0.99x and 0.98x (arithmetic not measured) |
+| `table-copies`, `slm_size` 16384 | | same | 0.90x at 1,024 |
+| shipped, `slm_size` 8192 | the memory alone | same | 0.997x at 1,024, 0.99x at 2,048 |
+
+The loss taken apart (`timing/`, three runs, shipped against probes with wrong output; memory read is the same, 319 MB at 1,024):
+
+| Slower than shipped by | 1,024 tokens | 2,048 tokens |
+|---|---:|---:|
+| shipped with `slm_size` 8192 | 0.4 % | 0.9 % |
+| `table-copies` with the shipped lookup addresses (`shl` by 2, `add` 0): 8 KB and the added instructions | 0.6 % | 1.3 % |
+| `table-copies`: the lanes also read the eight copies | 1.0 % | 2.0 % |
+
+Why the memory size and the spread addresses cost anything is not known. Sixteen copies would end the conflicts but need
+16 KB. Integer `mad` as `l4 + byte * 32` gives wrong values with the byte as second (`<4;0>:ub`) and as third source (`<4>:ub`):
+`studio/_archive/moe_iq4xs_joint_table-copies-mad`. 16-bit SLM addresses (`load.slm.d32.a16`, 16 addresses in one register) are
+out: the probe kernel that sent them reset the GPU (`studio/_opcodes`, `slm_a16`).
+
+The arithmetic would bind below about 1,650 MHz for the shipped kernel and 1,400 MHz for `table-copies` (from 3.42 and 2.94 ms at 2,290 MHz
+against 4.75 ms of memory, taking the memory rate as unchanged); neither was timed at a low clock. A memory-bound kernel timed right after the
+memory-free copies ran up to 1.5x slower, so time the two apart.
+
+## The scales worked out behind the lookups (2026-12-28): shipped, a small gain
+
+32 lookups a thread were waited for within 12 instructions (`asm-check`, `latency`), and a local load takes about 30 clocks. The panel's scales
+(about 20 instructions that need no lookup) now run after the first two groups of gathers, before their wait, in r240..246; the second panel's
+header is kept in r252..255. 16 lookups are still waited for that soon. Same bits (`tests/`, `bench/`, `timing/` from 64 to 2,048 tokens), all
+593 `ctest` tests pass.
+
+| Variant | Real kernel | Memory traffic removed |
+|---|---|---|
+| `scales-behind-lookups` (shipped) | level up to 512, 1.001-1.005x at 1,024, 1.004-1.008x at 2,048 | 1.001-1.008x |
+| `scales-around-lookups`: the scales' second half behind all four groups, 8 lookups left | the same | the same |
+
+`bench/` is level (0.999-1.002x). With `nop`s before the loop that move the code by 3 and by 17 instructions, for both kernels, the gain stayed
+(1.002-1.008x at 1,024 and 2,048). So waiting soon was not what held the lookups back; most likely their bank conflicts do (above).

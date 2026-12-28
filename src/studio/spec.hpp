@@ -21,6 +21,7 @@ struct StudioBuffer {
   bool small=false;  // noise scaled by 2^-16
   bool iq4xs=false;  // random IQ4_XS units whose block scales are small, so projections stay finite
   bool nvfp4=false;  // random NVFP4 rows of 256 values (144 bytes), with scales as the encoder writes them
+  bool positive=false;  // nvfp4 with no sign bit in any code, so that sums of values do not cancel
   std::vector<uint32_t> words;  // fixed first values, the rest zero
   std::string as;               // what an output holds, for the error figure: fp16, bf16, i16, i8; empty: float
   bool input() const { return noise || !words.empty(); }

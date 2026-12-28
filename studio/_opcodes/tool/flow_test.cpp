@@ -8,9 +8,9 @@ int main() {
   using namespace zero::opcodes;
   using zero::test_require;
   const std::vector<Family> families=flow_families();
-  const std::array<const char*,12> names{"flow_nop","flow_sendc","flow_if","flow_loop","flow_goto","flow_call","flow_halt",
-                                         "flow_calla","flow_brd","flow_sync_host","flow_movi","flow_jmpi"};
-  test_require(families.size()==names.size(),"twelve kernels");
+  const std::array<const char*,13> names{"flow_nop","flow_sendc","flow_if","flow_loop","flow_goto","flow_call","flow_halt",
+                                         "flow_calla","flow_brd","flow_sync_host","flow_movi","flow_jmpi","wait_jump"};
+  test_require(families.size()==names.size(),"thirteen kernels");
   for (size_t i=0;i<names.size();++i)
     test_require(families[i].name==names[i] && families[i].on_request && !families[i].probes.empty(),names[i]);
   const auto at=[&](const std::string& family, size_t probe, size_t lane) {
@@ -33,5 +33,12 @@ int main() {
   test_require(at("flow_halt",0,0)==101 && at("flow_halt",0,1)==1,"halted lanes skip");
   test_require(at("flow_movi",0,0)==7 && at("flow_movi",0,6)==1,"the lanes reversed through a0");
   test_require(at("flow_jmpi",0,3)==1 && at("flow_jmpi",1,3)==101 && at("flow_jmpi",2,3)==5,"jmpi taken, not taken, backward");
+  // 1,000 rounds of the counter: the value written in this round, or in the one before for a jump back.
+  test_require(at("wait_jump",0,3)==500500 && at("wait_jump",7,3)==500500 && at("wait_jump",5,3)==500500 &&
+      at("wait_jump",6,3)==500500,"read behind this round's write");
+  test_require(at("wait_jump",1,3)==499500 && at("wait_jump",3,3)==499500 && at("wait_jump",4,3)==499500 &&
+      at("wait_jump",2,3)==0x48F3E580u,"read behind the last round's write");
+  for (size_t between=8;between<16;++between)
+    test_require(at("wait_jump",between,3)==500500,"a control without a jump");
   test_require(at("flow_brd",0,2)==1 && at("flow_brd",1,2)==101 && at("flow_brd",2,1)==1 && at("flow_brd",2,2)==101,"branches");
 }

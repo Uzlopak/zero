@@ -88,6 +88,21 @@ outputs: [c]
       for (size_t i=0;i<4;++i)
         for (uint32_t w=whole[row*36+32+i], b=0;b<4;++b,w>>=8) test_require((w&255)<127,"nvfp4 scale");
     test_require(whole[0]!=whole[36] && whole[32]!=whole[33],"nvfp4 data"); }
+  // The same rows with no sign bit in any code, so that sums of values do not cancel.
+  { std::string quantized=good; quantized.replace(quantized.find("fill: noise"),11,"fill: nvfp4_positive");
+    const auto buffer=test_value(parse_studio_case(quantized)).buffers[0];
+    std::vector<uint32_t> whole(360), parts(360);
+    std::mt19937 rng(7), again(7);
+    studio_fill(buffer,whole.data(),whole.size(),rng);
+    studio_fill(buffer,parts.data(),50,again);
+    studio_fill(buffer,parts.data()+50,parts.size()-50,again,50);
+    test_require(buffer.input() && whole==parts,"nvfp4_positive fill depends on chunking");
+    for (size_t row=0;row<10;++row) {
+      for (size_t i=0;i<32;++i) test_require((whole[row*36+i]&0x88888888u)==0,"nvfp4_positive code sign");
+      for (size_t i=0;i<4;++i)
+        for (uint32_t w=whole[row*36+32+i], b=0;b<4;++b,w>>=8) test_require((w&255)<127,"nvfp4_positive scale");
+    }
+    test_require(whole[0]!=whole[36] && whole[32]!=whole[33],"nvfp4_positive data"); }
   // Other shipped kernels with the same arguments, each with its own launch.
   { const auto family=test_value(parse_studio_case([&] { std::string text=good;
       text.replace(text.find("    args:"),0,"    siblings:\n      other: {grid: [3, 1, 1], group: [8, 1, 1], args: [a, c]}\n");

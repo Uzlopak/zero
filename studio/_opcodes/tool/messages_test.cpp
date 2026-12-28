@@ -8,12 +8,13 @@ int main() {
   using namespace zero::opcodes;
   using zero::test_require;
   const auto families=message_families();
-  const std::array<const char*,24> names{"lsc","fence_ugm","fence_slm","fence_tgm","barrier","split_barrier",
+  const std::array<const char*,25> names{"lsc","fence_ugm","fence_slm","fence_tgm","barrier","split_barrier",
                                          "barrier_control","barrier_count2","named_barrier","typed","lsc_typed","lsc_typed_load",
                                          "lsc_typed_store","fence_ugm_none","fence_ugm_evict","fence_ugm_invalidate",
                                          "fence_ugm_discard","fence_ugm_clean","fence_ugm_flushl3","fence_ugm_group",
-                                         "fence_ugm_local","fence_ugm_tile","fence_ugm_gpu","fence_ugm_sysrel"};
-  test_require(families.size()==names.size(),"twenty-four kernels");
+                                         "fence_ugm_local","fence_ugm_tile","fence_ugm_gpu","fence_ugm_sysrel",
+                                         "slm_a16"};
+  test_require(families.size()==names.size(),"twenty-five kernels");
   for (size_t i=0;i<names.size();++i)
     test_require(families[i].name==names[i] && families[i].on_request,std::string(names[i])+" runs only when named");
   const auto expected=[&](const std::string& family, const std::string& probe, uint32_t thread) {
@@ -52,4 +53,11 @@ int main() {
   const Inputs& image=families[9].inputs;
   test_require(image.a.size()==64 && families[9].image==8,"an 8x8 image from a");
   test_require(expected("typed","typed read (dc1)",0)[0]==image.a[image.b[24]*8+image.b[0]],"row-major texels");
+
+  const Inputs& slm=families[24].inputs;
+  const auto a16=expected("slm_a16","a16 gather",0);
+  test_require(a16.size()==16 && a16[0]==slm.a[slm.b[0]] && a16[8]==slm.a[16+slm.b[24]],"sixteen lanes, a word each");
+  test_require(expected("slm_a16","a16 gather at 0x1f80",0)==a16,"the same table at the top of 8 KB");
+  const auto made=expected("slm_a16","shl and add :uw",0);
+  test_require(made[1]==(slm.a[1]&0xff)*32+4 && made[9]==((slm.a[1]>>16)&0xff)*32+4,"bytes 0 and 2, and the lane's copy");
 }

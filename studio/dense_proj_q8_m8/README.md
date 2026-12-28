@@ -50,6 +50,11 @@ whole tiles of eight, so a pair never splits today.
 MTP rounds have 2 to 4 tokens, where `short-addresses` loses about what it gains; it would suit rounds of 8. Its loss at 2 tokens comes from the block of
 token 1 (with the compiler's block there it is gone); why is open. Load order, compaction and the wait before the jump do not matter.
 
+## `shared_down_verify` compacted (2026-12-28): slower
+
+The shipped text assembled with the skill's `igacompact` (259 instructions, 7 % less code) gives the same bits and takes 6-9 %
+more at 1 token (0.033-0.035 to 0.036-0.038 ms) and 11 % more at 8 (0.056-0.058 to 0.063-0.065 ms), three runs. Cause not looked for.
+
 ## Four rows a thread (2026-12-25): `simd8-four-rows` ships as `shared_down_verify`
 
 Only for the shared expert's down projection when drafts are checked (512 channels, 2,048 rows): on wider inputs it is as low

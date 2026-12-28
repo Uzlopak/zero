@@ -24,3 +24,6 @@ disasm` dump, the sibling `.cl` where one existed, and `SOURCE` (date and path o
 All of them assemble with `ocloc asm -device arl-h`. None has been run or tested: some may be broken intermediates, and
 a kernel whose arguments or layout have since changed needs its own case. Nothing here is built. To use one, copy its
 folder to `studio/<kernel>/variants/<name>/` and run that kernel's cases.
+
+`moe_iq4xs_joint_table-copies-mad/` is a `moe_iq4xs_joint` variant with WRONG output, kept for research (2026-12-28): it forms the SLM address by an integer
+`mad` with a `:ub` source. See `studio/moe_iq4xs_joint/README.md`.
