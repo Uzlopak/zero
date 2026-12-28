@@ -7,8 +7,8 @@ buffers:
   s: {bytes: 21233664}
 stages:
   - kernel: vae_attn_scores
-    grid: [288, 288, 1]
-    group: [8, 1, 1]
+    grid: [18, 36, 1]
+    group: [64, 1, 1]
     args: [q, k, s, 288, 72, 0.029462782]
     variants:
       shipped-simd8: {grid: [288, 288, 1], group: [8, 1, 1]}

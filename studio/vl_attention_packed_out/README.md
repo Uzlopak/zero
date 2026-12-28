@@ -39,7 +39,7 @@ With the other five vision kernels of the same day, the whole encode (unprofiled
 1,024 and 1,632 to 1,144 ms at 4,096; 2-4 % at 32-68 patches, where the fixed costs dominate. The outputs have the old build's bits: 100 rounds of 11 picture
 sizes and groups.
 
-## Scores in registers (2026-12-27, not shipped yet)
+## Scores in registers (2026-12-27, ships as `sums-after-signal`; `resident-queries-dpasw-ahead` is the kernel before)
 
 Hand-written kernel, same arguments, grid and group; every variant below gives the shipped bytes on `tests/` (32 to 516 rows). Speed is shipped
 time over variant time, in one run per size. Shipped now means `resident-queries-dpasw-ahead`: about 0.046, 0.091, 0.25, 3.12, 3.67 and 26.3 ms at
@@ -58,7 +58,7 @@ Each thread keeps the FP32 scores of its 32 keys of a 128-key pass in registers 
 | `far-values-transposed-sums` | `values-far-ahead`, weight sums with lane = row | 1.13 | 1.41 | 2.12 | 4.24 | 3.73 | 3.06 |
 | `lines-first-transposed-sums` | `lines-ahead-first`, the same sums, the old ones deleted | 1.11-1.14 | 1.36-1.38 | 2.16 | 4.12 | 3.72-3.79 | 3.10-3.13 |
 
-`sums-after-signal` (below) should ship: copy its `.asm` and `.ze_info` (`slm_size` 23808 to 10240). No host change. The other transposed
+`sums-after-signal` (below) ships: its `.asm` and `.ze_info` (`slm_size` 23808 to 10240), no host change. The other transposed
 variant is level with `lines-first-transposed-sums` (2-4 % better at 128 and 1,024 patches, 2 % worse at 4,096) and still carries the skipped old sum code.
 Last run, shipped and `lines-first-transposed-sums` (ms, 20 repeats): 32 patches 0.050 / 0.043, 128 0.093 / 0.067, 256 0.253 / 0.122,
 1,024 3.128 / 0.759, 1,200 3.675 / 0.970, 4,096 26.30 / 8.48.

@@ -10,8 +10,12 @@ struct Ops {
   static ZeArg u(uint32_t v) { return ZeArg::u32(v); }
   // y[t][n] = W[n][k] x[t][k] over `rows` rows, BF16 W.
   Status project(const ZeBuffer& x, const ZeBuffer& w, const ZeBuffer& y, uint32_t k, uint32_t n) {
-    return batch.add("dflash2_bf16",kernels.at("dflash2_bf16").kernel,{n/16,(rows+7)/8,1},{128,1,1},
-        {x,w,y,u(rows),u(k),u(n)});
+    // Over eight rows into a wide output (the fused taps at ingest) a thread takes four output rows instead of two: up to
+    // 1.45x there, slower with narrow outputs.
+    const bool many=rows>8 && n>=2048;
+    const char* name=many ? "dflash2_bf16_prefill" : "dflash2_bf16";
+    // Token tiles go fastest, so that neighbouring groups share the weights in the cache.
+    return batch.add(name,kernels.at(name).kernel,{(rows+7)/8,n/16,1},{many ? 64u : 128u,1,1},{x,w,y,u(rows),u(k),u(n)});
   }
   Status norm(const ZeBuffer& x, const ZeBuffer& w, const ZeBuffer& y, uint32_t width) {
     return batch.add("hc_norm",kernels.at("hc_norm").kernel,{rows,1,1},{32,1,1},

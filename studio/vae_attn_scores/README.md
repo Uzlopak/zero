@@ -4,7 +4,9 @@ Attention scores of the VAE decoder: `scores[query][key] = scale * q . k` over `
 of 8 rows and `G = 72` channel groups. `T` = latent rows x (latent columns rounded up to 8) / 8: 32 (256px), 128, 288,
 512 (1024px), 550 (1328x800), 1152 (1536px), 2048 (2048px). The softmax reads the scores next.
 
-## What to ship: `tiles4x4-dpasw-ahead-pairs4`
+## Ships: `tiles4x4-dpasw-ahead-pairs4` (2026-12-27)
+
+In `shaders/` and in `vae_gpu_blocks.cpp` with the grid below. `shipped-simd8` is the kernel before it.
 
 Studio, 2026-12-27, same bits as shipped at every shape. Medians of one run of the winner against shipped (30 rounds, 10 at
 1536px, 4 at 2048px, `--variants` holding only the winner); GPU clock swings move single medians by up to 10 %.
@@ -28,7 +30,7 @@ What it does, against the shipped kernel (128 GRF, one thread a query tile and k
 - A group is four such pairs (64 threads) that read the same key tiles.
 - A query row of the four key tiles is one 128-byte store (`d32x32t`). `T < 4` takes a `d64x4t` path.
 
-Host side (`src/qwen-image/vae_gpu_blocks.cpp`), not done here:
+Host side (`src/qwen-image/vae_gpu_blocks.cpp`):
 
     const uint32_t rows=(tiles+15)/16;                 // query tiles in sixteens, one thread group each
     const uint32_t passes=(rows+17)/18, block=(rows+passes-1)/passes;
@@ -38,7 +40,7 @@ The kernel finds its query tiles from grid x + z * group_count.x, so grid x is t
 jump out. Arguments are unchanged; `.ze_info` adds the driver's `group_count` payload argument and `reqd_work_group_size` 64.
 Copy the dump (`.text.*.asm`, `.ze_info` and the other sections) to `shaders/qwen-image/vae/vae_attn_scores/`.
 
-At ship time, and not before, the shipped stage of every studio case (`bench/`, `tests/`) must change to this grid and group
+The shipped stage of every studio case (`bench/`, `tests/`) has this grid and group
 `[64, 1, 1]`: they say `{T, T, 1}` with group 8, which the new binary must not get. `shipped-simd8` keeps `{T, T}` and group 8.
 
 What the formula picks, and the same binary with blocks of 16 rows against it (scores followed by the softmax, two runs,

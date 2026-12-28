@@ -8,7 +8,7 @@ group 128, SIMD8 (16 threads, one group a row and head): `rows` is the prompt pi
 
 `values-prefetch-two-fold` (reviewed) with three changes on top: the reciprocal store without `(W)`, the value addresses
 clamped only for the last batch, and the never-run loops removed. Same bits as the shipped kernel. The three changes are
-**not reviewed yet**. Median ms, three runs of 31 repeats; ratio = shipped / variant.
+reviewed at shipping (both value turns clamp the batch that is the last one). Ships since 2026-12-27; `shipped-compiled` is the kernel before. Median ms, three runs of 31 repeats; ratio = shipped / variant.
 
 | Case (keys, rows) | shipped | clamp-no-dead-code | ratio | over `two-fold`, same runs |
 |---|---:|---:|---:|---:|
@@ -122,10 +122,10 @@ At 2176 keys and 128 rows (about 3.3 ms), and at 600 keys and 1 row (about 0.085
 additions. With 3 `nop` (a shift of 960 bytes) it was in between. Shifting the loops of `-two` by 16, 32, 64 or 128 bytes
 changed a case by 0-5 %, except 128 bytes at 64 keys (+14 %). The offsets of `-two` were the best or level.
 
-## To ship
+## Shipped (2026-12-27)
 
-Copy `variants/clamp-no-dead-code/.text.asr_decoder_attention.asm` over the shipped file, after a review of the three
-changes on top of `two-fold` (which was reviewed and is the fallback). `.ze_info`, arguments, group, GRF and SLM are
+`variants/clamp-no-dead-code` is the shipped file; the three
+changes on top of `two-fold` (the reviewed fallback) were read again then. `.ze_info`, arguments, group, GRF and SLM are
 unchanged, so no host or other kernel changes. No model run has been made with it.
 
 The unused `add3` constants of the setup (`r43.6` to `r54.5`) are still there: removing them alone was slower (below).

@@ -63,20 +63,20 @@ In the order I would try them. None is measured in this form.
 | # | Kernel | Idea | Why it might be large | Effort |
 |---|---|---|---|---|
 | 1 | `attn_qsa_nvfp4` (NVFP4 decode, MTP check, short pieces) | ask for the next values before summing | the same change gave `attn_g8_nvfp4` 1.26-1.58x; checked: each load is waited at once | medium |
-| 2 | `vae_attn_scores` | a third grid axis that blocks the query tiles | 2.06 GB read for 19 MB; guess about 10 ms from 31.5. Checked: two-axis grid. In `vae_attn_values` the same step shipped on 2026-12-27 (34.4 to 3.37 ms with `dpasw` and two tiles a thread) | small |
+| 2 | `vae_attn_scores` | **done 2026-12-27**: query tiles in blocks, 4 x 4 tiles a thread with `dpasw` | 31.5 to 2.0 ms at 1024px in the studio | done |
 | 3 | `sample`, mode 1 (server default, every sampled token) | own kernel: smaller SLM, load-ahead, histogram in registers | 6 passes over 248,320 logits, derived about 0.75 ms a token | medium |
 | 4 | `dense_q6k_screened` (MTP draft, on by default) | **done 2026-12-27** (`204ae55b`): 8 vocabulary rows a thread | 0.205 to 0.080 ms at 3 kept rows | done |
 | 5 | `gdn_decode` | **done 2026-12-27**: the state is stored every 9th token a layer (4th at first), the logged updates are replayed in registers | measured at 4: tg +1.3 % with NVFP4 KV, level with FP32 KV; 9 against 4: no difference in `zero bench` | done |
 | 6 | `qsa_score_e4m3_pair`, `qsa_score_e4m3` | send the 32 query loads of the setup together; shorter E4M3 decode; load ahead in the single kernel | checked: the setup loads share one token and so run one after another; about 20 % of the loop instructions removable (static count) | small to medium |
 | 7 | `attn_g8`, `attn_qsa` (FP32 KV, the CLI default) | key and value rows asked ahead | eight round trips in series a key; matters less if NVFP4 is what you run | medium |
 | 8 | `q8_xmx_verify`, `dense_q5k_verify` (MTP check) | load further ahead | one step ahead gave 1.11-1.51x before; 93 registers are free | medium |
-| 9 | `asr_decoder_linear` (prompt) | row tiles as the fastest grid axis | all 30 MB of a layer's weights re-read every 16 rows; guess 4.9 to 2.5 ms a layer | small |
-| 10 | `asr_decoder_attention` | 8 or 16 keys a time in the value loop, query loaded once in the key loop | one key and two waited loads an iteration; about 170 instead of 1,043 instructions per 8 keys (part needs a bit check) | medium |
-| 11 | `dflash2_bf16`, `dflash2_attn_ze`, `dflash2_topk_ze` | swap the grid order; values ahead; a `sel` chain for the top-k insertion | 336 to 42 MB of weight reads an ingest call; up to 1 ms a draft step; 280-420 to about 80 instructions an insert | small, medium, medium |
-| 12 | `vl_attention_packed_out`, `vl_qkv_packed64_slm`, `vl_attn_projection_packed` | scores in registers; qkv writes packed V itself; load ahead | the attention is 81 of 221 ms of an encode; rope's V part is a pure repack; about 7 % of the projection | medium |
+| 9 | `asr_decoder_linear` (prompt) | **done 2026-12-27**: `asr_decoder_linear_prefill`, rows in the lanes | 1.4-3.9x from 17 rows in the studio | done |
+| 10 | `asr_decoder_attention` | **done 2026-12-27**: keys and values in batches, loaded ahead | 1.9-7x in the studio | done |
+| 11 | `dflash2_attn_ze`, `dflash2_topk_ze` (`dflash2_bf16` done 2026-12-27: token tiles fastest, up to 3x) | values ahead; a `sel` chain for the top-k insertion | up to 1 ms a draft step; 280-420 to about 80 instructions an insert | medium, medium |
+| 12 | `vl_qkv_packed64_slm`, `vl_attn_projection_packed` (`vl_attention_packed_out` done 2026-12-27: scores in registers, 1.1-4.3x) | qkv writes packed V itself; load ahead | rope's V part is a pure repack; about 7 % of the projection | medium |
 | 13 | `moe_tile_f16` + `moe_iq4xs_joint` | one FP16 copy of the rows, gather by expert order | derived at most 1.5-3 % of a prompt | large |
 | 14 | `conv` + `gdn_prefill` | convolve the value heads inside `gdn_prefill` | derived about 0.9 % of a prompt | large |
-| 15 | `dit_rows` mode 4 | read `tanh(gate)` from the factors instead of computing it per element | derived at least 1.6 ms a step and pass | small |
+| 15 | `dit_rows` mode 4 | **done 2026-12-27**: `dit_norm_out` adds the last MLP inside the final LayerNorm, `dit_rows` block loops | 3.4x on that step at 4096 tokens | done |
 | 16 | `q16_pack` (every prompt chunk) | direct loads, byte regions, shift instead of division | about 60 of 230 instructions a thread | small-medium |
 
 ### Noticed on the way, not about speed

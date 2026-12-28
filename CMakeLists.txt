@@ -697,9 +697,10 @@ add_dependencies(dflash2_ze_conv_test ze_kernel_dflash2_conv_ze)
 add_test(NAME dflash2_ze_conv COMMAND dflash2_ze_conv_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(dflash2_ze_conv PROPERTIES RUN_SERIAL TRUE)
 zero_ze_kernel(dflash2_bf16)
+zero_ze_kernel(dflash2_bf16_prefill)
 add_executable(dflash2_ze_projection_test src/dflash2/ze_projection_test.cpp)
 target_link_libraries(dflash2_ze_projection_test PRIVATE zero_ze)
-add_dependencies(dflash2_ze_projection_test ze_kernel_dflash2_bf16 ze_kernel_dense_bf16_prefill)
+add_dependencies(dflash2_ze_projection_test ze_kernel_dflash2_bf16 ze_kernel_dflash2_bf16_prefill ze_kernel_dense_bf16_prefill)
 add_test(NAME dflash2_ze_projection COMMAND dflash2_ze_projection_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(dflash2_ze_projection PROPERTIES RUN_SERIAL TRUE)
 
@@ -758,7 +759,7 @@ target_link_libraries(dflash2_ze_draft_test PRIVATE qwen4_ze)
 add_test(NAME dflash2_ze_draft COMMAND dflash2_ze_draft_test)
 add_executable(dflash2_ze_test src/dflash2/ze_test.cpp)
 target_link_libraries(dflash2_ze_test PRIVATE dflash2_ze zero_dflash2_reference)
-add_dependencies(dflash2_ze_test ze_kernel_dflash2_bf16 ze_kernel_hc_norm ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze
+add_dependencies(dflash2_ze_test ze_kernel_dflash2_bf16 ze_kernel_dflash2_bf16_prefill ze_kernel_hc_norm ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze
   ze_kernel_dflash2_attn_ze ze_kernel_add ze_kernel_swiglu ze_kernel_tap_copy)
 add_test(NAME dflash2_ze COMMAND dflash2_ze_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(dflash2_ze PROPERTIES RUN_SERIAL TRUE)
@@ -1232,7 +1233,7 @@ include(cmake/AgentReplay.cmake)
 add_executable(qwen4_parallel_trace src/runner/parallel_trace.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp)
 target_link_libraries(qwen4_parallel_trace PRIVATE qwen4_ze structured_test_fixtures)
 add_dependencies(qwen4_ze ${zero_counted_kernels} ze_kernel_expert_plan ze_kernel_expert_pool_plan ze_kernel_expert_fill ze_kernel_expert_lists ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
-add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
+add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_dflash2_bf16_prefill ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_head_choice ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_screen_pack ze_kernel_gdn_out_sigmoid
   ze_kernel_dense_q6k ze_kernel_dense_q6k_head ze_kernel_dense_q5k_gdn
@@ -1530,7 +1531,7 @@ add_executable(qwen_image_scratch_test src/qwen-image/scratch_test.cpp)
 target_link_libraries(qwen_image_scratch_test PRIVATE qwen_image_ze)
 add_test(NAME qwen_image_scratch COMMAND qwen_image_scratch_test)
 set_tests_properties(qwen_image_scratch PROPERTIES RUN_SERIAL TRUE)
-foreach(name dit_proj_q4k dit_proj_q5k dit_proj_q8 dit_heads_q4k dit_heads_q5k dit_heads_q8 dit_swiglu dit_swiglu_q8 dit_attn_pack dit_norm_pack dit_rope)
+foreach(name dit_proj_q4k dit_proj_q5k dit_proj_q8 dit_heads_q4k dit_heads_q5k dit_heads_q8 dit_swiglu dit_swiglu_q8 dit_attn_pack dit_norm_pack dit_norm_out dit_rope)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen_image_dit_proj_test src/qwen-image/dit_proj_test.cpp)
@@ -1544,7 +1545,7 @@ foreach(name dit_dense dit_rows dit_attn)
 endforeach()
 target_sources(qwen_image_ze PRIVATE src/qwen-image/dit_gpu.cpp src/qwen-image/dit_gpu_blocks.cpp src/qwen-image/dit_gpu_weights.cpp)
 add_dependencies(qwen_image_ze ze_kernel_dit_proj_q4k ze_kernel_dit_proj_q5k ze_kernel_dit_proj_q8 ze_kernel_dit_heads_q4k
-  ze_kernel_dit_heads_q5k ze_kernel_dit_heads_q8 ze_kernel_dit_swiglu ze_kernel_dit_swiglu_q8 ze_kernel_dit_attn_pack ze_kernel_dit_norm_pack ze_kernel_dit_rope
+  ze_kernel_dit_heads_q5k ze_kernel_dit_heads_q8 ze_kernel_dit_swiglu ze_kernel_dit_swiglu_q8 ze_kernel_dit_attn_pack ze_kernel_dit_norm_pack ze_kernel_dit_norm_out ze_kernel_dit_rope
   ze_kernel_dit_dense ze_kernel_dit_rows ze_kernel_dit_attn)
 add_executable(qwen_image_dit_gpu_test src/qwen-image/dit_gpu_test.cpp)
 target_link_libraries(qwen_image_dit_gpu_test PRIVATE qwen_image_ze qwen_image_reference)

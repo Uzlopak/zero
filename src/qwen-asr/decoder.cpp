@@ -1,5 +1,6 @@
 #include "qwen-asr/decoder.hpp"
 #include <algorithm>
+#include <array>
 
 namespace zero::asr {
 namespace {
@@ -102,8 +103,11 @@ Status Decoder::block(ZeBatch& batch, const DecoderState& s, uint32_t first, uin
       return batch.add(std::string(name) + "_pair", kernels_.at("linear_pair").kernel, {width / 8, 1, 1},
                        {8, 8, 1}, {s.temp_, peer->temp_, weight, s.work_, s.hidden_, s.kv_[index].values, u(first),
                                    peer->work_, peer->hidden_, peer->kv_[index].values, u(other), u(mode)});
-    return batch.add(name, kernels_.at("linear").kernel, {width / (step ? 8u : 64u), 1, (rows + 15) / 16},
-                     {8, 8, 1},
+    // Prompts have their own kernel with the row tiles as the fastest grid axis, so that neighbouring groups share
+    // the weights; generating takes one row and splits the channels finer.
+    const std::array<uint32_t, 3> grid =
+        step ? std::array<uint32_t, 3>{width / 8, 1, 1} : std::array<uint32_t, 3>{(rows + 15) / 16, 1, width / 64};
+    return batch.add(name, kernels_.at(step ? "linear" : "linear_prefill").kernel, grid, {8, 8, 1},
                      {s.temp_, weight, s.work_, s.hidden_, s.kv_[index].values, u(first), u(rows), u(mode), u(step)});
   };
   ZERO_CHECK(norm(l.norm, 1));

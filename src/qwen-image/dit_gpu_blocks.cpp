@@ -66,7 +66,8 @@ Status DitGpu::State::run_blocks(ZeBuffer& stream, uint32_t m, Condition& c, boo
     ZERO_CHECK(project(b.down,*mlp_words,*normed,m));
   }
   recording->set_section({});
-  return prefix?Status{}:row_op(Rows::gated_add,*normed,*mod,stream,m,hidden,3*hidden);
+  // The last block's MLP stays in `normed`: the caller adds it in the kernel that normalizes the sum.
+  return {};
 }
 
 Status DitGpu::State::embed_prefix(Condition& c) {
@@ -117,7 +118,10 @@ Status DitGpu::State::record_step() {
   const auto pass=[&](Condition& c, ZeBuffer& to)->Status {
     ZERO_CHECK(small(img_in,*x,*h,image));
     ZERO_CHECK(run_blocks(*h,image,c,false));
-    ZERO_CHECK(row_op(Rows::layer_norm,*h,*final_scale,*normed,image,hidden));
+    // normed = LayerNorm(h + gate * normed) * (1 + scale), with the last MLP's gate in row 7 of `factors`. h itself
+    // stays without that MLP, as nothing reads it again.
+    ZERO_CHECK(dispatch("dit_norm_out",norm_out_add,{image,1,1},{*h,*normed,*factors,*final_scale,
+        ZeArg::u32(image),ZeArg::u32(hidden),ZeArg::u32(7*hidden),ZeArg::u32(0)}));
     return small(proj_out,*normed,to,image);
   };
   if (conditions.size()==1) {

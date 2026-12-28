@@ -11,9 +11,10 @@
 
 namespace zero::qwen_image {
 struct DitGpu::State {
-  enum Kernel { proj_q4k, proj_q5k, proj_q8, heads_q4k, heads_q5k, heads_q8, swiglu, swiglu_q8, attention, norm_pack, rope, dense, rows, kernels };
+  enum Kernel { proj_q4k, proj_q5k, proj_q8, heads_q4k, heads_q5k, heads_q8, swiglu, swiglu_q8, attention, norm_pack, norm_out_add,
+                rope, dense, rows, kernels };
   static constexpr std::array<const char*,kernels> names{"dit_proj_q4k","dit_proj_q5k","dit_proj_q8","dit_heads_q4k",
-      "dit_heads_q5k","dit_heads_q8","dit_swiglu","dit_swiglu_q8","dit_attn_pack","dit_norm_pack","dit_rope","dit_dense","dit_rows"};
+      "dit_heads_q5k","dit_heads_q8","dit_swiglu","dit_swiglu_q8","dit_attn_pack","dit_norm_pack","dit_norm_out","dit_rope","dit_dense","dit_rows"};
   // A projection: tiled Q4_K, Q5_K or Q8_0.
   struct Tiled { ZeBuffer* words{}; uint32_t rows{}, columns{}; GgufType type{GgufType::Q4_K}; };
   // A small one: FP32 for dit_dense.

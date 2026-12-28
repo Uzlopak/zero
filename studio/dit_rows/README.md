@@ -2,7 +2,7 @@
 
 The DiT's (and Qwen-VL's and the text encoder's) row operations, one thread a row. `variants/shipped-simd8` is the shipped assembly.
 
-**Best: `variants/block-loops-slm4k`** (2026-12-27, not shipped yet), and **`norm-out/`** (`dit_norm_out`), one kernel
+**Shipped 2026-12-27:** `variants/block-loops-slm4k`, and **`norm-out/`** (`dit_norm_out`), one kernel
 for the last gated add and the final LayerNorm of a pass. Every engine shape has the shipped bits.
 
 ## What sets the pace of the shipped kernel
@@ -133,9 +133,12 @@ Not built: 256 registers for `dit_rows`; loads ahead in `dit_norm_out` (it is at
 Checked on the winner: `scripts/check_ze_asm.sh` (same bytes as timed), `check_ze_waits`, `check_ze_pointer.sh`,
 `check_ze_carry.sh` and `pair_jumps.py --jmpi` (no thread-dependent jumps), tokens read by hand.
 
-## To ship
+## Shipped (2026-12-27)
 
-`dit_rows`: copy `variants/block-loops-slm4k/` to `shaders/qwen-image/dit/dit_rows/`. Same arguments, grid and group.
+`check.cpp` and `norm-out/check.cpp` take the old side from a kernel folder: give them one with the kernels from before
+(`variants/shipped-simd8` as `dit_rows`), not `build/ze`, or they compare the new kernel with itself.
+
+`dit_rows` is `variants/block-loops-slm4k/`. Same arguments, grid and group.
 
 `dit_norm_out` (instead of an engine use of mode 11):
 

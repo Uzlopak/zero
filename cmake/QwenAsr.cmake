@@ -39,7 +39,7 @@ target_link_libraries(zero PRIVATE qwen_asr_ze)
 foreach(kernel IN ITEMS asr_pcm16_to_f32 asr_stft_power asr_mel_validate asr_mel_log_sparse
     asr_mel_max_vec4 asr_mel_scale asr_stem_input asr_stem_conv_tile asr_stem_project8 asr_stem_project1
     asr_encoder_norm asr_encoder_attention asr_encoder_mlp asr_encoder_project
-    asr_decoder_embed asr_decoder_norm asr_decoder_linear asr_decoder_attention asr_decoder_silu
+    asr_decoder_embed asr_decoder_norm asr_decoder_linear asr_decoder_linear_prefill asr_decoder_attention asr_decoder_silu
     asr_decoder_head asr_decoder_argmax asr_decoder_linear_pair asr_decoder_head_pair)
   zero_ze_kernel(${kernel})
   add_dependencies(qwen_asr_ze ze_kernel_${kernel})

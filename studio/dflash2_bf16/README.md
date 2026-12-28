@@ -48,6 +48,7 @@ order and pass it. That costs nothing (`bf-weights` was level).
 | `prefetch-acts-d1-streaming-converted` | `tiles-first` plus the changes of `prefetch-acts-d1-streaming`: converted weights | shipped's bits; as fast as the `:bf` one |
 | `prefetch-acts-d1-narrow-weights-converted` | the above, and for n <= 512 the thread's own weights gathered 2 rounds ahead into L1 | **ship**: with cold weights 1.08-1.14x over the above at kv 1, kv 8, gate and block k |
 | `four-rows-weights-streaming-converted` | `four-rows-weights-streaming` with the weights shifted into r128..135 | shipped's bits; level or slightly faster |
+| `mixed-banks` | `-narrow-weights-converted` with the 32 sum registers permuted: fewer register bank collisions | same bits, whole kernel level, arithmetic alone up to 1.09x; **ships** |
 
 ## Times with the weights out of the L2
 
@@ -124,16 +125,36 @@ narrow outputs with few rows, so it could only ship as a second kernel that the 
   kernel's place with the swapped grid (all tests, fc 1, fc 64, kv 8, block down): `exact same`, no buffer changes the output.
 - Not run: model, `zero bench`, soak.
 
-## Shipping
+## Shipped (2026-12-27)
 
-- Host: the grid becomes `{(rows + 7) / 8, n / 16, 1}` at `ze_pass.cpp` (ingest and block) and `ze_draft.cpp` (gates), and in
-  `ze_projection_test.cpp`. The new kernel with the old grid writes past `y`.
-- Studio cases: all `tests/*.yaml` (10) and `bench/*.yaml` (17) still give the shipped stage the old
-  grid. With the new kernel in `shaders/` they write out of bounds. Change their stage `grid` (the first two numbers swap) in
-  the same step as the host grid, not before, and do not run them in between.
+`prefetch-acts-d1-narrow-weights-converted`, with the changes below; `shipped-rows-first` is the kernel before.
+
+`mixed-banks` then replaced it in `shaders/`: the same kernel with the 32 sum registers in other places, so that 120 of the
+128 `mad` of a round read no two registers of one bank group, and none reads three of one parity (`build/check_ze_banks`).
+Same bits in all 9 test cases. The whole kernel is level in kv 1, 8, 64, gate, block k and fc 1, 8, 64 (0.99-1.01x). On
+copies without loads and stores (`repeat 30`): block k level, kv 64 1.06x, fc 8 1.08x, fc 64 1.09x.
+
+- Host: the grid is `{(rows + 7) / 8, n / 16, 1}` at `ze_pass.cpp` (ingest and block) and `ze_draft.cpp` (gates), and in
+  `ze_projection_test.cpp`. The kernel with the old grid writes past `y`.
+- Studio cases: all `tests/*.yaml` (10) and `bench/*.yaml` (17) give the shipped stage the new grid and list
+  `shipped-rows-first` with the old one.
 - `four-rows*` also need a group of 64 (their `.ze_info`: `reqd_work_group_size`, 256 registers), in the stage too. n stays a
   multiple of 16.
 - Arguments unchanged.
+
+## Second kernel: `dflash2_bf16_prefill` (2026-12-27)
+
+`four-rows-weights-streaming-converted` is in `shaders/` under this name. `ze_pass.cpp` picks it for more than 8 rows into
+2048 or more outputs, which is the fc projection of an ingest call. Against the shipped two-row kernel at k 10240, n 2048
+(`repeat 25`):
+
+| m | 8 | 9 | 16 | 17 | 24 | 25 | 32 | 33 | 48 | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| speed | 1.01x | 1.02x | 1.03x | 1.06x | 1.12x | 1.18x | 1.30x | 1.31x | 1.47x | 1.45x |
+
+With narrow outputs it loses (kv 1 0.92x, kv 16 0.94x, kv 64 0.94x warm; 1.2x with cold weights in the table above), so those
+stay on `dflash2_bf16`. An ingest call of 64 rows saves about 0.6 ms. `dflash2_ze_projection` compares both kernels with
+`dense_bf16_prefill`.
 
 ## Not tried
 

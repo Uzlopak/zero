@@ -11,8 +11,11 @@ L0:
         mov (8|M0)               r3.0<1>:w     0x76543210:v                              
 (W)     mul (1|M0)               acc0.0<1>:ud  r27.1<0;1,0>:ud   r1.14<0;1,0>:uw  {I@4}
         mov (8|M0)               r29.0<1>:d    r3.0<1;1,0>:w                    {I@2}
-(W)     mach (1|M0)              r31.0<1>:ud   r27.1<0;1,0>:ud   r1.7<0;1,0>:ud  
-(f1.0)  goto (8|M0)                          L480                  L480                
+(W)     mach (1|M0)              r31.0<1>:ud   r27.1<0;1,0>:ud   r1.7<0;1,0>:ud
+// w a multiple of 64 (every engine shape): the norm sums read whole blocks. Any other w takes the loops below.
+(W)     and (1|M0)    (ne)f0.0   null<1>:ud    r1.7<0;1,0>:ud    63:uw
+(W&~f0.0) jmpi                               BLOCK_REDUCE
+(f1.0)  goto (8|M0)                          L480                  L480
 L208:
 (W)     cmp (8|M0)    (lt)f0.1   null<1>:d     r2.0<0;1,0>:d     9:w              
 (f0.1)  goto (8|M0)                          L352                  L352                
@@ -222,7 +225,38 @@ L1864:
 (W)     mov (1|M0)               r40.9<1>:uw   f0.1<0;1,0>:uw                  
 (W)     mov (1|M0)               r40.8<1>:uw   f0.0<0;1,0>:uw                   {Compacted}
 (W)     cmp (8|M0)    (eq)f0.1   null<1>:d     r2.0<0;1,0>:d     2:w              
-(W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r31.4<0;1,0>:d    0:w              
+(W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r31.4<0;1,0>:d    0:w
+// Block loops. f0.x stays for the loop below; f1.x is free. Mode 11 is y += p[i] x, and takes any w.
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     11:w
+(W&f1.0) jmpi                                F_MADP
+(W)     and (1|M0)    (ne)f1.0   null<1>:ud    r1.7<0;1,0>:ud    63:uw
+(W&f1.0) jmpi                                L2728
+// r46.0 blocks of 64 in a row, r46.1 blocks done, r46.2 scratch.
+(W)     shr (1|M0)               r46.0<1>:ud   r1.7<0;1,0>:ud    6:w
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     mov (1|M0)               a0.2<1>:ud    r2.6<0;1,0>:d
+// r48: this row of x in bytes, r52: of y.
+(W)     shl (1|M0)               r48.0<1>:ud   r31.0<0;1,0>:ud   2:w                  {A@1}
+(W)     add (1|M0)               r52.0<1>:ud   r48.0<0;1,0>:ud   r2.3<0;1,0>:ud       {I@1}
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   r2.2<0;1,0>:ud       {I@1}
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     10:w
+(W&f1.0) jmpi                                F_ADD
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     5:w
+(W&f1.0) jmpi                                F_EULER
+(W)     cmp (1|M0)    (lt)f1.0   null<1>:ud    r2.0<0;1,0>:ud    2:uw
+(W&f1.0) jmpi                                F_NORM
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     9:w
+(W&f1.0) jmpi                                F_NORM
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     2:w
+(W&f1.0) jmpi                                F_SILU
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     3:w
+(W&f1.0) jmpi                                F_TANH
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     4:w
+(W&f1.0) jmpi                                F_TANH
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     6:w
+(W&f1.0) jmpi                                F_ROWS
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     7:w
+(W&f1.0) jmpi                                F_PLANAR
 L2728:
 (W)     mov (1|M0)               f1.1<1>:uw    r43.6<0;1,0>:uw                 
 (f1.1)  goto (8|M0)                          L15824                  L15824                
@@ -1302,6 +1336,1224 @@ L16144:
 L16160:
 (W)     mov (8|M0)               r127.0<1>:f   r27.0<1;1,0>:f                   {Compacted}
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
+// The norms' sums, w a multiple of 64: four blocks of 64 floats in flight (r64-r95, $0-$3), added in the order
+// of the loops above (lane j takes j, j+8, ...), then their reduction code.
+BLOCK_REDUCE:
+(W)     mov (1|M0)               r31.1<1>:f    0.0:f                               {A@1}
+(W)     mov (1|M0)               r31.2<1>:f    1.0:f
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r2.0<0;1,0>:ud    2:uw                 {A@1}
+(W&~f0.0) cmp (1|M0)  (eq)f0.0   null<1>:d     r2.0<0;1,0>:d     9:w
+(W&~f0.0) jmpi                               L1832
+(W)     shr (1|M0)               r46.0<1>:ud   r1.7<0;1,0>:ud    6:w
+(W)     cmp (1|M0)    (eq)f0.0   null<1>:ud    r46.0<0;1,0>:ud   0:uw                 {I@1}
+(W&f0.0) jmpi                                L1832
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d
+(W)     shl (1|M0)               r47.0<1>:ud   r31.0<0;1,0>:ud   2:w                  {A@1}
+(W)     add (1|M0)               r47.0<1>:ud   r47.0<0;1,0>:ud   r2.2<0;1,0>:ud       {I@1}
+(W)     cmp (1|M0)    (eq)f0.0   null<1>:d     r2.0<0;1,0>:d     0:w
+(W&~f0.0) jmpi                               VAR_BEGIN
+        mov (8|M0)               acc0.0<1>:f   0.0:f
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+(W)     mov (1|M0)               r48.0<1>:ud   r47.0<0;1,0>:ud                        {I@2}
+(W)     add (1|M0)               r49.0<1>:ud   r47.0<0;1,0>:ud   256:uw
+(W)     add (1|M0)               r50.0<1>:ud   r47.0<0;1,0>:ud   512:uw
+(W)     add (1|M0)               r51.0<1>:ud   r47.0<0;1,0>:ud   768:uw
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   1:uw
+(W&f0.0) jmpi                                SUM_0
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   2:uw
+(W&f0.0) jmpi                                SUM_0
+(W)     send.ugm (1|M0)          r80      r50     null:0  a0.0        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   3:uw
+(W&f0.0) jmpi                                SUM_0
+(W)     send.ugm (1|M0)          r88      r51     null:0  a0.0        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+SUM_0:
+        sync.nop                             null                             {$0.dst}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r64.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r65.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r66.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r67.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r68.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r69.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r70.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r71.0<1;1,0>:f   {F@1}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                SUM_END
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               SUM_1
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+SUM_1:
+        sync.nop                             null                             {$1.dst}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r72.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r73.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r74.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r75.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r76.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r77.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r78.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r79.0<1;1,0>:f   {F@1}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                SUM_END
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               SUM_2
+(W)     add (1|M0)               r49.0<1>:ud   r49.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+SUM_2:
+        sync.nop                             null                             {$2.dst}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r80.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r81.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r82.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r83.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r84.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r85.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r86.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r87.0<1;1,0>:f   {F@1}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                SUM_END
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               SUM_3
+(W)     add (1|M0)               r50.0<1>:ud   r50.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r80      r50     null:0  a0.0        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.0]
+SUM_3:
+        sync.nop                             null                             {$3.dst}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r88.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r89.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r90.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r91.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r92.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r93.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r94.0<1;1,0>:f   {F@1}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r95.0<1;1,0>:f   {F@1}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                SUM_END
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               SUM_0
+(W)     add (1|M0)               r51.0<1>:ud   r51.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r88      r51     null:0  a0.0        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     jmpi                                 SUM_0
+SUM_END:
+        mov (8|M0)               r32.0<1>:f    acc0.0<1;1,0>:f                    {F@1}
+// mean = sum / w, as above.
+(W)     mov (1|M0)               r6.0<1>:f     r1.7<0;1,0>:ud
+(W)     mov (1|M0)               r6.2<1>:ud    0x4F800000:ud
+(W)     and (1|M0)    (eq)f0.1   r6.1<1>:d     r6.0<0;1,0>:d     2139095040:d               {F@1}
+(W)     mov (8|M0)               r3.0<1>:ud    0x0:ud
+        mov (8|M0)               r3.0<1>:ud    r32.0<1;1,0>:ud                        {A@1}
+(W)     cmp (1|M0)    (ge)f1.1   null<1>:ud    r6.1<0;1,0>:ud    0x64000000:ud              {A@1}
+(W&f0.1) sel (1|M0)              r7.0<1>:f     r6.2<0;1,0>:f     1.0:f
+(W)     mov (4|M0)               r4.0<1>:ud    r3.4<1;1,0>:ud                         {I@2}
+(W&~f1.1) sel (1|M0)             r8.0<1>:f     r7.0<0;1,0>:f     0x2F800000:f               {F@1}
+(W)     and (1|M0)    (eq)f1.1   null<1>:d     r6.0<0;1,0>:d     8388607:d               {F@1}
+(W)     add (4|M0)               r5.0<1>:f     r3.0<1;1,0>:f     r4.0<1;1,0>:f    {I@2}
+(W)     mul (1|M0)               r8.1<1>:f     r6.0<0;1,0>:f     r8.0<0;1,0>:f
+(W)     add (1|M0)               r5.4<1>:f     r5.0<0;1,0>:f     r5.2<0;1,0>:f    {F@2}
+(W&~f1.1) cmp (1|M0)  (eq)f1.1   null<1>:d     r6.1<0;1,0>:d     0:w
+(W)     add (1|M0)               r5.5<1>:f     r5.1<0;1,0>:f     r5.3<0;1,0>:f
+(W)     math.inv (1|M0)          r9.0<1>:f     r8.1<0;1,0>:f                    {@3,$14}
+(W)     not (1|M0)               f1.0<1>:uw    f1.1<0;1,0>:uw
+(W)     add (1|M0)               r2.7<1>:f     r5.4<0;1,0>:f     r5.5<0;1,0>:f    {F@1}
+        sync.nop                             null                             {$14.dst}
+(W)     mul (1|M0)               r3.0<1>:f     r9.0<0;1,0>:f     r2.7<0;1,0>:f    {F@1}
+(W&f1.0) cmp (1|M0)   (eq)f1.0   null<1>:f     r2.7<0;1,0>:f     r6.0<0;1,0>:f    {I@1}
+(W)     mul (1|M0)               r4.0<1>:f     r3.0<0;1,0>:f     r8.0<0;1,0>:f    {F@2}
+(W&~f1.0) sel (1|M0)             r31.1<1>:f    r4.0<0;1,0>:f     1.0:f               {F@1}
+// The variance of x - mean, the same blocks.
+VAR_BEGIN:
+        mov (8|M0)               acc0.0<1>:f   0.0:f
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d
+(W)     mov (1|M0)               r48.0<1>:ud   r47.0<0;1,0>:ud                        {A@1}
+(W)     add (1|M0)               r49.0<1>:ud   r47.0<0;1,0>:ud   256:uw
+(W)     add (1|M0)               r50.0<1>:ud   r47.0<0;1,0>:ud   512:uw
+(W)     add (1|M0)               r51.0<1>:ud   r47.0<0;1,0>:ud   768:uw
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   1:uw
+(W&f0.0) jmpi                                VAR_0
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   2:uw
+(W&f0.0) jmpi                                VAR_0
+(W)     send.ugm (1|M0)          r80      r50     null:0  a0.0        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   3:uw
+(W&f0.0) jmpi                                VAR_0
+(W)     send.ugm (1|M0)          r88      r51     null:0  a0.0        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+VAR_0:
+        sync.nop                             null                             {$0.dst}
+        add (8|M0)               r64.0<1>:f    r64.0<1;1,0>:f    -r31.1<0;1,0>:f  {F@1}
+        add (8|M0)               r65.0<1>:f    r65.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r66.0<1>:f    r66.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r67.0<1>:f    r67.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r68.0<1>:f    r68.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r69.0<1>:f    r69.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r70.0<1>:f    r70.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r71.0<1>:f    r71.0<1;1,0>:f    -r31.1<0;1,0>:f
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r64.0<1;0>:f      r64.0<1>:f       {F@7}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r65.0<1;0>:f      r65.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r66.0<1;0>:f      r66.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r67.0<1;0>:f      r67.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r68.0<1;0>:f      r68.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r69.0<1;0>:f      r69.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r70.0<1;0>:f      r70.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r71.0<1;0>:f      r71.0<1>:f       {F@1}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                VAR_END
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               VAR_1
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+VAR_1:
+        sync.nop                             null                             {$1.dst}
+        add (8|M0)               r72.0<1>:f    r72.0<1;1,0>:f    -r31.1<0;1,0>:f  {F@1}
+        add (8|M0)               r73.0<1>:f    r73.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r74.0<1>:f    r74.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r75.0<1>:f    r75.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r76.0<1>:f    r76.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r77.0<1>:f    r77.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r78.0<1>:f    r78.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r79.0<1>:f    r79.0<1;1,0>:f    -r31.1<0;1,0>:f
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r72.0<1;0>:f      r72.0<1>:f       {F@7}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r73.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r74.0<1;0>:f      r74.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r75.0<1;0>:f      r75.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r76.0<1;0>:f      r76.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r77.0<1;0>:f      r77.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r78.0<1;0>:f      r78.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r79.0<1>:f       {F@1}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                VAR_END
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               VAR_2
+(W)     add (1|M0)               r49.0<1>:ud   r49.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+VAR_2:
+        sync.nop                             null                             {$2.dst}
+        add (8|M0)               r80.0<1>:f    r80.0<1;1,0>:f    -r31.1<0;1,0>:f  {F@1}
+        add (8|M0)               r81.0<1>:f    r81.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r82.0<1>:f    r82.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r83.0<1>:f    r83.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r84.0<1>:f    r84.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r85.0<1>:f    r85.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r86.0<1>:f    r86.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r87.0<1>:f    r87.0<1;1,0>:f    -r31.1<0;1,0>:f
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r80.0<1;0>:f      r80.0<1>:f       {F@7}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r81.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r82.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r83.0<1;0>:f      r83.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r84.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r85.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r86.0<1;0>:f      r86.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r87.0<1;0>:f      r87.0<1>:f       {F@1}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                VAR_END
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               VAR_3
+(W)     add (1|M0)               r50.0<1>:ud   r50.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r80      r50     null:0  a0.0        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.0]
+VAR_3:
+        sync.nop                             null                             {$3.dst}
+        add (8|M0)               r88.0<1>:f    r88.0<1;1,0>:f    -r31.1<0;1,0>:f  {F@1}
+        add (8|M0)               r89.0<1>:f    r89.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r90.0<1>:f    r90.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r91.0<1>:f    r91.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r92.0<1>:f    r92.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r93.0<1>:f    r93.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r94.0<1>:f    r94.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r95.0<1>:f    r95.0<1;1,0>:f    -r31.1<0;1,0>:f
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r88.0<1>:f       {F@7}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r89.0<1;0>:f      r89.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r90.0<1;0>:f      r90.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r91.0<1;0>:f      r91.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r92.0<1;0>:f      r92.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r93.0<1;0>:f      r93.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r94.0<1;0>:f      r94.0<1>:f       {F@1}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r95.0<1;0>:f      r95.0<1>:f       {F@1}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                VAR_END
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               VAR_0
+(W)     add (1|M0)               r51.0<1>:ud   r51.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r88      r51     null:0  a0.0        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     jmpi                                 VAR_0
+VAR_END:
+        mov (8|M0)               r42.0<1>:f    acc0.0<1;1,0>:f                    {F@1}
+// factor = rsqrt(sum / w + 1e-6), as above.
+(W)     mov (1|M0)               r6.0<1>:f     r1.7<0;1,0>:ud
+(W)     mov (1|M0)               r6.2<1>:ud    0x4F800000:ud
+(W)     and (1|M0)    (eq)f0.0   r6.1<1>:d     r6.0<0;1,0>:d     2139095040:d               {F@1}
+(W)     and (1|M0)    (eq)f0.1   null<1>:d     r6.0<0;1,0>:d     8388607:d
+(W)     mov (8|M0)               r3.0<1>:ud    0x0:ud
+        mov (8|M0)               r3.0<1>:ud    r42.0<1;1,0>:ud                        {A@1}
+(W&f0.0) sel (1|M0)              r7.0<1>:f     r6.2<0;1,0>:f     1.0:f               {A@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r6.1<0;1,0>:ud    0x64000000:ud              {A@1}
+(W)     mov (4|M0)               r4.0<1>:ud    r3.4<1;1,0>:ud                         {I@2}
+(W&~f0.1) cmp (1|M0)  (eq)f0.1   null<1>:d     r6.1<0;1,0>:d     0:w
+(W)     add (4|M0)               r5.0<1>:f     r3.0<1;1,0>:f     r4.0<1;1,0>:f    {I@2}
+(W&~f0.0) sel (1|M0)             r8.0<1>:f     r7.0<0;1,0>:f     0x2F800000:f
+(W)     add (1|M0)               r5.4<1>:f     r5.0<0;1,0>:f     r5.2<0;1,0>:f    {F@2}
+(W)     mul (1|M0)               r8.1<1>:f     r6.0<0;1,0>:f     r8.0<0;1,0>:f    {F@2}
+(W)     add (1|M0)               r5.5<1>:f     r5.1<0;1,0>:f     r5.3<0;1,0>:f
+(W)     not (1|M0)               f0.0<1>:uw    f0.1<0;1,0>:uw
+(W)     math.inv (1|M0)          r9.0<1>:f     r8.1<0;1,0>:f                    {@2,$13}
+(W)     add (1|M0)               r2.7<1>:f     r5.4<0;1,0>:f     r5.5<0;1,0>:f    {F@1}
+        sync.nop                             null                             {$13.dst}
+(W)     mul (1|M0)               r3.0<1>:f     r9.0<0;1,0>:f     r2.7<0;1,0>:f    {F@1}
+(W&f0.0) cmp (1|M0)   (eq)f0.0   null<1>:f     r2.7<0;1,0>:f     r6.0<0;1,0>:f    {I@1}
+(W)     mul (1|M0)               r4.0<1>:f     r3.0<0;1,0>:f     r8.0<0;1,0>:f    {F@2}
+(W&~f0.0) sel (1|M0)             r5.0<1>:f     r4.0<0;1,0>:f     1.0:f               {F@1}
+(W)     add (1|M0)               r10.0<1>:f    r5.0<0;1,0>:f     1e-06:f               {F@1}
+(W)     math.rsqt (1|M0)         r31.2<1>:f    r10.0<0;1,0>:f                   {@1,$12}
+        sync.nop                             null                             {$12.dst}
+(W)     jmpi                                 L1832
+DONE:
+        sync.allrd
+(W)     mov (8|M0)               r127.0<1>:f   r27.0<1;1,0>:f                   {A@1}
+(W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
+// y += x (mode 10) and y += p[offset] x (mode 5): four blocks of x (r64-r95, $0-$3) and of y (r96-r127, $4-$7)
+// in flight, x addresses r48-r51, y r52-r55, stores $8-$11.
+F_EULER:
+(W)     mov (1|M0)               r47.0<1>:ud   r31.3<0;1,0>:ud
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r63      r47     null:0  a0.0        0x22108500           {ExBSO,A@1,$12} // load.ugm.d32x1t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+        sync.nop                             null                             {$12.dst}
+F_ADD:
+(W)     add (1|M0)               r49.0<1>:ud   r48.0<0;1,0>:ud   256:uw               {A@1}
+(W)     add (1|M0)               r50.0<1>:ud   r48.0<0;1,0>:ud   512:uw
+(W)     add (1|M0)               r51.0<1>:ud   r48.0<0;1,0>:ud   768:uw
+(W)     add (1|M0)               r53.0<1>:ud   r52.0<0;1,0>:ud   256:uw
+(W)     add (1|M0)               r54.0<1>:ud   r52.0<0;1,0>:ud   512:uw
+(W)     add (1|M0)               r55.0<1>:ud   r52.0<0;1,0>:ud   768:uw
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     5:w
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0)          r96      r52     null:0  a0.2        0x2280F500           {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   1:uw
+(W&f0.0) jmpi                                ADD_0
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0)          r104     r53     null:0  a0.2        0x2280F500           {ExBSO,A@1,$5} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   2:uw
+(W&f0.0) jmpi                                ADD_0
+(W)     send.ugm (1|M0)          r80      r50     null:0  a0.0        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0)          r112     r54     null:0  a0.2        0x2280F500           {ExBSO,A@1,$6} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   3:uw
+(W&f0.0) jmpi                                ADD_0
+(W)     send.ugm (1|M0)          r88      r51     null:0  a0.0        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0)          r120     r55     null:0  a0.2        0x2280F500           {ExBSO,A@1,$7} // load.ugm.d32x64t.a32.bss[a0.2]
+ADD_0:
+        sync.nop                             null                             {$0.dst}
+        sync.nop                             null                             {$4.dst}
+(W&f1.0) jmpi                                EUL_0
+        add (8|M0)               r96.0<1>:f    r96.0<1;1,0>:f    r64.0<1;1,0>:f
+        add (8|M0)               r97.0<1>:f    r97.0<1;1,0>:f    r65.0<1;1,0>:f
+        add (8|M0)               r98.0<1>:f    r98.0<1;1,0>:f    r66.0<1;1,0>:f
+        add (8|M0)               r99.0<1>:f    r99.0<1;1,0>:f    r67.0<1;1,0>:f
+        add (8|M0)               r100.0<1>:f   r100.0<1;1,0>:f   r68.0<1;1,0>:f
+        add (8|M0)               r101.0<1>:f   r101.0<1;1,0>:f   r69.0<1;1,0>:f
+        add (8|M0)               r102.0<1>:f   r102.0<1;1,0>:f   r70.0<1;1,0>:f
+        add (8|M0)               r103.0<1>:f   r103.0<1;1,0>:f   r71.0<1;1,0>:f
+(W)     jmpi                                 ADD_ST0
+EUL_0:
+        mad (8|M0)               r96.0<1>:f    r96.0<1;0>:f      r64.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r97.0<1>:f    r97.0<1;0>:f      r65.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r98.0<1>:f    r98.0<1;0>:f      r66.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r99.0<1>:f    r99.0<1;0>:f      r67.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r100.0<1>:f   r100.0<1;0>:f     r68.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r101.0<1>:f   r101.0<1;0>:f     r69.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r102.0<1>:f   r102.0<1;0>:f     r70.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r103.0<1>:f   r103.0<1;0>:f     r71.0<1;0>:f      r63.0<0>:f
+ADD_ST0:
+(W)     send.ugm (1|M0)          null     r52     r96:8   a0.2        0x2200F504           {ExBSO,A@1,$8} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               ADD_1
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+        sync.nop                             null                             {$8.src}
+(W)     add (1|M0)               r52.0<1>:ud   r52.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r96      r52     null:0  a0.2        0x2280F500           {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.2]
+ADD_1:
+        sync.nop                             null                             {$1.dst}
+        sync.nop                             null                             {$5.dst}
+(W&f1.0) jmpi                                EUL_1
+        add (8|M0)               r104.0<1>:f   r104.0<1;1,0>:f   r72.0<1;1,0>:f
+        add (8|M0)               r105.0<1>:f   r105.0<1;1,0>:f   r73.0<1;1,0>:f
+        add (8|M0)               r106.0<1>:f   r106.0<1;1,0>:f   r74.0<1;1,0>:f
+        add (8|M0)               r107.0<1>:f   r107.0<1;1,0>:f   r75.0<1;1,0>:f
+        add (8|M0)               r108.0<1>:f   r108.0<1;1,0>:f   r76.0<1;1,0>:f
+        add (8|M0)               r109.0<1>:f   r109.0<1;1,0>:f   r77.0<1;1,0>:f
+        add (8|M0)               r110.0<1>:f   r110.0<1;1,0>:f   r78.0<1;1,0>:f
+        add (8|M0)               r111.0<1>:f   r111.0<1;1,0>:f   r79.0<1;1,0>:f
+(W)     jmpi                                 ADD_ST1
+EUL_1:
+        mad (8|M0)               r104.0<1>:f   r104.0<1;0>:f     r72.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r105.0<1>:f   r105.0<1;0>:f     r73.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r106.0<1>:f   r106.0<1;0>:f     r74.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r107.0<1>:f   r107.0<1;0>:f     r75.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r108.0<1>:f   r108.0<1;0>:f     r76.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r109.0<1>:f   r109.0<1;0>:f     r77.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r110.0<1>:f   r110.0<1;0>:f     r78.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r111.0<1>:f   r111.0<1;0>:f     r79.0<1;0>:f      r63.0<0>:f
+ADD_ST1:
+(W)     send.ugm (1|M0)          null     r53     r104:8  a0.2        0x2200F504           {ExBSO,A@1,$9} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               ADD_2
+(W)     add (1|M0)               r49.0<1>:ud   r49.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+        sync.nop                             null                             {$9.src}
+(W)     add (1|M0)               r53.0<1>:ud   r53.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r104     r53     null:0  a0.2        0x2280F500           {ExBSO,A@1,$5} // load.ugm.d32x64t.a32.bss[a0.2]
+ADD_2:
+        sync.nop                             null                             {$2.dst}
+        sync.nop                             null                             {$6.dst}
+(W&f1.0) jmpi                                EUL_2
+        add (8|M0)               r112.0<1>:f   r112.0<1;1,0>:f   r80.0<1;1,0>:f
+        add (8|M0)               r113.0<1>:f   r113.0<1;1,0>:f   r81.0<1;1,0>:f
+        add (8|M0)               r114.0<1>:f   r114.0<1;1,0>:f   r82.0<1;1,0>:f
+        add (8|M0)               r115.0<1>:f   r115.0<1;1,0>:f   r83.0<1;1,0>:f
+        add (8|M0)               r116.0<1>:f   r116.0<1;1,0>:f   r84.0<1;1,0>:f
+        add (8|M0)               r117.0<1>:f   r117.0<1;1,0>:f   r85.0<1;1,0>:f
+        add (8|M0)               r118.0<1>:f   r118.0<1;1,0>:f   r86.0<1;1,0>:f
+        add (8|M0)               r119.0<1>:f   r119.0<1;1,0>:f   r87.0<1;1,0>:f
+(W)     jmpi                                 ADD_ST2
+EUL_2:
+        mad (8|M0)               r112.0<1>:f   r112.0<1;0>:f     r80.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r113.0<1>:f   r113.0<1;0>:f     r81.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r114.0<1>:f   r114.0<1;0>:f     r82.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r115.0<1>:f   r115.0<1;0>:f     r83.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r116.0<1>:f   r116.0<1;0>:f     r84.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r117.0<1>:f   r117.0<1;0>:f     r85.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r118.0<1>:f   r118.0<1;0>:f     r86.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r119.0<1>:f   r119.0<1;0>:f     r87.0<1;0>:f      r63.0<0>:f
+ADD_ST2:
+(W)     send.ugm (1|M0)          null     r54     r112:8  a0.2        0x2200F504           {ExBSO,A@1,$10} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               ADD_3
+(W)     add (1|M0)               r50.0<1>:ud   r50.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r80      r50     null:0  a0.0        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.0]
+        sync.nop                             null                             {$10.src}
+(W)     add (1|M0)               r54.0<1>:ud   r54.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r112     r54     null:0  a0.2        0x2280F500           {ExBSO,A@1,$6} // load.ugm.d32x64t.a32.bss[a0.2]
+ADD_3:
+        sync.nop                             null                             {$3.dst}
+        sync.nop                             null                             {$7.dst}
+(W&f1.0) jmpi                                EUL_3
+        add (8|M0)               r120.0<1>:f   r120.0<1;1,0>:f   r88.0<1;1,0>:f
+        add (8|M0)               r121.0<1>:f   r121.0<1;1,0>:f   r89.0<1;1,0>:f
+        add (8|M0)               r122.0<1>:f   r122.0<1;1,0>:f   r90.0<1;1,0>:f
+        add (8|M0)               r123.0<1>:f   r123.0<1;1,0>:f   r91.0<1;1,0>:f
+        add (8|M0)               r124.0<1>:f   r124.0<1;1,0>:f   r92.0<1;1,0>:f
+        add (8|M0)               r125.0<1>:f   r125.0<1;1,0>:f   r93.0<1;1,0>:f
+        add (8|M0)               r126.0<1>:f   r126.0<1;1,0>:f   r94.0<1;1,0>:f
+        add (8|M0)               r127.0<1>:f   r127.0<1;1,0>:f   r95.0<1;1,0>:f
+(W)     jmpi                                 ADD_ST3
+EUL_3:
+        mad (8|M0)               r120.0<1>:f   r120.0<1;0>:f     r88.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r121.0<1>:f   r121.0<1;0>:f     r89.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r122.0<1>:f   r122.0<1;0>:f     r90.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r123.0<1>:f   r123.0<1;0>:f     r91.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r124.0<1>:f   r124.0<1;0>:f     r92.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r125.0<1>:f   r125.0<1;0>:f     r93.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r126.0<1>:f   r126.0<1;0>:f     r94.0<1;0>:f      r63.0<0>:f
+        mad (8|M0)               r127.0<1>:f   r127.0<1;0>:f     r95.0<1;0>:f      r63.0<0>:f
+ADD_ST3:
+(W)     send.ugm (1|M0)          null     r55     r120:8  a0.2        0x2200F504           {ExBSO,A@1,$11} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               ADD_0
+(W)     add (1|M0)               r51.0<1>:ud   r51.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r88      r51     null:0  a0.0        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+        sync.nop                             null                             {$11.src}
+(W)     add (1|M0)               r55.0<1>:ud   r55.0<0;1,0>:ud   1024:uw
+(W)     send.ugm (1|M0)          r120     r55     null:0  a0.2        0x2280F500           {ExBSO,A@1,$7} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     jmpi                                 ADD_0
+// y += p[i] x (mode 11): two blocks of x (r64-r79), y (r80-r95) and p (r96-r111) in flight.
+F_MADP:
+(W)     and (1|M0)    (ne)f1.0   null<1>:ud    r1.7<0;1,0>:ud    63:uw
+(W&f1.0) jmpi                                MADP8
+(W)     shr (1|M0)               r46.0<1>:ud   r1.7<0;1,0>:ud    6:w
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:ud    r46.0<0;1,0>:ud   0:uw                 {I@1}
+(W&f1.0) jmpi                                DONE
+(W)     shl (1|M0)               r48.0<1>:ud   r31.0<0;1,0>:ud   2:w                  {A@1}
+(W)     add (1|M0)               r52.0<1>:ud   r48.0<0;1,0>:ud   r2.3<0;1,0>:ud       {I@1}
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   r2.2<0;1,0>:ud       {I@1}
+(W)     mov (1|M0)               r56.0<1>:ud   r31.3<0;1,0>:ud
+(W)     add (1|M0)               r49.0<1>:ud   r48.0<0;1,0>:ud   256:uw               {I@2}
+(W)     add (1|M0)               r53.0<1>:ud   r52.0<0;1,0>:ud   256:uw
+(W)     add (1|M0)               r57.0<1>:ud   r56.0<0;1,0>:ud   256:uw               {I@3}
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+(W)     mov (1|M0)               a0.2<1>:ud    r2.6<0;1,0>:d                          {A@1}
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0)          r80      r52     null:0  a0.2        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r96      r56     null:0  a0.0        0x2280F500           {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   1:uw
+(W&f0.0) jmpi                                MADP_0
+(W)     send.ugm (1|M0)          r104     r57     null:0  a0.0        0x2280F500           {ExBSO,A@1,$5} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0)          r88      r53     null:0  a0.2        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.2]
+MADP_0:
+        sync.nop                             null                             {$0.dst}
+        sync.nop                             null                             {$2.dst}
+        sync.nop                             null                             {$4.dst}
+        mad (8|M0)               r80.0<1>:f    r80.0<1;0>:f      r64.0<1;0>:f      r96.0<1>:f
+        mad (8|M0)               r81.0<1>:f    r81.0<1;0>:f      r65.0<1;0>:f      r97.0<1>:f
+        mad (8|M0)               r82.0<1>:f    r82.0<1;0>:f      r66.0<1;0>:f      r98.0<1>:f
+        mad (8|M0)               r83.0<1>:f    r83.0<1;0>:f      r67.0<1;0>:f      r99.0<1>:f
+        mad (8|M0)               r84.0<1>:f    r84.0<1;0>:f      r68.0<1;0>:f      r100.0<1>:f
+        mad (8|M0)               r85.0<1>:f    r85.0<1;0>:f      r69.0<1;0>:f      r101.0<1>:f
+        mad (8|M0)               r86.0<1>:f    r86.0<1;0>:f      r70.0<1;0>:f      r102.0<1>:f
+        mad (8|M0)               r87.0<1>:f    r87.0<1;0>:f      r71.0<1;0>:f      r103.0<1>:f
+(W)     send.ugm (1|M0)          null     r52     r80:8   a0.2        0x2200F504           {ExBSO,A@1,$6} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               MADP_1
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   512:uw
+(W)     add (1|M0)               r56.0<1>:ud   r56.0<0;1,0>:ud   512:uw
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r96      r56     null:0  a0.0        0x2280F500           {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
+        sync.nop                             null                             {$6.src}
+(W)     add (1|M0)               r52.0<1>:ud   r52.0<0;1,0>:ud   512:uw
+(W)     send.ugm (1|M0)          r80      r52     null:0  a0.2        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.2]
+MADP_1:
+        sync.nop                             null                             {$1.dst}
+        sync.nop                             null                             {$3.dst}
+        sync.nop                             null                             {$5.dst}
+        mad (8|M0)               r88.0<1>:f    r88.0<1;0>:f      r72.0<1;0>:f      r104.0<1>:f
+        mad (8|M0)               r89.0<1>:f    r89.0<1;0>:f      r73.0<1;0>:f      r105.0<1>:f
+        mad (8|M0)               r90.0<1>:f    r90.0<1;0>:f      r74.0<1;0>:f      r106.0<1>:f
+        mad (8|M0)               r91.0<1>:f    r91.0<1;0>:f      r75.0<1;0>:f      r107.0<1>:f
+        mad (8|M0)               r92.0<1>:f    r92.0<1;0>:f      r76.0<1;0>:f      r108.0<1>:f
+        mad (8|M0)               r93.0<1>:f    r93.0<1;0>:f      r77.0<1;0>:f      r109.0<1>:f
+        mad (8|M0)               r94.0<1>:f    r94.0<1;0>:f      r78.0<1;0>:f      r110.0<1>:f
+        mad (8|M0)               r95.0<1>:f    r95.0<1;0>:f      r79.0<1;0>:f      r111.0<1>:f
+(W)     send.ugm (1|M0)          null     r53     r88:8   a0.2        0x2200F504           {ExBSO,A@1,$7} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               MADP_0
+(W)     add (1|M0)               r49.0<1>:ud   r49.0<0;1,0>:ud   512:uw
+(W)     add (1|M0)               r57.0<1>:ud   r57.0<0;1,0>:ud   512:uw
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r104     r57     null:0  a0.0        0x2280F500           {ExBSO,A@1,$5} // load.ugm.d32x64t.a32.bss[a0.0]
+        sync.nop                             null                             {$7.src}
+(W)     add (1|M0)               r53.0<1>:ud   r53.0<0;1,0>:ud   512:uw
+(W)     send.ugm (1|M0)          r88      r53     null:0  a0.2        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     jmpi                                 MADP_0
+// Mode 11 for any other w, eight floats at a time.
+MADP8:
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:ud    r1.7<0;1,0>:ud    0:uw
+(W&f1.0) jmpi                                DONE
+(W)     mov (1|M0)               a0.2<1>:ud    r2.6<0;1,0>:d
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+MADP8_L:
+        add (8|M0)               r48.0<1>:d    r29.0<1;1,0>:d    r46.1<0;1,0>:d   {A@1}
+        cmp (8|M0)    (lt)f1.0   null<1>:d     r48.0<1;1,0>:d    r1.7<0;1,0>:d    {I@1}
+        add (8|M0)               r49.0<1>:d    r48.0<1;1,0>:d    r31.0<0;1,0>:d   {I@2}
+        shl (8|M0)               r49.0<1>:d    r49.0<1;1,0>:d    2:w              {I@1}
+        add (8|M0)               r50.0<1>:d    r49.0<1;1,0>:d    r2.3<0;1,0>:d    {I@1}
+        add (8|M0)               r49.0<1>:d    r49.0<1;1,0>:d    r2.2<0;1,0>:d    {I@2}
+        add (8|M0)               r51.0<1>:d    r48.0<1;1,0>:d    r2.1<0;1,0>:d
+        shl (8|M0)               r51.0<1>:d    r51.0<1;1,0>:d    2:w              {I@1}
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(f1.0)  send.ugm (8|M0)          r64      r49     null:0  a0.0        0x22100500           {ExBSO,A@1,$0} // load.ugm.d32.a32.bss[a0.0]
+(f1.0)  send.ugm (8|M0)          r65      r50     null:0  a0.2        0x22100500           {ExBSO,A@1,$1} // load.ugm.d32.a32.bss[a0.2]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(f1.0)  send.ugm (8|M0)          r66      r51     null:0  a0.0        0x22100500           {ExBSO,A@1,$2} // load.ugm.d32.a32.bss[a0.0]
+        sync.nop                             null                             {$0.dst}
+        sync.nop                             null                             {$1.dst}
+        sync.nop                             null                             {$2.dst}
+        mad (8|M0)               r65.0<1>:f    r65.0<1;0>:f      r64.0<1;0>:f      r66.0<1>:f
+(f1.0)  send.ugm (8|M0)          null     r50     r65:1   a0.2        0x22000504           {ExBSO,A@1,$3} // store.ugm.d32.a32.bss[a0.2]
+        sync.nop                             null                             {$3.src}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   8:uw                 {A@1}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r1.7<0;1,0>:ud       {I@1}
+(W&f0.0) jmpi                                MADP8_L
+(W)     jmpi                                 DONE
+// The norms' output, (x - mean) factor (1 + p), or x factor p in mode 9 (f1.0): four blocks of x (r64-r95, $0-$3)
+// and p (r96-r127, $4-$7) in flight, results written over x and stored from there ($8-$11).
+F_NORM:
+(W)     cmp (1|M0)    (eq)f1.0   null<1>:d     r2.0<0;1,0>:d     9:w
+(W)     add (1|M0)               r49.0<1>:ud   r48.0<0;1,0>:ud   256:uw               {A@1}
+(W)     add (1|M0)               r50.0<1>:ud   r48.0<0;1,0>:ud   512:uw
+(W)     add (1|M0)               r51.0<1>:ud   r48.0<0;1,0>:ud   768:uw
+(W)     add (1|M0)               r53.0<1>:ud   r52.0<0;1,0>:ud   256:uw
+(W)     add (1|M0)               r54.0<1>:ud   r52.0<0;1,0>:ud   512:uw
+(W)     add (1|M0)               r55.0<1>:ud   r52.0<0;1,0>:ud   768:uw
+(W)     mov (1|M0)               r56.0<1>:ud   r31.3<0;1,0>:ud
+(W)     add (1|M0)               r57.0<1>:ud   r56.0<0;1,0>:ud   256:uw               {I@1}
+(W)     add (1|M0)               r58.0<1>:ud   r56.0<0;1,0>:ud   512:uw               {I@2}
+(W)     add (1|M0)               r59.0<1>:ud   r56.0<0;1,0>:ud   768:uw               {I@3}
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r96      r56     null:0  a0.0        0x2280F500           {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   1:uw
+(W&f0.0) jmpi                                NORM_0
+(W)     send.ugm (1|M0)          r104     r57     null:0  a0.0        0x2280F500           {ExBSO,A@1,$5} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   2:uw
+(W&f0.0) jmpi                                NORM_0
+(W)     send.ugm (1|M0)          r80      r50     null:0  a0.0        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r112     r58     null:0  a0.0        0x2280F500           {ExBSO,A@1,$6} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (1|M0)    (le)f0.0   null<1>:ud    r46.0<0;1,0>:ud   3:uw
+(W&f0.0) jmpi                                NORM_0
+(W)     send.ugm (1|M0)          r120     r59     null:0  a0.0        0x2280F500           {ExBSO,A@1,$7} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r88      r51     null:0  a0.0        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+NORM_0:
+        sync.nop                             null                             {$0.dst}
+        sync.nop                             null                             {$4.dst}
+(W&f1.0) jmpi                                NORM9_0
+        add (8|M0)               r96.0<1>:f    r96.0<1;1,0>:f    1.0:f
+        add (8|M0)               r97.0<1>:f    r97.0<1;1,0>:f    1.0:f
+        add (8|M0)               r98.0<1>:f    r98.0<1;1,0>:f    1.0:f
+        add (8|M0)               r99.0<1>:f    r99.0<1;1,0>:f    1.0:f
+        add (8|M0)               r100.0<1>:f   r100.0<1;1,0>:f   1.0:f
+        add (8|M0)               r101.0<1>:f   r101.0<1;1,0>:f   1.0:f
+        add (8|M0)               r102.0<1>:f   r102.0<1;1,0>:f   1.0:f
+        add (8|M0)               r103.0<1>:f   r103.0<1;1,0>:f   1.0:f
+        add (8|M0)               r64.0<1>:f    r64.0<1;1,0>:f    -r31.1<0;1,0>:f  {F@1}
+        add (8|M0)               r65.0<1>:f    r65.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r66.0<1>:f    r66.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r67.0<1>:f    r67.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r68.0<1>:f    r68.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r69.0<1>:f    r69.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r70.0<1>:f    r70.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r71.0<1>:f    r71.0<1;1,0>:f    -r31.1<0;1,0>:f
+(W)     jmpi                                 NORM_F0
+NORM9_0:
+NORM_F0:
+        mul (8|M0)               r64.0<1>:f    r64.0<1;1,0>:f    r31.2<0;1,0>:f   {F@1}
+        mul (8|M0)               r65.0<1>:f    r65.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r66.0<1>:f    r66.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r67.0<1>:f    r67.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r68.0<1>:f    r68.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r69.0<1>:f    r69.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r70.0<1>:f    r70.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r71.0<1>:f    r71.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r64.0<1>:f    r64.0<1;1,0>:f    r96.0<1;1,0>:f   {F@1}
+        mul (8|M0)               r65.0<1>:f    r65.0<1;1,0>:f    r97.0<1;1,0>:f
+        mul (8|M0)               r66.0<1>:f    r66.0<1;1,0>:f    r98.0<1;1,0>:f
+        mul (8|M0)               r67.0<1>:f    r67.0<1;1,0>:f    r99.0<1;1,0>:f
+        mul (8|M0)               r68.0<1>:f    r68.0<1;1,0>:f    r100.0<1;1,0>:f
+        mul (8|M0)               r69.0<1>:f    r69.0<1;1,0>:f    r101.0<1;1,0>:f
+        mul (8|M0)               r70.0<1>:f    r70.0<1;1,0>:f    r102.0<1;1,0>:f
+        mul (8|M0)               r71.0<1>:f    r71.0<1;1,0>:f    r103.0<1;1,0>:f
+(W)     send.ugm (1|M0)          null     r52     r64:8   a0.2        0x2200F504           {ExBSO,A@1,$8} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               NORM_1
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   1024:uw
+(W)     add (1|M0)               r56.0<1>:ud   r56.0<0;1,0>:ud   1024:uw
+        sync.nop                             null                             {$8.src}
+(W)     add (1|M0)               r52.0<1>:ud   r52.0<0;1,0>:ud   1024:uw
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r96      r56     null:0  a0.0        0x2280F500           {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
+NORM_1:
+        sync.nop                             null                             {$1.dst}
+        sync.nop                             null                             {$5.dst}
+(W&f1.0) jmpi                                NORM_F1
+        add (8|M0)               r104.0<1>:f   r104.0<1;1,0>:f   1.0:f
+        add (8|M0)               r105.0<1>:f   r105.0<1;1,0>:f   1.0:f
+        add (8|M0)               r106.0<1>:f   r106.0<1;1,0>:f   1.0:f
+        add (8|M0)               r107.0<1>:f   r107.0<1;1,0>:f   1.0:f
+        add (8|M0)               r108.0<1>:f   r108.0<1;1,0>:f   1.0:f
+        add (8|M0)               r109.0<1>:f   r109.0<1;1,0>:f   1.0:f
+        add (8|M0)               r110.0<1>:f   r110.0<1;1,0>:f   1.0:f
+        add (8|M0)               r111.0<1>:f   r111.0<1;1,0>:f   1.0:f
+        add (8|M0)               r72.0<1>:f    r72.0<1;1,0>:f    -r31.1<0;1,0>:f  {F@1}
+        add (8|M0)               r73.0<1>:f    r73.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r74.0<1>:f    r74.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r75.0<1>:f    r75.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r76.0<1>:f    r76.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r77.0<1>:f    r77.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r78.0<1>:f    r78.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r79.0<1>:f    r79.0<1;1,0>:f    -r31.1<0;1,0>:f
+NORM_F1:
+        mul (8|M0)               r72.0<1>:f    r72.0<1;1,0>:f    r31.2<0;1,0>:f   {F@1}
+        mul (8|M0)               r73.0<1>:f    r73.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r74.0<1>:f    r74.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r75.0<1>:f    r75.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r76.0<1>:f    r76.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r77.0<1>:f    r77.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r78.0<1>:f    r78.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r79.0<1>:f    r79.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r72.0<1>:f    r72.0<1;1,0>:f    r104.0<1;1,0>:f  {F@1}
+        mul (8|M0)               r73.0<1>:f    r73.0<1;1,0>:f    r105.0<1;1,0>:f
+        mul (8|M0)               r74.0<1>:f    r74.0<1;1,0>:f    r106.0<1;1,0>:f
+        mul (8|M0)               r75.0<1>:f    r75.0<1;1,0>:f    r107.0<1;1,0>:f
+        mul (8|M0)               r76.0<1>:f    r76.0<1;1,0>:f    r108.0<1;1,0>:f
+        mul (8|M0)               r77.0<1>:f    r77.0<1;1,0>:f    r109.0<1;1,0>:f
+        mul (8|M0)               r78.0<1>:f    r78.0<1;1,0>:f    r110.0<1;1,0>:f
+        mul (8|M0)               r79.0<1>:f    r79.0<1;1,0>:f    r111.0<1;1,0>:f
+(W)     send.ugm (1|M0)          null     r53     r72:8   a0.2        0x2200F504           {ExBSO,A@1,$9} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               NORM_2
+(W)     add (1|M0)               r49.0<1>:ud   r49.0<0;1,0>:ud   1024:uw
+(W)     add (1|M0)               r57.0<1>:ud   r57.0<0;1,0>:ud   1024:uw
+        sync.nop                             null                             {$9.src}
+(W)     add (1|M0)               r53.0<1>:ud   r53.0<0;1,0>:ud   1024:uw
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r72      r49     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r104     r57     null:0  a0.0        0x2280F500           {ExBSO,A@1,$5} // load.ugm.d32x64t.a32.bss[a0.0]
+NORM_2:
+        sync.nop                             null                             {$2.dst}
+        sync.nop                             null                             {$6.dst}
+(W&f1.0) jmpi                                NORM_F2
+        add (8|M0)               r112.0<1>:f   r112.0<1;1,0>:f   1.0:f
+        add (8|M0)               r113.0<1>:f   r113.0<1;1,0>:f   1.0:f
+        add (8|M0)               r114.0<1>:f   r114.0<1;1,0>:f   1.0:f
+        add (8|M0)               r115.0<1>:f   r115.0<1;1,0>:f   1.0:f
+        add (8|M0)               r116.0<1>:f   r116.0<1;1,0>:f   1.0:f
+        add (8|M0)               r117.0<1>:f   r117.0<1;1,0>:f   1.0:f
+        add (8|M0)               r118.0<1>:f   r118.0<1;1,0>:f   1.0:f
+        add (8|M0)               r119.0<1>:f   r119.0<1;1,0>:f   1.0:f
+        add (8|M0)               r80.0<1>:f    r80.0<1;1,0>:f    -r31.1<0;1,0>:f  {F@1}
+        add (8|M0)               r81.0<1>:f    r81.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r82.0<1>:f    r82.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r83.0<1>:f    r83.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r84.0<1>:f    r84.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r85.0<1>:f    r85.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r86.0<1>:f    r86.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r87.0<1>:f    r87.0<1;1,0>:f    -r31.1<0;1,0>:f
+NORM_F2:
+        mul (8|M0)               r80.0<1>:f    r80.0<1;1,0>:f    r31.2<0;1,0>:f   {F@1}
+        mul (8|M0)               r81.0<1>:f    r81.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r82.0<1>:f    r82.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r83.0<1>:f    r83.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r84.0<1>:f    r84.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r85.0<1>:f    r85.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r86.0<1>:f    r86.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r87.0<1>:f    r87.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r80.0<1>:f    r80.0<1;1,0>:f    r112.0<1;1,0>:f  {F@1}
+        mul (8|M0)               r81.0<1>:f    r81.0<1;1,0>:f    r113.0<1;1,0>:f
+        mul (8|M0)               r82.0<1>:f    r82.0<1;1,0>:f    r114.0<1;1,0>:f
+        mul (8|M0)               r83.0<1>:f    r83.0<1;1,0>:f    r115.0<1;1,0>:f
+        mul (8|M0)               r84.0<1>:f    r84.0<1;1,0>:f    r116.0<1;1,0>:f
+        mul (8|M0)               r85.0<1>:f    r85.0<1;1,0>:f    r117.0<1;1,0>:f
+        mul (8|M0)               r86.0<1>:f    r86.0<1;1,0>:f    r118.0<1;1,0>:f
+        mul (8|M0)               r87.0<1>:f    r87.0<1;1,0>:f    r119.0<1;1,0>:f
+(W)     send.ugm (1|M0)          null     r54     r80:8   a0.2        0x2200F504           {ExBSO,A@1,$10} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               NORM_3
+(W)     add (1|M0)               r50.0<1>:ud   r50.0<0;1,0>:ud   1024:uw
+(W)     add (1|M0)               r58.0<1>:ud   r58.0<0;1,0>:ud   1024:uw
+        sync.nop                             null                             {$10.src}
+(W)     add (1|M0)               r54.0<1>:ud   r54.0<0;1,0>:ud   1024:uw
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r80      r50     null:0  a0.0        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r112     r58     null:0  a0.0        0x2280F500           {ExBSO,A@1,$6} // load.ugm.d32x64t.a32.bss[a0.0]
+NORM_3:
+        sync.nop                             null                             {$3.dst}
+        sync.nop                             null                             {$7.dst}
+(W&f1.0) jmpi                                NORM_F3
+        add (8|M0)               r120.0<1>:f   r120.0<1;1,0>:f   1.0:f
+        add (8|M0)               r121.0<1>:f   r121.0<1;1,0>:f   1.0:f
+        add (8|M0)               r122.0<1>:f   r122.0<1;1,0>:f   1.0:f
+        add (8|M0)               r123.0<1>:f   r123.0<1;1,0>:f   1.0:f
+        add (8|M0)               r124.0<1>:f   r124.0<1;1,0>:f   1.0:f
+        add (8|M0)               r125.0<1>:f   r125.0<1;1,0>:f   1.0:f
+        add (8|M0)               r126.0<1>:f   r126.0<1;1,0>:f   1.0:f
+        add (8|M0)               r127.0<1>:f   r127.0<1;1,0>:f   1.0:f
+        add (8|M0)               r88.0<1>:f    r88.0<1;1,0>:f    -r31.1<0;1,0>:f  {F@1}
+        add (8|M0)               r89.0<1>:f    r89.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r90.0<1>:f    r90.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r91.0<1>:f    r91.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r92.0<1>:f    r92.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r93.0<1>:f    r93.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r94.0<1>:f    r94.0<1;1,0>:f    -r31.1<0;1,0>:f
+        add (8|M0)               r95.0<1>:f    r95.0<1;1,0>:f    -r31.1<0;1,0>:f
+NORM_F3:
+        mul (8|M0)               r88.0<1>:f    r88.0<1;1,0>:f    r31.2<0;1,0>:f   {F@1}
+        mul (8|M0)               r89.0<1>:f    r89.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r90.0<1>:f    r90.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r91.0<1>:f    r91.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r92.0<1>:f    r92.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r93.0<1>:f    r93.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r94.0<1>:f    r94.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r95.0<1>:f    r95.0<1;1,0>:f    r31.2<0;1,0>:f
+        mul (8|M0)               r88.0<1>:f    r88.0<1;1,0>:f    r120.0<1;1,0>:f  {F@1}
+        mul (8|M0)               r89.0<1>:f    r89.0<1;1,0>:f    r121.0<1;1,0>:f
+        mul (8|M0)               r90.0<1>:f    r90.0<1;1,0>:f    r122.0<1;1,0>:f
+        mul (8|M0)               r91.0<1>:f    r91.0<1;1,0>:f    r123.0<1;1,0>:f
+        mul (8|M0)               r92.0<1>:f    r92.0<1;1,0>:f    r124.0<1;1,0>:f
+        mul (8|M0)               r93.0<1>:f    r93.0<1;1,0>:f    r125.0<1;1,0>:f
+        mul (8|M0)               r94.0<1>:f    r94.0<1;1,0>:f    r126.0<1;1,0>:f
+        mul (8|M0)               r95.0<1>:f    r95.0<1;1,0>:f    r127.0<1;1,0>:f
+(W)     send.ugm (1|M0)          null     r55     r88:8   a0.2        0x2200F504           {ExBSO,A@1,$11} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+(W)     add (1|M0)               r46.2<1>:ud   r46.1<0;1,0>:ud   3:uw                 {I@2}
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&~f0.0) jmpi                               NORM_0
+(W)     add (1|M0)               r51.0<1>:ud   r51.0<0;1,0>:ud   1024:uw
+(W)     add (1|M0)               r59.0<1>:ud   r59.0<0;1,0>:ud   1024:uw
+        sync.nop                             null                             {$11.src}
+(W)     add (1|M0)               r55.0<1>:ud   r55.0<0;1,0>:ud   1024:uw
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r88      r51     null:0  a0.0        0x2280F500           {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r120     r59     null:0  a0.0        0x2280F500           {ExBSO,A@1,$7} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     jmpi                                 NORM_0
+// SiLU: a block of x in r72-r79 while the one before is computed in r64-r71, eight floats at a time through a0.8.
+F_SILU:
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+(W)     add (1|M0)               r52.0<1>:ud   r52.0<0;1,0>:ud   -256:w               {A@1}
+(W)     send.ugm (1|M0)          r72      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+SILU_B:
+        sync.nop                             null                             {$0.dst}
+        sync.nop                             null                             {$1.src}
+        mov (8|M0)               r64.0<1>:ud   r72.0<1;1,0>:ud
+        mov (8|M0)               r65.0<1>:ud   r73.0<1;1,0>:ud
+        mov (8|M0)               r66.0<1>:ud   r74.0<1;1,0>:ud
+        mov (8|M0)               r67.0<1>:ud   r75.0<1;1,0>:ud
+        mov (8|M0)               r68.0<1>:ud   r76.0<1;1,0>:ud
+        mov (8|M0)               r69.0<1>:ud   r77.0<1;1,0>:ud
+        mov (8|M0)               r70.0<1>:ud   r78.0<1;1,0>:ud
+        mov (8|M0)               r71.0<1>:ud   r79.0<1;1,0>:ud
+(W)     add (1|M0)               r52.0<1>:ud   r52.0<0;1,0>:ud   256:uw               {I@1}
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                SILU_NL
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   256:uw
+(W)     send.ugm (1|M0)          r72      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+SILU_NL:
+(W)     mov (1|M0)               a0.8<1>:uw    2048:uw
+(W)     mov (1|M0)               r46.2<1>:ud   0x0:ud
+SILU_G:
+        mov (8|M0)               r6.0<1>:ud    r[a0.8]<1;1,0>:ud                      {A@1}
+(W)     mov (1|M0)               r2.7<1>:f     0x4F800000:f
+        mul (8|M0)               acc0.0<1>:f   r6.0<1;1,0>:f     -1.442695e+00:f               {I@1}
+        cmp (8|M0)    (gt)f1.1   null<1>:f     r6.0<1;1,0>:f     105.0:f                         {I@1}
+        rndz (8|M0)              r8.0<1>:f     acc0.0<1;1,0>:f                  {F@2}
+        cmp (8|M0)    (lt)f1.0   null<1>:f     r6.0<1;1,0>:f     -105.0:f
+        mad (8|M0)               acc0.0<1>:f   -r6.0<1;0>:f      r8.0<1;0>:f       r31.7<0>:f       {F@2}
+        math.exp (8|M0)          r10.0<1>:f    r8.0<1;1,0>:f                    {$8}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r8.0<1;0>:f       r31.6<0>:f       {F@1}
+        mul (8|M0)               r9.0<1>:f     acc0.0<1;1,0>:f   1.442695e+00:f              {F@1}
+        math.exp (8|M0)          r11.0<1>:f    r9.0<1;1,0>:f                    {@1,$9}
+        sync.nop                             null                             {$9.dst}
+        mul (8|M0)               acc0.0<1>:f   r10.0<1;1,0>:f    r11.0<1;1,0>:f   {$8.dst}
+(W)     mov (1|M0)               r9.0<1>:hf    0x1:hf
+        add (8|M0)               r10.0<1>:f    acc0.0<1;1,0>:f   1.0:f               {F@2}
+(f1.1)  mov (8|M0)               r10.0<1>:f    1.0:f
+(~f1.0) sel (8|M0)               r3.0<1>:f     r10.0<1;1,0>:f    inf:f               {F@1}
+        and (8|M0)    (eq)f1.1   r5.0<1>:d     r3.0<1;1,0>:d     2139095040:d               {F@1}
+(f1.1)  sel (8|M0)               r7.0<1>:f     r2.7<0;1,0>:f     1.0:f               {A@1}
+        cmp (8|M0)    (ge)f1.1   null<1>:ud    r5.0<1;1,0>:ud    0x64000000:ud              {A@1}
+        cmp (8|M0)    (eq)f1.0   null<1>:d     r5.0<1;1,0>:d     0:w
+(f1.1)  mov (8|M0)               r7.0<1>:f     0x2F800000:f
+        and (8|M0)    (eq)f1.1   null<1>:d     r3.0<1;1,0>:d     8388607:d               {F@1}
+(f1.0)  sel (8|M0)               r10.0<1>:uw   r9.0<0;1,0>:uw    0x0:uw              {A@1}
+        mul (8|M0)               r8.0<1>:f     r3.0<1;1,0>:f     r7.0<1;1,0>:f    {A@1}
+(f1.1)  sel (8|M0)               r11.0<1>:uw   r9.0<0;1,0>:uw    0x0:uw
+        sync.nop                             null                             {F@1}
+        math.inv (8|M0)          r8.0<1>:f     r8.0<1;1,0>:f                    {$10}
+        or (8|M0)     (ne)f1.0   null<1>:uw    r10.0<1;1,0>:uw   r11.0<1;1,0>:uw  {I@1}
+        mul (8|M0)               acc0.0<1>:f   r8.0<1;1,0>:f     r6.0<1;1,0>:f    {$10.dst}
+        mul (8|M0)               r8.0<1>:f     acc0.0<1;1,0>:f   r7.0<1;1,0>:f    {F@1}
+(W)     not (1|M0)               f1.1<1>:uw    f1.0<0;1,0>:uw
+(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r6.0<1;1,0>:f     r3.0<1;1,0>:f    {I@1}
+(f1.1)  mov (8|M0)               r8.0<1>:f     1.0:f
+        mov (8|M0)               r[a0.8]<1>:ud r8.0<1;1,0>:ud                         {A@1}
+(W)     add (1|M0)               a0.8<1>:uw    a0.8<0;1,0>:uw    32:uw                {A@1}
+(W)     add (1|M0)               r46.2<1>:ud   r46.2<0;1,0>:ud   1:uw
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   8:uw                 {I@1}
+(W&f0.0) jmpi                                SILU_G
+(W)     send.ugm (1|M0)          null     r52     r64:8   a0.2        0x2200F504           {ExBSO,A@1,$1} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {A@1}
+(W&f0.0) jmpi                                SILU_B
+(W)     jmpi                                 DONE
+// GELU (mode 3, f0.1) and y += tanh(p) x (mode 4) share the tanh below. A block of each input is loaded into
+// r72, r88 (x) and r104 (y) while the block before is computed from r64, r80 and r96, eight floats at a time
+// through a0.8-a0.10; results go to r64-r71 and are stored from there.
+F_TANH:
+(W)     cmp (1|M0)    (eq)f0.1   null<1>:d     r2.0<0;1,0>:d     3:w
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+(W)     mov (1|M0)               r53.0<1>:ud   r52.0<0;1,0>:ud                        {A@1}
+(W)     add (1|M0)               r52.0<1>:ud   r52.0<0;1,0>:ud   -256:w               {I@1}
+(W)     mov (1|M0)               r56.0<1>:ud   r31.3<0;1,0>:ud
+(W&f0.1) jmpi                                TANH_P3
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r72      r56     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r88      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0)          r104     r53     null:0  a0.2        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     jmpi                                 TANH_B
+TANH_P3:
+(W)     send.ugm (1|M0)          r72      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+TANH_B:
+        sync.nop                             null                             {$0.dst}
+        sync.nop                             null                             {$1.dst}
+        sync.nop                             null                             {$2.dst}
+        sync.nop                             null                             {$3.src}
+(W)     add (1|M0)               r52.0<1>:ud   r52.0<0;1,0>:ud   256:uw               {A@1}
+        mov (8|M0)               r64.0<1>:ud   r72.0<1;1,0>:ud                        {A@1}
+        mov (8|M0)               r65.0<1>:ud   r73.0<1;1,0>:ud
+        mov (8|M0)               r66.0<1>:ud   r74.0<1;1,0>:ud
+        mov (8|M0)               r67.0<1>:ud   r75.0<1;1,0>:ud
+        mov (8|M0)               r68.0<1>:ud   r76.0<1;1,0>:ud
+        mov (8|M0)               r69.0<1>:ud   r77.0<1;1,0>:ud
+        mov (8|M0)               r70.0<1>:ud   r78.0<1;1,0>:ud
+        mov (8|M0)               r71.0<1>:ud   r79.0<1;1,0>:ud
+(W&f0.1) jmpi                                TANH_M3
+        mov (8|M0)               r80.0<1>:ud   r88.0<1;1,0>:ud
+        mov (8|M0)               r81.0<1>:ud   r89.0<1;1,0>:ud
+        mov (8|M0)               r82.0<1>:ud   r90.0<1;1,0>:ud
+        mov (8|M0)               r83.0<1>:ud   r91.0<1;1,0>:ud
+        mov (8|M0)               r84.0<1>:ud   r92.0<1;1,0>:ud
+        mov (8|M0)               r85.0<1>:ud   r93.0<1;1,0>:ud
+        mov (8|M0)               r86.0<1>:ud   r94.0<1;1,0>:ud
+        mov (8|M0)               r87.0<1>:ud   r95.0<1;1,0>:ud
+        mov (8|M0)               r96.0<1>:ud   r104.0<1;1,0>:ud
+        mov (8|M0)               r97.0<1>:ud   r105.0<1;1,0>:ud
+        mov (8|M0)               r98.0<1>:ud   r106.0<1;1,0>:ud
+        mov (8|M0)               r99.0<1>:ud   r107.0<1;1,0>:ud
+        mov (8|M0)               r100.0<1>:ud  r108.0<1;1,0>:ud
+        mov (8|M0)               r101.0<1>:ud  r109.0<1;1,0>:ud
+        mov (8|M0)               r102.0<1>:ud  r110.0<1;1,0>:ud
+        mov (8|M0)               r103.0<1>:ud  r111.0<1;1,0>:ud
+TANH_M3:
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                TANH_NL
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   256:uw
+(W&f0.1) jmpi                                TANH_L3
+(W)     add (1|M0)               r56.0<1>:ud   r56.0<0;1,0>:ud   256:uw
+(W)     add (1|M0)               r53.0<1>:ud   r53.0<0;1,0>:ud   256:uw
+(W)     mov (1|M0)               a0.0<1>:ud    r2.5<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r72      r56     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     mov (1|M0)               a0.0<1>:ud    r2.4<0;1,0>:d                          {A@1}
+(W)     send.ugm (1|M0)          r88      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0)          r104     r53     null:0  a0.2        0x2280F500           {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     jmpi                                 TANH_NL
+TANH_L3:
+(W)     send.ugm (1|M0)          r72      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+TANH_NL:
+(W)     mov (1|M0)               a0.8<1>:uw    2048:uw
+(W)     mov (1|M0)               a0.9<1>:uw    2560:uw
+(W)     mov (1|M0)               a0.10<1>:uw   3072:uw
+(W)     mov (1|M0)               r46.2<1>:ud   0x0:ud
+TANH_G:
+(W&f0.1) jmpi                                TANH_G3
+        mov (8|M0)               r60.0<1>:ud   r[a0.8]<1;1,0>:ud                      {A@1}
+(W)     jmpi                                 TANH_CHK
+TANH_G3:
+        mov (8|M0)               r6.0<1>:ud    r[a0.8]<1;1,0>:ud                      {A@1}
+        mul (8|M0)               acc0.0<1>:f   r6.0<1;1,0>:f     0.044715:f                    {I@1}
+        mul (8|M0)               acc1.0<1>:f   r6.0<1;1,0>:f     7.978846e-01:f                {I@1}
+        mad (8|M0)               r7.0<1>:f     r37.0<0;0>:f      acc0.0<1;0>:f     r6.0<1>:f   {F@2}
+        mul (8|M0)               r59.0<1>:f    r6.0<1;1,0>:f     0.5:f                         {I@1}
+        mul (8|M0)               r60.0<1>:f    acc1.0<1;1,0>:f   r7.0<1;1,0>:f    {F@2}
+// tanh(r60) into r60, as the shipped kernel computes it.
+TANH_CHK:
+        cmp (8|M0)    (eq)f1.0   null<1>:f     r60.0<1;1,0>:f    r60.0<1;1,0>:f   {A@1}
+(f1.0)  goto (8|M0)                          TJ_A                  TJ_A
+        mov (8|M0)               r60.0<1>:f    qnan(0x3FFFFF):f
+        goto (8|M0)                          TJ_A                  TJ_END
+TJ_A:
+        join (8|M0)                          TJ_END
+        cmp (8|M0)    (lt)f1.1   null<1>:f     (abs)r60.0<1;1,0>:f  9.227935e-04:f            {F@1}
+(f1.1)  goto (8|M0)                          TJ_END                TJ_END
+        cmp (8|M0)    (lt)f1.0   null<1>:f     (abs)r60.0<1;1,0>:f  0x3EACB527:f            {I@4}
+(f1.0)  goto (8|M0)                          TJ_POLY               TJ_POLY
+        cmp (8|M0)    (lt)f1.1   null<1>:f     (abs)r60.0<1;1,0>:f  0x41987E0C:f            {I@2}
+(f1.1)  goto (8|M0)                          TJ_EXP                TJ_EXP
+        cmp (8|M0)    (gt)f1.0   null<1>:f     r60.0<1;1,0>:f    0.0:f               {I@2}
+(W)     mov (1|M0)               r2.7<1>:ud    0x3F800000:ud
+(f1.0)  sel (8|M0)               r60.0<1>:f    r2.7<0;1,0>:f     -1.0:f               {I@1}
+        goto (8|M0)                          TJ_EXP                TJ_END
+TJ_EXP:
+        join (8|M0)                          TJ_POLY
+        mul (8|M0)               acc0.0<1>:f   r60.0<1;1,0>:f    2.0:f               {F@1}
+(W)     mov (1|M0)               r2.7<1>:ud    0x4F800000:ud
+        mul (8|M0)               acc1.0<1>:f   acc0.0<1;1,0>:f   1.442695e+00:f
+        cmp (8|M0)    (lt)f1.0   null<1>:f     acc0.0<1;1,0>:f   -105.0:f
+        add (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   0.5:f
+        cmp (8|M0)    (gt)f1.1   null<1>:f     acc0.0<1;1,0>:f   105.0:f
+        rndd (8|M0)              acc1.0<1>:f   acc1.0<1;1,0>:f
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     acc1.0<1;0>:f     r31.7<0>:f
+        add (8|M0)               r4.0<1>:f     acc1.0<1;1,0>:f   0.0:f
+        mad (8|M0)               r5.0<1>:f     acc0.0<1;0>:f     acc1.0<1;0>:f     r31.6<0>:f
+        math.exp (8|M0)          r6.0<1>:f     r4.0<1;1,0>:f                    {@2,$8}
+        mul (8|M0)               acc1.0<1>:f   r5.0<1;1,0>:f     0x39506967:f               {F@1}
+        mul (8|M0)               acc2.0<1>:f   r5.0<1;1,0>:f     r5.0<1;1,0>:f
+        add (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   0x3AB743CE:f
+(W)     mov (1|M0)               r3.0<1>:uw    0x1:uw
+        mul (8|M0)               acc1.0<1>:f   r5.0<1;1,0>:f     acc1.0<1;1,0>:f
+        add (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   8.333452e-03:f
+        mul (8|M0)               acc1.0<1>:f   r5.0<1;1,0>:f     acc1.0<1;1,0>:f
+        add (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   0x3D2AA9C1:f
+        mul (8|M0)               acc1.0<1>:f   r5.0<1;1,0>:f     acc1.0<1;1,0>:f
+        add (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   0x3E2AAAAA:f
+        mul (8|M0)               acc1.0<1>:f   r5.0<1;1,0>:f     acc1.0<1;1,0>:f
+        add (8|M0)               r9.0<1>:f     acc1.0<1;1,0>:f   0.5:f
+        mul (8|M0)               acc1.0<1>:f   acc2.0<1;1,0>:f   r9.0<1;1,0>:f    {F@1}
+        add (8|M0)               acc0.0<1>:f   r5.0<1;1,0>:f     acc1.0<1;1,0>:f
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   1.0:f
+        mul (8|M0)               r6.0<1>:f     r6.0<1;1,0>:f     acc0.0<1;1,0>:f  {$8.dst}
+(f1.0)  mov (8|M0)               r6.0<1>:ud    0x0:ud                              {F@1}
+(f1.1)  mov (8|M0)               r6.0<1>:ud    0x7F800000:ud
+        add (8|M0)               r11.0<1>:f    r6.0<1;1,0>:f     1.0:f               {I@1}
+        add (8|M0)               acc0.0<1>:f   r6.0<1;1,0>:f     -1.0:f
+        and (8|M0)    (eq)f1.1   r7.0<1>:d     r11.0<1;1,0>:d    2139095040:d               {F@2}
+        cmp (8|M0)    (ge)f1.0   null<1>:ud    r7.0<1;1,0>:ud    0x64000000:ud              {I@1}
+(f1.1)  sel (8|M0)               r5.0<1>:f     r2.7<0;1,0>:f     1.0:f
+        cmp (8|M0)    (eq)f1.1   null<1>:d     r7.0<1;1,0>:d     0:w               {F@1}
+(f1.0)  mov (8|M0)               r5.0<1>:ud    0x2F800000:ud
+        and (8|M0)    (eq)f1.0   null<1>:d     r11.0<1;1,0>:d    8388607:d
+(f1.1)  sel (8|M0)               r6.0<1>:uw    r3.0<0;1,0>:uw    0x0:uw
+        mul (8|M0)               r4.0<1>:f     r11.0<1;1,0>:f    r5.0<1;1,0>:f    {I@3}
+(f1.0)  sel (8|M0)               r8.0<1>:uw    r3.0<0;1,0>:uw    0x0:uw
+        sync.nop                             null                             {F@1}
+        math.inv (8|M0)          r4.0<1>:f     r4.0<1;1,0>:f                    {$9}
+        or (8|M0)     (ne)f1.1   null<1>:uw    r6.0<1;1,0>:uw    r8.0<1;1,0>:uw   {I@1}
+        mul (8|M0)               acc1.0<1>:f   r4.0<1;1,0>:f     acc0.0<1;1,0>:f  {$9.dst}
+        mul (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   r5.0<1;1,0>:f
+(W)     not (1|M0)               f1.0<1>:uw    f1.1<0;1,0>:uw
+(f1.0)  cmp (8|M0)    (eq)f1.0   null<1>:f     acc0.0<1;1,0>:f   r11.0<1;1,0>:f   {I@1}
+(~f1.0) sel (8|M0)               r60.0<1>:f    acc1.0<1;1,0>:f   1.0:f
+        goto (8|M0)                          TJ_POLY               TJ_END
+TJ_POLY:
+        join (8|M0)                          TJ_END
+        mul (8|M0)               acc0.0<1>:f   (abs)r60.0<1;1,0>:f  1.442695e+00:f            {F@1}
+        mul (8|M0)               acc1.0<1>:f   r60.0<1;1,0>:f    r60.0<1;1,0>:f
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   0.5:f
+        mul (8|M0)               r4.0<1>:f     r60.0<1;1,0>:f    acc1.0<1;1,0>:f
+        rndd (8|M0)              acc0.0<1>:f   acc0.0<1;1,0>:f
+        mul (8|M0)               r3.0<1>:f     acc1.0<1;1,0>:f   r4.0<1;1,0>:f    {F@2}
+        mad (8|M0)               acc3.0<1>:f   (abs)r60.0<1;0>:f  acc0.0<1;0>:f    r31.7<0>:f
+        cmp (8|M0)    (ge)f1.0   null<1>:f     r60.0<1;1,0>:f    0.0:f
+        mad (8|M0)               acc3.0<1>:f   acc3.0<1;0>:f     acc0.0<1;0>:f     r31.6<0>:f
+        cmp (8|M0)    (le)f1.1   null<1>:f     r60.0<1;1,0>:f    0.0:f
+        mul (8|M0)               acc1.0<1>:f   acc3.0<1;1,0>:f   0x39506967:f
+        mul (8|M0)               r4.0<1>:f     r4.0<1;1,0>:f     0x3E2AAAAB:f
+        add (8|M0)               r9.0<1>:f     acc1.0<1;1,0>:f   0x3AB743CE:f
+        mul (8|M0)               acc2.0<1>:f   r3.0<1;1,0>:f     8.333334e-03:f               {F@7}
+        mul (8|M0)               acc1.0<1>:f   acc3.0<1;1,0>:f   r9.0<1;1,0>:f    {F@2}
+(W)     mov (1|M0)               r2.7<1>:ud    0xC0000000:ud
+        add (8|M0)               r9.0<1>:f     acc1.0<1;1,0>:f   8.333452e-03:f
+        add (8|M0)               acc2.0<1>:f   r4.0<1;1,0>:f     acc2.0<1;1,0>:f
+        mul (8|M0)               acc1.0<1>:f   acc3.0<1;1,0>:f   r9.0<1;1,0>:f    {F@2}
+(f1.1)  sel (8|M0)               r11.0<1>:f    r2.7<0;1,0>:f     2.0:f               {I@1}
+        add (8|M0)               r9.0<1>:f     acc1.0<1;1,0>:f   0x3D2AA9C1:f
+        add (8|M0)               r5.0<1>:f     r60.0<1;1,0>:f    acc2.0<1;1,0>:f
+        mul (8|M0)               acc1.0<1>:f   acc3.0<1;1,0>:f   r9.0<1;1,0>:f    {F@2}
+(f1.0)  sel (8|M0)               acc2.0<1>:f   r2.7<0;1,0>:f     2.0:f
+        add (8|M0)               r9.0<1>:f     acc1.0<1;1,0>:f   0x3E2AAAAA:f
+        add (8|M0)               r11.0<1>:f    r11.0<1;1,0>:f    acc0.0<1;1,0>:f
+        mul (8|M0)               acc1.0<1>:f   acc3.0<1;1,0>:f   r9.0<1;1,0>:f    {F@2}
+        add (8|M0)               r4.0<1>:f     acc2.0<1;1,0>:f   acc0.0<1;1,0>:f
+        add (8|M0)               r9.0<1>:f     acc1.0<1;1,0>:f   0.5:f
+        math.exp (8|M0)          r6.0<1>:f     r4.0<1;1,0>:f                    {@2,$8}
+        mul (8|M0)               r9.0<1>:f     acc3.0<1;1,0>:f   r9.0<1;1,0>:f    {F@1}
+(W)     mov (1|M0)               r13.0<1>:ud   0x4F800000:ud
+        mul (8|M0)               acc0.0<1>:f   acc3.0<1;1,0>:f   r9.0<1;1,0>:f    {F@1}
+(W)     mov (1|M0)               r2.14<1>:uw   0x1:uw
+        add (8|M0)               acc0.0<1>:f   acc3.0<1;1,0>:f   acc0.0<1;1,0>:f
+        math.exp (8|M0)          r7.0<1>:f     r11.0<1;1,0>:f                   {$9}
+        add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   1.0:f
+        mul (8|M0)               r6.0<1>:f     r6.0<1;1,0>:f     acc0.0<1;1,0>:f  {$8.dst}
+        mul (8|M0)               r7.0<1>:f     r7.0<1;1,0>:f     acc0.0<1;1,0>:f  {$9.dst}
+        math.inv (8|M0)          r10.0<1>:f    r6.0<1;1,0>:f                    {@2,$10}
+        math.inv (8|M0)          r9.0<1>:f     r7.0<1;1,0>:f                    {@1,$11}
+(~f1.0) mov (8|M0)               r6.0<1>:ud    r10.0<1;1,0>:ud                  {$10.dst}
+(~f1.1) mov (8|M0)               r7.0<1>:ud    r9.0<1;1,0>:ud                   {$11.dst}
+        add (8|M0)               acc0.0<1>:f   r6.0<1;1,0>:f     r7.0<1;1,0>:f    {A@1}
+        mul (8|M0)               r4.0<1>:f     acc0.0<1;1,0>:f   2.0:f
+        and (8|M0)    (eq)f1.0   r12.0<1>:d    r4.0<1;1,0>:d     2139095040:d               {F@1}
+        cmp (8|M0)    (ge)f1.1   null<1>:ud    r12.0<1;1,0>:ud   0x64000000:ud              {I@1}
+(f1.0)  sel (8|M0)               r10.0<1>:f    r13.0<0;1,0>:f    1.0:f
+        cmp (8|M0)    (eq)f1.0   null<1>:d     r12.0<1;1,0>:d    0:w               {F@1}
+(f1.1)  mov (8|M0)               r10.0<1>:ud   0x2F800000:ud
+        and (8|M0)    (eq)f1.1   null<1>:d     r4.0<1;1,0>:d     8388607:d
+(f1.0)  sel (8|M0)               r3.0<1>:uw    r2.14<0;1,0>:uw   0x0:uw
+        mul (8|M0)               r8.0<1>:f     r4.0<1;1,0>:f     r10.0<1;1,0>:f   {I@3}
+(f1.1)  sel (8|M0)               r6.0<1>:uw    r2.14<0;1,0>:uw   0x0:uw
+        sync.nop                             null                             {F@1}
+        math.inv (8|M0)          r8.0<1>:f     r8.0<1;1,0>:f                    {$12}
+        or (8|M0)     (ne)f1.0   null<1>:uw    r3.0<1;1,0>:uw    r6.0<1;1,0>:uw   {I@1}
+        mul (8|M0)               acc0.0<1>:f   r8.0<1;1,0>:f     r5.0<1;1,0>:f    {$12.dst}
+        mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r10.0<1;1,0>:f
+(W)     not (1|M0)               f1.1<1>:uw    f1.0<0;1,0>:uw
+(f1.1)  cmp (8|M0)    (eq)f1.1   null<1>:f     r5.0<1;1,0>:f     r4.0<1;1,0>:f    {I@1}
+(~f1.1) sel (8|M0)               r60.0<1>:f    acc0.0<1;1,0>:f   1.0:f
+TJ_END:
+        join (8|M0)                          TJ_OUT
+TJ_OUT:
+(W&f0.1) jmpi                                TANH_O3
+        mov (8|M0)               r5.0<1>:ud    r[a0.9]<1;1,0>:ud                      {A@1}
+        mov (8|M0)               r10.0<1>:ud   r[a0.10]<1;1,0>:ud
+        mad (8|M0)               r6.0<1>:f     r10.0<1;0>:f      r5.0<1;0>:f       r60.0<1>:f       {A@1}
+        mov (8|M0)               r[a0.8]<1>:ud r6.0<1;1,0>:ud                         {F@1}
+(W)     jmpi                                 TANH_ADV
+TANH_O3:
+        add (8|M0)               acc0.0<1>:f   r60.0<1;1,0>:f    1.0:f               {A@1}
+        mul (8|M0)               r3.0<1>:f     r59.0<1;1,0>:f    acc0.0<1;1,0>:f     {F@1}
+        mov (8|M0)               r[a0.8]<1>:ud r3.0<1;1,0>:ud                         {F@1}
+TANH_ADV:
+(W)     add (1|M0)               a0.8<1>:uw    a0.8<0;1,0>:uw    32:uw                {A@1}
+(W)     add (1|M0)               a0.9<1>:uw    a0.9<0;1,0>:uw    32:uw
+(W)     add (1|M0)               a0.10<1>:uw   a0.10<0;1,0>:uw   32:uw
+(W)     add (1|M0)               r46.2<1>:ud   r46.2<0;1,0>:ud   1:uw
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.2<0;1,0>:ud   8:uw                 {I@1}
+(W&f0.0) jmpi                                TANH_G
+(W)     send.ugm (1|M0)          null     r52     r64:8   a0.2        0x2200F504           {ExBSO,A@1,$3} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     cmp (1|M0)    (lt)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {A@1}
+(W&f0.0) jmpi                                TANH_B
+(W)     jmpi                                 DONE
+// Planar [w][m] to rows (mode 6): a row's 64 columns by eight gathers in flight, addresses in r80-r87 a column
+// eight rows apart, then one block store.
+F_ROWS:
+(W)     mul (8|M0)               acc0.0<1>:d   r29.0<1;1,0>:d    r1.12<0;1,0>:uw
+        mach (8|M0)              r80.0<1>:d    r29.0<1;1,0>:d    r1.6<0;1,0>:d
+        add (8|M0)               r80.0<1>:d    r80.0<1;1,0>:d    r27.1<0;1,0>:d   {I@1}
+        shl (8|M0)               r80.0<1>:d    r80.0<1;1,0>:d    2:w              {I@1}
+        add (8|M0)               r80.0<1>:d    r80.0<1;1,0>:d    r2.2<0;1,0>:d    {I@1}
+(W)     shl (1|M0)               r57.0<1>:ud   r1.6<0;1,0>:ud    5:w
+(W)     shl (1|M0)               r58.0<1>:ud   r1.6<0;1,0>:ud    8:w
+        add (8|M0)               r81.0<1>:d    r80.0<1;1,0>:d    r57.0<0;1,0>:d   {I@2}
+        add (8|M0)               r82.0<1>:d    r81.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r83.0<1>:d    r82.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r84.0<1>:d    r83.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r85.0<1>:d    r84.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r86.0<1>:d    r85.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r87.0<1>:d    r86.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+ROWS_B:
+        send.ugm (8|M0)          r64      r80     null:0  a0.0        0x22100500           {ExBSO,A@1,$0} // load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r65      r81     null:0  a0.0        0x22100500           {ExBSO,A@1,$1} // load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r66      r82     null:0  a0.0        0x22100500           {ExBSO,A@1,$2} // load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r67      r83     null:0  a0.0        0x22100500           {ExBSO,A@1,$3} // load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r68      r84     null:0  a0.0        0x22100500           {ExBSO,A@1,$4} // load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r69      r85     null:0  a0.0        0x22100500           {ExBSO,A@1,$5} // load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r70      r86     null:0  a0.0        0x22100500           {ExBSO,A@1,$6} // load.ugm.d32.a32.bss[a0.0]
+        send.ugm (8|M0)          r71      r87     null:0  a0.0        0x22100500           {ExBSO,A@1,$7} // load.ugm.d32.a32.bss[a0.0]
+        sync.nop                             null                             {$0.dst}
+        sync.nop                             null                             {$1.dst}
+        sync.nop                             null                             {$2.dst}
+        sync.nop                             null                             {$3.dst}
+        sync.nop                             null                             {$4.dst}
+        sync.nop                             null                             {$5.dst}
+        sync.nop                             null                             {$6.dst}
+        sync.nop                             null                             {$7.dst}
+(W)     send.ugm (1|M0)          null     r52     r64:8   a0.2        0x2200F504           {ExBSO,A@1,$8} // store.ugm.d32x64t.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+        add (8|M0)               r80.0<1>:d    r80.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r81.0<1>:d    r81.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r82.0<1>:d    r82.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r83.0<1>:d    r83.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r84.0<1>:d    r84.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r85.0<1>:d    r85.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r86.0<1>:d    r86.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r87.0<1>:d    r87.0<1;1,0>:d    r58.0<0;1,0>:d
+        sync.nop                             null                             {$8.src}
+(W)     add (1|M0)               r52.0<1>:ud   r52.0<0;1,0>:ud   256:uw               {A@1}
+(W)     jmpi                                 ROWS_B
+// Rows to planar [w][m] (mode 7): one block load of 64 columns, then eight scatters.
+F_PLANAR:
+(W)     mul (8|M0)               acc0.0<1>:d   r29.0<1;1,0>:d    r1.12<0;1,0>:uw
+        mach (8|M0)              r80.0<1>:d    r29.0<1;1,0>:d    r1.6<0;1,0>:d
+        add (8|M0)               r80.0<1>:d    r80.0<1;1,0>:d    r27.1<0;1,0>:d   {I@1}
+        shl (8|M0)               r80.0<1>:d    r80.0<1;1,0>:d    2:w              {I@1}
+        add (8|M0)               r80.0<1>:d    r80.0<1;1,0>:d    r2.3<0;1,0>:d    {I@1}
+(W)     shl (1|M0)               r57.0<1>:ud   r1.6<0;1,0>:ud    5:w
+(W)     shl (1|M0)               r58.0<1>:ud   r1.6<0;1,0>:ud    8:w
+        add (8|M0)               r81.0<1>:d    r80.0<1;1,0>:d    r57.0<0;1,0>:d   {I@2}
+        add (8|M0)               r82.0<1>:d    r81.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r83.0<1>:d    r82.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r84.0<1>:d    r83.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r85.0<1>:d    r84.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r86.0<1>:d    r85.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+        add (8|M0)               r87.0<1>:d    r86.0<1;1,0>:d    r57.0<0;1,0>:d   {I@1}
+(W)     mov (1|M0)               r46.1<1>:ud   0x0:ud
+PLAN_B:
+(W)     send.ugm (1|M0)          r64      r48     null:0  a0.0        0x2280F500           {ExBSO,A@1,$0} // load.ugm.d32x64t.a32.bss[a0.0]
+        sync.nop                             null                             {$0.dst}
+        send.ugm (8|M0)          null     r80     r64:1   a0.2        0x22000504           {ExBSO,A@1,$1} // store.ugm.d32.a32.bss[a0.2]
+        send.ugm (8|M0)          null     r81     r65:1   a0.2        0x22000504           {ExBSO,A@1,$2} // store.ugm.d32.a32.bss[a0.2]
+        send.ugm (8|M0)          null     r82     r66:1   a0.2        0x22000504           {ExBSO,A@1,$3} // store.ugm.d32.a32.bss[a0.2]
+        send.ugm (8|M0)          null     r83     r67:1   a0.2        0x22000504           {ExBSO,A@1,$4} // store.ugm.d32.a32.bss[a0.2]
+        send.ugm (8|M0)          null     r84     r68:1   a0.2        0x22000504           {ExBSO,A@1,$5} // store.ugm.d32.a32.bss[a0.2]
+        send.ugm (8|M0)          null     r85     r69:1   a0.2        0x22000504           {ExBSO,A@1,$6} // store.ugm.d32.a32.bss[a0.2]
+        send.ugm (8|M0)          null     r86     r70:1   a0.2        0x22000504           {ExBSO,A@1,$7} // store.ugm.d32.a32.bss[a0.2]
+        send.ugm (8|M0)          null     r87     r71:1   a0.2        0x22000504           {ExBSO,A@1,$8} // store.ugm.d32.a32.bss[a0.2]
+(W)     add (1|M0)               r46.1<1>:ud   r46.1<0;1,0>:ud   1:uw                 {I@1}
+(W)     cmp (1|M0)    (ge)f0.0   null<1>:ud    r46.1<0;1,0>:ud   r46.0<0;1,0>:ud      {I@1}
+(W&f0.0) jmpi                                DONE
+        sync.allrd
+        add (8|M0)               r80.0<1>:d    r80.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r81.0<1>:d    r81.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r82.0<1>:d    r82.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r83.0<1>:d    r83.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r84.0<1>:d    r84.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r85.0<1>:d    r85.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r86.0<1>:d    r86.0<1;1,0>:d    r58.0<0;1,0>:d
+        add (8|M0)               r87.0<1>:d    r87.0<1;1,0>:d    r58.0<0;1,0>:d
+(W)     add (1|M0)               r48.0<1>:ud   r48.0<0;1,0>:ud   256:uw               {A@1}
+(W)     jmpi                                 PLAN_B
 L16184:
 (W)     mov (16|M0)              null<1>:ud    0xADC6168E:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x8A4A4012:ud                             

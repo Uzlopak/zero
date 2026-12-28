@@ -1,4 +1,6 @@
-// Two BF16 output rows, eight tokens. Logical SIMD16 sums keep the reduction order of ple_bf16_batch.
+// prefetch-acts-d1-streaming-converted, and for n <= 512 the thread's own weights two rounds ahead into the L1 cache.
+// x is mad's src1 and the converted weight its src2 as in shipped. Two output rows, eight tokens.
+// Logical SIMD16 sums keep the reduction order of ple_bf16_batch.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud
@@ -8,8 +10,9 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
 (W)     cmp (16|M0)   (eq)f0.0   null<1>:d     r1.7<0;1,0>:d     0:w               {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
-(W)     shl (1|M0)               r2.6<1>:d     r3.6<0;1,0>:d     3:w               {I@3}
-(W)     shl (1|M0)               r102.3<1>:d   r3.1<0;1,0>:d     4:w
+// Group x is the token tile and y the row block, so the groups that share weights run one after the other.
+(W)     shl (1|M0)               r2.6<1>:d     r3.1<0;1,0>:d     3:w               {I@3}
+(W)     shl (1|M0)               r102.3<1>:d   r3.6<0;1,0>:d     4:w
 (W)     shl (1|M0)               r102.2<1>:d   r3.8<0;1,0>:ub    1:w
 (W)     add (1|M0)               r2.7<1>:d     r1.6<0;1,0>:d     -r2.6<0;1,0>:d   {I@3}
 (W)     add (1|M0)               r102.1<1>:d   r102.3<0;1,0>:d   r102.2<0;1,0>:d  {I@2}
@@ -36,6 +39,28 @@ L0:
 (W)     mov (1|M0) r121.0<1>:ud r101.5<0;1,0>:ud
 (W)     mov (1|M0) r122.0<1>:ud r101.6<0;1,0>:ud
 (W)     mov (1|M0) r123.0<1>:ud r101.7<0;1,0>:ud
+// All threads of a group read the same activations. So that they do not all miss on a line together, thread s asks for
+// token s's 256 bytes of the next round's columns into the L1 cache: a gather whose result nothing reads.
+(W)     mov (1|M0) r100.0<1>:d r3.8<0;1,0>:ub
+(W)     add (1|M0) r100.1<1>:d r1.6<0;1,0>:d -1:w
+(W)     add (1|M0) r100.0<1>:d r100.0<0;1,0>:d r2.6<0;1,0>:d {I@2}
+(W)     sel (1|M0) (lt)f0.0 r100.0<1>:d r100.0<0;1,0>:d r100.1<0;1,0>:d {I@1}
+(W)     mul (1|M0) r100.0<1>:d r100.0<0;1,0>:d r1.14<0;1,0>:uw {I@1}
+(W)     shl (1|M0) r100.0<1>:d r100.0<0;1,0>:d 2:w {I@1}
+(W)     mov (8|M0) r101.0<1>:w 0x76543210:v
+(W)     shl (8|M0) r127.0<1>:ud r101.0<1;1,0>:uw 5:w {I@1}
+(W)     add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud 256:w {I@1}
+(W)     add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r100.0<0;1,0>:ud {I@1}
+// Narrow outputs (up to 512 rows) are bound by load latency: the thread's own weights two rounds ahead into the L1 cache,
+// both 64-byte lines of each of its two rows in one gather (nothing reads r126). Wide outputs are bound by traffic and skip it.
+(W)     add (1|M0) r103.0<1>:ud r124.0<0;1,0>:ud 256:w
+(W)     add (1|M0) r103.1<1>:ud r124.0<0;1,0>:ud 320:w
+(W)     add (1|M0) r103.2<1>:ud r125.0<0;1,0>:ud 256:w
+(W)     add (1|M0) r103.3<1>:ud r125.0<0;1,0>:ud 320:w
+(W)     mov (4|M0) r103.4<1>:ud r103.0<1;1,0>:ud {I@1}
+(W)     mov (1|M0) r100.5<1>:d 0:w
+(W)     cmp (16|M0) (le)f1.1 null<1>:d r2.0<0;1,0>:d 512:w {I@1}
+(W&f1.1) mov (1|M0) r100.5<1>:d r1.7<0;1,0>:d
 (W)     mov (1|M0) a0.0<1>:ud r2.3<0;1,0>:ud
 (W)     mov (1|M0) a0.2<1>:ud r2.2<0;1,0>:ud
 (W)     mov (16|M0) r68.0<1>:f 0.0:f {Compacted}
@@ -56,8 +81,16 @@ L0:
 (W)     mov (16|M0) r98.0<1>:f 0.0:f {Compacted}
 L1136:
 // r104..111 hold both weight rows. One 256-byte load per token fills r4..67.
-(W)     send.ugm (1|M0) r104 r124 null:0 a0.0 0x2240E500 {ExBSO,$1}
-(W)     send.ugm (1|M0) r108 r125 null:0 a0.0 0x2240E500 {ExBSO,$2}
+        sync.nop null {A@1}
+(W)     add (1|M0) r100.2<1>:d r2.5<0;1,0>:d 64:w
+(W)     add (1|M0) r100.3<1>:d r2.5<0;1,0>:d 128:w
+(W)     cmp (16|M0) (lt)f1.0 null<1>:d r100.2<0;1,0>:d r1.7<0;1,0>:d {I@2}
+(W)     cmp (16|M0) (lt)f1.1 null<1>:d r100.3<0;1,0>:d r100.5<0;1,0>:d {I@2}
+(W&f1.0) send.ugm (8|M0) r101 r127 null:0 a0.2 0x22100500 {ExBSO,A@1,$11}
+(W&f1.1) send.ugm (8|M0) r126 r103 null:0 a0.0 0x22100500 {ExBSO,$12}
+// Weights are read once: streaming in L1 (cache setting 6), so that the activations stay.
+(W)     send.ugm (1|M0) r104 r124 null:0 a0.0 0x224CE500 {ExBSO,$1}
+(W)     send.ugm (1|M0) r108 r125 null:0 a0.0 0x224CE500 {ExBSO,$2}
 (W)     send.ugm (1|M0) r4 r116 null:0 a0.2 0x2280F500 {ExBSO,$3}
 (W)     send.ugm (1|M0) r12 r117 null:0 a0.2 0x2280F500 {ExBSO,$4}
 (W)     send.ugm (1|M0) r20 r118 null:0 a0.2 0x2280F500 {ExBSO,$5}
@@ -68,7 +101,9 @@ L1136:
 (W)     send.ugm (1|M0) r60 r123 null:0 a0.2 0x2280F500 {ExBSO,$10}
 (W)     add (1|M0) r2.5<1>:d r2.5<0;1,0>:d 64:w
 (W)     cmp (16|M0) (lt)f0.1 null<1>:d r2.5<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
-// Each native SIMD8 half advances by 16 columns per FMA. Keep the 16 sums in r68..99.
+// Each native SIMD8 half advances by 16 columns per FMA. Keep the 16 sums in r68..99. Their places are permuted so that no
+// mad reads a sum and x from one register bank group, and half A's sum is odd (x and weight even; half B the other way round).
+// Token 0..7 has rows 0/1 at r92/94, 68/70, 76/78, 84/86, 96/98, 72/74, 82/80, 88/90 (half B; half A one above).
 // The F@1 fences stop the next integer shift overwriting r112..115 while the last MADs still read them.
 (W)     shl (8|M0) r112.0<1>:ud r104.0<1;1,0>:uw 16:ud {$1.dst}
 (W)     shl (8|M0) r113.0<1>:ud r104.8<1;1,0>:uw 16:ud
@@ -77,83 +112,83 @@ L1136:
 (W)     add (1|M0) r124.0<1>:d r124.0<0;1,0>:d 128:w
 (W)     add (1|M0) r125.0<1>:d r125.0<0;1,0>:d 128:w
         sync.nop null {A@1}
-        mad (8|M0) r68.0<1>:f r68.0<1;0>:f r4.0<1;0>:f r112.0<1>:f {Compacted,$3.dst}
-        mad (8|M0) r70.0<1>:f r70.0<1;0>:f r4.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r69.0<1>:f r69.0<1;0>:f r5.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r71.0<1>:f r71.0<1;0>:f r5.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r72.0<1>:f r72.0<1;0>:f r12.0<1;0>:f r112.0<1>:f {Compacted,$4.dst}
-        mad (8|M0) r74.0<1>:f r74.0<1;0>:f r12.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r73.0<1>:f r73.0<1;0>:f r13.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r75.0<1>:f r75.0<1;0>:f r13.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r76.0<1>:f r76.0<1;0>:f r20.0<1;0>:f r112.0<1>:f {Compacted,$5.dst}
-        mad (8|M0) r78.0<1>:f r78.0<1;0>:f r20.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r77.0<1>:f r77.0<1;0>:f r21.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r79.0<1>:f r79.0<1;0>:f r21.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r80.0<1>:f r80.0<1;0>:f r28.0<1;0>:f r112.0<1>:f {Compacted,$6.dst}
-        mad (8|M0) r82.0<1>:f r82.0<1;0>:f r28.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r81.0<1>:f r81.0<1;0>:f r29.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r83.0<1>:f r83.0<1;0>:f r29.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r84.0<1>:f r84.0<1;0>:f r36.0<1;0>:f r112.0<1>:f {Compacted,$7.dst}
-        mad (8|M0) r86.0<1>:f r86.0<1;0>:f r36.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r85.0<1>:f r85.0<1;0>:f r37.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r87.0<1>:f r87.0<1;0>:f r37.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r88.0<1>:f r88.0<1;0>:f r44.0<1;0>:f r112.0<1>:f {Compacted,$8.dst}
-        mad (8|M0) r90.0<1>:f r90.0<1;0>:f r44.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r89.0<1>:f r89.0<1;0>:f r45.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r91.0<1>:f r91.0<1;0>:f r45.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r92.0<1>:f r92.0<1;0>:f r52.0<1;0>:f r112.0<1>:f {Compacted,$9.dst}
-        mad (8|M0) r94.0<1>:f r94.0<1;0>:f r52.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r93.0<1>:f r93.0<1;0>:f r53.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r95.0<1>:f r95.0<1;0>:f r53.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r96.0<1>:f r96.0<1;0>:f r60.0<1;0>:f r112.0<1>:f {Compacted,$10.dst}
-        mad (8|M0) r98.0<1>:f r98.0<1;0>:f r60.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r97.0<1>:f r97.0<1;0>:f r61.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r99.0<1>:f r99.0<1;0>:f r61.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r93.0<1>:f r93.0<1;0>:f r4.0<1;0>:f r112.0<1>:f {Compacted,$3.dst}
+        mad (8|M0) r95.0<1>:f r95.0<1;0>:f r4.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r92.0<1>:f r92.0<1;0>:f r5.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r94.0<1>:f r94.0<1;0>:f r5.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r69.0<1>:f r69.0<1;0>:f r12.0<1;0>:f r112.0<1>:f {Compacted,$4.dst}
+        mad (8|M0) r71.0<1>:f r71.0<1;0>:f r12.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r68.0<1>:f r68.0<1;0>:f r13.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r70.0<1>:f r70.0<1;0>:f r13.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r77.0<1>:f r77.0<1;0>:f r20.0<1;0>:f r112.0<1>:f {Compacted,$5.dst}
+        mad (8|M0) r79.0<1>:f r79.0<1;0>:f r20.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r76.0<1>:f r76.0<1;0>:f r21.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r78.0<1>:f r78.0<1;0>:f r21.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r85.0<1>:f r85.0<1;0>:f r28.0<1;0>:f r112.0<1>:f {Compacted,$6.dst}
+        mad (8|M0) r87.0<1>:f r87.0<1;0>:f r28.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r84.0<1>:f r84.0<1;0>:f r29.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r86.0<1>:f r86.0<1;0>:f r29.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r97.0<1>:f r97.0<1;0>:f r36.0<1;0>:f r112.0<1>:f {Compacted,$7.dst}
+        mad (8|M0) r99.0<1>:f r99.0<1;0>:f r36.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r96.0<1>:f r96.0<1;0>:f r37.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r98.0<1>:f r98.0<1;0>:f r37.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r73.0<1>:f r73.0<1;0>:f r44.0<1;0>:f r112.0<1>:f {Compacted,$8.dst}
+        mad (8|M0) r75.0<1>:f r75.0<1;0>:f r44.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r72.0<1>:f r72.0<1;0>:f r45.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r74.0<1>:f r74.0<1;0>:f r45.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r83.0<1>:f r83.0<1;0>:f r52.0<1;0>:f r112.0<1>:f {Compacted,$9.dst}
+        mad (8|M0) r81.0<1>:f r81.0<1;0>:f r52.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r82.0<1>:f r82.0<1;0>:f r53.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r80.0<1>:f r80.0<1;0>:f r53.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r89.0<1>:f r89.0<1;0>:f r60.0<1;0>:f r112.0<1>:f {Compacted,$10.dst}
+        mad (8|M0) r91.0<1>:f r91.0<1;0>:f r60.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r88.0<1>:f r88.0<1;0>:f r61.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r90.0<1>:f r90.0<1;0>:f r61.0<1;0>:f r115.0<1>:f {Compacted}
         sync.nop null {F@1}
 (W)     shl (8|M0) r112.0<1>:ud r105.0<1;1,0>:uw 16:ud
 (W)     shl (8|M0) r113.0<1>:ud r105.8<1;1,0>:uw 16:ud
 (W)     shl (8|M0) r114.0<1>:ud r109.0<1;1,0>:uw 16:ud
 (W)     shl (8|M0) r115.0<1>:ud r109.8<1;1,0>:uw 16:ud
         sync.nop null {A@1}
-        mad (8|M0) r68.0<1>:f r68.0<1;0>:f r6.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r70.0<1>:f r70.0<1;0>:f r6.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r69.0<1>:f r69.0<1;0>:f r7.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r71.0<1>:f r71.0<1;0>:f r7.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r93.0<1>:f r93.0<1;0>:f r6.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r95.0<1>:f r95.0<1;0>:f r6.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r92.0<1>:f r92.0<1;0>:f r7.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r94.0<1>:f r94.0<1;0>:f r7.0<1;0>:f r115.0<1>:f {Compacted}
 (W)     add (1|M0) r116.0<1>:d r116.0<0;1,0>:d 256:w
-        mad (8|M0) r72.0<1>:f r72.0<1;0>:f r14.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r74.0<1>:f r74.0<1;0>:f r14.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r73.0<1>:f r73.0<1;0>:f r15.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r75.0<1>:f r75.0<1;0>:f r15.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r69.0<1>:f r69.0<1;0>:f r14.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r71.0<1>:f r71.0<1;0>:f r14.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r68.0<1>:f r68.0<1;0>:f r15.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r70.0<1>:f r70.0<1;0>:f r15.0<1;0>:f r115.0<1>:f {Compacted}
 (W)     add (1|M0) r117.0<1>:d r117.0<0;1,0>:d 256:w
-        mad (8|M0) r76.0<1>:f r76.0<1;0>:f r22.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r78.0<1>:f r78.0<1;0>:f r22.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r77.0<1>:f r77.0<1;0>:f r23.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r79.0<1>:f r79.0<1;0>:f r23.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r77.0<1>:f r77.0<1;0>:f r22.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r79.0<1>:f r79.0<1;0>:f r22.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r76.0<1>:f r76.0<1;0>:f r23.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r78.0<1>:f r78.0<1;0>:f r23.0<1;0>:f r115.0<1>:f {Compacted}
 (W)     add (1|M0) r118.0<1>:d r118.0<0;1,0>:d 256:w
-        mad (8|M0) r80.0<1>:f r80.0<1;0>:f r30.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r82.0<1>:f r82.0<1;0>:f r30.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r81.0<1>:f r81.0<1;0>:f r31.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r83.0<1>:f r83.0<1;0>:f r31.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r85.0<1>:f r85.0<1;0>:f r30.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r87.0<1>:f r87.0<1;0>:f r30.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r84.0<1>:f r84.0<1;0>:f r31.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r86.0<1>:f r86.0<1;0>:f r31.0<1;0>:f r115.0<1>:f {Compacted}
 (W)     add (1|M0) r119.0<1>:d r119.0<0;1,0>:d 256:w
-        mad (8|M0) r84.0<1>:f r84.0<1;0>:f r38.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r86.0<1>:f r86.0<1;0>:f r38.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r85.0<1>:f r85.0<1;0>:f r39.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r87.0<1>:f r87.0<1;0>:f r39.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r97.0<1>:f r97.0<1;0>:f r38.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r99.0<1>:f r99.0<1;0>:f r38.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r96.0<1>:f r96.0<1;0>:f r39.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r98.0<1>:f r98.0<1;0>:f r39.0<1;0>:f r115.0<1>:f {Compacted}
 (W)     add (1|M0) r120.0<1>:d r120.0<0;1,0>:d 256:w
-        mad (8|M0) r88.0<1>:f r88.0<1;0>:f r46.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r90.0<1>:f r90.0<1;0>:f r46.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r89.0<1>:f r89.0<1;0>:f r47.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r91.0<1>:f r91.0<1;0>:f r47.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r73.0<1>:f r73.0<1;0>:f r46.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r75.0<1>:f r75.0<1;0>:f r46.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r72.0<1>:f r72.0<1;0>:f r47.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r74.0<1>:f r74.0<1;0>:f r47.0<1;0>:f r115.0<1>:f {Compacted}
 (W)     add (1|M0) r121.0<1>:d r121.0<0;1,0>:d 256:w
-        mad (8|M0) r92.0<1>:f r92.0<1;0>:f r54.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r94.0<1>:f r94.0<1;0>:f r54.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r93.0<1>:f r93.0<1;0>:f r55.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r95.0<1>:f r95.0<1;0>:f r55.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r83.0<1>:f r83.0<1;0>:f r54.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r81.0<1>:f r81.0<1;0>:f r54.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r82.0<1>:f r82.0<1;0>:f r55.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r80.0<1>:f r80.0<1;0>:f r55.0<1;0>:f r115.0<1>:f {Compacted}
 (W)     add (1|M0) r122.0<1>:d r122.0<0;1,0>:d 256:w
-        mad (8|M0) r96.0<1>:f r96.0<1;0>:f r62.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r98.0<1>:f r98.0<1;0>:f r62.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r97.0<1>:f r97.0<1;0>:f r63.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r99.0<1>:f r99.0<1;0>:f r63.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r89.0<1>:f r89.0<1;0>:f r62.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r91.0<1>:f r91.0<1;0>:f r62.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r88.0<1>:f r88.0<1;0>:f r63.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r90.0<1>:f r90.0<1;0>:f r63.0<1;0>:f r115.0<1>:f {Compacted}
 (W)     add (1|M0) r123.0<1>:d r123.0<0;1,0>:d 256:w
         sync.nop null {F@1}
 (W)     shl (8|M0) r112.0<1>:ud r106.0<1;1,0>:uw 16:ud
@@ -161,76 +196,80 @@ L1136:
 (W)     shl (8|M0) r114.0<1>:ud r110.0<1;1,0>:uw 16:ud
 (W)     shl (8|M0) r115.0<1>:ud r110.8<1;1,0>:uw 16:ud
         sync.nop null {A@1}
-        mad (8|M0) r68.0<1>:f r68.0<1;0>:f r8.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r70.0<1>:f r70.0<1;0>:f r8.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r69.0<1>:f r69.0<1;0>:f r9.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r71.0<1>:f r71.0<1;0>:f r9.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r72.0<1>:f r72.0<1;0>:f r16.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r74.0<1>:f r74.0<1;0>:f r16.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r73.0<1>:f r73.0<1;0>:f r17.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r75.0<1>:f r75.0<1;0>:f r17.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r76.0<1>:f r76.0<1;0>:f r24.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r78.0<1>:f r78.0<1;0>:f r24.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r77.0<1>:f r77.0<1;0>:f r25.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r79.0<1>:f r79.0<1;0>:f r25.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r80.0<1>:f r80.0<1;0>:f r32.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r82.0<1>:f r82.0<1;0>:f r32.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r81.0<1>:f r81.0<1;0>:f r33.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r83.0<1>:f r83.0<1;0>:f r33.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r84.0<1>:f r84.0<1;0>:f r40.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r86.0<1>:f r86.0<1;0>:f r40.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r85.0<1>:f r85.0<1;0>:f r41.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r87.0<1>:f r87.0<1;0>:f r41.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r88.0<1>:f r88.0<1;0>:f r48.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r90.0<1>:f r90.0<1;0>:f r48.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r89.0<1>:f r89.0<1;0>:f r49.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r91.0<1>:f r91.0<1;0>:f r49.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r92.0<1>:f r92.0<1;0>:f r56.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r94.0<1>:f r94.0<1;0>:f r56.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r93.0<1>:f r93.0<1;0>:f r57.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r95.0<1>:f r95.0<1;0>:f r57.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r96.0<1>:f r96.0<1;0>:f r64.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r98.0<1>:f r98.0<1;0>:f r64.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r97.0<1>:f r97.0<1;0>:f r65.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r99.0<1>:f r99.0<1;0>:f r65.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r93.0<1>:f r93.0<1;0>:f r8.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r95.0<1>:f r95.0<1;0>:f r8.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r92.0<1>:f r92.0<1;0>:f r9.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r94.0<1>:f r94.0<1;0>:f r9.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r69.0<1>:f r69.0<1;0>:f r16.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r71.0<1>:f r71.0<1;0>:f r16.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r68.0<1>:f r68.0<1;0>:f r17.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r70.0<1>:f r70.0<1;0>:f r17.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r77.0<1>:f r77.0<1;0>:f r24.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r79.0<1>:f r79.0<1;0>:f r24.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r76.0<1>:f r76.0<1;0>:f r25.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r78.0<1>:f r78.0<1;0>:f r25.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r85.0<1>:f r85.0<1;0>:f r32.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r87.0<1>:f r87.0<1;0>:f r32.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r84.0<1>:f r84.0<1;0>:f r33.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r86.0<1>:f r86.0<1;0>:f r33.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r97.0<1>:f r97.0<1;0>:f r40.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r99.0<1>:f r99.0<1;0>:f r40.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r96.0<1>:f r96.0<1;0>:f r41.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r98.0<1>:f r98.0<1;0>:f r41.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r73.0<1>:f r73.0<1;0>:f r48.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r75.0<1>:f r75.0<1;0>:f r48.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r72.0<1>:f r72.0<1;0>:f r49.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r74.0<1>:f r74.0<1;0>:f r49.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r83.0<1>:f r83.0<1;0>:f r56.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r81.0<1>:f r81.0<1;0>:f r56.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r82.0<1>:f r82.0<1;0>:f r57.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r80.0<1>:f r80.0<1;0>:f r57.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r89.0<1>:f r89.0<1;0>:f r64.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r91.0<1>:f r91.0<1;0>:f r64.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r88.0<1>:f r88.0<1;0>:f r65.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r90.0<1>:f r90.0<1;0>:f r65.0<1;0>:f r115.0<1>:f {Compacted}
         sync.nop null {F@1}
 (W)     shl (8|M0) r112.0<1>:ud r107.0<1;1,0>:uw 16:ud
 (W)     shl (8|M0) r113.0<1>:ud r107.8<1;1,0>:uw 16:ud
 (W)     shl (8|M0) r114.0<1>:ud r111.0<1;1,0>:uw 16:ud
 (W)     shl (8|M0) r115.0<1>:ud r111.8<1;1,0>:uw 16:ud
         sync.nop null {A@1}
-        mad (8|M0) r68.0<1>:f r68.0<1;0>:f r10.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r70.0<1>:f r70.0<1;0>:f r10.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r69.0<1>:f r69.0<1;0>:f r11.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r71.0<1>:f r71.0<1;0>:f r11.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r72.0<1>:f r72.0<1;0>:f r18.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r74.0<1>:f r74.0<1;0>:f r18.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r73.0<1>:f r73.0<1;0>:f r19.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r75.0<1>:f r75.0<1;0>:f r19.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r76.0<1>:f r76.0<1;0>:f r26.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r78.0<1>:f r78.0<1;0>:f r26.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r77.0<1>:f r77.0<1;0>:f r27.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r79.0<1>:f r79.0<1;0>:f r27.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r80.0<1>:f r80.0<1;0>:f r34.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r82.0<1>:f r82.0<1;0>:f r34.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r81.0<1>:f r81.0<1;0>:f r35.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r83.0<1>:f r83.0<1;0>:f r35.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r84.0<1>:f r84.0<1;0>:f r42.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r86.0<1>:f r86.0<1;0>:f r42.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r85.0<1>:f r85.0<1;0>:f r43.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r87.0<1>:f r87.0<1;0>:f r43.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r88.0<1>:f r88.0<1;0>:f r50.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r90.0<1>:f r90.0<1;0>:f r50.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r89.0<1>:f r89.0<1;0>:f r51.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r91.0<1>:f r91.0<1;0>:f r51.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r92.0<1>:f r92.0<1;0>:f r58.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r94.0<1>:f r94.0<1;0>:f r58.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r93.0<1>:f r93.0<1;0>:f r59.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r95.0<1>:f r95.0<1;0>:f r59.0<1;0>:f r115.0<1>:f {Compacted}
-        mad (8|M0) r96.0<1>:f r96.0<1;0>:f r66.0<1;0>:f r112.0<1>:f {Compacted}
-        mad (8|M0) r98.0<1>:f r98.0<1;0>:f r66.0<1;0>:f r114.0<1>:f {Compacted}
-        mad (8|M0) r97.0<1>:f r97.0<1;0>:f r67.0<1;0>:f r113.0<1>:f {Compacted}
-        mad (8|M0) r99.0<1>:f r99.0<1;0>:f r67.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r93.0<1>:f r93.0<1;0>:f r10.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r95.0<1>:f r95.0<1;0>:f r10.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r92.0<1>:f r92.0<1;0>:f r11.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r94.0<1>:f r94.0<1;0>:f r11.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r69.0<1>:f r69.0<1;0>:f r18.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r71.0<1>:f r71.0<1;0>:f r18.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r68.0<1>:f r68.0<1;0>:f r19.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r70.0<1>:f r70.0<1;0>:f r19.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r77.0<1>:f r77.0<1;0>:f r26.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r79.0<1>:f r79.0<1;0>:f r26.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r76.0<1>:f r76.0<1;0>:f r27.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r78.0<1>:f r78.0<1;0>:f r27.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r85.0<1>:f r85.0<1;0>:f r34.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r87.0<1>:f r87.0<1;0>:f r34.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r84.0<1>:f r84.0<1;0>:f r35.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r86.0<1>:f r86.0<1;0>:f r35.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r97.0<1>:f r97.0<1;0>:f r42.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r99.0<1>:f r99.0<1;0>:f r42.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r96.0<1>:f r96.0<1;0>:f r43.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r98.0<1>:f r98.0<1;0>:f r43.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r73.0<1>:f r73.0<1;0>:f r50.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r75.0<1>:f r75.0<1;0>:f r50.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r72.0<1>:f r72.0<1;0>:f r51.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r74.0<1>:f r74.0<1;0>:f r51.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r83.0<1>:f r83.0<1;0>:f r58.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r81.0<1>:f r81.0<1;0>:f r58.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r82.0<1>:f r82.0<1;0>:f r59.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r80.0<1>:f r80.0<1;0>:f r59.0<1;0>:f r115.0<1>:f {Compacted}
+        mad (8|M0) r89.0<1>:f r89.0<1;0>:f r66.0<1;0>:f r112.0<1>:f {Compacted}
+        mad (8|M0) r91.0<1>:f r91.0<1;0>:f r66.0<1;0>:f r114.0<1>:f {Compacted}
+        mad (8|M0) r88.0<1>:f r88.0<1;0>:f r67.0<1;0>:f r113.0<1>:f {Compacted}
+        mad (8|M0) r90.0<1>:f r90.0<1;0>:f r67.0<1;0>:f r115.0<1>:f {Compacted}
+        sync.nop null {$11.src}
+(W)     add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud 256:w
+        sync.nop null {$12.src}
+(W)     add (8|M0) r103.0<1>:ud r103.0<1;1,0>:ud 128:w
         sync.nop null {A@1}
 (f0.1)  goto.b (16|M0)                       L2872                  L1136
 L2872:
@@ -242,22 +281,22 @@ L2888:
 (W)     add (1|M0) r100.0<1>:ud r100.0<0;1,0>:ud r102.1<0;1,0>:ud {I@1}
 (W)     shl (1|M0) r100.1<1>:ud r2.0<0;1,0>:ud 2:w
 (W)     shl (1|M0) r40.0<1>:ud r100.0<0;1,0>:ud 2:w {I@2}
-(W)     add (8|M0) r4.0<1>:f r68.0<1;1,0>:f r69.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r5.0<1>:f r70.0<1;1,0>:f r71.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r6.0<1>:f r72.0<1;1,0>:f r73.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r7.0<1>:f r74.0<1;1,0>:f r75.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r8.0<1>:f r76.0<1;1,0>:f r77.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r9.0<1>:f r78.0<1;1,0>:f r79.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r10.0<1>:f r80.0<1;1,0>:f r81.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r11.0<1>:f r82.0<1;1,0>:f r83.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r12.0<1>:f r84.0<1;1,0>:f r85.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r13.0<1>:f r86.0<1;1,0>:f r87.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r14.0<1>:f r88.0<1;1,0>:f r89.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r15.0<1>:f r90.0<1;1,0>:f r91.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r16.0<1>:f r92.0<1;1,0>:f r93.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r17.0<1>:f r94.0<1;1,0>:f r95.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r18.0<1>:f r96.0<1;1,0>:f r97.0<1;1,0>:f {Compacted}
-(W)     add (8|M0) r19.0<1>:f r98.0<1;1,0>:f r99.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r4.0<1>:f r93.0<1;1,0>:f r92.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r5.0<1>:f r95.0<1;1,0>:f r94.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r6.0<1>:f r69.0<1;1,0>:f r68.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r7.0<1>:f r71.0<1;1,0>:f r70.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r8.0<1>:f r77.0<1;1,0>:f r76.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r9.0<1>:f r79.0<1;1,0>:f r78.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r10.0<1>:f r85.0<1;1,0>:f r84.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r11.0<1>:f r87.0<1;1,0>:f r86.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r12.0<1>:f r97.0<1;1,0>:f r96.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r13.0<1>:f r99.0<1;1,0>:f r98.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r14.0<1>:f r73.0<1;1,0>:f r72.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r15.0<1>:f r75.0<1;1,0>:f r74.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r16.0<1>:f r83.0<1;1,0>:f r82.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r17.0<1>:f r81.0<1;1,0>:f r80.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r18.0<1>:f r89.0<1;1,0>:f r88.0<1;1,0>:f {Compacted}
+(W)     add (8|M0) r19.0<1>:f r91.0<1;1,0>:f r90.0<1;1,0>:f {Compacted}
 (W)     add (1|M0) r41.0<1>:ud r40.0<0;1,0>:ud r100.1<0;1,0>:ud {I@1}
 (W)     add (1|M0) r42.0<1>:ud r41.0<0;1,0>:ud r100.1<0;1,0>:ud {I@1}
 (W)     add (1|M0) r43.0<1>:ud r42.0<0;1,0>:ud r100.1<0;1,0>:ud {I@1}
@@ -372,6 +411,8 @@ L7352:
         join (16|M0)                         L7368
 L7368:
 (W)     mov (8|M0)               r112.0<1>:f   r3.0<1;1,0>:f                    {Compacted}
+        sync.nop null {$11.dst}
+        sync.nop null {$12.dst}
 (W)     send.gtwy (1|M0)         null     r112    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L7392:
 (W)     mov (16|M0)              null<1>:ud    0x72CA09DE:ud

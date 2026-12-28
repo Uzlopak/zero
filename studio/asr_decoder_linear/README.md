@@ -94,9 +94,9 @@ The new step path is 1-3 % slower than the shipped one, so it should not ship.
   0.038 / 0.029 / 0.038 / 0.029. Neither 256-byte block loads (probe), two rounds under way, nor cache setting 5
   changed the time. The cause of the 40 GB/s is not found.
 
-## What should ship
+## Shipped (2026-12-27)
 
-`prompt-only-x-split` for prompts only, as `asr_decoder_linear_prefill` with grid
+`prompt-only-x-split` runs prompts, as `shaders/qwen-asr/asr_decoder_linear_prefill` with grid
 `{(rows + 15) / 16, 1, width / 64}`, group 8 and the same arguments (no barrier, no local memory). Generating keeps the
 shipped `asr_decoder_linear` and its grid.
 

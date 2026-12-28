@@ -145,8 +145,11 @@ Status VaeRecorder::attend(std::span<const float> gamma, const Conv& to_qkv, con
   ZERO_CHECK(dispatch("vae_attn_pack",pack,{tiles,groups,1},
       {*qkv,*q,*k,*value,ZeArg::u32(wide),ZeArg::u32(qkv_shape.stride()),ZeArg::u32(qkv_shape.plane()),
        ZeArg::u32(groups)}));
-  ZERO_CHECK(dispatch("vae_attn_scores",scores,{tiles,tiles,1},
-      {*q,*k,*score,ZeArg::u32(tiles),ZeArg::u32(groups),ZeArg::f32(1.0f/std::sqrt(float(shape.channels)))}));
+  // The query tiles go in blocks, so that the key tiles a block reads stay in the cache: grid x is a block of
+  // sixteens, z the pass, and the kernel finds its tiles from x + z * the block width. At most 18 sixteens a pass.
+  const uint32_t sixteens=(tiles+15)/16, passes=(sixteens+17)/18;
+  ZERO_CHECK(dispatch("vae_attn_scores",scores,{(sixteens+passes-1)/passes,(tiles+7)/8,passes},
+      {*q,*k,*score,ZeArg::u32(tiles),ZeArg::u32(groups),ZeArg::f32(1.0f/std::sqrt(float(shape.channels)))},64));
   ZERO_CHECK(dispatch("vae_softmax",softmax,{tokens,1,1},
       {*score,*p,ZeArg::u32(tokens),ZeArg::u32(wide),ZeArg::u32(shape.width)}));
   ZERO_CHECK(release(score));
