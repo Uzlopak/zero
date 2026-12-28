@@ -115,6 +115,11 @@ void IdleServer::monitor() {
 
 Status IdleServer::exclusive(const std::function<bool()>& wanted,const std::function<bool()>& fits,
                              const std::function<Status()>& work) {
+  return turn(wanted,fits,work,false);
+}
+
+Status IdleServer::turn(const std::function<bool()>& wanted,const std::function<bool()>& fits,
+                        const std::function<Status()>& work,bool sleeping) {
   {
     std::lock_guard lock(mutex_);
     ++users_;
@@ -134,6 +139,7 @@ Status IdleServer::exclusive(const std::function<bool()>& wanted,const std::func
     return !stopping_;
   };
   if (!wait([&] {return !exclusive_;})) return failure("cancelled");
+  if (!sleeping && asleep_) return failure("the server is asleep; POST /wake");
   exclusive_=true;
   struct End {
     IdleServer& owner;
@@ -154,7 +160,8 @@ Status IdleServer::exclusive(const std::function<bool()>& wanted,const std::func
       return failure("could not save the prompt cache before unloading the chat model: "+saved.error().message,saved.error().code);
     }
     model.reset();
-    if (metadata_.options_.log) metadata_.options_.log("model released to make room for an image");
+    if (metadata_.options_.log)
+      metadata_.options_.log(sleeping ? "model released by /sleep" : "model released to make room for an image");
   } else lock.unlock();
   return work();
 }
@@ -169,15 +176,15 @@ ServeApi* IdleServer::wake(Use& use) {
   };
   if (use.holds) return stopping_?nullptr:live_.get();
   // Either can begin while waiting for the other.
-  while (!stopping_ && (exclusive_ || releasing_)) {
+  while (!stopping_ && !asleep_ && (exclusive_ || releasing_)) {
     if (releasing_) {
       ++waiting_;
       changed_.notify_all();
-      changed_.wait(lock,[&] {return stopping_ || !releasing_;});
+      changed_.wait(lock,[&] {return stopping_ || asleep_ || !releasing_;});
       --waiting_;
-    } else changed_.wait(lock,[&] {return stopping_ || !exclusive_;});
+    } else changed_.wait(lock,[&] {return stopping_ || asleep_ || !exclusive_;});
   }
-  if (stopping_) return nullptr;
+  if (stopping_ || asleep_) return nullptr;
   if (live_) return hold();
   if (wake_) {
     // All clients of one attempt see the same failure, even if a later request retries it.
@@ -207,6 +214,51 @@ ServeApi* IdleServer::wake(Use& use) {
   return hold();
 }
 
+void IdleServer::sleep(Responder& out,Use& use) {
+  bool was=false;
+  {
+    std::lock_guard lock(mutex_);
+    was=asleep_;
+    asleep_=true;  // refuses what arrives while the replies in progress finish
+    if (use.holds) --holders_;
+    use.holds=false;
+    changed_.notify_all();
+  }
+  const auto done=turn([&] {return out.alive();},[] {return false;},[] {return Status{};},true);
+  if (done) {
+    out.send(200,"application/json",R"({"status":"asleep"})");
+    return;
+  }
+  std::cerr<<"sleep failed: "<<done.error().message<<'\n';
+  {
+    std::lock_guard lock(mutex_);
+    asleep_=was;
+    changed_.notify_all();
+  }
+  ServeApi::reject(out,503,"the model could not be released; see the server log");
+}
+
+void IdleServer::rouse(Responder& out,Use& use) {
+  bool was=false;
+  {
+    std::lock_guard lock(mutex_);
+    was=asleep_;
+    asleep_=false;
+    changed_.notify_all();
+  }
+  use.activity=true;
+  if (wake(use)) {
+    out.send(200,"application/json",R"({"status":"awake"})");
+    return;
+  }
+  {
+    std::lock_guard lock(mutex_);
+    asleep_=was;
+    changed_.notify_all();
+  }
+  ServeApi::reject(out,503,"model unavailable","model_unavailable");
+}
+
 void IdleServer::handle(const HttpCall& call,Responder& out) {
   if (side_ && side_(call,out)) return;
   std::unique_lock lock(mutex_);
@@ -216,7 +268,9 @@ void IdleServer::handle(const HttpCall& call,Responder& out) {
   }
   ++users_;
   Use use{*this};
-  auto* control=live_ && !exclusive_ ? live_.get() : &metadata_;
+  // Skipping the reasoning steers a running reply, which a sleep or a picture may be waiting for.
+  const bool steers=call.path=="/v1/chat/completions/control";
+  auto* control=live_ && (steers || (!exclusive_ && !asleep_)) ? live_.get() : &metadata_;
   if (control!=&metadata_) {
     ++holders_;
     use.holds=true;
@@ -225,9 +279,17 @@ void IdleServer::handle(const HttpCall& call,Responder& out) {
   lock.unlock();
   AudioUpload upload;
   if (control->handle_control(call,out,upload) || !out.alive()) return;
+  if (call.path=="/sleep") return sleep(out,use);
+  if (call.path=="/wake") return rouse(out,use);
   use.activity=true;
   auto* api=wake(use);
-  if (!api) return ServeApi::reject(out,503,"model unavailable","model_unavailable");
+  if (!api) {
+    lock.lock();
+    const bool asleep=asleep_;
+    lock.unlock();
+    if (asleep) return ServeApi::reject(out,503,"the model is asleep; POST /wake to load it","model_asleep");
+    return ServeApi::reject(out,503,"model unavailable","model_unavailable");
+  }
   if (out.alive()) api->handle_model(call,out,upload);
 }
 }

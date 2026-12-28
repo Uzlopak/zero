@@ -525,6 +525,7 @@ Neither view measures expert weight residency or execution time.
 
 - `POST /v1/chat/completions`: streaming and not, tools, `reasoning_content`, `stop`, `usage`.
 - `POST /v1/chat/completions/control` ends a running reply's thinking ([above](#reasoning-budgets)).
+- `POST /sleep` releases the model until `POST /wake` loads it again ([idle sleep and wake](idle.md#sleep-and-wake-on-request)).
 - `POST /v1/completions`: a raw string prompt.
 - `GET /v1/models` lists one text model and its context limit. `GET /health` is public.
 - `GET /tools` returns an empty list. The server does not execute tools.

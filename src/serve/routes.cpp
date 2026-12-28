@@ -88,11 +88,12 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& reply, AudioUploa
   const bool requests = call.path == "/requests", activity = call.path == "/experts";
   const bool tools = call.path == "/tools", lookup = call.path == "/v1/streams/lookup";
   const bool answer = call.path == "/v1/chat/completions/control";
-  if (!answer && !audio && !control && !chat && !text && !health && !models && !props && !metrics && !tokens && !activity && !requests && !slots && !queue && !tools && !lookup) {
+  const bool power = call.path == "/sleep" || call.path == "/wake";
+  if (!power && !answer && !audio && !control && !chat && !text && !health && !models && !props && !metrics && !tokens && !activity && !requests && !slots && !queue && !tools && !lookup) {
     if (call.method == "GET" && out.asset(call.path)) return true;
     return refuse(404, "unknown route");
   }
-  if (call.method != (audio || control || chat || text || tokens || lookup || answer ? "POST" : "GET")) return refuse(405, "method not allowed");
+  if (call.method != (audio || control || chat || text || tokens || lookup || answer || power ? "POST" : "GET")) return refuse(405, "method not allowed");
   if (health) {
     out.send(200, "application/json", idle_slots_ ? R"({"status":"ok","sleeping":true})" : R"({"status":"ok"})");
     return true;
@@ -142,6 +143,7 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& reply, AudioUploa
   }
   if (!json_content(call.content_type))
     return refuse(415, "Content-Type must be application/json");
+  if (power) return false;  // the model's owner releases and loads it
   if (answer) {
     end_thinking(call,out);
     return true;
@@ -179,6 +181,8 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
 
 void ServeApi::handle_model(const HttpCall& call, Responder& reply, const AudioUpload& upload) {
   LoggedResponder out(reply,call,options_.log);
+  // Only an IdleServer holds a model it can release.
+  if (call.path == "/sleep" || call.path == "/wake") return reject(out,404,"unknown route");
   if (call.path == transcription_path) return transcribe(upload, out);
   if (options_.slot_directory && call.path.starts_with("/slots/")) return slot_control(slots_,*options_.slot_directory,call,out);
   if (call.path == "/tokenize" || call.path == "/detokenize") return tokenize(call, out);

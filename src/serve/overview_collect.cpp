@@ -61,6 +61,10 @@ Overview IdleServer::overview() {
   std::unique_lock lock(mutex_);
   ++users_;
   Use use{*this};
+  if (live_) {
+    ++holders_;  // /sleep or a picture must not release it under the reader
+    use.holds=true;
+  }
   auto* model = live_ ? live_.get() : &metadata_;
   lock.unlock();
   return model->overview();

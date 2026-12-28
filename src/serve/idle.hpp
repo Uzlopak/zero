@@ -50,6 +50,11 @@ class IdleServer {
   bool with_live(const std::function<void(ServeApi&)>& work);
   // The loaded model, held by this use.
   [[nodiscard]] ServeApi* wake(Use&);
+  // POST /sleep and /wake: the operator takes the model off the GPU and gives it back.
+  void sleep(Responder&,Use&);
+  void rouse(Responder&,Use&);
+  [[nodiscard]] Status turn(const std::function<bool()>& wanted,const std::function<bool()>& fits,
+                            const std::function<Status()>& work,bool sleeping);
   ServeApi metadata_;
   std::unique_ptr<ServeApi> live_;
   Reload reload_;
@@ -59,6 +64,7 @@ class IdleServer {
   std::condition_variable changed_;
   size_t users_=0,waiting_=0,holders_=0;
   bool stopping_=false,releasing_=false,exclusive_=false;
+  bool asleep_=false;  // by POST /sleep: only POST /wake loads the model again
   Side side_;
   std::shared_ptr<Wake> wake_;
   std::thread worker_;

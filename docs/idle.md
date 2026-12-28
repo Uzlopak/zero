@@ -31,6 +31,31 @@ wake. Request bodies are validated after the model becomes available.
 Health checks, the web interface's monitoring requests, model metadata and
 stream lookups neither wake the model nor restart the timer.
 
+## Sleep and wake on request
+
+`POST /sleep` releases the model now and keeps the server running, for example
+to free the GPU for a benchmark. `POST /wake` loads it again. Neither needs
+`--sleep-idle-seconds`.
+
+```sh
+curl -sS -X POST http://127.0.0.1:8080/sleep -H 'Content-Type: application/json'
+curl -sS -X POST http://127.0.0.1:8080/wake -H 'Content-Type: application/json'
+```
+
+Add `-H 'Authorization: Bearer KEY'` when the server has an API key.
+
+`/sleep` waits for the replies in progress, saves the prompt cache if there is
+one, releases the model and answers `{"status":"asleep"}`. From the moment it
+is asked until `/wake`, requests that need the model get HTTP 503 with error
+code `model_asleep`, and picture requests fail too: nothing else loads a model.
+This differs from idle sleep, where the next request wakes the model. Health,
+metrics and model metadata keep working.
+
+`/wake` answers `{"status":"awake"}` once the model is loaded, also after an
+idle sleep. If loading fails it returns 503 and the server stays asleep. Both
+routes are safe to repeat. If the prompt cache cannot be saved, `/sleep`
+returns 503 and the server goes on answering.
+
 ## Making room for a picture
 
 `zero serve --model ... --diffusion-model ... --llm ... --vae ... [--image-mmproj ...]` (or `qwen4 + qwen-image` in the `zero` menu)

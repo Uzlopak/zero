@@ -24,6 +24,10 @@ struct IdleServerTest {
     std::unique_lock lock(server.mutex_);
     test_require(server.changed_.wait_for(lock,5s,[&] { return server.waiting_>0; }),"no caller waiting for the model");
   }
+  static void asleep(IdleServer& server) {
+    std::unique_lock lock(server.mutex_);
+    test_require(server.changed_.wait_for(lock,5s,[&] { return server.asleep_; }),"no sleep pending");
+  }
   static void expire_busy(IdleServer& server) {
     std::lock_guard lock(server.mutex_);
     test_require(server.users_==2 && server.live_,"both active and queued requests keep the model");
@@ -230,6 +234,74 @@ void exclusive_given_up() {
   server.cancel();
   test_require(!server.exclusive([] {return true;},[] {return true;},[&]() -> Status {ran=true;return {};}) && !ran,"none after a stop");
 }
+// An operator's sleep holds until a wake: no request loads the model meanwhile.
+void sleep_and_wake() {
+  int loads=0;
+  bool fail=false;
+  IdleServer server(make_api(),[&]() -> Result<Api> {
+    ++loads;
+    if (fail) return failure("private-file-name",ErrorCode::io);
+    return make_api();
+  },0s);
+  constexpr auto chat="/v1/chat/completions";
+  test_require(call(server,"/sleep").status==405 && call(server,"/sleep","POST","").status==401 &&
+      call(server,"/wake","POST","Bearer no").status==401 &&
+      call(server,"/sleep","POST","Bearer primary","localhost","text/plain").status==415 &&
+      call(server,"/sleep","POST","Bearer primary","evil.net").status==403,"guarded like a model request");
+  test_require(call(server,"/wake","POST").body==R"({"status":"awake"})" && !loads,"waking an awake server does nothing");
+  for (int again=0;again<2;++again)
+    test_require(call(server,"/sleep","POST").body==R"({"status":"asleep"})","sleep, then sleep again");
+  test_require(call(server,"/health","GET","").body.contains(R"("sleeping":true)"),"reported as sleeping");
+  const auto refused=call(server,chat,"POST");
+  test_require(refused.status==503 && refused.body.contains("model_asleep") && refused.body.contains("/wake") &&
+      call(server,"/tokenize","POST").status==503 && !loads,"requests are refused and load nothing");
+  test_require(!server.exclusive([] {return true;},[] {return true;},[] {return Status{};}),"no picture either");
+  fail=true;
+  const auto failed=call(server,"/wake","POST");
+  test_require(failed.status==503 && !failed.body.contains("private-file-name") && loads==1 &&
+      call(server,chat,"POST").body.contains("model_asleep") && loads==1,"a failed wake keeps the hold");
+  fail=false;
+  test_require(call(server,"/wake","POST").body==R"({"status":"awake"})" && loads==2,"wake loads the model");
+  test_require(call(server,chat,"POST").status==200 && call(server,"/wake","POST").status==200 && loads==2,"and it answers");
+  ApiTestResponse alone;
+  make_api()->handle({"POST","/sleep","Bearer primary","application/json","localhost","{}"},alone);
+  test_require(alone.status==404,"an API that owns no model cannot release it");
+}
+// A sleep lets the reply in progress finish; whatever arrives meanwhile is refused, except what steers that reply.
+void sleep_waits() {
+  ApiOptions options;
+  options.thinking=true;
+  options.sampling.reasoning_budget=128;
+  IdleServer server(std::make_unique<ServeApi>(fake_engine(),options),[]() -> Result<Api> {
+    return failure("unexpected reload");
+  },0s);
+  struct Blocked : ApiTestResponse {
+    std::binary_semaphore entered{0},resume{0};
+    std::string first;
+    bool event(std::string_view text) override {
+      if (first.empty()) { first=text; entered.release(); resume.acquire(); }
+      return ApiTestResponse::event(text);
+    }
+  } running;
+  std::thread reply([&] {server.handle({"POST","/v1/chat/completions","","application/json","localhost",
+      R"({"messages":[{"role":"user","content":"hello"}],"stream":true,"reasoning_control":true})"},running);});
+  test_require(running.entered.try_acquire_for(5s),"a reply is running");
+  const auto from=running.first.find("chatcmpl-");
+  test_require(from!=std::string::npos,"the stream names its completion");
+  const auto id=running.first.substr(from,running.first.find('"',from)-from);
+  ApiTestResponse slept;
+  std::thread sleep([&] {slept=call(server,"/sleep","POST");});
+  IdleServerTest::asleep(server);
+  test_require(call(server,"/v1/chat/completions","POST").status==503,"refused at once");
+  ApiTestResponse skipped;
+  server.handle({"POST","/v1/chat/completions/control","","application/json","localhost",
+      R"({"action":"reasoning_end","id":")"+id+"\"}"},skipped);
+  test_require(skipped.body==R"({"success":true})","the thinking can still be skipped");
+  running.resume.release();
+  reply.join();
+  sleep.join();
+  test_require(running.ended && slept.status==200,"the reply finished, then the model was released");
+}
 struct Saving : ServeModel {
   bool& fail;
   int& saves;
@@ -276,6 +348,20 @@ void save_before_release() {
   IdleServerTest::expire(server);
   test_require(saves==3,"successful save before release");
 }
+// A sleep that cannot save the prompt cache is refused, and the server goes on answering.
+void sleep_keeps_unsaved() {
+  bool fail=true;
+  int saves=0;
+  auto engine=fake_engine();
+  engine.model=std::make_unique<Saving>(fail,saves);
+  engine.cache.file="test";
+  IdleServer server(std::make_unique<ServeApi>(std::move(engine),ApiOptions{}),[]() -> Result<Api> {
+    return failure("unexpected reload");
+  },0s);
+  test_require(call(server,"/v1/chat/completions","POST").status==200,"created a checkpointable conversation");
+  test_require(call(server,"/sleep","POST").status==503 && call(server,"/v1/chat/completions","POST").status==200,
+      "a failed save leaves the server awake");
+}
 }
 }
 int main() {
@@ -289,4 +375,7 @@ int main() {
   zero::serve::exclusive(true);
   zero::serve::exclusive(false);
   zero::serve::exclusive_given_up();
+  zero::serve::sleep_and_wake();
+  zero::serve::sleep_waits();
+  zero::serve::sleep_keeps_unsaved();
 }

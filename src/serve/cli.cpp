@@ -385,7 +385,7 @@ Status run(Options& options,std::span<const char* const> original) {
   const auto model=engine.model_id;
   const auto context=engine.context;
   auto initial=std::make_unique<ServeApi>(std::move(engine),options.api);
-  if (!options.idle_seconds && options.images.diffusion.empty()) return serve(*initial,options,model,context,loaded);
+  // Always: POST /sleep releases the model whether or not an idle timeout does.
   IdleServer idle(std::move(initial),[&]()->Result<std::unique_ptr<ServeApi>> {
     ZERO_ASSIGN(reloaded,load(options));
     return std::make_unique<ServeApi>(std::move(reloaded),options.api);
