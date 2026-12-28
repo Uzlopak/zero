@@ -124,6 +124,126 @@ Look each claim up in the `.asm`. Fix the true ones without asking, build what i
 "Already tried" needs the README's number beside it.
 Check the shapes a review assumes against the model file: one assumed dilation 1, the model has 3.
 
+## Rules from the oneAPI GPU guide
+
+Run `build/asm-check --report FILE.asm` on the kernel before building variants. Every finding is a lead, not a measured loss: read the
+line, then time it. Page numbers and the reason for each rule without a check are in `docs/references/oneapi-gpu-guide.md`.
+
+| Do | `asm-check` | Guide pages |
+|---|---|---|
+| Fit the group into an Xe core: at most 128 threads (64 with 256 registers) and 64 KB of SLM with a barrier or SLM; a count that divides the slots, and is a multiple of the SIMD size | `slots` | 10, 20-23, 41, 65-72 |
+| Give a group two threads or more; try larger groups where there is a barrier or SLM | `slots` (report) | 86-88 |
+| No spills, private memory or `printf` | `spills` | 44-45, 113-116 |
+| 256 registers only under register pressure; consider them for matrix kernels | `registers`, `matrix` (report) | 45-49, 57-61, 111-113 |
+| Neighbouring lanes, neighbouring elements: one block message, unit stride | `lanes` | 37-38, 56-57, 128, 211-215, 326 |
+| Longer messages, and one for two neighbouring pieces, of a block or of each lane of a gather or scatter | `merge` | 38-39, 125-126 |
+| Keep what a thread stored in registers, not loaded back from SLM or global memory | `reload` | 39-40, 53-55, 299-301 |
+| Send loads long before their first use, and send independent ones together before waiting for any. Local memory too: it answers in about 30 clocks | `latency` (local memory and outside loops: report) | 75, 111, 299-301 |
+| Prefetch far enough ahead, once a cache line (not once a lane), with no fence before the use | `prefetch` | 90-94, 272-278 |
+| SLM lanes on different banks (16 banks of 4 bytes) | `slmbank` | 66 |
+| Add up in registers or SLM, then one atomic a group; no compare-exchange loop; no global atomic every round | `atomics` | 83-86, 94-99, 278-282, 300-303 |
+| No fence on global memory every round | `fence` (report) | 282 |
+| All threads of a group fill its SLM, not one | `fill` (report) | 68-69 |
+| Count bins in registers where they fit, not by SLM atomics | `atomics` (report) | 68, 83-86 |
+| Jump over a long predicated piece when no lane needs it | `skip` (report) | 123-124 |
+| Step rows and pieces of block messages by multiples of 64 bytes, and keep rows a thread takes side by side off large powers of two (4,096 bytes) | `pitch` (report), `stride` (report) | 206-210 |
+| Keep a third grid dimension free in matrix kernels, to take large inputs in passes | `passes` (report) | 111-113 |
+| Do not let both threads of a pair fetch the same lines: split them, `dpasw`, or SLM | `shared` | 65, 70-72, 94-99 |
+| No rows or pointers a large power of two apart; matrix rows a multiple of 64 bytes | `stride` (report), `lanes` | 206-210, 298-299 |
+| Source registers of a `mad` in different banks | `banks` | 119 |
+| One wide instruction for a run of narrow ones; pad an odd width instead of a chain of 4, 2 and 1 lanes | `widen` | 116-121 |
+| One `bfn` for a three-input logic expression | `bfn` | 124 |
+| `sel` or a predicate for a few instructions, not a jump; let the lanes of a loop finish together | `jumps`, `diverge` (report) | 19, 41-44, 123-124 |
+| Pad buffers, so that edges need no predicated message | `edges` (report) | 41-43 |
+| Index registers directly: unroll so that the index is known | `indirect` (report) | 121-123 |
+| Compute a `math` once, not every round; math runs at a quarter of the `mad` rate | `math` | 17 |
+| `math.inv` and `math.rsqt` unless correct rounding is needed (a numerics change) | `exactmath` (report) | 124-125, 183-193 |
+| Unroll tiny loops; split large ones when registers or the instruction cache run out | `unroll` (report) | 49, 53, 73-75, 177-183 |
+| Try several group sizes where a loop has a barrier; fewer lanes a thread may add one | `barrier` (report) | 61-64, 67-70 |
+| Try cache settings on messages | `cache` (report) | 126 |
+| Fuse a kernel so small that starting it dominates; batch in one submission | `tiny` (report) | 100-101, 202-206 |
+| Use no instruction or message the chip lacks (float atomics, 2D block messages) | `forms` | 76-82, 125-126 |
+| A matrix product belongs on the matrix unit | `matrix` (report) | 111-113 |
+| Keep live ranges short, recompute a cheap value rather than keep it, unroll only as far as the registers go | `spills` | 49, 53 |
+| A wider sub-group works like unrolling: fewer threads, more registers each | - | 21 |
+| Tree or serial reduction has no rule: time both | - | 85-88 |
+| Latency in clocks: SLM 30, L1 50, L2 150-200, memory 300-500, a TLB miss 50-150 more, a line just written 30 more. Walk memory in order, not from page to page | `latency`, `reload`, `stride` (report) | 298-301 |
+| Keep a prefetch inside its buffer: an L1 prefetch past the end is not safe | - | 90-93, 272-278 |
+
+Not from the guide: `baling` (report) lists a `mov` that only negates or takes the absolute value, where its one reader could do that
+itself (the C-for-Metal paper, arXiv 2101.11049). Lane rearrangements are not listed, as this chip reads some regions another way.
+`hoist` (report, from intel/skills `esimd-base`) lists, one line a loop, arithmetic that gives the same value every round: do it before
+the loop. It stays silent where a round reads the result of the one before, or where a jump can skip the instruction.
+
+Where our measurements differ from the guide, the measurements hold:
+
+- Group size (86-88): the largest group does not always win. 512 rows sharing one load of the activations were 5-10 % slower than 256, and one
+  group for all rows of an expert was up to 20 % slower.
+- Prefetch (90-93, 272-278): prefetch messages gained nothing here; a gather whose result is not used did (`dit_attn_pack`).
+- Overlap (102-107): independent dispatches did not run side by side here.
+
+Rules the assembly cannot show, to check in the host code:
+
+- Buffers that kernels use belong in device memory; host and shared memory only for what the host touches each step (141-147, 239-255).
+- One context; no queues, lists or buffers made per call; allocate once (107-111, 159-163).
+- Ahead-of-time compiled binaries (174-177); recorded or immediate command lists for small, repeated kernels (371-372).
+- No host round trip between kernels; copies beside compute, on the copy engine where it helps (147-150, 165-174, 292-297).
+- Copy only what changed; host copies from host USM or imported memory, not `malloc` (150-158, 259-264).
+- Group counts that fill the GPU and match what a thread computes (24-31, 227-229).
+- Time kernels with device timestamps at a steady clock; long kernels may need a longer time slice (372-378).
+- Keep work queued: the clock drops when the GPU runs dry and takes milliseconds to rise (384).
+- A better type (BF16, FP16, relaxed math) changes numerics: only on the user's word (49-52, 139-141, 183-193).
+- In OpenCL or SYCL sources: no `volatile`, no address of a private variable, no generic pointers (49-52, 126-127).
+- Pass read-only scalars as arguments, declare what is only read as such, and say which way data is copied (159-163, 215-227).
+- Let the host go on while the device works (235-239). No atomics on host memory, as the guide says of the Max series (250).
+- A tuned library for standard mathematics (128-139).
+- Not for this machine: several GPUs, stacks or command streamers, MPI, OpenMP settings, media pipelines (89-90, 282-292, 303-365, 378-404).
+
+## Rules from Intel's skills
+
+From github.com/intel/skills (commit 47ab94d, read 2026-12-28): the ESIMD skills and the performance patterns. The same
+`build/asm-check --report FILE.asm` checks them; findings are leads, errors and warnings aside.
+
+| Do | `asm-check` | Skill |
+|---|---|---|
+| Declare the SLM and the barrier a kernel uses in `.ze_info` | `slots` (error) | `esimd-lsc-slm` |
+| Let every thread of a group reach each barrier | `barrier` (warning) | `esimd-lsc-slm` |
+| Send global loads between a barrier's signal and its wait | `barrier` (report) | `xe2-nbarrier-pipelining` |
+| Let independent `dpas` sums take turns. Never split one sum: that changes its bits | `chain` (report) | `performance-patterns`, parallel accumulator |
+| One `(W)` `(16\|M0)` for two 8-lane instructions on 16-bit data of one kind | `widen` | `performance-patterns`, SIMD upconversion |
+| Ask for all loads of a step before computing with any | `latency` | `esimd-base` |
+| Block messages, not one element at a time | `lanes`, `merge` | `esimd-base`, `esimd-lsc-2d-gather-scatter` |
+| Keep a thread's own data in registers, SLM for what threads share | `reload` | `esimd-base` |
+| Keep SLM lanes off one bank | `slmbank` | `esimd-lsc-slm` |
+| Compute what a loop does not change before it | `hoist` (report) | `esimd-base` |
+| `sel` or a predicate rather than a short branch | `jumps`, `diverge` (report) | `esimd-base` |
+| Start no register read before it is written; do not spill | `unset`, `spills` | `esimd-base` |
+| No compare-exchange loop on global memory; keep shared counters out of loops | `atomics` | `performance-patterns`, per-CPU counters |
+| A lock reads before it tries the atomic; a group updates a shared counter once | `contention` (report) | `performance-patterns`, TTAS and per-CPU counters |
+| A barrier between one thread's write of SLM and another's read | `race` (warning) | `esimd-lsc-slm` |
+| Whole 64-byte lines of global memory a thread | `lines` (report) | `performance-patterns`, false sharing |
+| Block messages aligned to their elements, and to a line where they fill one | `align` (warning, report) | `esimd-base` |
+| Rare code out of the hot path | `cold` (report) | `performance-patterns`, cold-path annotation |
+| A scalar or a negated value taken straight by its reader | `baling` (report) | `esimd-base` |
+| Put independent work between a result and its reader: sums in turns, waits from a few lines back, with the clocks it could save | `stall` (report) | `performance-patterns`, parallel accumulator; `studio/_opcodes/timing.md` |
+| Bring data in the layout `dpas` reads, not shuffled there | `shuffle` (report) | `xe2-dpas-patterns` |
+
+**A clean run proves little for `race`, `contention`, `lines` and `align`.** They work from addresses followed from the thread's start:
+in shipped kernels 4,464 of 7,037 local and 4,426 of 8,725 global messages have one, and only the first round of a loop. `race` noticed 54 of
+752 barriers when each was taken out in turn (2026-12-28). It reports none in `shaders/` or `studio/`. `cold`, `shuffle` and `chain` cannot
+tell whether a change would pay: read the line and time it. `stall` counts the clocks for a thread alone on its EU (ALU 9, `mad`
+11, `math` 18, issue 2.6), so it is an upper bound: other threads fill part of the waits, and it reports in most kernels. Tried once
+(`attn_qsa_dual_nvfp4`, 715 to 196 clocks): 1.4 % at one query, nothing from 8 on (`studio/attn_qsa_dual_nvfp4`). Read the
+loop findings first. It moves nothing across messages, `dpas`, jumps or labels.
+
+The conditional-barrier rule sees a jump on a compare of values it can follow, with a barrier on one side. A split that comes from a loaded
+value or a count passed by the host is not seen, so read those jumps by hand. A compare that is predicated itself is ignored (`sample` splits
+its threads only in modes without a barrier).
+
+Not for this chip or this code: named barriers (the driver aborts with more than one barrier), 2D block messages (Xe2), FP32 accumulators and
+integer weights as a choice (numerics, only when the user says), the CPU-only patterns (`vzeroupper`, CRC32C, sorting, read-write locks,
+library versions), and the deployment skills' environment variables (host settings).
+
 ## 3. Build variants
 
 Build every reasonable variant without asking; guesses about speed are often wrong.
@@ -220,6 +340,11 @@ and a read through it, `dp4a`, `math.rsqtm`, `madm`, and the list above from `bf
 - `dp4a` takes `:d` or `:ud` operands, which say how the four bytes are signed. With `:b` regions it assembles and computes something else.
 - Integer `mad` with `:w` sources: packed (`<1;0>`) is right as the second source and wrong as the third (`<1>`), like `:bf`. Unpacked
   (`<4;2>` and `<2>`) is right.
+- Integer `mad` with a `:ub` source gave wrong values, second (`<4;0>`) and third (`<4>`) alike; `shl` then `add` was right
+  (`moe_iq4xs_joint`, 2026-12-28).
+- SLM gathers with random indices lose to bank conflicts, which `asm-check` cannot see (it checks strided lanes only). Test by giving lane `l` the
+  address `4l`. Copies of the table, one per lane or two, cure them (`moe_iq4xs_joint` arithmetic 1.16x); check what the larger `slm_size` costs:
+  8 KB cost 0.3-0.9 % with memory, 16 KB halved the threads of a 4-thread group (`studio/moe_iq4xs_joint`).
 - The undocumented conversions fail while the same conversion through `:f`, in the same kernel, is right.
 
 ALU (`ze_opcodes alu cmpn csel mac avg`), all right: `mov`, `sel.l` and `sel.ge` (`:d`, `:f`), `csel`, `cmp`, `cmpn`, `and`, `or`, `xor`, `not`,
@@ -258,7 +383,10 @@ Messages, fences and barriers (`studio/_opcodes/README.md`):
   the register unchanged.
 - `mac :d <- :d, :d` does not hang (unlike `mul :d*:d`) and is not 32x32: `acc0 + src0 * src1[16:0]`, `src1` a 17-bit signed
   number (kernel `_opcodes/mac_dd`).
-- Hangs: LSC typed (`load_quad.tgm`, `store_quad.tgm`), `fence.ugm.*.sysrel`.
+- Hangs: LSC typed (`load_quad.tgm`, `store_quad.tgm`), `fence.ugm.*.sysrel`, `load_block2d` (2026-12-28: one `d32.a64` 8x8 block of a
+  128-byte-wide surface, beside a control with eight ordinary loads that was right; engine reset by timeout, no page fault reported),
+  and, by elimination only, SLM gathers with 16-bit addresses (`load.slm.d32.a16`, `0x02200480`; kernel `_opcodes/slm_a16`,
+  2026-12-28), which Intel's compiler lays out as 16 packed words.
 - One barrier a thread group: with `barrier_count` 2 or more the driver aborts at dispatch, so there are no named barriers.
 - Threads `2n` and `2n+1` run fused: they leave a spin loop together.
 - Jumps: `if else endif`, `break cont while`, `goto join goto.b`, `call ret calla`, `jmpi` and `movi` are right. `brd`, `brc` and
@@ -323,6 +451,14 @@ Beyond the pitfalls in the docs:
 - After moving registers to another use, search the file for the old numbers. A matrix-unit `hc_down` adapted from another one made `r96`-`r111` its
   `dpas` sums while the odd steps still loaded weights into `r100` and `r108`: every row was wrong, every norm right, and the wait, pointer and carry
   checks all passed.
+- Renaming registers by hand (bank findings, loading ahead) has two helpers that need no GPU:
+  - Before: `build/asm-check --map FIRST-LAST PATH` shows what each register does on those lines and which are free, with their bank. Free
+    means no value to keep, no message still reading it and no load still to write it.
+  - After: `build/asm-check --renamed BEFORE PATH` shows that every source of every instruction still has the value it had. Only registers and
+    plain `mov`s may differ: a changed offset or opcode is refused, and so is a changed order, except that two lines of one shape that changed
+    places show as differences. It follows each lane through `goto`, and `(W)` writes that run while
+    a lane waits. It does not follow registers named through `a0`, or `(W)` reads of lanes that are off.
+  - Then run `build/asm-check PATH`: it compares no waits, and new names need new ones.
 - Carry from `acc0.0` arrives only in the same lane (`.0`), and only if the `addc` wrote its sum to `.0` too: `addc (1|M0) r4.2` loses it. The address is
   then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `build/asm-check` on every variant and
   `build/ze_studio CASE --kernels DIR --boundary 1` on the winner. Neither proves much alone:
@@ -405,6 +541,8 @@ Beyond the pitfalls in the docs:
   until it was compacted, and the shipped kernel without its tags lost 10-13 %.
   - Do not compact blindly. Of 12 other shipped kernels (7-32 KB) 10 did not change, `moe_q4k_decode` gained 2 %, and `gdn_prefill` *lost* 8 % at
     1,024 tokens, every time, cause unknown.
+  - 2026-12-28, automatic compaction, same bits: `shared_down_verify` 6-12 % *slower* (1-8 tokens), `ple_gate_prefill` (31 % less code) and
+    `sample` (18 % less) unchanged, `sampler_shortlist` and `sampling_filter` could not be compacted further. Less code alone is no gain.
   - The sign is a low `act%` with a high `stall%` although the arithmetic got cheaper. Compare the size of the `.bin` files, not only the instruction count.
   - `ocloc asm` stops with "unable to compact instruction" and gives no line. `libiga64` can choose for you: assemble with
     `IGA_ENCODER_OPT_AUTO_COMPACT` for `XE_VER(1,2)`; bit 29 of an instruction's first word says whether it was compacted. `igacompact.cpp` in
@@ -468,7 +606,11 @@ Beyond the pitfalls in the docs:
     where many instructions lie in between: with the exact distance (`I@6`, `F@3`) it is practically free. Distances over 7 cannot be written;
     `@7` then waits for more than needed. An integer result of a float runs in the integer unit, and so does every jump: `join`, `goto` and
     `jmpi` take a place in the `I@n` count.
-  - It counts as Intel's compiler does: in layout order, past labels and past jumps not taken, not along a taken jump. Reading a flag
+  - It counts as Intel's compiler does: in layout order, past labels and past jumps not taken. With `--report` it also follows each taken jump
+    and lists what no wait covers there, such as a counter set just before the jump back and read behind the label. In a probe the jump gave
+    the time (`ze_opcodes wait_jump`, 2026-12-28): the read was right behind a taken `jmpi`, `while` or `goto` with no wait, and stale with up to 4
+    instructions and no jump between. That was one kernel alone on the GPU, so still add the wait in a hand-written loop. Compiled
+    kernels list thousands. Reading a flag
     needs no wait from either pipe, as a register (`cmp` on `:f` then `mov r, f0.0:uw`) or as a predicate; a later write of
     that flag from the other pipe does (`(~f0.0) mov :f` then `cmp f0.0 :d`). An accumulator needs one from the other pipe, for reads too.
   - **A distance of 8 is not safe.** `dense_q5k_gdn_verify` and `dense_q5k_m8` read a register eight instructions after it was written, without a wait: 10 and
@@ -750,6 +892,8 @@ Beyond the pitfalls in the docs:
 - A variant's gain can depend on how many others run in the case: confirm short shapes with the variant alone. Time probe copies apart from real ones.
 - Counters for a studio case: `studio_bench.sh` prints them where the Metrics Library is installed. `unitrace -q -g ComputeBasic` also runs on
   `ze_studio` (rows in order: shipped, then variants by name); its clock and times for dispatches of a few ten microseconds are no evidence.
+- There are no per-instruction stall reasons here: `unitrace --stall-sampling` stops with "Metric group EuStallSampling is not found on device"
+  (tried 2026-12-28; its help names Data Center GPU Max and later).
 - A reset by another session need not fail your run. After each timing or proof window run
   `journalctl -k --since "YYYY-MM-DD HH:MM" | grep -E "Engine reset|Timedout job"` (it names program and pid) and repeat what overlapped. A loop
   stops on a reset, on `differs` or on a missing result line, not on the exit status of a `grep`.

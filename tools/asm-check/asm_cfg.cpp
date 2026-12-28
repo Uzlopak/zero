@@ -11,16 +11,35 @@ bool branch(std::string_view base) {
 }
 }
 
-std::vector<size_t> asm_successors(const AsmProgram& program, size_t at) {
+std::vector<size_t> asm_targets(const AsmProgram& program, size_t at) {
   const auto& in=program.code[at];
-  if (in.base.starts_with("send") && in.has_tag("EOT")) return {};
-  std::vector<size_t> next;
+  std::vector<size_t> to;
   if (branch(in.base))
     for (const auto& operand:in.operands)
       if (operand.file==AsmFile::label)
         if (const auto found=program.labels.find(operand.text);found!=program.labels.end() && found->second<program.code.size())
-          next.push_back(found->second);
+          to.push_back(found->second);
+  return to;
+}
+
+std::vector<size_t> asm_successors(const AsmProgram& program, size_t at) {
+  const auto& in=program.code[at];
+  if (in.base.starts_with("send") && in.has_tag("EOT")) return {};
+  std::vector<size_t> next=asm_targets(program,at);
   const bool leaves=in.base=="jmpi" && in.predicate_flag.empty() && !next.empty();
+  if (!leaves && at+1<program.code.size()) next.push_back(at+1);
+  return next;
+}
+
+std::vector<size_t> asm_lane_successors(const AsmProgram& program, size_t at) {
+  const auto& in=program.code[at];
+  const bool jumps=in.base=="goto" && in.operands.size()==2;
+  if (!jumps && in.base!="join") return asm_successors(program,at);
+  std::vector<size_t> next;
+  if (jumps)
+    if (const auto found=program.labels.find(in.operands[1].text);found!=program.labels.end() && found->second<program.code.size())
+      next.push_back(found->second);
+  const bool leaves=jumps && in.predicate_flag.empty() && !next.empty();
   if (!leaves && at+1<program.code.size()) next.push_back(at+1);
   return next;
 }
@@ -30,6 +49,40 @@ bool asm_straight(const AsmProgram& program, size_t from, size_t to) {
   for (size_t i=from+1;i<=to;++i) if (program.code[i].labelled) return false;
   for (size_t i=from+1;i<to;++i) if (branch(program.code[i].base)) return false;
   return true;
+}
+
+std::map<size_t,std::set<size_t>> asm_control_dependence(const AsmProgram& program, const std::vector<size_t>& reached,
+    AsmSuccessors successors) {
+  const size_t end=program.code.size(), words=end/64+1;
+  using Mask=std::vector<uint64_t>;
+  const auto bit=[](const Mask& m, size_t i) { return (m[i/64]>>(i%64))&1; };
+  std::map<size_t,std::vector<size_t>> next;
+  std::vector<Mask> pdom(end+1,Mask(words,~uint64_t(0)));
+  pdom[end].assign(words,0);
+  pdom[end][end/64]|=uint64_t(1)<<(end%64);
+  for (const size_t i:reached) {
+    next[i]=successors(program,i);
+    if (next[i].empty()) next[i]={end};
+  }
+  for (bool changed=true;changed;) {
+    changed=false;
+    for (auto at=reached.rbegin();at!=reached.rend();++at) {
+      Mask meet(words,~uint64_t(0));
+      for (const size_t n:next[*at]) for (size_t w=0;w<words;++w) meet[w]&=pdom[n][w];
+      meet[*at/64]|=uint64_t(1)<<(*at%64);
+      if (meet!=pdom[*at]) { pdom[*at]=std::move(meet); changed=true; }
+    }
+  }
+  std::map<size_t,std::set<size_t>> depends;
+  for (const size_t branch:reached) {
+    auto ways=next[branch];
+    std::ranges::sort(ways);
+    if (std::ranges::unique(ways).begin()-ways.begin()<2) continue;
+    for (const size_t n:next[branch])
+      for (const size_t node:reached)
+        if (bit(pdom[n],node) && (node==branch || !bit(pdom[branch],node))) depends[node].insert(branch);
+  }
+  return depends;
 }
 
 std::vector<bool> asm_in_loops(const AsmProgram& program) {

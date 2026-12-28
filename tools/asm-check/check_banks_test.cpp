@@ -23,7 +23,18 @@ void is(std::string_view text, uint32_t instructions, uint32_t collisions, uint3
 }
 }
 
+std::vector<Finding> found(const std::string& text) {
+  const auto program=test_value(parse_asm(text));
+  return test_value(check_banks(program,AsmInfo{}));
+}
+
 int main() {
+  const std::string integer="        mad (8|M0) r20.0<1>:d r4.0<1;0>:d r68.0<1;0>:d r9.0<1>:d\n";
+  const auto whole=found("L1:\n"+integer+"(W&f0.0) jmpi L1\n");
+  test_require(whole.size()==1 && whole[0].level==AsmLevel::report && whole[0].line==2 && whole[0].message==
+      "r4 and r68 collide in an integer mad in a loop (the cost was timed for floats)","an integer mad");
+  test_require(found(integer).empty(),"outside a loop");
+  test_require(found("L1:\n        mad (8|M0) r20.0<1>:d r4.0<1;0>:d r6.0<1;0>:d r9.0<1>:d\n(W&f0.0) jmpi L1\n").empty(),"no collision");
   // rA and rB collide when A/2 and B/2 are equal mod 16.
   is(add(4,68),1,1,0,77,"64 apart");
   is(add(4,36),1,1,0,77,"32 apart");

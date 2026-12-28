@@ -13,6 +13,11 @@ struct AsmInfo {
   bool eufusion_off=false;                         // require_disable_eufusion
   bool local_ids=false;                            // per_thread_payload_arguments
   uint32_t barriers=0;                             // barrier_count
+  uint32_t grf=128;                                // grf_count
+  uint32_t slm=0;                                  // slm_size
+  bool slm_argument=false;                         // local memory sized by the host at launch
+  uint32_t spill=0, private_size=0;                // spill_size, private_size
+  bool printf=false;                               // a printf_buffer argument
 };
 // The entry of `kernel` under `kernels:`.
 [[nodiscard]] Result<AsmInfo> parse_ze_info(std::string_view yaml, std::string_view kernel);

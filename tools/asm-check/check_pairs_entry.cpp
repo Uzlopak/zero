@@ -1,4 +1,5 @@
 #include "check_pairs_entry.hpp"
+#include "check_thread.hpp"
 #include "check_tokens_access.hpp"
 #include <algorithm>
 #include <bit>
@@ -35,12 +36,7 @@ ThreadUnits pair_entry(const AsmProgram& program, const AsmInfo& info) {
     entry.differs[2]=0xFFFFFF01;
     entry.ones[2]=0xFFFFFF00|(std::bit_ceil(group_threads(info))-1);
   } else for (const uint32_t u:{1u,6u,7u}) entry.taint(u);
-  const bool loads_ids=std::ranges::any_of(program.code,[](const AsmInstruction& in) {
-    return std::ranges::any_of(in.operands,[](const AsmOperand& o) {
-      return o.file==AsmFile::grf && o.reg==127 && !o.sub && o.region=="0;0" && o.type=="uw";
-    });
-  });
-  if (info.local_ids && !loads_ids) for (uint32_t reg=1;reg<4;++reg) local_ids(entry,info,reg);
+  if (info.local_ids && !asm_loads_ids(program)) for (uint32_t reg=1;reg<4;++reg) local_ids(entry,info,reg);
   return entry;
 }
 

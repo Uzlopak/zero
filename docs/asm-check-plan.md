@@ -73,6 +73,27 @@ exit 2.
 | `bytes` | error | new: a `d8u32` load read wider than a byte |
 | `unset` | error | new: a read of a register that cannot hold what the line names |
 | `banks` | speed | `asm_banks.cpp` |
+| `latency` | speed | new: a global load in a loop waited for before the thread has other work |
+| `fusion` | speed | new: `.ze_info` switches EU fusion off |
+| `serial` | speed | new: 3 in 5 of 200 or more instructions carry `{A@1}` |
+| `jumps`, `bfn`, `widen` | speed | guide: a jump over three instructions, two logic instructions that are one `bfn`, narrow instructions on neighbours (two of 8 lanes too, on 16-bit data of one kind) |
+| `math` | speed | guide: `math` in a loop on values the loop does not change |
+| `lanes`, `slmbank`, `merge`, `reload`, `prefetch` | speed | guide: messages (lane order, SLM banks, neighbouring pieces, reading back a store, late prefetches) |
+| `atomics`, `shared` | speed; report for any other global atomic in a loop | guide: one address for all lanes of an atomic; both threads of a pair loading the same global bytes |
+| `registers`, `spills` | speed | guide: 256 registers unused; spills, private memory, `printf` |
+| `slots` | error above the limits or where SLM or a barrier is not declared, else speed or report | guide: how the group fits an Xe core, and whether it fills its sub-groups; intel/skills `esimd-lsc-slm`: declare what the kernel uses |
+| `indirect`, `unroll`, `edges`, `diverge`, `stride`, `cache`, `exactmath`, `matrix`, `fence`, `tiny`, `fill`, `skip`, `pitch`, `passes` | report | guide: places to look at |
+| `barrier` | warning, report | intel/skills `esimd-lsc-slm`: a barrier only part of the group reaches (warning). Report: guide, a barrier every round; intel/skills `xe2-nbarrier-pipelining`, a global load sent only after the wait |
+| `chain` | report | intel/skills `performance-patterns` (parallel accumulator): `dpas` sums one after the other that could take turns |
+| `stall` | report | the same for all other arithmetic, timed (`studio/_opcodes/timing.md`): clocks a straight stretch waits although independent instructions could fill them; reordering keeps the bits |
+| `baling` | report | C-for-Metal paper (arXiv 2101.11049) and `esimd-base`: a `mov` of a negation or a scalar that its one reader could do itself |
+| `race` | warning | intel/skills `esimd-lsc-slm`: local memory one thread reads and another writes with no barrier between |
+| `contention`, `lines` | report | intel/skills `performance-patterns`: a lock tried without reading, one counter for a group, a 64-byte line two threads write |
+| `align` | warning, report | intel/skills `esimd-base`: a block message not aligned to its elements (warning), or a long one starting inside a line |
+| `cold`, `shuffle` | report | intel/skills `performance-patterns` (cold paths), `xe2-dpas-patterns` (data laid out for `dpas`) |
+| `hoist` | report | intel/skills `esimd-base`: arithmetic of a loop that gives the same value every round |
+
+"Guide" is the oneAPI GPU Optimization Guide: [what it says about our kernels](references/oneapi-gpu-guide.md), page by page.
 
 `forms` covers what the `tune-kernel` skill records as hanging or computing wrong values. All of it assembles:
 
@@ -174,6 +195,12 @@ when both lists are equal or every difference is explained. Update `docs/kernel-
 A wrong register number after registers were moved, a wrong address or index, a race between kernels, or different bits. The
 kernel tests, the CPU references and the model soaks stay necessary.
 
+A race inside a kernel is found only in part. `race`, `contention`, `lines` and `align` follow addresses from the thread's start
+(`check_affine.cpp`): what a message loads from a per-thread place is unknown, and so is what a loop writes, behind it. `race` also
+stops at a jump back, as a later round may use another buffer. Of 752 barriers in `shaders/` taken out one at a time it noticed
+54 (2026-12-28). For which lanes reach a barrier, a `goto` takes a lane to its second label and a `join` does nothing: the
+first labels are only where a thread goes once it has no lane left.
+
 ## Result
 
 All steps are done. `build/asm-check` passes on every `.asm` file under `shaders/`, and `ctest` `ze_asm_check` keeps it so;
@@ -214,7 +241,10 @@ kernel is reported.
 report nothing:
 
 - The distance is counted in layout order, past labels and past jumps not taken. It stops at an unpredicated `jmpi` and at the end
-  message. Every finding is an error, also past a label or jump: it is the way the code runs on.
+  message. Such a finding is an error, also past a label or jump: it is the way the code runs on.
+- The way of a taken jump is followed at level `report` (2026-12-28, after a missing wait across a jump back was found only by
+  reading). Not higher: Intel's compiler puts no wait there, a probe (`ze_opcodes wait_jump`) read right behind a taken `jmpi`,
+  `while` or `goto` without one, and the 1,701 files have 24,372 such places.
 - A jump is an instruction of the integer pipe and takes a place in its count.
 - What a `send` or `dpas` sends is read like any other register (first left out: found by a second session's review, which
   removed waits from those lines and saw nothing reported). It added two findings, the header of a fence in `hc_pack` and
@@ -251,6 +281,17 @@ and the flags read as registers have no such case and are errors.
 
 Since 2026-12-28 `banks` findings are printed on a plain run too, as level `speed` (before: `report`, shown only when asked
 for): 5,694 lines and a summary line for each of 197 of the 280 kernels, the kernels that lose most in loops first.
+
+### The speed rules find places to look at
+
+`latency` reports a `send.ugm` load in a loop whose result is waited for after fewer than 16 instructions, unless the thread
+waits for another slow result (a global load, `dpas`, `math`) in between. Loads of one wait make one finding: 718 in 156
+kernels on 2026-12-28. The limit of 16 comes from kernels before and after loading ahead (findings, old to new):
+`dense_bf16_verify` 7 to 0, `asr_decoder_attention` 28 to 3, `sample` 8 to 3, `attn_qsa_nvfp4` 4 to 3,
+`vl_attention_packed_out` 2 to 0. It does not see every such speedup: `attn_g8` stayed at 2, and `dit_rows` went from 12 to 15,
+with more loops in the new kernel. Some findings cannot be fixed, as where the next address comes from the loaded value, and
+at the memory limit other threads hide the wait. `fusion` reports 20 kernels, `serial` two (`sample`, `expert_pool_plan`).
+None of the three says what a change would gain: that takes a timing.
 
 The first cut between the two levels, straight code or not, left all five missing waits under "Result" as warnings. A
 `tokens` finding is now an **error** when no route from the instruction to the use waits for it (`check_tokens_route.cpp`):

@@ -7,6 +7,7 @@ namespace zero {
 namespace {
 // The LSC descriptor of a `send`: the opcode in bits 0-5, the data size of an atomic and the scope of a fence in bits 9-11.
 constexpr uint32_t kLoadQuad=0x02, kStoreQuad=0x06, kAtomicAdd=0x0C, kAtomicFadd=0x13, kFence=0x1F, kScopeSysrel=5, kData64=3;
+constexpr uint32_t kLoadBlock=0x03, kStoreBlock=0x07;
 
 bool signed_narrow(std::string_view type) { return type=="b" || type=="s4" || type=="s2"; }
 }
@@ -41,6 +42,8 @@ std::string_view wrong_send(const AsmInstruction& in) {
   std::from_chars(text.data(),text.data()+text.size(),descriptor,16);
   const uint32_t code=descriptor&0x3F, field=(descriptor>>9)&7;
   if (in.opcode=="send.tgm" && (code==kLoadQuad || code==kStoreQuad)) return "a typed LSC load_quad or store_quad hangs";
+  if (in.opcode=="send.ugm" && (code==kLoadBlock || code==kStoreBlock))
+    return "a 2D block load (load_block2d) hung this GPU; store_block2d was never tried";
   if (in.opcode=="send.ugm" && code==kFence && field==kScopeSysrel) return "a ugm fence of scope sysrel hangs";
   if (in.opcode=="send.slm" && code==kAtomicFadd) return "an SLM atomic fadd computes umax";
   if (in.opcode=="send.slm" && code==kAtomicAdd && field==kData64) return "a 64-bit SLM atomic iadd loses the carry";

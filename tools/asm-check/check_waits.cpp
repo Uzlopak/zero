@@ -1,15 +1,17 @@
 #include "check_waits.hpp"
 #include "asm_access.hpp"
+#include "asm_cfg.hpp"
 #include "check_tokens_access.hpp"
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <format>
 
 namespace zero {
 namespace {
 constexpr size_t kReach=11;
 
-struct Issued { AsmAccess access; size_t line, at, index; };
+struct Issued { AsmAccess access; size_t line, at; };
 // The instructions of one unit since the code last could not be run into; the first `covered` of them have been waited for.
 struct Queue { AsmUnit unit; char name; std::vector<Issued> issued; size_t covered=0; };
 
@@ -68,14 +70,72 @@ bool replaced(const Queue& q, size_t i, const AsmAccess& access) {
     return std::ranges::includes(later.access.writes,used);
   });
 }
+
+// The results under way on one way through the code, and how many instructions that way has issued.
+struct Way { std::array<Queue,2> queues{Queue{AsmUnit::integer,'I',{}},Queue{AsmUnit::floating,'F',{}}}; size_t at=0; };
+struct Hit { std::string_view kind; size_t line, distance; };
+using Seen=std::array<size_t,2>;
+
+// One instruction on a way: its waits, then each of the first `seen` results of a queue that it uses without a wait. It then
+// takes its own place.
+std::vector<Hit> step(Way& way, const AsmInstruction& in, const AsmAccess& access, Seen seen) {
+  for (auto& q:way.queues) wait(q,in.wait,access.unit);
+  // Messages, dpas, sync and nop take no place in a pipe, but a guarding flag is read like any other.
+  const size_t here=way.at+1;
+  if (!access.opaque) way.at=here;
+  std::vector<Hit> hits;
+  for (size_t unit=0;unit<2;++unit) {
+    const auto& q=way.queues[unit];
+    for (size_t i=q.covered;i<std::min(seen[unit],q.issued.size());++i) {
+      const auto& earlier=q.issued[i];
+      if (here-earlier.at>kReach) continue;
+      const auto kind=hazard(earlier.access,access);
+      if (kind.empty() || replaced(q,i,access)) continue;
+      hits.push_back({kind,earlier.line,here-earlier.at});
+    }
+  }
+  // A mix of types is counted with the integer instructions.
+  if (!access.opaque && access.unit!=AsmUnit::none)
+    way.queues[access.unit==AsmUnit::floating].issued.push_back({access,in.line,way.at});
+  return hits;
 }
 
-Result<std::vector<Finding>> check_waits(const AsmProgram& program, const AsmInfo&) {
-  std::vector<Finding> findings;
-  std::array<Queue,2> queues{Queue{AsmUnit::integer,'I',{}},Queue{AsmUnit::floating,'F',{}}};
-  size_t at=0;
-  for (size_t index=0;index<program.code.size();++index) {
-    const auto& in=program.code[index];
+struct Jump { size_t line, at; Seen seen; };
+
+// The results of a way that something behind it can still be held for: those within reach that no wait covers yet.
+Way recent(const Way& way) {
+  Way near;
+  near.at=way.at;
+  for (size_t unit=0;unit<2;++unit) {
+    const auto& q=way.queues[unit];
+    size_t from=q.issued.size();
+    while (from && way.at-q.issued[from-1].at<kReach) --from;
+    near.queues[unit].issued.assign(q.issued.begin()+ptrdiff_t(from),q.issued.end());
+    near.queues[unit].covered=q.covered>from ? q.covered-from : 0;
+  }
+  return near;
+}
+
+// On from the target of a taken jump, for as far as a result from before the jump can still be in a pipe.
+void follow(const AsmProgram& program, const std::vector<AsmAccess>& uses, Way way, size_t index, const Jump& jump,
+    std::vector<Finding>& findings) {
+  if (way.at>=jump.at+kReach) return;
+  const auto& in=program.code[index];
+  for (const auto& hit:step(way,in,uses[index],jump.seen))
+    if (std::ranges::none_of(findings,[&](const Finding& f) { return f.line==in.line && f.other==hit.line; }))
+      findings.push_back({in.line,"waits",AsmLevel::report,std::format(
+          "{} without a wait for line {}, along the jump at line {}: only the jump gives it time",hit.kind,hit.line,jump.line),
+          hit.line,{}});
+  if (way.queues[0].covered>=jump.seen[0] && way.queues[1].covered>=jump.seen[1]) return;
+  auto next=asm_successors(program,index);
+  std::ranges::sort(next);
+  next.erase(std::ranges::unique(next).begin(),next.end());
+  for (const size_t to:next) follow(program,uses,way,to,jump,findings);
+}
+
+Result<std::vector<AsmAccess>> accesses(const AsmProgram& program) {
+  std::vector<AsmAccess> uses;
+  for (const auto& in:program.code) {
     auto parsed=asm_access(in);
     if (!parsed) return failure("line "+std::to_string(in.line)+": "+parsed.error().message);
     ZERO_CHECK(add_sources(in,*parsed));
@@ -83,27 +143,35 @@ Result<std::vector<Finding>> check_waits(const AsmProgram& program, const AsmInf
     without_address(parsed->writes);
     // A jump is an instruction of the integer pipe and takes a place in its count.
     if (parsed->boundary) parsed->unit=AsmUnit::integer;
-    const auto& access=*parsed;
-    for (auto& q:queues) wait(q,in.wait,access.unit);
-    // Messages, dpas, sync and nop take no place in a pipe, but a guarding flag is read like any other.
-    const size_t here=at+1;
-    if (!access.opaque) at=here;
-    for (const auto& q:queues)
-      for (size_t i=q.covered;i<q.issued.size();++i) {
-        const auto& earlier=q.issued[i];
-        if (here-earlier.at>kReach) continue;
-        const auto kind=hazard(earlier.access,access);
-        if (kind.empty() || replaced(q,i,access)) continue;
-        findings.push_back({in.line,"waits",AsmLevel::error,
-            std::format("{} without a wait for line {}, {} instructions before",kind,earlier.line,here-earlier.at),earlier.line,{}});
-      }
-    // A mix of types is counted with the integer instructions.
-    if (!access.opaque && access.unit!=AsmUnit::none)
-      queues[access.unit==AsmUnit::floating].issued.push_back({std::move(*parsed),in.line,at,index});
+    uses.push_back(std::move(*parsed));
+  }
+  return uses;
+}
+}
+
+Result<std::vector<Finding>> check_waits(const AsmProgram& program, const AsmInfo&) {
+  ZERO_ASSIGN(uses,accesses(program));
+  std::vector<Finding> findings;
+  // The ways of the taken jumps, followed after the layout order, so that what is an error there stays one.
+  struct Taken { Way way; Jump jump; std::vector<size_t> to; };
+  std::vector<Taken> taken;
+  Way way;
+  for (size_t index=0;index<program.code.size();++index) {
+    const auto& in=program.code[index];
+    for (const auto& hit:step(way,in,uses[index],{SIZE_MAX,SIZE_MAX}))
+      findings.push_back({in.line,"waits",AsmLevel::error,
+          std::format("{} without a wait for line {}, {} instructions before",hit.kind,hit.line,hit.distance),hit.line,{}});
+    if (auto to=asm_targets(program,index);!to.empty()) {
+      Way near=recent(way);
+      const Seen seen{near.queues[0].issued.size(),near.queues[1].issued.size()};
+      taken.push_back({std::move(near),{in.line,way.at,seen},std::move(to)});
+    }
     // Nothing runs on from an unpredicated jmpi or from the end of the thread.
     if ((in.base=="jmpi" && in.predicate_flag.empty()) || in.has_tag("EOT"))
-      for (auto& q:queues) { q.issued.clear(); q.covered=0; }
+      for (auto& q:way.queues) { q.issued.clear(); q.covered=0; }
   }
+  for (const auto& jump:taken)
+    for (const size_t to:jump.to) follow(program,uses,jump.way,to,jump.jump,findings);
   return findings;
 }
 }

@@ -14,17 +14,22 @@
 
 int main(int argc, char** argv) {
     if (argc != 4 && argc != 5) { std::fprintf(stderr, "usage: igacompact IN.asm OUT.bin compact|plain [KEEP]\n"); return 2; }
-    const int keep = argc == 5 ? std::atoi(argv[4]) : 24;
+    const int keep = argc == 5 ? std::atoi(argv[4]) : 16;
+    int instructions = 0;
     std::ifstream in(argv[1], std::ios::binary);
     if (!in) { std::fprintf(stderr, "cannot read %s\n", argv[1]); return 1; }
     std::string text;
     std::string line;
-    // The first KEEP lines (24 if not given) stay uncompacted: the relocations of .rel.text point into them by byte offset.
-    for (int number = 1; std::getline(in, line); ++number) {
-        if (number > 1 && number <= keep && std::strcmp(argv[3], "compact") == 0 && line.find('(') != std::string::npos) {
+    // The first KEEP instructions (16 if not given) stay uncompacted: the relocations of .rel.text point into them by byte offset.
+    while (std::getline(in, line)) {
+        const std::size_t first = line.find_first_not_of(" \t");
+        const std::size_t slash = std::min(line.find("//"), line.size());
+        const bool instruction = first != std::string::npos && first < slash && line.find('(') < slash;
+        // A line already tagged {Compacted} keeps its size either way.
+        if (instruction && instructions++ < keep && std::strcmp(argv[3], "compact") == 0 && line.find("Compacted") == std::string::npos) {
             const std::size_t brace = line.find('{');
-            if (brace != std::string::npos) line.insert(brace + 1, "NoCompact,");
-            else line.insert(std::min(line.find("//"), line.size()), " {NoCompact}");
+            if (brace < slash) line.insert(brace + 1, "NoCompact,");
+            else line.insert(slash, " {NoCompact}");
         }
         text += line + '\n';
     }

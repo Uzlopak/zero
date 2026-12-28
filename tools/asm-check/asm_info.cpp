@@ -54,6 +54,12 @@ Result<AsmInfo> parse_ze_info(std::string_view yaml, std::string_view kernel) {
     else if (key=="require_disable_eufusion") info.eufusion_off=value=="true";
     else if (key=="barrier_count") { ZERO_ASSIGN(number,parse_number<uint32_t>(value,"barrier_count")); info.barriers=number; }
     else if (key=="per_thread_payload_arguments") info.local_ids=true;
+    else if (key=="- arg_type" && value=="printf_buffer") info.printf=true;
+    else if (key=="addrmode" && value=="slm") info.slm_argument=true;
+    else if (key=="grf_count") { ZERO_ASSIGN(number,parse_number<uint32_t>(value,"grf_count")); info.grf=number; }
+    else if (key=="slm_size") { ZERO_ASSIGN(number,parse_number<uint32_t>(value,"slm_size")); info.slm=number; }
+    else if (key=="spill_size") { ZERO_ASSIGN(number,parse_number<uint32_t>(value,"spill_size")); info.spill=number; }
+    else if (key=="private_size") { ZERO_ASSIGN(number,parse_number<uint32_t>(value,"private_size")); info.private_size=number; }
     else if (key=="reqd_work_group_size") {
       listing=value.empty();
       for (auto rest=value.starts_with('[') && value.ends_with(']') ? value.substr(1,value.size()-2) : value;!rest.empty();) {

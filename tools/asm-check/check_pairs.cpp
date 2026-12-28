@@ -8,43 +8,6 @@
 #include <set>
 
 namespace zero {
-namespace {
-
-// The branches each instruction is control dependent on, from post-dominator sets held as bit masks.
-std::map<size_t,std::set<size_t>> control_dependence(const AsmProgram& program, const std::vector<size_t>& reached) {
-  const size_t end=program.code.size(), words=end/64+1;
-  using Mask=std::vector<uint64_t>;
-  const auto bit=[](const Mask& m, size_t i) { return (m[i/64]>>(i%64))&1; };
-  std::map<size_t,std::vector<size_t>> next;
-  std::vector<Mask> pdom(end+1,Mask(words,~uint64_t(0)));
-  pdom[end].assign(words,0);
-  pdom[end][end/64]|=uint64_t(1)<<(end%64);
-  for (const size_t i:reached) {
-    next[i]=asm_successors(program,i);
-    if (next[i].empty()) next[i]={end};
-  }
-  for (bool changed=true;changed;) {
-    changed=false;
-    for (auto at=reached.rbegin();at!=reached.rend();++at) {
-      Mask meet(words,~uint64_t(0));
-      for (const size_t n:next[*at]) for (size_t w=0;w<words;++w) meet[w]&=pdom[n][w];
-      meet[*at/64]|=uint64_t(1)<<(*at%64);
-      if (meet!=pdom[*at]) { pdom[*at]=std::move(meet); changed=true; }
-    }
-  }
-  std::map<size_t,std::set<size_t>> depends;
-  for (const size_t branch:reached) {
-    auto ways=next[branch];
-    std::ranges::sort(ways);
-    if (std::ranges::unique(ways).begin()-ways.begin()<2) continue;
-    for (const size_t n:next[branch])
-      for (const size_t node:reached)
-        if (bit(pdom[n],node) && (node==branch || !bit(pdom[branch],node))) depends[node].insert(branch);
-  }
-  return depends;
-}
-}
-
 Result<std::vector<Finding>> check_pairs(const AsmProgram& program, const AsmInfo& info) {
   std::vector<Finding> findings;
   if (info.eufusion_off || program.code.empty()) return findings;
@@ -73,7 +36,7 @@ Result<std::vector<Finding>> check_pairs(const AsmProgram& program, const AsmInf
   const bool split_goto=std::ranges::any_of(reached,[&](size_t i) { return program.code[i].base=="goto" && splits(i); });
   std::map<size_t,std::set<size_t>> depends;
   if (std::ranges::any_of(reached,dpasw) || (split_goto && std::ranges::any_of(reached,nomask_send)))
-    depends=control_dependence(program,reached);
+    depends=asm_control_dependence(program,reached);
   // The jumps that decide whether the instructions `work` depends on run.
   const auto deciding=[&](std::vector<size_t> work) {
     std::set<size_t> found;

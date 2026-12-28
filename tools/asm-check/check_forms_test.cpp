@@ -31,6 +31,8 @@ int main() {
   row("send.tgm (8|M0) null r24 r21:1 a0.0 0x24001506","send.ugm (8|M0) null r24 r21:1 a0.0 0x24001506","typed");
   row("send.ugm (1|M0) r80 r127 null:0 0x0 0x02100A1F","send.ugm (1|M0) r80 r127 null:0 0x0 0x0210061F","sysrel");
   row("sync.host null","sync.allwr null","hangs");
+  row("send.ugm (1|M0) r40 r8 null:0 0x0 0x02800403","send.ugm (1|M0) r40 r8 null:0 0x0 0x02800580","2D block");
+  row("send.ugm (1|M0) null r3 r40:8 0x0 0x02000407","send.ugm (1|M0) null r3 r40:8 0x0 0x02000404","2D block");
   row("mad (8|M0) r40.0<1>:f r16.0<1;0>:f r17.0<1;0>:f r18.0<1>:bf","mad (8|M0) r40.0<1>:f r16.0<1;0>:f r17.0<1;0>:bf r18.0<1>:f",
       "third source");
   row("mad (8|M0) r40.0<1>:f r16.0<1;0>:f r17.0<1;0>:hf r18.0<1>:f","mad (8|M0) r40.0<1>:hf r16.0<1;0>:hf r17.0<1;0>:hf r18.0<1>:hf",

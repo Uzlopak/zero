@@ -81,6 +81,9 @@ void info() {
   const auto merged=parse_ze_info(head+first+rest,"a");
   test_require(!merged && merged.error().message.find("- arg_type:")!=std::string::npos,"an argument without its first line");
   test_require(!parse_ze_info(head+rest,"a"),"the first argument without its first line");
+  // Local memory the host sizes when it launches: there is no slm_size to declare.
+  const auto passed=test_value(parse_ze_info(head+first+"        addrmode:        slm\n","a"));
+  test_require(passed.slm_argument && !test_value(parse_ze_info(head+first,"a")).slm_argument,"a local argument");
 }
 // Every kernel file under the folders given parses, with the .ze_info beside it.
 void files(int argc, char** argv) {

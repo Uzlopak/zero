@@ -32,7 +32,7 @@ Related shipped kernels share one folder (`studio/q8_xmx/`): a stage names one a
 `siblings:`, each with its grid and group, and its own `args` where it reads them differently. Variant folders
 stay under the kernel's entry name (`studio/<kernel>/variants/`).
 Cases take 2 to 16 kernel arguments. Buffers fill with `noise`, `edges`, `bits`, `bf16`, `fp16`, `fp16_low`, `small`, `iq4xs`,
-`nvfp4` or `words`; an input that is also an output is restored before every run. A packed output says what
+`nvfp4`, `nvfp4_positive` (no sign bit in any code, so sums of values do not cancel) or `words`; an input that is also an output is restored before every run. A packed output says what
 it holds (`as: fp16`, `bf16`, `i16` or `i8`), so the error figure compares its elements.
 
 Bit-exact is the rule. A kernel is loose only where its case says so: `tolerance` (and `absolute`,
@@ -56,14 +56,18 @@ buffer of floats only that holds denormals says `as: f32`.
   the carry reaches neither `acc0.0` nor `acc0.2`. The address is then right until its buffer crosses a 4 GiB boundary, which depends on where the
   driver places it. `ple_gate`, `hc_norm`, `gdn`, `gdn_decode` and `gdn_replay` had this until 2026-12-24.
   The `carry` rule of `build/asm-check` finds both mistakes.
+- For renaming registers by hand: `build/asm-check --map FIRST-LAST PATH` shows which registers are free on those lines, and
+  `build/asm-check --renamed BEFORE PATH` that a renamed copy gives every source the value it had (only registers and plain
+  `mov`s may differ; waits are not compared).
 - `build/asm-check PATH...` (a kernel folder or `.asm` files, the `.ze_info` beside each) checks the assembly without the GPU; the
   `ze_asm_check` test runs it on every shipped kernel. `--view` shows the findings in the files, `--only RULE` picks rules:
   `forms` (instructions that hang or compute wrong values), `waits` (registers, flags and accumulators used up to 11 instructions
-  after another instruction wrote them, without a wait; not along a taken jump), `pointer`, `carry`, `tokens` (registers of a
+  after another instruction wrote them, without a wait; with `--report` also along a taken jump), `pointer`, `carry`, `tokens` (registers of a
   `send`, `math` or `dpas` touched before its `$n` wait; a load open at a thread's end is a warning), `bytes` (a `d8u32` load read
   wider than a byte), `unset` (a read of a register that cannot hold what the line names, as after a `:uw` subregister slip),
-  `pairs` (jumps that may differ in a fused pair; with `--report` also the `(W) send` behind such a `goto`) and `banks` (float
-  instructions that lose clocks to register banks; level `speed`). Only
+  `pairs` (jumps that may differ in a fused pair; with `--report` also the `(W) send` behind such a `goto`), and at level `speed`
+  `banks` (float instructions that lose clocks to register banks), `latency` (a load in a loop waited for at once), `fusion`
+  (EU fusion switched off) and `serial` (most instructions wait for all earlier work). Only
   an `error` fails. A `speed` finding costs clocks, not results. A `warning` is printed, `ctest` passes, and many of them are right code: after changing a kernel, compare its
   warnings with those from before and read the new ones. A `tokens` finding is an error when no route to the use waits, so
 a wait that only some route lacks is still a warning. Details: [asm-check-plan.md](asm-check-plan.md).

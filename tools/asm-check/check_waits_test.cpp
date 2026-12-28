@@ -18,6 +18,12 @@ void across(std::string_view text, size_t line, size_t earlier, std::string_view
   const auto hits=scan(text);
   test_require(hits.size()==1 && hits[0].line==line && hits[0].other==earlier && hits[0].level==AsmLevel::error,what);
 }
+// The hazard lies on the way of a taken jump.
+void jumped(std::string_view text, size_t line, size_t earlier, std::string_view what) {
+  const auto hits=scan(text);
+  test_require(hits.size()==1 && hits[0].line==line && hits[0].other==earlier && hits[0].rule=="waits" &&
+      hits[0].level==AsmLevel::report && hits[0].message.contains("jump"),what);
+}
 const std::string add="        add (8|M0) r10.0<1>:f r12.0<1;1,0>:f 1.0:f\n";
 const std::string use="        mul (8|M0) r14.0<1>:f r10.0<1;1,0>:f r16.0<1;1,0>:f";
 std::string filler(size_t count) {
@@ -82,13 +88,25 @@ int main() {
   one(add+"        mul (8|M0) r14.0<1>:f -r10.0<1;1,0>:f (abs)r16.0<1;1,0>:f",2,1,"read after write","a negated operand");
   one(add+"// {A@1} and a jmpi in a comment\n\n"+use,4,1,"read after write","a comment");
   // The pipes run on across a label the code runs into and past a jump not taken: Intel's compiler counts the distance in
-  // layout order. It puts no wait on the way of a taken jump. Such a finding is an error too: it is the way the code runs on.
+  // layout order. Such a finding is an error: it is the way the code runs on.
   across(add+"Lnext:\n"+use,3,1,"a label");
   across(add+"(W&f1.0) jmpi Lnext\n"+use+"\nLnext:\n        nop\n",3,1,"the way past a jump");
   across(add+"(f1.0) goto (8|M0) Lnext Lnext\n"+use+"\nLnext:\n        nop\n",3,1,"the way past a goto");
   across(add+"(W&f1.0) jmpi Lnext\nLnext:\n"+use,4,1,"a jump to the next line");
-  test_require(scan("Ltop:\n"+use+"\n"+filler(11)+add+"(W&f1.0) jmpi Ltop\n").empty(),"a jump back");
-  test_require(scan(add+"        jmpi Lnext\nLnext:\n"+use).empty(),"a jump that always leaves");
+  // The way of a taken jump. Intel's compiler puts no wait on it, and on the Arc 140T the jump gave the time in a probe
+  // (studio/_opcodes/wait_jump), alone on the GPU. Compiled kernels have thousands of these, so it is shown only when asked.
+  jumped("Ltop:\n"+use+"\n"+filler(11)+add+"(W&f1.0) jmpi Ltop\n",2,14,"a jump back");
+  jumped(add+"        jmpi Lnext\nLnext:\n"+use,4,1,"a jump that always leaves");
+  jumped(add+"        jmpi La\nLa:\n        jmpi Lb\nLb:\n"+use,6,1,"through a second jump");
+  // What a `gather once a chunk` variant of attn_qsa_dual_nvfp4 had before its wait was added by hand.
+  const std::string top="        sync.nop null {$8.dst}\n(W)     cmp (8|M0) (lt)f1.0 null<1>:ud r4.1<0;1,0>:ud r6.0<0;1,0>:ud";
+  const std::string bottom="\n(W)     mov (1|M0) r4.1<1>:d r77.4<0;1,0>:d\n(W)     jmpi L3120\n";
+  jumped("L3120:\n"+top+bottom,3,4,"a counter set before the jump back");
+  test_require(scan("L3120:\n        sync.nop null {A@1}\n"+top+bottom).empty(),"and its fix");
+  jumped("Ltop:\n"+use+"\n"+add+"(f1.0)  while (8|M0) Ltop\n",2,3,"a while");
+  jumped("Ltop:\n"+use+"\n"+add+"(f1.0)  goto.b (8|M0) Ltop Ltop\n",2,3,"a goto back");
+  test_require(scan("Ltop:\n"+use+" {F@1}\n"+add+"(W&f1.0) jmpi Ltop\n").empty(),"a wait behind the label");
+  test_require(scan("Ltop:\n"+use+"\n"+add+filler(11)+"(W&f1.0) jmpi Ltop\n").empty(),"too far before the jump");
   test_require(scan(add+"(W)     send.gtwy (1|M0) null r127 null:0 0x0 0x02000010 {EOT}\nLnext:\n"+use).empty(),"the thread's end");
   test_require(scan(add+"(W&f1.0) jmpi Lnext {A@1}\nLnext:\n"+use).empty(),"a jump that waits");
   // A jump is an instruction of the integer pipe and takes a place in its count (isJEUPipeInstructionXe in IGC).
@@ -96,6 +114,10 @@ int main() {
   const std::string read="        mov (8|M0) r14.0<1>:ud r10.0<1;1,0>:ud";
   test_require(scan(moved+read+" {I@2}").empty() && scan(moved+read+" {I@1}").empty(),"the writer is the second last");
   test_require(scan(moved+read+" {I@3}").size()==1,"and not the third last");
+  // The same count on the way of a taken jump: the writer is the second last behind it.
+  const std::string set="(W)     mov (8|M0) r10.0<1>:ud r20.0<1;1,0>:ud\n(W)     jmpi Lnext\nLnext:\n";
+  jumped(set+read+" {I@3}",4,1,"a distance that skips the writer");
+  test_require(scan(set+read+" {I@2}").empty() && scan(set+read+" {I@1}").empty(),"the writer, or a later one");
   // Overwritten in between: only the later write matters, and it is covered.
   test_require(scan(add+add+use+" {F@1}").empty(),"the later write is covered");
   // The hardware tracks a0: Intel's compiler gives it no wait below Xe2, and shipped kernels read it right after writing it.

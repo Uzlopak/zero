@@ -1,13 +1,35 @@
 #include "check_file.hpp"
+#include "check_baling.hpp"
 #include "check_banks.hpp"
+#include "check_barrier.hpp"
 #include "check_bytes.hpp"
 #include "check_carry.hpp"
+#include "check_chain.hpp"
+#include "check_code.hpp"
+#include "check_cold.hpp"
+#include "check_contention.hpp"
+#include "check_fill.hpp"
 #include "check_forms.hpp"
+#include "check_hoist.hpp"
+#include "check_hints.hpp"
+#include "check_kernel.hpp"
+#include "check_latency.hpp"
+#include "check_lines.hpp"
+#include "check_loops.hpp"
+#include "check_memory.hpp"
+#include "check_merge.hpp"
 #include "check_pairs.hpp"
+#include "check_pitch.hpp"
 #include "check_pointer.hpp"
+#include "check_race.hpp"
+#include "check_shared.hpp"
+#include "check_shuffle.hpp"
+#include "check_speed.hpp"
 #include "check_tokens.hpp"
 #include "check_unset.hpp"
 #include "check_waits.hpp"
+#include "check_widen.hpp"
+#include "check_stall.hpp"
 #include <algorithm>
 #include <array>
 
@@ -17,9 +39,16 @@ struct Rule {
   std::string_view name;
   Result<std::vector<Finding>> (*check)(const AsmProgram&, const AsmInfo&);
 };
-constexpr std::array<Rule,9> kRules{{{"forms",check_forms},{"waits",check_waits},{"pointer",check_pointer},
+constexpr std::array<Rule,51> kRules{{{"forms",check_forms},{"waits",check_waits},{"pointer",check_pointer},
     {"carry",check_carry},{"tokens",check_tokens},{"pairs",check_pairs},{"bytes",check_bytes},
-    {"unset",check_unset},{"banks",check_banks}}};
+    {"unset",check_unset},{"banks",check_banks},
+    {"latency",check_latency},{"fusion",check_fusion},{"serial",check_serial},
+    {"jumps",check_jumps},{"bfn",check_bfn},{"math",check_math},{"indirect",check_indirect},
+    {"lanes",check_lanes},{"slmbank",check_slm_banks},{"atomics",check_atomics},{"merge",check_merge},
+    {"reload",check_reload},{"registers",check_registers},{"spills",check_spills},{"slots",check_slots},
+    {"prefetch",check_prefetch},{"shared",check_shared},{"widen",check_widen},{"unroll",check_unroll},
+    {"barrier",check_barriers},{"edges",check_edges},{"diverge",check_diverge},{"stride",check_stride},
+    {"cache",check_cache},{"exactmath",check_exact_math},{"matrix",check_matrix},{"fence",check_fences},{"skip",check_skip},{"pitch",check_pitch},{"passes",check_passes},{"fill",check_fill},{"tiny",check_tiny},{"baling",check_baling},{"hoist",check_hoist},{"chain",check_chain},{"stall",check_stall},{"race",check_race},{"contention",check_contention},{"lines",check_lines},{"align",check_align},{"cold",check_cold},{"shuffle",check_shuffle}}};
 }
 
 bool asm_rule(std::string_view name) { return std::ranges::contains(kRules,name,&Rule::name); }

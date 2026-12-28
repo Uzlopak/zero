@@ -39,6 +39,6 @@ int main() {
   const auto slow=scan("(W) add (8|M0) r90.0<1>:f r4.0<1;1,0>:f r68.0<1;1,0>:f\n");
   test_require(slow.size()==1 && slow[0].rule=="banks" && slow[0].level==AsmLevel::speed && !failing(slow) &&
       asm_level_name(slow[0].level)=="speed","a bank collision on a plain run");
-  test_require(asm_rule("forms") && asm_rule("banks") && !asm_rule("mark") && !asm_rule(""),"the rules");
+  test_require(asm_rule("forms") && asm_rule("banks") && asm_rule("latency") && asm_rule("fusion") && asm_rule("serial") && asm_rule("lanes") && asm_rule("slots") && !asm_rule("mark") && !asm_rule(""),"the rules");
   return 0;
 }

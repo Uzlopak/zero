@@ -69,6 +69,22 @@ Result<std::vector<Finding>> check_banks(const AsmProgram& program, const AsmInf
     findings.push_back({h.line,"banks",AsmLevel::speed,
         std::format("{}{}: {:.2f} clocks a pass",what,h.loop ? ", in a loop" : "",h.lost/100.0),0,{}});
   }
+  // Integer instructions read the same banks; only the float ones were timed, so these are places to look at.
+  const auto loops=asm_in_loops(program);
+  for (size_t i=0;i<program.code.size();++i) {
+    const auto& in=program.code[i];
+    if (!loops[i] || in.base!="mad" || in.lanes<8) continue;
+    auto access=asm_access(in);
+    if (!access) return failure("line "+std::to_string(in.line)+": "+access.error().message);
+    if (!access->banked || access->unit==AsmUnit::floating) continue;
+    std::vector<uint32_t> regs;
+    for (const auto& source:access->sources)
+      if (!std::ranges::contains(regs,source.first)) regs.push_back(source.first);
+    BankHit hit;
+    if (regs.size()<2 || regs.size()>3 || !lost(regs,hit) || hit.first==hit.second) continue;
+    findings.push_back({in.line,"banks",AsmLevel::report,std::format(
+        "r{} and r{} collide in an integer mad in a loop (the cost was timed for floats)",hit.first,hit.second),0,{}});
+  }
   return findings;
 }
 }

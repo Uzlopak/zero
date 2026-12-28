@@ -1,6 +1,8 @@
 #include "check_banks.hpp"
 #include "check_file.hpp"
 #include "check_input.hpp"
+#include "check_map.hpp"
+#include "check_renamed.hpp"
 #include "check_term.hpp"
 #include <algorithm>
 #include <format>
@@ -10,15 +12,20 @@
 // asm-check [--only RULE,...] [--report] [--view] PATH...   One line for each finding that nobody has marked, or with
 // --view the findings in a terminal viewer. Exit status 0 when no finding is of level error (warnings and speed findings
 // are only printed), 1 when one is, 2 when a file cannot be read or understood.
+// --map and --renamed are no rules: they answer what is asked while registers are renamed by hand.
 namespace zero {
 namespace {
 constexpr std::string_view kUsage="usage: asm-check [--only RULE,...] [--report] [--view] PATH...\n"
+    "       asm-check --map FIRST-LAST PATH\n"
+    "       asm-check --renamed BEFORE PATH\n"
     "  PATH      a kernel folder or a .text.<name>.asm with its .ze_info beside it\n"
     "  RULE      forms waits pointer carry tokens pairs bytes unset banks\n"
     "  --report  also the findings of level report\n"
-    "  --view    show the findings in the file; needs a terminal\n";
+    "  --view    show the findings in the file; needs a terminal\n"
+    "  --map     what each register holds on those lines, and which are free\n"
+    "  --renamed whether every source in PATH has the value it has in BEFORE: only registers and plain movs may differ\n";
 
-struct Options { Selection selection; std::vector<std::string> paths; bool view=false; };
+struct Options { Selection selection; std::vector<std::string> paths; bool view=false; std::string map, before; };
 
 Result<Options> options_of(int argc, char** argv) {
   Options options;
@@ -26,6 +33,8 @@ Result<Options> options_of(int argc, char** argv) {
     const std::string_view word=argv[i];
     if (word=="--report") options.selection.report=true;
     else if (word=="--view") options.view=true;
+    else if (word=="--map" && i+1<argc) options.map=argv[++i];
+    else if (word=="--renamed" && i+1<argc) options.before=argv[++i];
     else if (word=="--only" && i+1<argc) {
       for (std::string_view names=argv[++i];!names.empty();) {
         const size_t comma=std::min(names.find(','),names.size());
@@ -51,6 +60,50 @@ Result<ViewFile> check(const std::string& path, const Selection& selection) {
   return ViewFile{path,{program->lines.begin(),program->lines.end()},std::move(*findings)};
 }
 
+// The one kernel a path names, parsed. `kernel` holds the text the program points into.
+Result<std::string> one_path(const std::string& named) {
+  ZERO_ASSIGN(paths,asm_paths(named));
+  if (paths.size()!=1) return failure(named+": one kernel expected");
+  return paths[0];
+}
+
+Result<bool> map_lines(const Options& options) {
+  const std::string_view range=options.map;
+  const size_t dash=range.find('-');
+  if (dash==range.npos) return failure("--map takes FIRST-LAST");
+  ZERO_ASSIGN(first,parse_number<uint32_t>(range.substr(0,dash),"first line"));
+  ZERO_ASSIGN(last,parse_number<uint32_t>(range.substr(dash+1),"last line"));
+  ZERO_ASSIGN(path,one_path(options.paths[0]));
+  ZERO_ASSIGN(kernel,load_kernel(path));
+  auto program=parse_asm(kernel.text);
+  if (!program) return failure(path+": "+program.error().message);
+  ZERO_ASSIGN(map,register_map(*program,kernel.info.grf,first,last));
+  std::cout<<describe_map(map);
+  return false;
+}
+
+Result<bool> compare_renamed(const Options& options) {
+  ZERO_ASSIGN(old_path,one_path(options.before));
+  ZERO_ASSIGN(path,one_path(options.paths[0]));
+  ZERO_ASSIGN(old_kernel,load_kernel(old_path));
+  ZERO_ASSIGN(kernel,load_kernel(path));
+  auto before=parse_asm(old_kernel.text);
+  if (!before) return failure(old_path+": "+before.error().message);
+  auto after=parse_asm(kernel.text);
+  if (!after) return failure(path+": "+after.error().message);
+  auto report=check_renamed(*before,*after);
+  if (!report) return failure(path+": "+report.error().message);
+  size_t errors=0;
+  for (const auto& f:report->findings) {
+    std::cout<<path<<':'<<f.line<<": "<<f.rule<<": "<<asm_level_name(f.level)<<": "<<f.message<<'\n';
+    errors+=asm_fails(f);
+  }
+  std::cout<<std::format("{}: renamed: {} sources compared with {}, {} lines under other registers, "
+      "plain copies {} before and {} now; {} differ. Waits are not compared: run the rules too.\n",path,report->compared,old_path,report->renamed,
+      report->copies_before,report->copies_after,errors);
+  return errors>0;
+}
+
 // What one file loses to register banks, for the summary that ends a report.
 struct Banks { std::string path; BankReport report; };
 
@@ -63,6 +116,10 @@ void print_banks(std::vector<Banks>& files) {
 
 // Whether a finding fails, over all files.
 Result<bool> run(const Options& options) {
+  if (!options.map.empty() || !options.before.empty()) {
+    if (options.paths.size()!=1) return failure("--map and --renamed take one PATH");
+    return options.map.empty() ? compare_renamed(options) : map_lines(options);
+  }
   bool failed=false;
   std::vector<ViewFile> shown;
   std::vector<Banks> banks;
