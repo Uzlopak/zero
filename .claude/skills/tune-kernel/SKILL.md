@@ -38,10 +38,14 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   The host changes only its group counts before a run, so arguments by value still say 1,024. A kernel takes the live count from its grid, the expert lists or
   the step header (`moe_group` reads `step[1]`). Test it with the arguments of 1,024 and the grid of 24 or 1,016 tokens.
 - Say how much of a token or round the kernel takes. That bounds what tuning can give.
+- Long prompts matter much more than short ones (the user, 2026-12-28): judge a change first at token chunks of 512-1,024, and say when a gain
+  shows only below that.
 - Measure a baseline at the engine's shapes before building anything. `ple_conv_batch`'s old `1g` case favoured `simd16` by 20 %; at 4 tokens it lost.
 - Compare the bytes moved with the memory limit, about 69.5 GB/s. That shows the room left. A kernel that reads and writes the same rows may level
   off lower: a plain `y += x` reached about 52 GB/s, so time such an add at the same shape and take it as the limit.
   Rows that threads share come from the cache, not from memory: keeping them in registers saved `ple_conv_batch` nothing.
+  That limit holds for data larger than the 8 MB L2. Smaller data goes far faster on the engine's list (`hc_pack` 532 GB/s at 192 tokens,
+  bytes over time), so "memory-bound" is no answer there; time it as section 5 says.
 - Moving less data and holding less intermediate memory is always preferred, and so is faster arithmetic that the memory limit hides (the user's
   rule, 2026-12-25). On battery or throttled, arithmetic sets the pace, and the faster kernel then keeps the throughput up. So the limit does not end the work:
   - Look for data that only one later kernel reads, such as the packed copy of `hc_pack` and `moe_hc_pack`, and let that kernel read the source.
@@ -61,9 +65,14 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   - To see whether such traffic is the brake, time a copy without the stores of the partial results.
   - Where threads need nothing from each other, give each one whole chunks. That saves a barrier a chunk.
   - Measure small slices too: the full kernel loses below 32 tokens and the sparse one at a single token, so the engine keeps the old pair there.
-- Below the memory limit, find what sets the pace: time throwaway copies in `build/`, one without the arithmetic and one without the loads (keep
-  every address valid). Read `fpu%` and `stall%` in the counters. A full-looking instruction count proves nothing: `hc_down_prefill` seemed
-  saturated and was stalled 22 % of the time.
+  - Running two kernels in turns over slices of a chunk, so that the reader finds the data in L2, did not pay for `hc_pack` +
+    `hc_down_prefill_long`: at 1,024 tokens, slices of 512 and 256 were 0-8 % slower and of 128 1.3-1.4x slower (`studio/hc_pack/chain/slices.cpp`,
+    which views the same buffers, so no kernel changes).
+- Below the memory limit, find what sets the pace: time throwaway copies, one without the arithmetic and one without the loads (keep
+  every address valid). Write them by hand in `studio/<kernel>/probes/`, which `studio_build.sh` does not build, not in a scratchpad (the user,
+  2026-12-28); the README says what each asked and gave. Read `fpu%` and `stall%` in the counters. A full-looking instruction count proves nothing:
+  `hc_down_prefill` seemed saturated and was stalled 22 % of the time.
+  - A copy without the barrier (results wrong) is the ceiling of any way to replace it: 3-4 % for `hc_pack`.
 - Which memory the weights live in can change a kernel's time, so measure it per kernel. `text_gemm` reads `ZeMemory::host` as fast as device
   memory, which saves a copy; the DiT's kernels were about 4 % slower a step from it (same bits).
 - Time a matrix kernel at the largest token count the engine really uses, not only the usual one. Time that grows faster than the tokens means data read
@@ -554,6 +563,8 @@ Beyond the pitfalls in the docs:
     whole-line stores of `attn_g8` took 1.42x to 1.89x, where setting 1 gave nothing.
     State that is stored once and next read a round later: setting 1 on its stores gave `gdn_prefill`, `gdn_decode` and `gdn_replay` 2-8 % in short
     dispatches (up to 128 tokens) and 0-1 % in long ones. Not a rule: the history of `conv` got 15 % slower at one token.
+    Judge a store setting with the reader behind it: 5 on `hc_pack`'s stores of `x` was 1.10x alone at 512 tokens and 0.95x with
+    `hc_down_prefill_long` (and 2.6-7x slower alone at 8-192 tokens).
   - The order of the grid. Tokens first, so that neighbouring groups share weights, is right for `dense_q5k_prefill`: rows first was up to 27 % slower.
     The other way round can read far less, but only while the data fits the cache: rows first gave `vl_mlp_up_fused` 22 MB of reads instead of 97 MB
     and 1.61x at 1,200 patches, and 0.90x at 4,096. Above that size take passes: rows first inside passes of 32 row blocks (grid `{32, chunks, passes}`)
@@ -589,6 +600,8 @@ Beyond the pitfalls in the docs:
 - A distance and a token in one `{}`: shipped `send` lines carry both, and so do shipped `math` lines with a distance that names no unit
   (`{@2,$3}`). IGA rejected `{A@1,$4}` on `math.inv` and `{A@1,$5.dst}` on a `cmp` ("invalid SWSB"): put `sync.nop null {A@1}` first and give
   the instruction the token alone.
+  - Two tokens on one instruction are refused too; `{@1,$n.dst}` assembles. A wait can sit on any earlier instruction without one, so most
+    `sync.nop` lines of a loop fold away (`hc_pack`'s one-thread probe: 12 to 2 a turn, 2-5 % at 1-8 tokens, nothing at the memory limit).
 - Hand-written code often has `{A@1}` on every instruction, which waits for everything before it. To find such kernels, count it on lines that are
   not a `send`. Then give each instruction only the wait its registers need:
   - Count back to the last instruction in the same unit that wrote a register it reads. A conversion from integer to float counts as float.
@@ -868,6 +881,10 @@ Beyond the pitfalls in the docs:
 
 - Studio timing needs no yes. `zero bench` and `--profile` on the model do: say the GPU is needed alone, wait for the yes, and say when
   it is free again.
+- **Data that fits the L2 (8 MB): time on the engine's plain list, not in the studio.** `ze_studio`'s timed list and `ZeBatch`'s timed run signal a
+  host-scope event after each dispatch, which writes the GPU's caches back; the plain list only has a barrier. `hc_pack` timed 3-5x too long in the
+  studio and no variant looked faster there, while the plain list showed 1.16-1.58x (2026-12-28). `studio/hc_pack/chain/check.cpp` times the plain
+  list and compares bits: copy it for another kernel. A "nothing faster" at small sizes in an older README may deserve a retest.
 - One thing at a time. No build, test run or second model beside a timing, also not in a parallel tool call. If runs overlapped, discard
   the numbers and say so.
 - Other sessions share the GPU. Hold their lock for every GPU run, bit checks of untested kernels included (a hang resets the GPU for everyone),

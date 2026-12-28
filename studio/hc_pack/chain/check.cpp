@@ -10,6 +10,7 @@
 #include "ze/arena.hpp"
 #include "ze/batch.hpp"
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -42,11 +43,18 @@ int main(int argc,char** argv) {
   };
   std::vector<Kernel> kernels;
   for (int a=5;a<argc;++a) {
-    auto module=test_value(ZeModule::load(c,argv[a]));
+    // KERNEL.bin@N takes a work group of N lanes instead of 128.
+    std::string path=argv[a];
+    uint32_t group=128;
+    if (const auto at=path.rfind('@'); at!=std::string::npos) {
+      std::from_chars(path.data()+at+1,path.data()+path.size(),group);
+      path.resize(at);
+    }
+    auto module=test_value(ZeModule::load(c,path));
     auto kernel=test_value(module.kernel("hc_pack"));
     auto batch=test_value(ZeBatch::create(c,calls));
     for (uint32_t i=0;i<calls;++i)
-      test_ok(batch.add("hc_pack",kernel,{m*4,1,1},{128,1,1},
+      test_ok(batch.add("hc_pack",kernel,{m*4,1,1},{group,1,1},
           {x,w,packed,norms,block,low,ZeArg::f32(1e-6f),ZeArg::u32(combine)}));
     test_ok(batch.prepare());
     kernels.push_back({argv[a],std::move(module),std::move(kernel),std::move(batch),{},{},{}});

@@ -104,68 +104,127 @@ All four cases `same` in three rounds, 544 of 544 tests. Time against the old ke
 combine, three processes of 30 runs): 25 and 25 us, 56-58 and 55-60 us, 1.87-1.88 and 1.86-1.87 ms, no difference. Not soaked in the
 model.
 
-## Tuning again (2026-12-28): nothing shipped
+## Whole lines per message (2026-12-28): shipped
 
-`asm-check --report` lists only register bank collisions, all outside loops: r10 with r11 and r12 with r13 (the gate), and the 16 `mad`s that add the
-block (`r48+i` with `r80+i`).
+**Time this kernel on the engine's list, not on the studio's.** `ze_studio` (and `ZeBatch`'s timed run) signals a host-scope event after each
+dispatch, which writes the GPU's caches back. The engine's plain list only has a barrier, so `x` stays in the L2. The studio's times of sizes
+that fit the L2 are 3 to 5 times too long, and ranked nothing: an earlier round today found "nothing faster" on them. `chain/check.cpp` times
+the plain list and compares `x` and the norms (`check TOKENS COMBINE CALLS ROUNDS KERNEL.bin...`; its build line is at its top).
 
-### Shipped kernel
+### What shipped
 
-One call from idle (`ze_studio`, 30 runs) and calls back to back (`bench/chain-*.yaml`, warm buffers), in us:
+`whole-lines-combine-banks`; the kernel before it is `half-lines`. When combining, lane `k` reads and writes 32 bytes at 32-byte pitch, so each
+message moves whole 64-byte lines (before: 32 bytes of each of eight lines). The sum of squares then picks its chains by lane parity, in the old
+order of additions. When only packing, the old layout stays. Registers of the block and the gate are renamed (banks).
 
-| tokens | combine, from idle | combine, back to back | plain, from idle | plain, back to back |
-|---:|---:|---:|---:|---:|
-| 2 | 26 | 6 | 20 | 4 |
-| 8 | 43 | 13 | 30 | 7 |
-| 32 | 103 | 40 | 62 | 18 |
-| 64 | 120 | 73 | 42 | 33 |
-| 128 | 211 | 139 | 73 | 63 |
-| 256 | 293 | | 135 | |
-| 512 | 560 | | 258 | |
-| 1,024 | 1,095 | | 507 | |
+us a call, plain list, means of 4 runs:
 
-With combine at 1,024 tokens it moves about 72 MB (`x` read and written, the block read once from memory): 66 GB/s.
+| tokens | 1 | 8 | 32 | 64 | 128 | 192 | 512 | 1,024 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `half-lines`, combine | 2.93 | 4.47 | 10.04 | 16.27 | 27.52 | 41.98 | 542 | 1,072 |
+| shipped, combine | 2.95 | 3.85 | 7.33 | 11.61 | 18.74 | 26.60 | 544 | 1,072 |
 
-### What sets the pace
+Without combine it is level at every size (0.98-1.01x). From about 256 tokens memory sets the pace and nothing changes.
 
-Copies in `probes/` with a part taken out. Their results are wrong, so they are not in `variants/`. To time one, copy its folder under `build/`, run
-`ocloc asm -file hc_pack.bin -dump COPY -device arl-h`, put the `.bin` into `DIR/hc_pack/<name>/` and pass `--variants DIR`. ms:
+Same bits: all four `tests/` cases three times, and `chain/check.cpp` at 1, 2, 7, 8, 64, 128 and 1,024 tokens, both forms. A copy with two adds
+swapped `differs` from 8 tokens up, so the check sees the order. `ctest` 593 of 593. `--boundary 1` passes, comparing the kernel with itself.
 
-| copy | 64 tokens, back to back | 128, back to back | 1,024 |
-|---|---:|---:|---:|
-| shipped | 0.074 | 0.141 | 1.090 |
-| `no-stores` (no write of `x`) | 0.042 | 0.080 | 0.622 |
-| `one-address` (every load and store of `x` and the block at one place) | 0.051 | 0.111 | 0.960 |
-| `one-address-no-stores` | 0.008 | 0.011 | 0.163 |
-| `exit-at-once` | 0.003 | 0.004 | 0.017 |
+### Tried and not taken
 
-The memory traffic sets the pace; thread start and arithmetic are a small part. `one-address` has all threads store to the same lines, which is
-slow by itself, so it says little about the loads.
-
-### Variants: same bits, none faster
-
-Each ran alone first, then all four `tests/` cases three times: `same` throughout.
-
-| variant | what |
+| variant or probe | result |
 |---|---|
-| `banks` | block loaded into r64, low into r9, copies of the gate in r8-r10: one collision left (r12, r13) |
-| `stores-l1-streaming` | residual stores with cache setting 6 |
-| `stores-l1-through` | setting 4 |
-| `stores-l1-uncached` | setting 2 |
-| `loads-l1-uncached` | the loads of `x` and the block with setting 2 |
+| `whole-line-stores(-mov16)`: whole lines for the stores only | 1.2-1.37x from 32 to 192 tokens; whole-line loads add about 10 % |
+| `whole-lines(-banks)`: the new layout without combine too | without combine 7-14 % faster at 32-192 tokens, about 1 % slower at 512 and 1,024 |
+| compaction (assembled with `igacompact`) | a few percent at 128-192, but uncompacted copies shifted by 64 and 192 bytes gained the same |
+| `probes/block-*`, `probes/whole-line-block-loads`: transposed block messages | no better than whole-line gathers and scatters |
+| `*-l1-*` cache settings, both bases | nothing; loads uncached in L1 slower |
+| `probes/no-barrier` (wrong norms) | 3-4 % at 1-32 tokens, 0-2 % above: the ceiling of any replacement |
+| `slm_size` | already 64 bytes, the 16 sums |
+| `probes/eight-threads`: 8 threads, two pieces of 128 channels each | 0.97x at 1-2 tokens, 1.03-1.08x at 8-64, level from 128 |
+| `probes/one-thread`: one thread a stream, 16 pieces in a loop, no SLM, no barrier | 0.6-0.75x at 1-8, 1.10-1.20x at 32-192, 1.04x at 256, 0.96x at 512-1,024 |
 
-Medians in ms, range of three runs, with an unchanged copy first and last (`long-1024`, `chain-*` with its stages 2-8):
+`eight-threads` and `one-thread` give the shipped bits with combine (1 to 1,024 tokens); they are probes because they have no path without
+combine. Both take another work group (`check.cpp`: `KERNEL.bin@64`, `@8`). The engine records prompts once for any token count, so picking
+`one-thread` for 32-256 tokens only would need both in the list with one group count set to 0.
 
-| case | shipped and copies | `loads-l1-uncached` | the other four |
-|---|---:|---:|---:|
-| 8 tokens | 0.013 | 0.014 | 0.013 |
-| 32 tokens | 0.041 | 0.042 | 0.040-0.041 |
-| 64 tokens | 0.074-0.075 | 0.076-0.077 | 0.074-0.075 |
-| 128 tokens | 0.141-0.142 | 0.143-0.144 | 0.141-0.142 |
-| 1,024 tokens | 1.086-1.098 | 1.089-1.096 | 1.084-1.101 |
+### `one-thread`, further (with a pasted review)
+
+Combine only, plain list, us a call, means of 3 runs. The folded and fusion copies give the shipped bits (1, 2, 7, 8, 64, 128, 1,024 tokens).
+
+| tokens | 1 | 8 | 32 | 64 | 128 | 192 | 256 | 512 | 1,024 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| shipped | 2.94 | 3.43 | 6.83 | 10.94 | 18.79 | 26.39 | 241 | 532 | 1,062 |
+| `one-thread` | 4.79 | 4.52 | 5.92 | 9.63 | 16.70 | 23.09 | 232 | 549 | 1,103 |
+| `one-thread-folded-waits` | 4.69 | 4.42 | 5.93 | 9.55 | 16.41 | 23.57 | 232 | 548 | 1,104 |
+| `one-thread-folded-scalar` | 4.53 | 4.34 | 5.94 | 9.55 | 16.41 | 24.03 | 232 | 549 | 1,104 |
+| `one-thread-no-fusion` | 4.78 | 4.34 | 5.90 | 9.62 | 16.83 | 24.49 | 241 | 551 | 1,107 |
+
+(The folded copies read 2-4 % slower than `one-thread` at 192 tokens; not followed up.)
+
+| claim of the review | outcome |
+|---|---|
+| 12 `sync.nop` a turn can go onto instructions | the count is right; an instruction takes one token and no `A@1` beside it, so its snippet does not assemble. Folded to 2 a turn: `folded-waits` |
+| add subregisters directly, without the `mov`s | wrong for 4 and 2 lanes: `one-thread-direct-regions` differs at every size (`asm-check` `forms`). The one-lane add is legal: `folded-scalar` |
+| move set A's reduction behind set B's loads | they are the first instructions of a turn already |
+| SIMD16 doubles the ALU rate | wrong on this chip: the units are 8 lanes wide. Two sets of 16 lanes would not fit 128 registers either |
+| the inline data makes the `send.dc0` unnecessary | the arguments the kernel uses sit at bytes 48-91, and 32 bytes are inline |
+| end the thread with the last store | the assembler takes it; not run, as it risks a hang to save one message a thread |
+
+256 registers (`.ze_info` only): no change.
+
+**Why it stays 4 % behind on long prompts is open.** It moves the same bytes to and from memory as the shipped kernel (counters at 1,024 tokens),
+at 73 % occupancy against 81 %. The ratio is 0.96-0.97 at every size from 512 to 4,096 tokens, so it is not the drain at the end of a dispatch.
+
+### A second review: one store a norm (shipped, no measurable gain)
+
+The shipped kernel is now `one-norm-store`: subgroups 0 and 1 still both sum the part totals, as they run fused, but only subgroup 0 stores the
+norm (`(W&f0.1) send.ugm`). It was stored twice with the same value. Level with `whole-lines-combine-banks`, the kernel before it, over 10
+processes each: 0.996-1.008x at 2, 8, 16, 64 and 128 tokens. Same bits: the four `tests/` cases three times, and `chain/check.cpp` at 1, 2, 7, 8,
+64, 128 and 1,024 tokens, both forms. `ctest` 593 of 593.
+
+| claim of the review | outcome |
+|---|---|
+| `sync.allwr` before the adds stalls every pipe; put tokens on the `mad`s | it waits for messages only. `mad-token-waits`: same bits, nothing measurable |
+| the waits before `Lpack` hold the sum of squares for nothing | true of the `sync.allrd` (stores reading `x`), not of the `allwr`. `sums-while-storing`: 1.04x at 8 and 16 tokens in 10 of 10 processes, 0.986x at 64 in 8 of 10; level from 128. Not shipped for the loss at 64, cause unknown |
+| add the 16 part totals as a tree | changes the order of addition, so the bits; its regions also read other lanes (`asm-check` `forms`) |
+| one `math.exp` is exact enough for the gate | a numerics change: the extra steps keep the rounding error of `x * log2(e)`, and `math.exp` is off by up to 2.12 ulp. Not built |
+| subgroup 1 stores the norm a second time | true: `one-norm-store` |
+
+### A third review: nothing shipped
+
+Against `one-norm-store`, plain list, 12 processes each in rotating order, both forms; all three give the shipped bits (1, 2, 7, 8, 64, 128,
+1,024 tokens). The plain form of `stores-cache-5` is unchanged code and differed by up to 2 %, so read that as the noise.
+
+| claim of the review | outcome |
+|---|---|
+| put `{$2.dst}` on the `mad` of r48 and `{$5.dst}` on the next one | a race: the first `mad` reads r64, which is `$5`'s. `asm-check` `tokens` reports it; not run. `one-thread-folded-waits` is the safe form |
+| `sync.allwr` at `Lpack` waits for the stores; tokens on two `mul`s | `mul-token-waits`: level (0.98-1.00x combine) |
+| add `r108.4`, `r108.2`, `r108.1` directly | wrong for the first two (`one-thread-direct-regions`). The last is legal: `scalar-last-add`, one instruction a thread, level |
+| the stores of `x` use cache setting 2; try 5 and 6 | they use 0. 6 was tried. 5 (`stores-cache-5`) was not, see below |
+
+`stores-cache-5`, combine, `hc_pack` alone: 1.10x at 512 tokens and 1.02x at 1,024, but 0.39x at 8, 0.18x at 64 and 0.15x at 192. It presumably
+writes past the L2. With `hc_down_prefill_long` after it (`PACK=FILE chain/slices.cpp`, same outputs), the pair:
+
+| tokens | 128 | 192 | 256 | 512 | 768 | 1,024 |
+|---|---:|---:|---:|---:|---:|---:|
+| shipped / cache 5 | 1.01 | 0.89 | 0.86 | 0.95 | 0.99 | 0.99 |
+
+Probes give wrong results and only show a time; they are not in `variants/`. To time one, copy its folder under `build/`, run
+`ocloc asm -file hc_pack.bin -dump COPY -device arl-h` and give the `.bin` to `chain/check.cpp`.
 
 ### What is left
 
-Only moving less data. After the combine, `hc_down_prefill` or `hc_down_prefill_long` reads `x` again at once. A down kernel that did the
-addition and the norms itself would save that read: 32 MB per 1,024 tokens in each layer, about 0.46 ms at 69.5 GB/s. That is arithmetic, not
-measured, and not built. `x` still has to be written, as `hc_up_mix_*` reads it.
+At the memory limit, only moving less data. After the combine, `hc_down_prefill` or `hc_down_prefill_long` reads `x` again at once: 32 MB per
+1,024 tokens in each layer, about 0.46 ms at 69.5 GB/s.
+
+A down kernel that took over the addition and the norms is not a plain move. `hc_down_prefill_long` multiplies every input by its stream's norm
+while converting it, before the matrix product, so it would need a stream's norm before its first chunk of 256 channels. That means reading the
+stream twice, or applying the norm later, which changes the rounding (not allowed without the user's word). Not built.
+
+**Slices** (`chain/slices.cpp`: pack and down in turns over slices of a chunk, so that down finds `x` in the L2; same bits, plain list, two runs):
+
+| slice of 1,024 tokens | whole | 512 | 256 | 128 | 64 | 32 |
+|---|---:|---:|---:|---:|---:|---:|
+| us | 1,866-1,934 | 1,998-2,008 | 1,975-2,016 | 2,572-2,609 | 4,028-4,060 | 6,935-7,165 |
+
+At 512 tokens: whole 1,030 us, 256 999, 128 1,343, 64 2,141. No gain at any size.
