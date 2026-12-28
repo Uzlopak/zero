@@ -38,58 +38,63 @@ Lpair:
 (W)     and (1|M0)    (ne)f0.1   null<1>:ud    r1.2<0;1,0>:ud    2:ud
 (W&f0.1) jmpi Lsilu {A@1}
 Lplain:
-// The addresses need no data, so they are worked out while the loads are on their way.
+// The addresses need no data. They are integer work, and stand in the gaps of the float chain that finds r72.0, r72.1
+// = peak |v| of each row: with SiLU the loads are done before this, and a block in front of the chain would delay it.
+// The chain's last four lanes of each row go by scalars: two steps, not three.
 // r77: the scale word of row a, words[block * m + token]; row b's follows it
-(W)     mul (1|M0)               r77.0<1>:d    r1.0<0;1,0>:d     r3.12<0;1,0>:uw      {A@1}
-(W)     add (1|M0)               r77.0<1>:d    r77.0<0;1,0>:d    r3.5<0;1,0>:d        {Compacted,I@1}
-(W)     shl (1|M0)               r77.0<1>:d    r77.0<0;1,0>:d    2:w                  {Compacted,I@1}
 // r85, r86: the tile of the two rows, words[m * blocks + ((token / 8) * blocks + block) * 128 + (token % 8) * 8], and
 // its low bytes 64 words further on
-(W)     shr (1|M0)               r84.0<1>:ud   r3.5<0;1,0>:ud    3:ud                 {Compacted,A@1}
-(W)     and (1|M0)               r84.1<1>:ud   r3.5<0;1,0>:ud    7:ud
-(W)     mul (1|M0)               r84.0<1>:d    r84.0<0;1,0>:d    r3.4<0;1,0>:uw       {I@2}
-(W)     mul (1|M0)               r84.2<1>:d    r1.0<0;1,0>:d     r3.4<0;1,0>:uw
-(W)     add (1|M0)               r84.0<1>:d    r84.0<0;1,0>:d    r3.6<0;1,0>:d        {Compacted,I@2}
-(W)     shl (1|M0)               r84.1<1>:d    r84.1<0;1,0>:d    3:w                  {Compacted}
-(W)     shl (1|M0)               r84.0<1>:d    r84.0<0;1,0>:d    7:w                  {Compacted,I@2}
-(W)     add3 (1|M0)              r84.0<1>:d    r84.0<0;0>:d      r84.1<0;0>:d      r84.2<0>:d   {I@1}
-(W)     shl (1|M0)               r85.0<1>:d    r84.0<0;1,0>:d    2:w                  {Compacted,I@1}
-(W)     add (1|M0)               r86.0<1>:d    r85.0<0;1,0>:d    256:w                {Compacted,I@1}
-// r72.0, r72.1 = peak |v| of each row
-        sel (8|M0)    (ge)f0.0   acc0.0<1>:f   (abs)r10.0<1;1,0>:f  (abs)r11.0<1;1,0>:f  {Compacted,$1.dst}
-        sel (8|M0)    (ge)f0.0   acc1.0<1>:f   (abs)r12.0<1;1,0>:f  (abs)r13.0<1;1,0>:f  {Compacted}
+// Each sel reads two registers of different banks: r10 and r11 share one. The tree keeps the first and the last value
+// where they were, so that also a block of NaNs gives the same payload.
+        sel (8|M0)    (ge)f0.0   acc0.0<1>:f   (abs)r10.0<1;1,0>:f  (abs)r12.0<1;1,0>:f  {Compacted,$1.dst}
+        sel (8|M0)    (ge)f0.0   acc1.0<1>:f   (abs)r11.0<1;1,0>:f  (abs)r13.0<1;1,0>:f  {Compacted}
+(W)     mul (1|M0)               r77.0<1>:d    r1.0<0;1,0>:d     r3.12<0;1,0>:uw      {A@1}
+(W)     shr (1|M0)               r84.0<1>:ud   r3.5<0;1,0>:ud    3:ud                 {Compacted}
         sel (8|M0)    (ge)f0.0   r66.0<1>:f    acc0.0<1;1,0>:f      acc1.0<1;1,0>:f      {F@1}
-        sel (8|M0)    (ge)f0.0   acc0.0<1>:f   (abs)r14.0<1;1,0>:f  (abs)r15.0<1;1,0>:f  {Compacted,$2.dst}
-        sel (8|M0)    (ge)f0.0   acc1.0<1>:f   (abs)r16.0<1;1,0>:f  (abs)r17.0<1;1,0>:f  {Compacted}
+        sel (8|M0)    (ge)f0.0   acc0.0<1>:f   (abs)r14.0<1;1,0>:f  (abs)r16.0<1;1,0>:f  {Compacted,$2.dst}
+        sel (8|M0)    (ge)f0.0   acc1.0<1>:f   (abs)r15.0<1;1,0>:f  (abs)r17.0<1;1,0>:f  {Compacted}
+(W)     and (1|M0)               r84.1<1>:ud   r3.5<0;1,0>:ud    7:ud
+(W)     add (1|M0)               r77.0<1>:d    r77.0<0;1,0>:d    r3.5<0;1,0>:d        {Compacted,I@3}
         sel (8|M0)    (ge)f0.0   r67.0<1>:f    acc0.0<1;1,0>:f      acc1.0<1;1,0>:f      {F@1}
+(W)     mul (1|M0)               r84.2<1>:d    r1.0<0;1,0>:d     r3.4<0;1,0>:uw
+(W)     mul (1|M0)               r84.0<1>:d    r84.0<0;1,0>:d    r3.4<0;1,0>:uw       {I@4}
 (W)     mov (4|M0)               r68.0<1>:ud   r66.4<1;1,0>:ud                          {F@4}
+(W)     shl (1|M0)               r77.0<1>:d    r77.0<0;1,0>:d    2:w                  {Compacted,I@4}
 (W)     mov (4|M0)               r69.0<1>:ud   r67.4<1;1,0>:ud                          {F@1}
-(W)     sel (4|M0)    (ge)f0.0   r68.0<1>:f    r66.0<1;1,0>:f    r68.0<1;1,0>:f       {I@2}
-(W)     sel (4|M0)    (ge)f0.0   r69.0<1>:f    r67.0<1;1,0>:f    r69.0<1;1,0>:f       {I@1}
-(W)     mov (2|M0)               r70.0<1>:ud   r68.2<1;1,0>:ud                          {F@2}
-(W)     mov (2|M0)               r71.0<1>:ud   r69.2<1;1,0>:ud                          {F@1}
-(W)     sel (2|M0)    (ge)f0.0   r68.0<1>:f    r68.0<1;1,0>:f    r70.0<1;1,0>:f       {I@2}
-(W)     sel (2|M0)    (ge)f0.0   r69.0<1>:f    r69.0<1;1,0>:f    r71.0<1;1,0>:f       {I@1}
-(W)     sel (1|M0)    (ge)f0.0   r72.0<1>:f    r68.0<0;1,0>:f    r68.1<0;1,0>:f       {F@2}
-(W)     sel (1|M0)    (ge)f0.0   r72.1<1>:f    r69.0<0;1,0>:f    r69.1<0;1,0>:f       {F@2}
+(W)     add (1|M0)               r84.0<1>:d    r84.0<0;1,0>:d    r3.6<0;1,0>:d        {Compacted,I@4}
+(W)     sel (4|M0)    (ge)f0.0   r68.0<1>:f    r66.0<1;1,0>:f    r68.0<1;1,0>:f       {I@4}
+(W)     shl (1|M0)               r84.1<1>:d    r84.1<0;1,0>:d    3:w                  {Compacted,I@7}
+(W)     sel (4|M0)    (ge)f0.0   r69.0<1>:f    r67.0<1;1,0>:f    r69.0<1;1,0>:f       {I@3}
+(W)     shl (1|M0)               r84.0<1>:d    r84.0<0;1,0>:d    7:w                  {Compacted,I@2}
+(W)     sel (1|M0)    (ge)f0.0   r70.0<1>:f    r68.0<0;1,0>:f    r68.1<0;1,0>:f       {F@2}
+(W)     add3 (1|M0)              r84.0<1>:d    r84.0<0;0>:d      r84.1<0;0>:d      r84.2<0>:d   {I@1}
+(W)     sel (1|M0)    (ge)f0.0   r71.0<1>:f    r69.0<0;1,0>:f    r69.1<0;1,0>:f       {F@2}
+(W)     sel (1|M0)    (ge)f0.0   r70.1<1>:f    r68.2<0;1,0>:f    r68.3<0;1,0>:f       {F@4}
+(W)     shl (1|M0)               r85.0<1>:d    r84.0<0;1,0>:d    2:w                  {Compacted,I@1}
+(W)     sel (1|M0)    (ge)f0.0   r71.1<1>:f    r69.2<0;1,0>:f    r69.3<0;1,0>:f       {F@4}
+(W)     add (1|M0)               r86.0<1>:d    r85.0<0;1,0>:d    256:w                {Compacted,I@1}
+(W)     sel (1|M0)    (ge)f0.0   r72.0<1>:f    r70.0<0;1,0>:f    r70.1<0;1,0>:f       {F@2}
+(W)     sel (1|M0)    (ge)f0.0   r72.1<1>:f    r71.0<0;1,0>:f    r71.1<0;1,0>:f       {F@2}
 // a row past the last one has peak 0, so every value of it quantizes to 0
 (W&~f1.1) mov (1|M0)             r72.1<1>:f    0.0:f                                  {F@1}
         sync.nop                             null                             {Compacted,A@1}
-// r75.0, r75.1 = 32767 / peak of each row, 0 for a zero block; r76.0, r76.1 = the scale words
+// r87.0, r87.1 = 32767 / peak of each row, 0 for a zero block; r76.0, r76.1 = the scale words.
+// r87 shares no bank with r10-r17, which the scaling below reads beside it.
 (W)     math.inv (8|M0)          r73.0<1>:f    r72.0<1;1,0>:f                   {$9}
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:f     r72.0<1;1,0>:f    0.0:f
-(W)     mul (8|M0)               r74.0<1>:f    r73.0<1;1,0>:f    32767.0:f               {$9.dst}
-(W&f0.1) sel (8|M0)              r75.0<1>:f    r74.0<1;1,0>:f    0.0:f               {F@1}
 (W)     mul (8|M0)               r76.0<1>:f    r72.0<1;1,0>:f    3.051851e-05:f
-        mul (8|M0)               r40.0<1>:f    r10.0<1;1,0>:f    r75.0<0;1,0>:f    {F@2}
-        mul (8|M0)               r41.0<1>:f    r11.0<1;1,0>:f    r75.0<0;1,0>:f   {Compacted}
-        mul (8|M0)               r42.0<1>:f    r12.0<1;1,0>:f    r75.0<0;1,0>:f   {Compacted}
-        mul (8|M0)               r43.0<1>:f    r13.0<1;1,0>:f    r75.0<0;1,0>:f   {Compacted}
-        mul (8|M0)               r44.0<1>:f    r14.0<1;1,0>:f    r75.1<0;1,0>:f   {Compacted}
-        mul (8|M0)               r45.0<1>:f    r15.0<1;1,0>:f    r75.1<0;1,0>:f   {Compacted}
-        mul (8|M0)               r46.0<1>:f    r16.0<1;1,0>:f    r75.1<0;1,0>:f   {Compacted}
-        mul (8|M0)               r47.0<1>:f    r17.0<1;1,0>:f    r75.1<0;1,0>:f   {Compacted}
-(W)     mov (1|M0)               a0.0<1>:ud    r1.5<0;1,0>:ud                         {A@1}
+(W)     mov (8|M0)               r87.0<1>:f    0.0:f
+// The stores' surface. The loads through a0 are done: the chain above waited for both.
+(W)     mov (1|M0)               a0.0<1>:ud    r1.5<0;1,0>:ud
+(W&f0.1) mul (8|M0)              r87.0<1>:f    r73.0<1;1,0>:f    32767.0:f               {$9.dst}
+        mul (8|M0)               r40.0<1>:f    r10.0<1;1,0>:f    r87.0<0;1,0>:f    {F@1}
+        mul (8|M0)               r41.0<1>:f    r11.0<1;1,0>:f    r87.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               r42.0<1>:f    r12.0<1;1,0>:f    r87.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               r43.0<1>:f    r13.0<1;1,0>:f    r87.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               r44.0<1>:f    r14.0<1;1,0>:f    r87.1<0;1,0>:f   {Compacted}
+        mul (8|M0)               r45.0<1>:f    r15.0<1;1,0>:f    r87.1<0;1,0>:f   {Compacted}
+        mul (8|M0)               r46.0<1>:f    r16.0<1;1,0>:f    r87.1<0;1,0>:f   {Compacted}
+        mul (8|M0)               r47.0<1>:f    r17.0<1;1,0>:f    r87.1<0;1,0>:f   {Compacted}
 // r76.0, r76.1 are the two scale words; with no row b (f1.1) only the first is stored
 (f1.1)  send.ugm (1|M0)          null     r77     r76:1   a0.0        0x22009504           {ExBSO,A@1,$11} // wr:1+1, rd:0; store.ugm.d32x2t.a32.bss[a0.0]
 (~f1.1) send.ugm (1|M0)          null     r77     r76:1   a0.0        0x22008504           {ExBSO,A@1,$10} // wr:1+1, rd:0; store.ugm.d32x1t.a32.bss[a0.0]
