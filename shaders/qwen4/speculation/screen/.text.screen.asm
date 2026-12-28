@@ -150,7 +150,7 @@ L2048:
 L2064:
         shl (8|M0)               r82.0<1>:d    r11.0<1;1,0>:d    2:w               {Compacted}
         shr (8|M0)               r83.0<1>:ud   r11.0<1;1,0>:ud   30:w              
-        addc (8|M0)              r84.0<1>:ud   r82.0<1;1,0>:ud   r4.6<0;1,0>:ud   {AccWrEn,Compacted,A@2}
+        addc (8|M0)              r84.0<1>:ud   r82.0<1;1,0>:ud   r4.6<0;1,0>:ud   {AccWrEn,Compacted,A@1}
         mov (8|M0)               r88.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
         add3 (8|M0)              r85.1<2>:ud   r88.0<1;0>:ud     r83.0<1;0>:ud     r4.7<0>:ud       {I@1}
         mov (8|M0)               r85.0<2>:d    r84.0<1;1,0>:d                  

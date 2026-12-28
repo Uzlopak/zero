@@ -1,0 +1,142 @@
+#include "check_forms.hpp"
+#include "check_forms_units.hpp"
+#include <algorithm>
+#include <array>
+
+namespace zero {
+namespace {
+bool quad(std::string_view type) { return type=="q" || type=="uq"; }
+bool dword(std::string_view type) { return type=="d" || type=="ud"; }
+bool word(std::string_view type) { return type=="w" || type=="uw"; }
+bool byte(std::string_view type) { return type=="b" || type=="ub"; }
+bool integer32(std::string_view type) { return dword(type) || quad(type); }
+// The elements between two lanes of a source or destination; 0 for a scalar.
+uint32_t stride(const AsmOperand& operand, uint32_t lanes) {
+  const auto elements=asm_region_elements(operand.region,lanes,false);
+  return lanes>1 && elements ? (*elements)[1] : 0;
+}
+bool packed(const AsmOperand& operand, uint32_t lanes) { return stride(operand,lanes)==1; }
+// `r[a0.n]<w,h>`: every lane takes its own pointer.
+bool per_lane_pointer(const AsmOperand& operand) {
+  return operand.indirect && operand.region.find(',')!=std::string_view::npos && operand.region.find(';')==std::string_view::npos;
+}
+
+// Regions that assemble and that the GPU reads another way (studio/_opcodes/README.md).
+std::string_view region(const AsmInstruction& in) {
+  const auto& ops=in.operands;
+  if (ops.size()<2) return {};
+  const auto sources=std::ranges::subrange(ops.begin()+1,ops.end());
+  if (in.base=="add" && ops.size()==3 && byte(ops[2].type) && stride(ops[2],in.lanes))
+    return "an add reads a byte second source as words";
+  // To a float, an integer source is read at the destination's stride, so only a lane a dword is right.
+  if (ops[0].type=="f" || ops[0].type=="hf")
+    for (const auto& source:sources)
+      if (source.file==AsmFile::grf && !source.indirect && (word(source.type) || byte(source.type)) && stride(source,in.lanes)) {
+        const uint32_t size=asm_type_bytes(source.type);
+        if (stride(source,in.lanes)*size!=4 || (ops[0].type=="hf" && source.sub*size%4))
+          return "an integer source of a float is read a lane a dword: take it from a dword";
+      }
+  if ((ops[0].type=="f" || ops[0].type=="hf") && std::ranges::any_of(sources,per_lane_pointer))
+    return "a float read through a pointer for each lane gives wrong values: use :ud";
+  if (in.base=="add" && std::ranges::any_of(ops,[](const AsmOperand& o) { return o.type=="f" && o.region=="2;1,0"; }))
+    return "a float add from a source of stride 2 reads wrong data";
+  if ((ops[0].type=="f" || ops[0].type=="hf") && ops[0].file==AsmFile::grf && !ops[0].sub)
+    for (const auto& source:sources)
+      if (source.file==AsmFile::grf && !source.indirect && source.type==ops[0].type && stride(source,in.lanes) &&
+          (source.sub==2 || source.sub==4))
+        return "a float instruction writing .0 reads a source at .2 or .4 from .0: move it down with an integer mov";
+  return {};
+}
+
+// What a `mov` does not do with 16-bit floats: only `:f` converts, and a shuffle of words does not happen.
+std::string_view conversion(const AsmInstruction& in) {
+  const auto &to=in.operands[0], &from=in.operands[1];
+  if (from.type=="bf" && (to.type=="hf" || dword(to.type))) return "a mov from :bf to :hf or :d copies raw bits: convert through :f";
+  if (to.type=="bf" && (from.type=="hf" || dword(from.type))) return "a mov from :hf or :d to :bf gives garbage: convert through :f";
+  if ((from.type=="hf" || from.type=="bf") && from.region=="1;8,2")
+    return "a word shuffle of 16-bit floats leaves the register unchanged: move them as :uw";
+  return {};
+}
+
+// Why the form of one instruction is wrong, or nothing.
+std::string_view wrong(const AsmInstruction& in) {
+  const auto& ops=in.operands;
+  const auto base=in.base;
+  if (base=="send" || base=="sendc") return wrong_send(in);
+  if (base=="dpas" || base=="dpasw") return wrong_dpas(in);
+  if (in.opcode=="sync.host") return "sync.host hangs";
+  if (base=="brd" || base=="brc" || base=="halt") return "leaves lanes off that no join brings back: use goto and join";
+  if (base=="sync" || base=="jmpi" || base=="goto" || base=="join") return {};
+  if (std::ranges::any_of(ops,[](const AsmOperand& o) { return quad(o.type); }))
+    return "a 64-bit register instruction resets the GPU";
+  if (base=="mul" && ops.size()==3 && integer32(ops[1].type) && integer32(ops[2].type))
+    return "a mul of two 32-bit sources resets the GPU";
+  if (base=="mac" && ops.size()==3 && dword(ops[2].type)) return "a mac takes 17 bits of a dword second source";
+  if (base=="dp4a" && std::ranges::any_of(ops,[](const AsmOperand& o) { return byte(o.type); }))
+    return "dp4a takes :d or :ud operands; with bytes it computes something else";
+  if (base=="mad" && ops.size()==4) {
+    if (ops[3].type=="bf") return "a :bf third source of mad is not read";
+    if (word(ops[3].type) && !word(ops[1].type) && packed(ops[3],in.lanes))
+      return "a packed word as the third source of an integer mad is not read";
+    const bool single=std::ranges::any_of(ops,[](const AsmOperand& o) { return o.type=="f"; });
+    for (size_t i=1;i<4;++i)
+      if (single && ops[i].type=="hf" && packed(ops[i],in.lanes)) return "a packed :hf source beside :f is not read";
+    if (ops[0].type=="hf" && std::ranges::any_of(ops,[](const AsmOperand& o) { return o.type=="f"; }))
+      return "a mad with an :hf result from :f sources is wrong";
+    const auto source=[&](std::string_view type) { return ops[1].type==type || ops[2].type==type || ops[3].type==type; };
+    if (source("hf") && source("bf")) return "a mad with an :hf and a :bf source is wrong";
+  }
+  if (base=="mov" && ops.size()==2) {
+    if (const auto reason=conversion(in);!reason.empty()) return reason;
+    if (ops[1].type=="bf" && ops[1].region=="2;1,0") return "a mov from :bf<2;1,0> copies the whole dword";
+    if (in.lanes>=16 && ops[1].type=="f" && (ops[0].type=="bf" || ops[0].type=="hf") && (ops[0].region.empty() || ops[0].region=="1"))
+      return "a 16-lane mov from :f to a packed 16-bit float gives lanes 8-15 twice and loses 0-7";
+  }
+  return region(in);
+}
+
+// A packed immediate of nibbles beside a dword: lane i takes nibble 2i. Right only when written for that.
+bool nibbles_beside_dword(const AsmInstruction& in) {
+  return std::ranges::any_of(in.operands,[](const AsmOperand& o) { return o.type=="v" || o.type=="uv"; }) &&
+         std::ranges::any_of(in.operands,[](const AsmOperand& o) { return dword(o.type); });
+}
+
+// `or f1.0 f1.0 f1.1` after several `cmp` once read the bit from before them, despite `{A@1}` (expert_pool_plan).
+bool combines_flags(const AsmInstruction& in) {
+  if (in.base!="or" && in.base!="and" && in.base!="xor") return false;
+  return in.operands.size()==3 && in.operands[1].file==AsmFile::flag && in.operands[2].file==AsmFile::flag;
+}
+
+bool lane_mask(std::string_view base) {
+  constexpr std::array<std::string_view,13> kJumps{"jmpi","goto","join","if","else","endif","while","break","cont","call","calla",
+      "ret","sync"};
+  return std::ranges::contains(kJumps,base);
+}
+}
+
+Result<std::vector<Finding>> check_forms(const AsmProgram& program, const AsmInfo& info) {
+  std::vector<Finding> findings;
+  if (info.barriers>1 && !program.code.empty())
+    findings.push_back({program.code[0].line,"forms",AsmLevel::error,"the driver aborts with more than one barrier a group",0,{}});
+  for (size_t at=0;at<program.code.size();++at) {
+    const auto& in=program.code[at];
+    const auto say=[&](AsmLevel level, std::string_view message) {
+      findings.push_back({in.line,"forms",level,std::string(message),0,{}});
+    };
+    auto reason=refused(in);
+    if (reason.empty()) reason=wrong_offset(in);
+    if (reason.empty()) reason=wrong(in);
+    if (reason.empty()) reason=wrong_macro(program,at);
+    if (reason.empty()) reason=wrong_in_kernel(in,info);
+    if (reason.empty() && combines_flags(in))
+      reason="two flags read as registers can be stale: take a minimum with sel, or let the cmp write its mask to a register";
+    if (reason.empty() && info.simd==8 && in.lanes>=16 && !in.predicate.starts_with('W') && !lane_mask(in.base))
+      reason="16 lanes without (W) in a SIMD8 kernel: lanes 8-15 stay off and keep their old values";
+    if (!reason.empty()) say(AsmLevel::error,reason);
+    // Right only when written for it (asr_decoder_head), so a warning.
+    else if (nibbles_beside_dword(in))
+      say(AsmLevel::warning,"beside a dword lane i takes nibble 2i of a :v or :uv immediate");
+  }
+  return findings;
+}
+}

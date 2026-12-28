@@ -193,7 +193,7 @@ BF16 and FP16 beside `:f` (`ze_opcodes types`, the same in three runs). "Packed"
 - Right: `mov` packed `:bf` or `:hf` to `:f`, 8 lanes (lower and upper half) and 16; `:f` to `:bf` or `:hf`, 8 lanes, packed or `<2>`, rounding
   ties to even, denormals kept; `:hf<2;1,0>` to `:f`. `mad` with packed `:bf` as first or second source (the second also with 16 lanes), and with
   `:bf` results from `:f` sources.
-- Wrong: `mov` from `:bf<2;1,0>` copies the whole dword. `mov (16|M0)` from `:f` to `:bf` or `:hf` gives lanes 8-15 twice and loses 0-7. `mad`
+- Wrong: `mov` from `:bf<2;1,0>` copies the whole dword. `mov (16|M0)` from `:f` to a packed (`<1>`) `:bf` or `:hf` gives lanes 8-15 twice and loses 0-7. `mad`
   with `:bf` as third source (`<1>` and `<2>`) or packed `:hf` as any source beside `:f`, and `mad` with an `:hf` result from `:f` sources.
   Where a source is wrong, its values look like what the `mad` before had in that position, as if it were not read at all (one order tried).
 - Not in the vISA documentation, and none works (none hung): `mov` `:bf` to `:hf` or `:d` copies raw bits; `:hf` or `:d` to `:bf` gives garbage
@@ -317,14 +317,16 @@ Beyond the pitfalls in the docs:
   line of `q8_xmx_a16`. That includes the repeated blocks of an unrolled loop. Small programs in `build/` are only for checking bits and timing.
 - A register written by an in-order instruction needs its wait (`I@n`, `F@n`, `A@1`) even 3 or 4 instructions later.
 - A transposed load writes the whole register: wait for its `$n.dst` before writing another part of it.
-- Check that setup code has not overwritten a payload register before reading it.
+- Check that setup code has not overwritten a payload register before reading it. `build/asm-check` cannot: kernels reuse argument
+  registers and `r0` as scratch on purpose, so it reports only a thread or group id that is the header's on one way and
+  overwritten on another.
 - After moving registers to another use, search the file for the old numbers. A matrix-unit `hc_down` adapted from another one made `r96`-`r111` its
   `dpas` sums while the odd steps still loaded weights into `r100` and `r108`: every row was wrong, every norm right, and the wait, pointer and carry
   checks all passed.
 - Carry from `acc0.0` arrives only in the same lane (`.0`), and only if the `addc` wrote its sum to `.0` too: `addc (1|M0) r4.2` loses it. The address is
-  then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `scripts/check_ze_carry.sh` on every variant and
+  then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `build/asm-check` on every variant and
   `build/ze_studio CASE --kernels DIR --boundary 1` on the winner. Neither proves much alone:
-  - `check_ze_carry.sh` sees only scalar `addc`, not a carry made with `cmp` and `add`.
+  - The `carry` rule sees only scalar `addc`, not a carry made with `cmp` and `add`.
   - `--boundary` runs no variants. `DIR` is a copy of `build/ze` with the winner's `.bin` and `.asm` under the kernel's name; a winner with another
     grid or group needs a case whose stage has it. Without a `reference:` it only compares the binary with itself.
   - It splits each buffer once, at its middle rounded down to 256 bytes, with no view offset. A copy with all four +64 carries broken passed.
@@ -334,18 +336,22 @@ Beyond the pitfalls in the docs:
   A variant moved or deleted leaves its binary in `build/studio/<kernel>/`, and that still runs: remove its folder there.
 - Registers of a message are busy until it is waited for, payload too. Before anything writes a register that an earlier send, load or store takes
   as source or address, wait `$n.src` or `$n.dst`, in straight-line code as before a jump; before reading a result, `$n.dst`.
-  `check_ze_waits` covers neither sends nor `dpas` tokens: a `gdn_decode` variant that rewrote the addresses of 10 of 16 state loads passed
-  every static check and 1,154 bit checks. Run `python3 -I check_tokens.py FILE.asm` in this folder (`--selftest` first).
-  - A line marked `straight code` is a real missing wait. It found one in the shipped `expert_lists` (a store's addresses overwritten by the next
-    instruction, 2026-12-27).
-  - The other lines depend on the jumps, and the tool knows only the flags of scalar `(W&f)` jumps and sends. Read each. 20 shipped kernels still list such
-    lines (2026-12-27); only a few were traced, and none of them is settled.
+  The `waits` rule covers neither sends nor `dpas` tokens: a `gdn_decode` variant that rewrote the addresses of 10 of 16 state loads passed
+  every static check of that time and 1,154 bit checks. The `tokens` rule of `build/asm-check` does (`--only tokens` for it alone).
+  - An `error` is a missing wait: no route from the message to the use waits for it. It found one in the shipped `expert_lists` (a store's addresses
+    overwritten by the next instruction, 2026-12-27).
+  - A `warning` line waits on some route and not on another, so it depends on the jumps; the rule knows only the flags of scalar `(W&f)` jumps and sends. It does not fail `ctest`, so
+    compare the variant's warnings with the shipped kernel's and read each new one. All lines of the shipped kernels were read on 2026-12-27:
+    `expert_pool_plan` and `moe_q4k_f16` lacked waits; one of them, behind a loop's exit, would still only warn. Do not add `check-ok`
+    comments to kernels.
   - So also read every `$n` of the kernel by hand, across labels and back edges. It does not check indirect operands, or loads whose result is never
-    read: see which instruction completes them before the token is reused and before the end message.
+    read (an end of a thread with a load open is a warning): see which instruction completes them before the token is reused.
   - It knows what Intel's compiler relies on: a later message of the same function that reads the same register covers the earlier one, and a fence's
     answer means the earlier messages to that memory are done.
 - A load moved above a jump that sends some threads to the end message leaves them ending with a load open. Issue it after the split.
-- `:uw` subregisters count words: `r7.2:uw` is the second word of `r7.1`, not of `r7.2`. `check_ze_waits`, pointer and carry pass such a slip.
+- `:uw` subregisters count words: `r7.2:uw` is the second word of `r7.1`, not of `r7.2`. The `waits`, `pointer` and `carry` rules pass such a slip.
+  The `unset` rule of `build/asm-check` finds it where nothing writes `r7.1`, or where `r7.2:ud` is written and never read; not where
+  both dwords are in use.
 - `mov (8|M0) r20.0<1>:f r[a0.0]<1,0>:f` (indirect per lane, float type) returned wrong values without an error; with `:ud` on both sides it was
   right (`sample`, one kernel, not probed in `ze_opcodes`). No shipped kernel uses the float form.
 - Wider messages raise the alignment the arguments need (`d32x*t` 4 bytes, `d64` 8): compare with what the host's record function rejects.
@@ -353,9 +359,10 @@ Beyond the pitfalls in the docs:
   - The build script skips it. Assemble a copy in `build/` with `ocloc asm -file <kernel>.bin -dump COPY -device arl-h`, which writes into COPY, and read what
     it prints: `ocloc` returns 0 and writes a file even when it rejected an instruction.
   - Every argument in `.ze_info` starts with its own `- arg_type:` line. Without it the entry overwrites the one before. In a test copy of `moe_q4k_f16` that
-    was the output, and the kernel wrote nothing. A buffer used only as a surface needs a single `bindless` entry of 4 bytes.
+    was the output, and the kernel wrote nothing; `build/asm-check` calls such a file unreadable. A buffer used only as a surface needs a single
+    `bindless` entry of 4 bytes.
   - Check that the start loads the new offset: `moe_iq4xs_joint` and `moe_q4k_f16` load the arguments up to byte 95.
-  - Give `check_ze_pointer.sh` and `check_ze_carry.sh` the `.asm` file. With a folder they stop with an error and have checked nothing.
+  - `build/asm-check` takes the folder or the `.asm` file and needs the `.ze_info` beside it (exit 2 without).
 - Convert FP32 to packed FP16 eight values at a time. `mov (16|M0) r48.0<1>:hf r16.0<1;1,0>:f` assembles, but its first eight results are wrong. No shipped
   kernel does it. The way back, FP16 to FP32, works with 16.
 - No 64-bit register instructions. `ocloc` assembles `mov (1|M0) r28.0<1>:uq ...`, but with it in `moe_group` the GPU was reset. Move the two halves as `:ud`,
@@ -386,7 +393,7 @@ Beyond the pitfalls in the docs:
   - `rA` and `rB` collide when `A / 2` and `B / 2` (rounded down) are equal mod 16: 32 or 64 apart, or the two halves of a pair such as `r34` and
     `r35`. A scalar such as `r35.3<0>` counts as its whole register. `dpas` hardly cares (up to 4 %).
   - Keep running sums in `acc0`-`acc7` (`acc0`-`acc3` with 128 registers), so that a `mad` reads two registers and not three.
-  - `build/check_ze_banks -l FILE.asm` (`tools/asm-check/asm_banks.cpp`) lists the float `add`, `mul` and `mad` that collide, and those with three
+  - `build/asm-check --only banks FILE.asm` (`tools/asm-check/check_banks.cpp`) lists the float `add`, `mul` and `mad` that collide, and those with three
     registers of one parity. It counts lines, not loop rounds. Three of one parity are as slow as a collision: in `dflash2_bf16` all 128
     `mad` were in that class, and permuting the sum registers gave the arithmetic 6-9 % (`studio/dflash2_bf16`).
   - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_prefill` 2-4 %.
@@ -441,8 +448,9 @@ Beyond the pitfalls in the docs:
 - After a winning change, time the earlier losers and winners again with it: with shifted weights the 64-token groups were no longer worth it.
 - `A@n` counts back in each unit separately: `A@4` waits for the fourth-last integer *and* the fourth-last float instruction, not for the last four.
   Name the unit instead (`I@3`). `{A@1}` on every conversion of a weight unpack costs 0.7 % of `hc_down_prefill`.
-- In the shipped kernels only `send` has both a distance and a token in one `{}`. IGA rejected `{A@1,$4}` on `math.inv` and `{A@1,$5.dst}` on a `cmp`
-  ("invalid SWSB"): put `sync.nop null {A@1}` first and give the instruction the token alone.
+- A distance and a token in one `{}`: shipped `send` lines carry both, and so do shipped `math` lines with a distance that names no unit
+  (`{@2,$3}`). IGA rejected `{A@1,$4}` on `math.inv` and `{A@1,$5.dst}` on a `cmp` ("invalid SWSB"): put `sync.nop null {A@1}` first and give
+  the instruction the token alone.
 - Hand-written code often has `{A@1}` on every instruction, which waits for everything before it. To find such kernels, count it on lines that are
   not a `send`. Then give each instruction only the wait its registers need:
   - Count back to the last instruction in the same unit that wrote a register it reads. A conversion from integer to float counts as float.
@@ -455,10 +463,14 @@ Beyond the pitfalls in the docs:
     where it should flag no missing wait; the few flags left there involved `acc0` or flags.
   - A pointer counts as a register too. `add (1|M0) r[a0.4]:f ...` followed by `add a0.4 ...:uw` needs a wait: float and integer instructions run in
     different units, and the pointer can move before the write has used it. The script once dropped that wait in `attn_full_prefill_nvfp4`; one score
-    landed in the wrong slot. It knows the case now, and `scripts/check_ze_pointer.sh` (ctest `ze_asm_pointer`) finds it. Run that on every variant.
-  - `build/check_ze_waits FILE.asm ...` (ctest `ze_asm_waits`; `find_missing_waits.py` here gives the same list) lists register uses that no wait covers. It must report 0. Add the wait even
+    landed in the wrong slot. It knows the case now, and the `pointer` rule of `build/asm-check` finds it. Run that on every variant.
+  - The `waits` rule (`build/asm-check --only waits FILE.asm ...`; ctest `ze_asm_check` runs all rules) lists register uses that no wait covers. It must report 0. Add the wait even
     where many instructions lie in between: with the exact distance (`I@6`, `F@3`) it is practically free. Distances over 7 cannot be written;
-    `@7` then waits for more than needed. The scan stops at labels and jumps. An integer result of a float runs in the integer unit.
+    `@7` then waits for more than needed. An integer result of a float runs in the integer unit, and so does every jump: `join`, `goto` and
+    `jmpi` take a place in the `I@n` count.
+  - It counts as Intel's compiler does: in layout order, past labels and past jumps not taken, not along a taken jump. Reading a flag
+    needs no wait from either pipe, as a register (`cmp` on `:f` then `mov r, f0.0:uw`) or as a predicate; a later write of
+    that flag from the other pipe does (`(~f0.0) mov :f` then `cmp f0.0 :d`). An accumulator needs one from the other pipe, for reads too.
   - **A distance of 8 is not safe.** `dense_q5k_gdn_verify` and `dense_q5k_m8` read a register eight instructions after it was written, without a wait: 10 and
     6 wrong results in 105,000 runs, 0 in 150,000 with the waits, at the same speed (2026-12-24). The scan looks 11 instructions back, as far as Intel's
     compiler does: in 15 fresh listings it covered all of about 690 uses at a distance of 8-11, and from 12 on it leaves the wait out. Where the
@@ -492,17 +504,19 @@ Beyond the pitfalls in the docs:
   - The removed token is the trap. Restate every wait that used it: `sync.nop null {$n.dst}` now names the last instruction's token, also for results
     of the first one. A first instruction that waited only by reusing its token (the previous round of a loop, `vl_attn_projection_packed`) needs an
     explicit `sync.nop null {$n.dst}` before the macro. Keep such waits outside the macro.
-  - `check_ze_waits` does not check tokens: a copy without such a wait passed it. Read every `$n` of the kernel by hand, then compare the bits.
+  - The `waits` rule does not check tokens: a copy without such a wait passed it. The `tokens` rule does, as far as it can follow the paths. Read every
+    `$n` of the kernel by hand, then compare the bits.
 - The PRM's other restrictions for `dpas` and `dpasw` (vol. 2a; all 1,232 such lines in `shaders/` kept them on 2026-12-26): `(8|M0)`, no
   predication, no indirect or accumulator operands, depth 8, `dst` and `src0` subregisters a multiple of 8, `src1` at `.0`, `src2` at a multiple of
   8 x the operands a step (`.0` for bytes), a signed source needs a signed result type.
   - `dpasw` alone: no partial fused thread groups and no divergence inside a pair ("undefined"). So an even number of threads a group, fusion on, and
     the same jumps in both threads. A jump before a `dpasw` may use the thread number only in a form that is equal in `2n` and `2n + 1`:
     the pair's first row (`& ~1`), `thread >> 1`, or `group + (thread & 15) >= bound` with an even bound. All 25 `dpasw` kernels kept this on
-    2026-12-26 (the DiT's bound needs `n` a multiple of 128). After changing a jump run `python3 -I pair_jumps.py FILE.asm` in this folder
-    (`--selftest` first) and read what it reports; `--why LINE FILE.asm` shows where the thread number came from.
-  - The PRM forbids a `jmpi` with a non-uniform predicate in every fused kernel, not only before `dpasw` (`pair_jumps.py --jmpi`). On
-    2026-12-26, `hc_pack` and `moe_router_decode` broke it and were fixed; `typical_probe` keeps it only for a vocabulary size `mod 16` in 0-7. Other rules and speed leads from the PRM: `docs/references/README.md`.
+    2026-12-26 (the DiT's bound needs `n` a multiple of 128). After changing a jump run `build/asm-check --only pairs FILE.asm` and read what it
+    reports: the message lists the lines the thread number came through. These are warnings: `ctest` passes with them.
+  - The PRM forbids a `jmpi` with a non-uniform predicate in every fused kernel, not only before `dpasw` (the rule checks both). On
+    2026-12-26, `hc_pack` and `moe_router_decode` broke it and were fixed, and on 2026-12-28 `typical_probe`, where the thread taken
+    along read past its row. Other rules and speed leads from the PRM: `docs/references/README.md`.
   - A performance note, not measured here for `dpasw`: keep `src0` and `src2` out of the same register bank.
 - A kernel for one token needs `dpas.8x1`, not `dpas.8x8` with seven unused rows. Same bits, 0-1 % faster in four kernels (2026-12-24); a scan of all
   other shipped kernels found no further unused rows. First check that the kernel is built (`build/ze/<kernel>.bin`): `shaders/` also holds unused ones.
@@ -542,13 +556,15 @@ Beyond the pitfalls in the docs:
     wait a step or more later) took `vae_conv` from 17.0 to 13.9 ms. Where instruction issue sets the pace it only costs: `dit_gemm` got 6.6 to
     9.6 ms with one every step, and was still slower with one every eight.
 - The end message overwrites a register (`r112` or `r127`). Keep addresses and data of the last stores out of it: a store that had not read its address yet
-  wrote elsewhere, at one token count only, and the small cases stayed exact. Count the wrong values per token to find such a thing.
+  wrote elsewhere, at one token count only, and the small cases stayed exact. Count the wrong values per token to find such a thing. The `tokens`
+  rule of `build/asm-check` reports a source still open there.
 - After a loop with sums in `acc0`, a scalar `addc (1|M0)` left the old float in `acc0.0` in one kernel (cause open), so the high address half was garbage.
   Compute a scalar carry with a compare (`new low < step`), and print an address before a store uses it.
 - A float `add` with sources of stride 2 (`<2;1,0>:f`) reads wrong data. Separate even and odd lanes with integer `mov`s first.
 - A float instruction that writes to `.0` reads a source at `.4` or `.2` from `.0`. Bring the upper half down with an integer `mov (4|M0)` first.
   Scalars (`<0;1,0>`) are fine at any position.
 - A `d8u32` load leaves only the low byte of a lane defined. Read it with `<4;1,0>:ub`; the low 16 bits gave some rows a negative scale.
+  The `bytes` rule of `build/asm-check` reports a wider read.
 - An error the size of a denormal (5.0e-42) is usually an integer read as a float, from a register this path never wrote: divide by
   1.4e-45 to get the integer and find where it came from.
 - Results that are exactly negated point to a stray sign bit, not to wrong data. A case with one key is right whatever the scores are, as its weight
@@ -574,7 +590,7 @@ Beyond the pitfalls in the docs:
   - One-thread groups pair with the neighbouring group, so there a value of the group is not safe either (`vision_expert_rank`).
   - In compiled code, checking the jumps is not enough. Where only one thread of a pair takes a `goto` region, the other may run along with its lanes
     off, and then its `(W)` instructions execute. In `asr_decoder_attention` a marker set by `(W) mov` in such a region did not appear in the other
-    threads (2026-12-27), so keep sends off `(W)` there, and probe (with a control) before calling either outcome a fact. Check every `(W) send` there (`grep -nE '^\(W[^)]*\) +send' FILE.asm`), and `(W)` writes of anything that
+    threads (2026-12-27), so keep sends off `(W)` there, and probe (with a control) before calling either outcome a fact. Check every `(W) send` there (`build/asm-check --report --only pairs FILE.asm` lists them), and `(W)` writes of anything that
     thread needs later. In `vl_attention_packed_out` the ninth head's loop (threads with `thread % 4 == 0`) holds `(W)` key loads: the partner would
     load a tenth head, past the last key block. A one-lane load without `(W)` sends nothing there. What the partner loads is
     never used, so matching output bytes would not show it: this was found by reading, and the fault was not provoked (2026-12-26).
@@ -592,15 +608,16 @@ Beyond the pitfalls in the docs:
 - 64-bit pointers saved 4-5 us a dispatch in one kernel, with surfaces faster for long ones; in `q8_xmx_verify` pointers lost on a lone dispatch and
   won back to back, long ones too. Measure both, back to back as the engine records them (section 5). Such a change keeps the arguments, so it is
   an ordinary variant.
-- `pair_jumps.py` also flags jumps that are safe: a split between pairs (`thread >> 1`, `(thread & 3) < 2`), or a count loaded through an address
-  register that once held per-thread data. Trace each report by hand; it is not yet a defect.
+- The `pairs` rule proves a split between pairs (`thread >> 1`, `(thread & 3) < 2`) silent, but it also flags jumps that are safe: a bound
+  the host passes that happens to be even, data picked through `a0`, or a count loaded from a per-thread place. Trace each report by hand; it
+  is not yet a defect.
 
 ## 4. Prove the bits
 
     build/ze_studio studio/<kernel>/tests/<case>.yaml --kernels build/ze --variants build/studio
 
 - The `shipped` column must say `same`. Run it several times: a missing wait can fail only now and then.
-- The static checks (`check_ze_waits`, `check_ze_pointer.sh`, `check_ze_carry.sh`) print nothing when they pass: read their exit status, not
+- `build/asm-check` prints nothing when a file passes: read its exit status, not
   through `| tail`. A case without `reference:` says `exact` when the output equals the shipped kernel's, so `exact` and `same` are then one
   comparison, not two.
 - Random inputs cannot see two swapped neighbouring `mad`s behind a 16-bit output: a wrong copy said `exact` and `same`. Give each output row

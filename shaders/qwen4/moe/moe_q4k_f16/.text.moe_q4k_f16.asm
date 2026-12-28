@@ -2011,6 +2011,8 @@ Lstore:
 (W)     add (8|M0) r108.0<1>:d r108.0<1;1,0>:d r2.2<0;1,0>:d {I@3}
 (W)     add (8|M0) r110.0<1>:d r108.0<1;1,0>:d r109.0<1;1,0>:d {I@1}
 (W)     sync.nop null {I@1}
+// The stores of route tile 2 may not have read their addresses in r100-r107 yet.
+(W)     sync.allrd ($1,$2,$3,$4,$5,$6,$7,$8)
 (W)     mov (1|M0) r100.0<1>:ud r110.0<0;1,0>:ud
 (W)     mov (1|M0) r101.0<1>:ud r110.1<0;1,0>:ud
 (W)     mov (1|M0) r102.0<1>:ud r110.2<0;1,0>:ud

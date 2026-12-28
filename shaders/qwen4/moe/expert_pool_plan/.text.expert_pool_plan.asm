@@ -31,7 +31,8 @@ L0:
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
         mov (8|M0)               r26.0<1>:d    r1.0<1;1,0>:uw                   {A@1}
-        sync.nop                             null                             {Compacted,$2.dst}
+// $1's words are not used, but r3 is: they must have landed.
+        sync.allwr                           ($1,$2)
 // r40: .0 thread, .1 nreg = ceil(capacity/256), .2 slots a thread, .3 first slot, .4 capacity, .5 member,
 // .6 members, .7 loop counter.
 (W)     shr (1|M0)               r40.0<1>:ud   r26.0<0;1,0>:ud   3:ud                {A@1}
@@ -137,6 +138,8 @@ WHERE:
 (W)     add (1|M0)               r40.7<1>:ud   r40.7<0;1,0>:ud   1:ud             {A@1}
 (W)     cmp (1|M0)    (lt)f1.1   null<1>:ud    r40.7<0;1,0>:ud   r40.1<0;1,0>:ud  {A@1}
 (W&f1.1) jmpi                                WHERE
+// The last round's store may not have read its data yet; r14 is taken below.
+        sync.nop                             null                             {$13.src}
 // Count the routes of rows 0 .. rows-1 into freq[] with atomics.
         cmp (8|M0)    (gt)f0.1   null<1>:ud    r5.6<0;1,0>:ud    r26.0<1;1,0>:ud  {A@1}
 (W)     not (1|M0)               f1.1<1>:uw    f0.1<0;1,0>:uw                   {A@1}
@@ -759,6 +762,8 @@ L4864:
 (W)     addc (1|M0)              r12.0<1>:ud   r39.3<0;1,0>:ud   0x400:ud              {AccWrEn,A@1}
 (~f1.1) sel (8|M0)               r3.0<1>:d     r38.0<1;1,0>:d    0:w               {A@1}
 (W)     mov (1|M0)               r13.0<1>:ud   acc0.0<0;1,0>:ud                 {A@1}
+// The first store above may not have read its addresses in r15-16 yet.
+        sync.nop                             null                             {$8.src}
         addc (8|M0)              r15.0<1>:ud   r12.0<0;1,0>:ud   r28.0<1;1,0>:ud  {AccWrEn,A@1}
 (W)     mov (1|M0)               f1.1<1>:uw    r39.1<0;1,0>:uw                  {A@1}
 (W)     add (1|M0)               r14.0<1>:ud   r13.0<0;1,0>:ud   r39.4<0;1,0>:ud  {A@1}

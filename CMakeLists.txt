@@ -365,6 +365,8 @@ endfunction()
 # The kernel check refuses a `dpas` below systolic depth 8, which the assembler takes.
 add_test(NAME ze_asm_check_depth COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_ze_asm_test.sh
   ${ZERO_OCLOC} ${ZERO_ZE_DEVICE} ${CMAKE_BINARY_DIR}/ze_check_test)
+# And an instruction that `ocloc` rejects, which it does with exit status 0.
+add_test(NAME ze_asm_check_rejected COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_ze_asm_rejected_test.sh ${CMAKE_BINARY_DIR}/ze_check_rejected)
 zero_ze_kernel(add)
 zero_ze_kernel(synthetic_accept)
 zero_ze_kernel(advanced_dry)
@@ -403,18 +405,28 @@ add_executable(ze_paged_test src/ze/paged_test.cpp)
 target_link_libraries(ze_paged_test PRIVATE zero_ze)
 add_test(NAME ze_paged COMMAND ze_paged_test)
 file(GLOB_RECURSE zero_ze_asm CONFIGURE_DEPENDS shaders/.text.*.asm)
-add_test(NAME ze_asm_carry COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_ze_carry.sh ${zero_ze_asm})
-add_test(NAME ze_asm_pointer COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_ze_pointer.sh ${zero_ze_asm})
-add_executable(check_ze_waits tools/asm-check/asm_waits_main.cpp tools/asm-check/asm_waits.cpp tools/asm-check/asm_line.cpp)
-add_test(NAME ze_asm_waits COMMAND check_ze_waits ${zero_ze_asm})
-add_executable(ze_asm_waits_test tools/asm-check/asm_waits_test.cpp tools/asm-check/asm_waits.cpp tools/asm-check/asm_line.cpp)
-add_test(NAME ze_asm_waits_unit COMMAND ze_asm_waits_test)
-# A report, not a test: which float add, mul and mad read registers of one bank group.
-add_executable(check_ze_banks tools/asm-check/asm_banks_main.cpp tools/asm-check/asm_banks.cpp tools/asm-check/asm_loops.cpp tools/asm-check/asm_line.cpp)
-add_executable(ze_asm_banks_test tools/asm-check/asm_banks_test.cpp tools/asm-check/asm_banks.cpp tools/asm-check/asm_loops.cpp tools/asm-check/asm_line.cpp)
-add_executable(ze_asm_loops_test tools/asm-check/asm_loops_test.cpp tools/asm-check/asm_loops.cpp)
-add_test(NAME ze_asm_loops_unit COMMAND ze_asm_loops_test)
-add_test(NAME ze_asm_banks_unit COMMAND ze_asm_banks_test)
+# asm-check: the rules for the Level Zero assembly (docs/asm-check-plan.md).
+set(zero_asm_check_modules asm_operand asm_program asm_info asm_access asm_units asm_cfg check_forms check_forms_units check_waits
+  check_pointer check_carry check_tokens check_tokens_access check_tokens_route check_pairs check_pairs_effects check_pairs_why check_pairs_entry
+  check_pairs_values check_pairs_bits check_banks check_bytes check_unset check_file check_input check_view check_term)
+list(TRANSFORM zero_asm_check_modules REPLACE "(.+)" "tools/asm-check/\\1.cpp" OUTPUT_VARIABLE zero_asm_check_sources)
+add_library(asm_check STATIC ${zero_asm_check_sources})
+add_executable(asm-check tools/asm-check/check_main.cpp)
+target_link_libraries(asm-check PRIVATE asm_check)
+foreach(module IN ITEMS asm_operand asm_program asm_access asm_cfg check_forms check_waits check_pointer check_carry check_tokens
+    check_tokens_route check_pairs check_banks check_bytes check_unset check_file check_input check_view check_term)
+  add_executable(ze_${module}_test tools/asm-check/${module}_test.cpp)
+  target_link_libraries(ze_${module}_test PRIVATE asm_check)
+  if(module STREQUAL "check_input")
+    add_test(NAME ze_${module}_unit COMMAND ze_${module}_test ${CMAKE_BINARY_DIR}/ze_check_input)
+  else()
+    add_test(NAME ze_${module}_unit COMMAND ze_${module}_test)
+  endif()
+endforeach()
+# Every kernel file of shaders/ and studio/ is understood by the parser.
+add_test(NAME ze_asm_parse COMMAND ze_asm_program_test ${CMAKE_SOURCE_DIR}/shaders ${CMAKE_SOURCE_DIR}/studio)
+# The built kernels: no error. Warnings are printed and do not fail.
+add_test(NAME ze_asm_check COMMAND asm-check ${zero_ze_asm})
 # Opt-in hardware probes for the multi-agent cache. DMA-BUF import support varies by driver.
 foreach(probe IN ITEMS ze_alias_test ze_alias_bench)
   add_executable(${probe} EXCLUDE_FROM_ALL src/bench/${probe}.cpp src/bench/ze_alias.cpp)

@@ -184,6 +184,8 @@ Loctet:
 (W)     add (1|M0) r111.0<1>:d r33.0<0;1,0>:d r16.1<0;1,0>:d
 (W)     add (1|M0) r112.0<1>:d r34.0<0;1,0>:d r16.1<0;1,0>:d
 (W)     add (1|M0) r113.0<1>:d r35.0<0;1,0>:d r16.1<0;1,0>:d
+// The next octet's loads were sent from r46..51, which these results overwrite.
+        sync.allrd ($4,$5,$6,$7,$8,$9)
 (W)     send.ugm (1|M0) r46 r110 null:0 a0.0 0x2280F500 {ExBSO,A@4,$0}
 (W)     send.ugm (1|M0) r54 r111 null:0 a0.0 0x2280F500 {ExBSO,A@3,$1}
 (W)     send.ugm (1|M0) r62 r112 null:0 a0.0 0x2280F500 {ExBSO,A@2,$2}

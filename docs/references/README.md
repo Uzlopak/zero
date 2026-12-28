@@ -29,19 +29,21 @@ is a lead and the GPU decides (`studio/_opcodes`). Read with `pdftotext -layout`
 
 ## The `jmpi` rule
 
-The skill's `pair_jumps.py --jmpi` follows the thread number through every fused kernel: 257 kernels, 688 conditional `jmpi`, 117 of
-them in 34 kernels depend on the thread number. That alone is no violation, as `thread >> 1` or `row & ~1` are equal in both threads
-of a pair. All 117 were read on 2026-12-26 (28 of them decide whether a `dpasw` runs):
+The `pairs` rule of `build/asm-check` follows the thread number through every fused kernel and reports the `jmpi` (and the `goto`
+around a `dpasw`) whose condition depends on it. That alone is no violation, as `thread >> 1` or `row & ~1` are equal in both
+threads of a pair. All 180 reports were read on 2026-12-27:
 
-- **Split a pair on every dispatch, fixed:** `hc_pack` (threads 0 and 1) and `moe_router_decode` (threads 256 and 257). Both had
-  worked, so the pair evidently went the even thread's way.
-- **Equal only by the arguments:** `typical_probe` (two jumps) needs a vocabulary size `mod 16` in 0-7 once it is above 2,048;
-  Qwen4's 248,320 is. `dense_q5k_prefill` needs a row count that is a multiple of 32; the engine's are multiples of 128.
-  `dit_heads` needs a hidden size that is a multiple of 128; the DiT requires 256.
+- **Split a pair on every dispatch, fixed on 2026-12-26:** `hc_pack` (threads 0 and 1) and `moe_router_decode` (threads 256 and
+  257). Both had worked, so the pair evidently went the even thread's way. No further split was found.
+- **Split a pair for some vocabulary sizes, fixed on 2026-12-28:** `typical_probe` (two jumps), at `vocab % 2048` in 8-255 with
+  `vocab % 16` in 8-15 (not Qwen4's 248,320). The thread taken along read up to 8 logits past its row and kept the wrong tokens.
+- **Equal only by the arguments:** `dense_q5k_prefill` needs a row count that is a multiple of 32; the engine's are multiples of
+  128. `shared_down_verify` needs `n` a multiple of 8; it is 2,048. `dit_heads` needs a hidden size that is a multiple of 128; the DiT
+  requires 256. `dit_proj`, `dit_swiglu` and `ple_conv_batch` need the multiples their headers state.
 - **Equal in both threads:** the rest.
-- The tool also reports what it cannot see through: indirect reads, `a0` as one unit, a `send` that reads only part of its source
-  registers, and paths through `goto`/`join` that no lane takes. It reports such jumps, fixed ones included; read them.
+- The rule also reports what it cannot see through: indirect reads, `a0` as one unit, a `send` that reads only part of its source
+  registers, and paths through `goto`/`join` that no lane takes. Read such reports before marking them.
 
-    python3 -I .claude/skills/tune-kernel/pair_jumps.py --jmpi $(find shaders -name '.text.*.asm')
+    build/asm-check --only pairs $(find shaders -name '.text.*.asm')
 
 Not probed: what the hardware does with a split `jmpi`.

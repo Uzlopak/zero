@@ -78,9 +78,13 @@ int main(int argc,char** argv) {
   }
 
   // Eight SIMD8 reads advance each lane by 8 * 256 IDs. Check the first
-  // complete subgroup, uneven final lanes and a full model vocabulary.
-  for (uint32_t width:{2055u,2056u,2057u,248320u}) {
-    auto metadata=dev(width*12),text=dev(width),original=dev(width*4),probe=dev(width*4);
+  // complete subgroup, uneven final lanes and a full model vocabulary. From
+  // 2056 to 2063 and at 2303 and 4104 only one thread of a fused pair still
+  // has a whole round of eight reads. Eight large logits behind the row, inside
+  // the buffer, show a read past its end.
+  constexpr uint32_t behind=8;
+  for (uint32_t width:{2055u,2056u,2057u,2063u,2064u,2303u,2312u,4104u,248320u}) {
+    auto metadata=dev(width*12),text=dev(width),original=dev(width*4),probe=dev((width+behind)*4);
     auto dense=test_value(Qwen4Advanced::create(*ctx,argv[1],width,metadata,text));
     auto pair=test_value(ZeBatch::create(*ctx,18));
     test_ok(dense->configure({}));
@@ -89,7 +93,7 @@ int main(int argc,char** argv) {
     test_ok(dense->configure(filters));
     test_ok(dense->record(pair,chain.kernel,shortlist.kernel,probe,1));
     test_ok(pair.prepare());
-    std::vector<float> input(width),expected(width),actual(width);
+    std::vector<float> input(width+behind,20.f),expected(width),actual(width+behind);
     for (uint32_t i=0;i<width;++i)
       input[i]=i+1==width?15.f:i%13==0?-INFINITY:float(int(rng()%30000)-15000)/1000.f;
     test_ok(dense->update(history,1));
@@ -98,6 +102,8 @@ int main(int argc,char** argv) {
     test_ok(pair.run());
     test_ok(ctx->copy(expected.data(),original.mapped(),original.size()));
     test_ok(ctx->copy(actual.data(),probe.mapped(),probe.size()));
+    for (uint32_t i=width;i<width+behind;++i)
+      test_require(actual[i]==20.f,"typical wrote past width "+std::to_string(width));
     for (uint32_t i=0;i<width;++i)
       if (std::bit_cast<uint32_t>(actual[i])!=std::bit_cast<uint32_t>(expected[i]))
         test_require(false,"typical block read mismatch at width "+std::to_string(width)+" ID "+std::to_string(i));

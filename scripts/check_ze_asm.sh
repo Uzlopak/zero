@@ -17,8 +17,14 @@ if grep -E '(^|[[:space:])])dpasw?\.[124]x[0-9]' "$stripped/.text.$name.asm" >&2
   echo "$name: dpas with a systolic depth below 8, which the GPU does not have" >&2
   exit 1
 fi
-"$ocloc" asm -file "$name.bin" -dump "$commented" -device "$device" > /dev/null
-"$ocloc" asm -file "$name.bin" -dump "$stripped" -device "$device" > /dev/null
+# `ocloc` exits 0 on an instruction it rejects, so its output is read. A binary left by an earlier run goes first.
+assemble() {  # <dir>
+  rm -f "$1/$name.bin"
+  log=$("$ocloc" asm -file "$name.bin" -dump "$1" -device "$device" 2>&1) || { printf '%s\n' "$log" >&2; exit 1; }
+  case $log in *'Error while assembling'*) printf '%s: ocloc rejects the assembly:\n%s\n' "$name" "$log" >&2; exit 1 ;; esac
+}
+assemble "$commented"
+assemble "$stripped"
 if cmp -s "$commented/$name.bin" "$stripped/$name.bin"; then
   echo "$name: comments do not change the assembled kernel"
 else

@@ -729,19 +729,19 @@ LSCORED:
         sync.allwr                           ($4,$5,$6,$7,$8,$9,$10,$11)
         cmp (8|M0)    (lt)f0.0   null<1>:d     r96.0<1;1,0>:d    r1.6<0;1,0>:d        {A@1}
 (~f0.0) mov (8|M0)               r72.0<1>:f    -inf:f                              {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r97.0<1;1,0>:d    r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r97.0<1;1,0>:d    r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r73.0<1>:f    -inf:f                              {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r98.0<1;1,0>:d    r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r98.0<1;1,0>:d    r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r74.0<1>:f    -inf:f                              {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r99.0<1;1,0>:d    r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r99.0<1;1,0>:d    r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r75.0<1>:f    -inf:f                              {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r100.0<1;1,0>:d   r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r100.0<1;1,0>:d   r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r76.0<1>:f    -inf:f                              {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r101.0<1;1,0>:d   r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r101.0<1;1,0>:d   r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r77.0<1>:f    -inf:f                              {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r102.0<1;1,0>:d   r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r102.0<1;1,0>:d   r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r78.0<1>:f    -inf:f                              {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r103.0<1;1,0>:d   r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r103.0<1;1,0>:d   r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r79.0<1>:f    -inf:f                              {A@1}
 // local max per lane in key order, then the sum tree of sub_group_reduce_max
 (W)     mov (8|M0)               r114.0<1>:f   -inf:f                              {A@1}
@@ -789,19 +789,19 @@ LSCORED:
         sync.allwr                           ($4,$5,$6,$7,$8,$9,$10,$11)
         cmp (8|M0)    (lt)f0.0   null<1>:d     r96.0<1;1,0>:d    r1.6<0;1,0>:d
 (~f0.0) mov (8|M0)               r104.0<1>:f   0.0:f                               {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r97.0<1;1,0>:d    r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r97.0<1;1,0>:d    r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r105.0<1>:f   0.0:f                               {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r98.0<1;1,0>:d    r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r98.0<1;1,0>:d    r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r106.0<1>:f   0.0:f                               {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r99.0<1;1,0>:d    r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r99.0<1;1,0>:d    r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r107.0<1>:f   0.0:f                               {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r100.0<1;1,0>:d   r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r100.0<1;1,0>:d   r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r108.0<1>:f   0.0:f                               {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r101.0<1;1,0>:d   r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r101.0<1;1,0>:d   r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r109.0<1>:f   0.0:f                               {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r102.0<1;1,0>:d   r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r102.0<1;1,0>:d   r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r110.0<1>:f   0.0:f                               {A@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:d     r103.0<1;1,0>:d   r1.6<0;1,0>:d
+        cmp (8|M0)    (lt)f0.0   null<1>:d     r103.0<1;1,0>:d   r1.6<0;1,0>:d        {F@1}
 (~f0.0) mov (8|M0)               r111.0<1>:f   0.0:f                               {A@1}
 // the weights go back to coeff [key][head]; then their sum per lane in key order and the tree of sub_group_reduce_add
         send.slm (8|M0)          null     r64     r104:1  0x0            0x02000504           {A@1,$4} // store.slm.d32.a32

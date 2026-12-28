@@ -90,6 +90,8 @@ LSource:
 // r1.0 r1.1: this thread's two lines of a key group. The first four groups at once, then in LGroup the one four ahead.
 (W)     add (1|M0) r1.0<1>:ud r2.0<0;1,0>:ud r1.7<0;1,0>:ud {A@1}
 (W)     mov (8|M0) r6.0<1>:uw 0x33221100:uv {A@1}
+// The last group's line loads of the source before may still be on their way into r7.
+        sync.nop null {$14.dst}
 (W)     mov (8|M0) r7.0<1>:uw 0x10101010:uv {A@1}
 (W)     shl (8|M0) r6.0<1>:ud r6.0<1;1,0>:uw 13:w {A@1}
 (W)     shl (8|M0) r7.0<1>:ud r7.0<1;1,0>:uw 6:w {A@1}

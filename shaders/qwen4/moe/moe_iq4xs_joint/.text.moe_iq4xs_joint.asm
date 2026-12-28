@@ -472,6 +472,8 @@ L3912:
 // each: r119..122 and r111..114 (channel pairs low and high), then r216..219
 // and r208..211. SBIDs 12..15 track those loads, 8..11 track weights.
 // r7..70 and r128..191 keep both sums for up to 64 tokens in K order.
+// Each pair of panel loads is waited for under the same test of r1.0 that sent it, so their address registers are free
+// here.
 (W)     mov (1|M0) r248.0<1>:ud r6.4<0;1,0>:ud {I@1}
 (W)     add (1|M0) r249.0<1>:ud r248.0<0;1,0>:ud 256:uw {I@1}
 (W)     send.ugm (1|M0) r119 r248 null:0 a0.0 0x2240E500 {ExBSO,A@2,$12}

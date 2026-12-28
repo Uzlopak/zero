@@ -399,7 +399,7 @@ Lpack:
 (W&f0.0) jmpi Lstream
 (W)     mov (8|M0) r112.0<1>:ud r127.0<1;1,0>:ud
         sync.allrd null
-(W)     send.slm (1|M0) r123 r112 null:0 0x0 0x0210001F {$11}
+(W)     send.slm (1|M0) r123 r112 null:0 0x0 0x0210001F {A@1,$11}
 (W)     mov (1|M0) r122.2<1>:ud 0:ud
 (W)     mov (2|M0) r122.10<1>:ub r112.11<0;1,0>:ub {A@1}
 (W)     mov (8|M0) null<1>:ud r123.0<1;1,0>:ud {$11.dst}

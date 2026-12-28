@@ -1,6 +1,7 @@
-# Plan: one checker for the Level Zero assembly (`check_ze`)
+# Plan: one checker for the Level Zero assembly (`asm-check`)
 
-Status: plan, 2026-12-27. Nothing of it is built.
+Status: built, 2026-12-27. The sections below are the plan as written; [Result](#result) says what came out and where the code
+differs.
 
 Goal: one C++ program that reads a kernel folder or `.asm` files and reports every mistake our scanners know, plus the known bad
 instruction forms that no scanner looks for today.
@@ -31,15 +32,33 @@ So the last three cannot become pass/fail tests as they are. The plan needs leve
 
 ## Behaviour
 
-    build/check_ze [--only RULE,...] [--report] PATH...
+    build/asm-check [--only RULE,...] [--report] PATH...
 
 - `PATH` is a kernel folder (reads `.text.<name>.asm` and `.ze_info`) or an `.asm` file.
+- A kernel's `.ze_info` always lies beside its `.text.<name>.asm`. The checker reads it for every file and every rule; a missing
+  one counts as a file that cannot be read (exit 2). The instruction lists in `studio/_opcodes/forms/` are not kernels and are
+  not input.
 - One line per finding: `file:line: rule: message`.
-- Levels: **error** (a proven mistake, fails), **review** (may be right, has to be read), **report** (speed only, shown with `--report`).
-- A reviewed finding is marked in the assembly on that line: `// check-ok(pairs): thread >> 1 is equal in 2n and 2n+1`.
-  Comments never change the bytes. A mark without a matching finding is an error, so that stale marks do not stay.
-- Exit status: 0 clean, 1 findings at error or unmarked review level, 2 a file cannot be read or understood.
+- Levels: **error** (a proven mistake, fails), **warning** (may be right, has to be read; printed, does not fail), **speed**
+  (costs clocks, not results; printed, does not fail), **report** (what a rule could not check or notes on the side, shown
+  with `--report`).
+- A comment `// check-ok(rule): why` on a finding's line hides it. Comments never change the bytes. A mark of a rule that ran,
+  without a matching finding, is an error, so that stale marks do not stay. The kernels carry none.
+- Exit status: 0 no unmarked error, 1 an unmarked error, 2 a file cannot be read or understood.
 - A line the parser does not understand is an error, never skipped.
+
+## Viewer
+
+    build/asm-check --view PATH...
+
+A read-only terminal viewer of the findings, with no library: ANSI colours and raw terminal input. It needs a terminal, else
+exit 2.
+
+- Shows the file with line numbers and starts at the first finding. The message of the current finding stands in a bar below.
+- Line background: red for error, yellow for warning, blue for report. A marked finding is dimmed and shows its reason.
+- A finding that names a second line (the earlier instruction of `waits`) highlights that line too.
+- Keys: `n` next finding, `p` previous, `f` next file, `e` open `$EDITOR +N file` and check again after it closes, `q` quit.
+- It never writes an `.asm` file. Fixes and marks are written by hand in the editor.
 
 ## Rules
 
@@ -49,9 +68,11 @@ So the last three cannot become pass/fail tests as they are. The plan needs leve
 | `waits` | error | `asm_waits.cpp` |
 | `pointer` | error | `check_ze_pointer.sh`; `a0` becomes one more register of `waits` |
 | `carry` | error | `check_ze_carry.sh` |
-| `tokens` | error in straight code, else review | `check_tokens.py` |
-| `pairs` | review | `pair_jumps.py`; kernels without EU fusion are skipped |
-| `banks` | report | `asm_banks.cpp` |
+| `tokens` | error if no route to the use waits, else warning | `check_tokens.py` |
+| `pairs` | warning | `pair_jumps.py`; kernels without EU fusion are skipped |
+| `bytes` | error | new: a `d8u32` load read wider than a byte |
+| `unset` | error | new: a read of a register that cannot hold what the line names |
+| `banks` | speed | `asm_banks.cpp` |
 
 `forms` covers what the `tune-kernel` skill records as hanging or computing wrong values. All of it assembles:
 
@@ -64,9 +85,46 @@ So the last three cannot become pass/fail tests as they are. The plan needs leve
 | float `add` with `<2;1,0>:f` sources | wrong values |
 | `dpas`/`dpasw` below depth 8, predicated, indirect, or with a subregister the PRM forbids | wrong or undefined |
 | `brd`, `brc`, `halt` | lanes stay off |
-| `(16\|M0)` without `(W)` in a SIMD8 kernel | review: half the register may keep old values |
+| `(16\|M0)` without `(W)` in a SIMD8 kernel | half the register keeps old values |
+| two flags read as registers by `or`, `and` or `xor` | a stale bit |
+| `srnd`, `madw`, `math.pow`, `fdiv`, `idiv`, `iqot`, `irem`, `sqtm`, `sync.fence` | the assembler refuses them |
+| an indirect offset outside -512 to 511 bytes | no such operand |
+| any instruction but a `send` with a `:q` or `:uq` operand | GPU reset |
+| byte second source of `add`; `mac` with a dword second source; `dp4a` on bytes | wrong values |
+| a float from a word or byte source that is not one lane a dword | wrong values |
+| `:f` or `:hf` read through a pointer for each lane, `r[a0.n]<w,h>` | wrong values |
+| packed `:w` third source of an integer `mad` | wrong values |
+| SLM `atomic_fadd`; SLM `atomic_iadd` of 64 bits | wrong values |
+| `dpas` not `(8\|M0)`, or a signed source with a result other than `:d` | wrong or undefined |
+| `{Atomic}` without a `dpas` of the same kind behind it | broken macro |
+| `dpasw` with EU fusion off or an odd number of threads a group | wrong or undefined |
+| `barrier_count` above 1 | the driver aborts |
+| `:v` or `:uv` immediate beside a dword | warning: lane `i` takes nibble `2i` |
 
 Each row gets one test that fails and one close form that passes (`mul :d <- :d * :w` is fine).
+
+A load still open at the end of a thread is a warning of `tokens`, one for each end message. It is no error: most are loads
+ahead that the last round never needs, the shipped kernels have 91 such ends (64 with a load issued outside any loop), Intel's
+compiler places no wait before the end message, and the PRM forbids only an acknowledgement for the end message itself.
+
+A **source** still open in the end message's own register (`r127`, `r112`) when the thread ends is a `tokens` finding like any
+other: an error when no route to the end waits for it, else a warning. A store that had not read its address there once wrote
+elsewhere (`tune-kernel` skill). Where the kernel writes that register first, the write is the finding. No shipped kernel gets
+a new line from it. `moe_iq4xs_m8` warns at the write before its end message about three loads; read on 2026-12-28, that is
+a false alarm: each load and the `goto` that skips its wait hang on the same unchanged flag, so the jump is taken only when
+the load was not sent.
+
+`unset` reports what a slip in a register name leaves behind:
+
+- a one-lane instruction that reads an element no byte of which is written on any way there (`r7.2:uw` for a word of `r7.2`:
+  it is a word of `r7.1`);
+- a `rN.S:uw` read beside a `rN.S:ud` that is written and never read;
+- a read of a thread or group id (`r0.1`, `.2`, `.6`, `.7`) that is the header's on one way there and overwritten on another.
+
+It stays narrow on purpose. Over all lanes, "reads a register nothing wrote" is reported in 85 shipped kernels (unused lanes,
+message payloads, compiler idioms). A **payload register overwritten by setup code and then read** cannot be told from a
+deliberate reuse: kernels reuse argument registers and all of `r0` as scratch (`hc_pack`, `moe_q4k_f16`), and "the value may be
+the loaded one or a new one" is reported 487 times, being every argument replaced under a condition.
 
 ## Structure
 
@@ -76,37 +134,133 @@ All in `tools/asm-check/`, outside the engine's `src/`; the existing scanners ar
 - `asm_program`: a file as instructions (predicate, opcode, lanes, operands with type and region, waits, token, message
   descriptor) and labels. Grows out of `asm_line`, which today leaves `send`, `dpas` and `sync` opaque.
 - `asm_info`: the four `.ze_info` fields the rules need (`reqd_work_group_size`, `simd_size`, `require_disable_eufusion`,
-  `per_thread_payload_arguments`).
+  `per_thread_payload_arguments`), taken from the entry of the kernel that the `.asm` file is named after.
 - `asm_cfg`: successors, blocks, loops. Replaces `asm_loops`.
 - `asm_flow`: the forward may-analysis that `tokens` and `pairs` share.
-- `check_<rule>`: one rule each, `(program, info) -> findings`.
+- `check_<rule>`: one rule each, `(program, info) -> findings`. A finding is a line, a level, a message and, if the rule has
+  one, a second line.
 - `check_main`: files, marks, levels, output, exit status.
+- `check_view`: the screen as text from a file and its findings, so that a test can compare it. `check_term`: raw mode, keys and
+  the editor.
 
 ## Steps
 
 Each step: tests first, then the code, build with `--parallel 4`, full `ctest`.
 
-1. `asm_program` and `asm_info`. Done when all `.asm` files of `shaders/` and `studio/` (about 1,690) parse without an error.
-2. `forms`. It is new and covers the GPU resets, so it comes first. Read every finding on the existing files.
-3. `carry`, `pointer`, `waits` on the new model. Write fixtures from the real bugs: the lost carry, the pointer of
+1. `asm_program` and `asm_info`. Done when all `.text.*.asm` files of `shaders/` and `studio/` (about 1,690) parse without an error.
+2. `forms`, with `check_main`. It is new and covers the GPU resets, so it comes first. Read every finding on the existing files
+   and fix or mark those of the built kernels. Then add a `ctest` `ze_asm_forms` (`--only forms`) over the built kernels, so
+   that no new bad form gets in while the other rules are ported.
+3. `check_view` and `check_term`. It comes this early so that the findings of the later steps can be read in it.
+4. `carry`, `pointer`, `waits` on the new model. Write fixtures from the real bugs: the lost carry, the pointer of
    `attn_full_prefill_nvfp4`, the eight-instruction wait of `dense_q5k_gdn_verify`.
-4. `asm_cfg`, `asm_flow`, `tokens`. Port the self-test cases of `check_tokens.py`.
-5. `pairs`. Port the self-test cases of `pair_jumps.py`.
-6. `banks` as a report.
-7. Read the open review findings and mark or fix them. Then one `ctest` `ze_asm_check` over the built kernels replaces
-   `ze_asm_carry`, `ze_asm_pointer` and `ze_asm_waits`.
+5. `asm_cfg`, `asm_flow`, `tokens`. Port the self-test cases of `check_tokens.py`.
+6. `pairs`. Port the self-test cases of `pair_jumps.py`.
+7. `banks` as a report.
+8. Read the open review findings and mark or fix them. Then one `ctest` `ze_asm_check` over the built kernels replaces
+   `ze_asm_forms`, `ze_asm_carry`, `ze_asm_pointer` and `ze_asm_waits`.
 
-For steps 3 to 5, run the old and the new tool on all files and compare the findings line by line. Delete an old tool only
+For steps 4 to 6, run the old and the new tool on all files and compare the findings line by line. Delete an old tool only
 when both lists are equal or every difference is explained. Update `docs/kernel-studio.md` and the skill in the same step.
 
 `check_ze_asm.sh` keeps the byte comparison, as it needs `ocloc` and runs per kernel.
 
 ## Later, not part of this plan
 
-- `waits` across labels and jumps, using `asm_cfg`. It stops at them today. Expect new findings to read.
-- `waits` for flags and accumulators.
+- `waits` across labels and jumps, and for flags and accumulators: both built the same day, see [Result](#added-after-the-plan).
 
 ## What it cannot find
 
 A wrong register number after registers were moved, a wrong address or index, a race between kernels, or different bits. The
 kernel tests, the CPU references and the model soaks stay necessary.
+
+## Result
+
+All steps are done. `build/asm-check` passes on every `.asm` file under `shaders/`, and `ctest` `ze_asm_check` keeps it so;
+`ze_asm_parse` reads all files of `shaders/` and `studio/`. `ze_asm_forms`, `ze_asm_carry`, `ze_asm_pointer`, `ze_asm_waits`, their
+tools, `check_tokens.py` and `pair_jumps.py` are gone. On all 280 files the new rules and the two Python tools gave the same
+findings (`tokens`: 6,204 lines each, no difference; `pairs`: the 178 of `--jmpi` and 2 `goto` of the default mode).
+
+Five shipped kernels lacked a wait and were fixed: `expert_pool_plan`, `moe_q4k_f16`, `dit_attn_pack`, `hc_up_mix_gdn` and
+`hc_up_mix_batch16`. Every other finding was read. The review of `pairs` found no jump that splits a pair.
+
+**None of the added waits has been benchmarked or soaked in the model** (the `tune-kernel` skill asks for a soak before a change of
+waits ships). That covers these five, those under "Added after the plan", and the fence waits of `hc_pack` and `moe_hc_pack`.
+
+Differences from the text above:
+
+- `waits` does not look at `a0`; `pointer` does.
+- `forms` flags a 16-lane `mov` from `:f` to a 16-bit float only for a packed destination.
+- A mark covers a finding on its own line or on the line the finding names, so one mark at a `send` covers all of its `tokens`
+  findings.
+- A load open at the end of a thread was a `report` note of `tokens` and is a warning since 2026-12-28.
+- The viewer also scrolls with `j` and `k`.
+- `asm-check` reads the files of the folder it is given, not of the folders below: for all kernels pass
+  `$(find shaders -name '.text.*.asm')`.
+- `check_ze_asm.sh` keeps its depth check beside the byte comparison.
+
+### Added after the plan
+
+More `forms`, each from the `tune-kernel` skill: `mov` from `:bf` to `:hf` or a dword, or to `:bf` from them; `mad` with an `:hf`
+and a `:bf` source; a `<1;8,2>` shuffle of 16-bit floats; a float instruction writing `.0` from a source at `.2` or `.4`; and
+`or`, `and` or `xor` of two flags read as registers. An argument in `.ze_info` without its own `- arg_type:` line makes
+the file unreadable (exit 2). No shipped kernel had any of these.
+
+A new rule, `bytes`: after a `d8u32` load only the low byte of each dword is defined, so a read wider than a byte is
+reported, unless an `and` keeps bits of that byte only. A copy of whole dwords is not a read; it carries the state on. No shipped
+kernel is reported.
+
+`waits` follows what Intel's compiler does on this chip (`SWSB_G4IR.cpp`), and the seven compiler-made variants in the studio
+report nothing:
+
+- The distance is counted in layout order, past labels and past jumps not taken. It stops at an unpredicated `jmpi` and at the end
+  message. Every finding is an error, also past a label or jump: it is the way the code runs on.
+- A jump is an instruction of the integer pipe and takes a place in its count.
+- What a `send` or `dpas` sends is read like any other register (first left out: found by a second session's review, which
+  removed waits from those lines and saw nothing reported). It added two findings, the header of a fence in `hc_pack` and
+  `moe_hc_pack`, both given the wait. These two are not fixed bugs: the wait was formally missing, but a fence is believed to
+  ignore the data it is sent (not measured).
+- Reading a flag needs no wait, from any pipe: the compiler tracks only general registers there (`Only need track GRF`), and
+  what it makes of `gdn_out_prefill.cl` copies `f1.1` three instructions after a float `cmp` wrote it, without one. The rule
+  first asked for one across pipes; a second session's review said otherwise, and the nine waits added for it were taken out.
+- A later write that could overtake a read or a write of a flag from another pipe does need one. A write of the flag that guards
+  the instruction itself cannot.
+- An accumulator needs a wait only from another pipe, for reads too (the assembler's rule, not checked against compiler output).
+
+`pairs` follows, for every value, which bits can differ between the two threads of a fused pair and which can be set, instead of
+only whether it depends on the thread number (`check_pairs_values.cpp`). It takes the thread count and the local id layout from
+`.ze_info`, tracks `a0` word by word, and knows loaded local ids. `thread >> 1`, `row & ~1`, `group << 7 | thread << 3` against a
+multiple of 16 and loops over constant register addresses are now proven. What is still reported rests on a size the host
+passes, on data picked through `a0` or SLM, or on per-thread data that happens to be equal.
+
+`pairs` also lists, with `--report` only, every `(W) send` in the region of a `goto` that may split a pair: 4,845 lines in 112
+kernels, 1,490 of them stores or atomics. The fault behind it has not been provoked, Intel's compiler emits the same, and they are
+not read.
+
+The flag and accumulator rules found uses without a wait in two kernels, now waited for: 14 compares overtaking a predicated
+`mov` in `attn_g8`, and an accumulator write overtaking a read in `screen`. None is known to have produced a wrong result. The
+`attn_g8` ones rest on the compiler's source (`needPredicateWAR` below Xe3), not on its output or a probe. They sit inside its
+loop, and what they cost is not measured.
+
+### Warnings do not fail
+
+Since 2026-12-28 the second level is a warning instead of a review that had to be marked, and the 253 `check-ok` marks are gone
+from the kernels. On the shipped kernels `asm-check` prints 6,374 warnings: 6,295 `tokens` (91 of them loads open at an end),
+77 `pairs` and 2 `forms`. A warning is left only where right code looks the same; `(16|M0)` without `(W)`, the wide `d8u32` read
+and the flags read as registers have no such case and are errors.
+
+Since 2026-12-28 `banks` findings are printed on a plain run too, as level `speed` (before: `report`, shown only when asked
+for): 5,694 lines and a summary line for each of 197 of the 280 kernels, the kernels that lose most in loops first.
+
+The first cut between the two levels, straight code or not, left all five missing waits under "Result" as warnings. A
+`tokens` finding is now an **error** when no route from the instruction to the use waits for it (`check_tokens_route.cpp`):
+
+- The routes inside the smallest loop that holds both lines are asked first, so that a wait reached only by leaving the loop
+  and coming back does not count. A loop ends at the last jump back to its top.
+- A route stops where it first reaches the use. A predicated `send` is passed, as it may not run.
+
+All five are errors with this before their fix, and none of the shipped kernels has one. What it gives up: a missing wait that
+another route happens to wait for stays a warning, and passes `ctest`. One of the three in `expert_pool_plan` is such a case
+(`$13`: the wait stands at the top of the loop's next round and the exit passes it, the shape of the harmless loops whose last
+round sends nothing). And two lines that never run together, such as two modes, would be called an error. Before changing
+waits or jumps in a kernel, keep the `asm-check` output of it and compare.

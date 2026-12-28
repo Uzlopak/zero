@@ -1,0 +1,19 @@
+#pragma once
+#include "core/status.hpp"
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+namespace zero {
+// What the rules need to know from a kernel's .ze_info.
+struct AsmInfo {
+  uint32_t simd=8;                                 // simd_size
+  std::optional<std::array<uint32_t,3>> group;     // reqd_work_group_size; none when the host picks it
+  bool eufusion_off=false;                         // require_disable_eufusion
+  bool local_ids=false;                            // per_thread_payload_arguments
+  uint32_t barriers=0;                             // barrier_count
+};
+// The entry of `kernel` under `kernels:`.
+[[nodiscard]] Result<AsmInfo> parse_ze_info(std::string_view yaml, std::string_view kernel);
+}

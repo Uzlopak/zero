@@ -428,6 +428,7 @@ L4472:
 (W)     mov (2|M0)               r5.0<1>:ud    r3.2<1;1,0>:ud                   {I@2}
 // Pair p starts at byte 128 + 256*p. Low and high nibbles are
 // consecutive 32-value sub-blocks. One 64-dword read covers both.
+// $6 and $11 stay unread only when r46.3 says there is no token, and then nothing below reads them.
 (W)     send.ugm (1|M0) r35 r5 null:0 0x0 0x0280F580 {A@1,$6} // load.ugm.d32x64t.a64
 // The owner's activation slice and packed weights can be requested together.
 // r75..78 feed low nibbles, r79..82 stay live for the high nibbles.

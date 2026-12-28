@@ -244,7 +244,10 @@ L2920:
         sync.allrd null
         sync.allwr null
 LMassBlocks:
+// Threads 2n and 2n+1 run fused and the even one's flag decides the jmpi for both. A thread taken along would
+// run its tail's unmasked first step past the row, so both test the odd one's next ids (or 8).
 (W)     add (1|M0) r98.0<1>:ud r48.0<0;1,0>:ud 2055:uw {A@1}
+(W)     or (1|M0) r98.0<1>:ud r98.0<0;1,0>:ud 8:uw {I@1}
 (W)     cmp (1|M0) (ge)f1.0 null<1>:ud r98.0<0;1,0>:ud r5.2<0;1,0>:ud {I@1}
 (W&f1.0) jmpi LMassTail
 (W)     shl (1|M0) r98.1<1>:ud r48.0<0;1,0>:ud 2:w
@@ -921,6 +924,7 @@ L8464:
         sync.allwr null
 LCutoffBlocks:
 (W)     add (1|M0) r98.0<1>:ud r52.0<0;1,0>:ud 2055:uw {A@1}
+(W)     or (1|M0) r98.0<1>:ud r98.0<0;1,0>:ud 8:uw {I@1}
 (W)     cmp (1|M0) (ge)f1.0 null<1>:ud r98.0<0;1,0>:ud r5.2<0;1,0>:ud {I@1}
 (W&f1.0) jmpi LCutoffTail
 (W)     shl (1|M0) r98.1<1>:ud r52.0<0;1,0>:ud 2:w

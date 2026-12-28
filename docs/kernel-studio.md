@@ -55,9 +55,18 @@ buffer of floats only that holds denormals says `as: f32`.
 - The sum of a scalar `addc` must go to element 0 of a register: `addc (1|M0) r5.0 ...`, `mov r4.2 r5.0`, `mov r5.0 acc0.0`. With `addc (1|M0) r4.2`
   the carry reaches neither `acc0.0` nor `acc0.2`. The address is then right until its buffer crosses a 4 GiB boundary, which depends on where the
   driver places it. `ple_gate`, `hc_norm`, `gdn`, `gdn_decode` and `gdn_replay` had this until 2026-12-24.
-  `scripts/check_ze_carry.sh FILE.asm` finds both mistakes, and the `ze_asm_carry` test runs it on every shipped kernel.
-- `build/check_ze_waits FILE.asm ...` lists registers that are used up to 11 instructions after another instruction wrote them, without a wait for it.
-  The `ze_asm_waits` test runs it on every shipped kernel. It does not see across labels and jumps, nor the registers of messages and `dpas`.
+  The `carry` rule of `build/asm-check` finds both mistakes.
+- `build/asm-check PATH...` (a kernel folder or `.asm` files, the `.ze_info` beside each) checks the assembly without the GPU; the
+  `ze_asm_check` test runs it on every shipped kernel. `--view` shows the findings in the files, `--only RULE` picks rules:
+  `forms` (instructions that hang or compute wrong values), `waits` (registers, flags and accumulators used up to 11 instructions
+  after another instruction wrote them, without a wait; not along a taken jump), `pointer`, `carry`, `tokens` (registers of a
+  `send`, `math` or `dpas` touched before its `$n` wait; a load open at a thread's end is a warning), `bytes` (a `d8u32` load read
+  wider than a byte), `unset` (a read of a register that cannot hold what the line names, as after a `:uw` subregister slip),
+  `pairs` (jumps that may differ in a fused pair; with `--report` also the `(W) send` behind such a `goto`) and `banks` (float
+  instructions that lose clocks to register banks; level `speed`). Only
+  an `error` fails. A `speed` finding costs clocks, not results. A `warning` is printed, `ctest` passes, and many of them are right code: after changing a kernel, compare its
+  warnings with those from before and read the new ones. A `tokens` finding is an error when no route to the use waits, so
+a wait that only some route lacks is still a warning. Details: [asm-check-plan.md](asm-check-plan.md).
 - `build/ze_studio CASE.yaml --boundary 1` runs the shipped kernels again with every buffer across a 4 GiB boundary and names the buffers that
   change the output. A lost carry lands in memory the test owns.
 - The thread-end message must not sit in a register a store is still reading: with 256 registers use `r240`, not `r127`.
@@ -65,11 +74,12 @@ buffer of floats only that holds denormals says `as: f32`.
 - EU fusion, on by default, runs threads in pairs (0 and 1, 2 and 3, and so on; one-thread groups pair up with their neighbour), and the even
   thread's flag decides a `jmpi` for both. A condition that can differ within a pair needs `goto`/`join`, stores predicated off
   (`embed_q5k`), or `require_disable_eufusion: true` under `execution_env` in `.ze_info`, which lets each thread jump on its own. Loop counts
-  equal in all threads are fine. Eight kernels keep fusion on with a thread-dependent `jmpi` and are right only for their present sizes:
+  equal in all threads are fine. A thread taken along runs code its own condition would have skipped, so check what that code reads and
+  writes: `typical_probe` read logits past its row until 2026-12-28. Seven kernels keep fusion on with a thread-dependent `jmpi` and are
+  right only for their present sizes:
   - The limit falls between two pairs: `dense_q5k_gdn` (row 64), `hc_up_mix_row` (thread 2), `moe_q4k_decode` (thread 4).
   - Sizes keep pairs together: `dense_q5k_prefill` (rows a multiple of 32), `hc_down_prefill` (tokens a multiple of 8;
     with one token it hung the GPU on 2026-12-25).
-  - `typical_probe`: the loop limit leaves room for the odd thread's next 8 logits.
   - The odd thread comes along and stores the same value again: `hc_pack`, `moe_router_decode`.
 - A float instruction reads its source from the same lane positions as its destination. `mov r38.0<1>:f r38.4<1;1,0>:f` moves nothing useful:
   use `:ud`. Packed `:uw` does not convert to `:f` or `:hf` either: widen to `:ud` first.
