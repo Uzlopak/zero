@@ -343,6 +343,8 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
   std::string effort;
   ZERO_ASSIGN(enabled, thinking(root, defaults.thinking && !continuing, defaults.named_effort, effort));
   request.thinking = enabled;
+  ZERO_ASSIGN(controlled, boolean(root, "reasoning_control", false));
+  request.reasoning_control = controlled;
   if (const auto budget=field(root,"reasoning_budget")) {
     int64_t n;
     if (budget->get(n) || n < -1 || n > UINT32_MAX) return failure("reasoning_budget must be -1 or a nonnegative token count");

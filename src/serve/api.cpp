@@ -224,6 +224,11 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     if (!constrained) return fail(500,constrained.error().message);
     parser=std::move(*constrained);
   } else parser=chat?engine_.parser(encoded,*request):raw_parser();
+  AnswerNow::Running running;
+  if (request->reasoning_control && engine_.reasoning_end && parser->in_reasoning()) {
+    request->sampling.reasoning_end=engine_.reasoning_end;
+    request->sampling.answer_now=running.arm(answer_now_,id);
+  }
   StopFilter stops(request->stop);
   uint32_t reasoning_tokens = 0;
   ReplyDelta whole;

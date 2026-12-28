@@ -103,3 +103,7 @@ test('explicit zero and unlimited overrides survive the Zero adapter', () => {
 		).toMatchObject({ min_p: 0, reasoning_budget: budget, top_k: 0 });
 	}
 });
+
+test('keeps the flag that lets "Skip reasoning" end the thinking', () => {
+	expect(zeroRequest({ messages: [], reasoning_control: true }).reasoning_control).toBe(true);
+});

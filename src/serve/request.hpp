@@ -6,6 +6,7 @@
 #include "core/grammar.hpp"
 #include "model/projector.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -23,6 +24,7 @@ struct SamplingParams {
   PenaltyParams penalties{};
   int64_t reasoning_budget=-1;
   std::optional<int32_t> reasoning_end{};
+  const std::atomic<bool>* answer_now=nullptr;  // turns true when the thinking is to end at once
   SamplingFilters filters{};
 };
 // XML argument encoding hints: "string" preserves text; other types permit JSON parsing.
@@ -69,6 +71,7 @@ struct ApiRequest {
   bool parallel_tool_calls = true;
   std::optional<uint64_t> seed;
   bool stream = false, return_progress = false, include_usage = false, thinking = false;
+  bool reasoning_control = false;  // the thinking may be ended through /v1/chat/completions/control
 };
 [[nodiscard]] Result<std::vector<uint8_t>> decode_media(std::string_view, size_t limit);
 [[nodiscard]] Result<ImageBytes> image_data_url(std::string_view);

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { ZERO_UI } from '#lib/constants/app.constants.ts';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import { LoaderCircle, SkipForward, Square, X } from '@lucide/svelte';
 	import {
@@ -267,7 +266,7 @@
 		</span>
 	{/if}
 
-	{#if !ZERO_UI && isReasoning && !canSend}
+	{#if isReasoning && !canSend}
 		<Button
 			class="group size-8 rounded-full p-0 max-md:size-9"
 			onclick={() =>

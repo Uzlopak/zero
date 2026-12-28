@@ -84,6 +84,13 @@ token, including the marker, counts toward `max_tokens`. Read the reasoning
 count from `usage.completion_tokens_details.reasoning_tokens`. Request
 `stream_options.include_usage` for usage in a stream.
 
+A streaming request with `"reasoning_control": true` can have its thinking ended
+while it runs. Send the reply's `id` to `POST /v1/chat/completions/control` as
+`{"action":"reasoning_end","id":"chatcmpl-..."}`. The next token closes the
+thinking and the model goes on to its answer. The response is
+`{"success":true}`, or `false` when no running reply with that ID asked for
+this. The web interface's "Skip reasoning" button uses it.
+
 ## API keys
 
 Pass `--api-key-file FILE` to read one key per line at startup. Blank lines
@@ -517,6 +524,7 @@ Neither view measures expert weight residency or execution time.
 ## Routes
 
 - `POST /v1/chat/completions`: streaming and not, tools, `reasoning_content`, `stop`, `usage`.
+- `POST /v1/chat/completions/control` ends a running reply's thinking ([above](#reasoning-budgets)).
 - `POST /v1/completions`: a raw string prompt.
 - `GET /v1/models` lists one text model and its context limit. `GET /health` is public.
 - `GET /tools` returns an empty list. The server does not execute tools.

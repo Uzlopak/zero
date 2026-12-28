@@ -58,6 +58,7 @@ import {
 	compactionBlocker,
 	compactionCut,
 	compactionThreshold,
+	completionIdRecorder,
 	contextTokensOf,
 	estimateTokens,
 	filterByLeafNodeId,
@@ -1086,20 +1087,16 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 				});
 			}
 		};
+		const recordCompletionId = completionIdRecorder(
+			() => currentMessageId,
+			(messageId, id) => {
+				const idx = conversationsStore.findMessageIndex(messageId);
 
-		let completionIdRecorded = false;
+				conversationsStore.updateMessageAtIndex(idx, { completionId: id });
 
-		const recordCompletionId = (id: string): void => {
-			if (!id || completionIdRecorded) return;
-
-			completionIdRecorded = true;
-			const idx = conversationsStore.findMessageIndex(currentMessageId);
-
-			conversationsStore.updateMessageAtIndex(idx, { completionId: id });
-			DatabaseService.updateMessage(currentMessageId, { completionId: id }).catch(() => {
-				completionIdRecorded = false;
-			});
-		};
+				return DatabaseService.updateMessage(messageId, { completionId: id });
+			}
+		);
 		const updateStreamingUI = () => {
 			this.setChatStreaming(convId, streamedContent, currentMessageId, effectiveModel);
 			const idx = conversationsStore.findMessageIndex(currentMessageId);

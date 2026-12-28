@@ -1,4 +1,5 @@
 #pragma once
+#include "serve/answer_now.hpp"
 #include "serve/cache_browser.hpp"
 #include "runner/checkpoint_metrics.hpp"
 #include "text/jinja.hpp"
@@ -122,11 +123,13 @@ class ServeApi {
   void tokenize(const HttpCall&, Responder&);
   void metadata(bool props, Responder&) const;
   void experts(Responder&) const;
+  void end_thinking(const HttpCall&, Responder&);
   void complete(const HttpCall&, Responder&, bool chat);
   ServeEngine engine_;
   ApiOptions options_;
   SequenceSlots slots_;
   Metrics metrics_;
+  AnswerNow answer_now_;
   ToolConstraintCache tool_cache_;
   std::mutex generating_;
   std::atomic<bool> cancelled_{false};

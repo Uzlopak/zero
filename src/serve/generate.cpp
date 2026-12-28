@@ -166,9 +166,12 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       matched-prior>=first_place && !model_.draft_width()?matched:0;
   bool tail_attempted=false;
   size_t kept = common;  // the last checkpoint this read passed
-  bool reasoning=params.reasoning_end.has_value() && params.reasoning_budget>=0;
+  // Thinking ends by force: its budget is spent, or a second request asked for the answer.
+  const auto asked=[&] { return params.answer_now && params.answer_now->load(); };
+  const auto spent=[&] { return params.reasoning_budget>=0 && result.completion_tokens>=params.reasoning_budget; };
+  bool reasoning=params.reasoning_end.has_value() && (params.reasoning_budget>=0 || params.answer_now);
   const auto select=[&](std::span<const uint32_t> input)->Result<int32_t> {
-    if (!reasoning || result.completion_tokens<params.reasoning_budget) return model_.select(input);
+    if (!reasoning || !(asked() || spent())) return model_.select(input);
     ZERO_CHECK(model_.force_token(uint32_t(*params.reasoning_end)));
     auto closed=model_.select(input);
     ZERO_CHECK(model_.force_token({}));
@@ -290,8 +293,10 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       // Verification commits all accepted rows. Leave the first selection
       // past the budget for a separate, GPU-constrained closing marker.
       const auto configured=model_.draft_width();
-      const auto width=reasoning?std::min(configured,uint32_t(std::max<int64_t>(0,
-          params.reasoning_budget-result.completion_tokens-1))):configured;
+      auto width=configured;
+      if (reasoning && asked()) width=0;
+      else if (reasoning && params.reasoning_budget>=0) width=std::min(configured,uint32_t(std::max<int64_t>(0,
+          params.reasoning_budget-result.completion_tokens-1)));
       consumed_.push_back(uint32_t(token));
       if (width && context_ - consumed_.size() > width) {
         ZERO_ASSIGN(selected, width==configured ? model_.draft(uint32_t(token)) : model_.draft(uint32_t(token),width));

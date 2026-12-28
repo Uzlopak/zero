@@ -382,6 +382,9 @@ export {
 	withCompactionInstruction
 } from './compaction';
 
+// Completion ids of a streamed run, one per message
+export { completionIdRecorder } from './completion-id';
+
 // Sandbox tool definition
 export { buildSandboxToolDefinition } from './sandbox-tool';
 

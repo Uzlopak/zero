@@ -36,6 +36,7 @@ export function zeroRequest(body: ApiChatCompletionRequest, seed?: number) {
 		model: body.model,
 		presence_penalty: body.presence_penalty,
 		reasoning_budget: body.thinking_budget_tokens,
+		reasoning_control: body.reasoning_control,
 		reasoning_effort: body.reasoning_effort,
 		repeat_last_n: body.repeat_last_n,
 		repeat_penalty: body.repeat_penalty,

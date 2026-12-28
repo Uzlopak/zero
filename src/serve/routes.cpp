@@ -87,11 +87,12 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& reply, AudioUploa
   const bool slots = call.path == "/slots", queue = call.path == "/queue";
   const bool requests = call.path == "/requests", activity = call.path == "/experts";
   const bool tools = call.path == "/tools", lookup = call.path == "/v1/streams/lookup";
-  if (!audio && !control && !chat && !text && !health && !models && !props && !metrics && !tokens && !activity && !requests && !slots && !queue && !tools && !lookup) {
+  const bool answer = call.path == "/v1/chat/completions/control";
+  if (!answer && !audio && !control && !chat && !text && !health && !models && !props && !metrics && !tokens && !activity && !requests && !slots && !queue && !tools && !lookup) {
     if (call.method == "GET" && out.asset(call.path)) return true;
     return refuse(404, "unknown route");
   }
-  if (call.method != (audio || control || chat || text || tokens || lookup ? "POST" : "GET")) return refuse(405, "method not allowed");
+  if (call.method != (audio || control || chat || text || tokens || lookup || answer ? "POST" : "GET")) return refuse(405, "method not allowed");
   if (health) {
     out.send(200, "application/json", idle_slots_ ? R"({"status":"ok","sleeping":true})" : R"({"status":"ok"})");
     return true;
@@ -141,6 +142,10 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& reply, AudioUploa
   }
   if (!json_content(call.content_type))
     return refuse(415, "Content-Type must be application/json");
+  if (answer) {
+    end_thinking(call,out);
+    return true;
+  }
   if (lookup) {
     simdjson::dom::parser parser;
     simdjson::dom::array ids;
@@ -153,6 +158,18 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& reply, AudioUploa
     return true;
   }
   return false;
+}
+
+// {"id": completion id, "action": "reasoning_end"}: the reply's next token closes its thinking.
+void ServeApi::end_thinking(const HttpCall& call, Responder& out) {
+  simdjson::dom::parser parser;
+  simdjson::dom::element root;
+  std::string_view action, id;
+  if (parser.parse(call.body).get(root) || root["action"].get(action) || root["id"].get(id))
+    return reject(out,400,"the request needs a string action and id");
+  if (action!="reasoning_end") return reject(out,400,"unknown action");
+  out.send(200,"application/json",answer_now_.ask(id) ? R"({"success":true})"
+      : R"({"success":false,"message":"no running reply with this id can be ended"})");
 }
 
 void ServeApi::handle(const HttpCall& call, Responder& out) {
