@@ -31,6 +31,92 @@ std::string store(uint32_t at, uint32_t data) {
   return "(W) send.slm (8|M0) null r"+std::to_string(at)+" r"+std::to_string(data)+":1 0x0 0x02000504 {$2}\nsync.allwr\n";
 }
 const std::string end="(W) send.gtwy (1|M0) null r127 null:0 0x0 0x02000010 {EOT}\n";
+
+// Maxima and minima of four registers, r10 to r13, into r20, which is stored.
+std::string sel(uint32_t to, uint32_t a, uint32_t b, std::string_view head="(W) ", std::string_view cond="ge", std::string_view mod="") {
+  return std::string(head)+"sel (8|M0) ("+std::string(cond)+")f0.0 r"+std::to_string(to)+".0<1>:f "+std::string(mod)+"r"+
+      std::to_string(a)+".0<1;1,0>:f "+std::string(mod)+"r"+std::to_string(b)+".0<1;1,0>:f\n";
+}
+const std::string four=load(10,30)+load(11,31)+load(12,32)+load(13,33);
+// (a b)(c d), then the two.
+std::string tree(uint32_t a, uint32_t b, uint32_t c, uint32_t d, std::string_view cond="ge", std::string_view mod="(abs)") {
+  return four+sel(21,a,b,"(W) ",cond,mod)+sel(22,c,d,"(W) ",cond,mod)+sel(20,21,22,"(W) ",cond)+store(34,20)+end;
+}
+void maxima() {
+  // Another way to bracket the same values in the same order gives the same bytes, with any number of instructions.
+  const std::string bracketed=four+sel(20,10,11)+sel(20,20,12)+sel(20,20,13)+store(34,20)+end;
+  same(tree(10,11,12,13,"ge",""),bracketed,"a tree and a chain");
+  same(bracketed,tree(10,11,12,13,"ge",""),"a chain and a tree");
+  same(tree(10,11,12,13,"lt",""),four+sel(20,10,11,"(W) ","lt")+sel(20,20,12,"(W) ","lt")+sel(20,20,13,"(W) ","lt")+store(34,20)+end,
+      "minima");
+  // A sel ranks -0 below +0 and of two NaNs keeps the second (probed on the GPU), so only the last value's place counts.
+  same(tree(10,11,12,13,"ge",""),tree(10,12,11,13,"ge",""),"signed values re-paired");
+  same(tree(10,11,12,13),tree(10,12,11,13),"magnitudes re-paired");
+  same(tree(10,11,12,13),tree(11,10,12,13),"the first value moved");
+  differs(tree(10,11,12,13),tree(10,11,13,12),"the last value moved");
+  differs(tree(10,11,12,13,"lt",""),tree(10,11,13,12,"lt",""),"the last value of a minimum moved");
+  differs(tree(10,11,12,13),tree(10,11,12,12),"a value left out");
+  differs(tree(10,11,12,13),tree(10,11,12,13,"lt"),"a minimum for a maximum");
+  // Lanes of a wide maximum are the same as narrow ones.
+  const std::string wide=load(10,30)+"(W) sel (2|M0) (ge)f0.0 r20.0<1>:f r10.0<1;1,0>:f r10.2<1;1,0>:f\n"
+      "(W) sel (1|M0) (ge)f0.0 r22.0<1>:f r20.0<0;1,0>:f r20.1<0;1,0>:f\n"+store(34,22)+end;
+  const std::string narrow=load(10,30)+"(W) sel (1|M0) (ge)f0.0 r20.0<1>:f r10.0<0;1,0>:f r10.2<0;1,0>:f\n"
+      "(W) sel (1|M0) (ge)f0.0 r21.0<1>:f r20.0<0;1,0>:f r10.1<0;1,0>:f\n"
+      "(W) sel (1|M0) (ge)f0.0 r22.0<1>:f r21.0<0;1,0>:f r10.3<0;1,0>:f\n"+store(34,22)+end;
+  same(wide,narrow,"two lanes and then one, as a chain");
+  const auto chain=[](uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    return load(10,30)+"(W) sel (1|M0) (ge)f0.0 r20.0<1>:f r10."+std::to_string(a)+"<0;1,0>:f r10."+std::to_string(b)+"<0;1,0>:f\n"
+        "(W) sel (1|M0) (ge)f0.0 r21.0<1>:f r20.0<0;1,0>:f r10."+std::to_string(c)+"<0;1,0>:f\n"
+        "(W) sel (1|M0) (ge)f0.0 r22.0<1>:f r21.0<0;1,0>:f r10."+std::to_string(d)+"<0;1,0>:f\n"+store(34,22)+end;
+  };
+  same(wide,chain(0,1,2,3),"the chain in lane order");
+  differs(wide,chain(0,2,3,1),"a chain that ends on another value");
+  // (abs) of a maximum of magnitudes changes nothing; of a maximum of signed values it does not reach the values.
+  const auto again=[](std::string_view mod) {
+    return four+sel(14,10,11,"(W) ","ge",mod)+sel(20,14,12,"(W) ","ge","(abs)")+store(34,20)+end;
+  };
+  const std::string flat=four+sel(20,10,11,"(W) ","ge","(abs)")+sel(20,20,12,"(W) ","ge","(abs)")+store(34,20)+end;
+  same(flat,again("(abs)"),"(abs) of a maximum of magnitudes");
+  differs(flat,again(""),"(abs) of a maximum of signed values");
+  // The q16 kernels pair maxima of (abs) again.
+  const auto levels=[](uint32_t b, uint32_t c) {
+    return four+sel(14,10,11,"(W) ","ge","(abs)")+sel(15,11,12,"(W) ","ge","(abs)")+sel(16,12,13,"(W) ","ge","(abs)")+
+        sel(17,13,10,"(W) ","ge","(abs)")+sel(21,14,b)+sel(22,c,17)+sel(20,21,22)+store(34,20)+end;
+  };
+  same(levels(15,16),levels(16,15),"maxima paired again");
+  same(wide,load(10,30)+"(W) sel (1|M0) (ge)f0.0 r20.0<1>:f r10.0<0;1,0>:f r10.2<0;1,0>:f\n"
+      "(W) sel (1|M0) (ge)f0.0 r20.1<1>:f r10.1<0;1,0>:f r10.3<0;1,0>:f\n"
+      "(W) sel (1|M0) (ge)f0.0 r22.0<1>:f r20.0<0;1,0>:f r20.1<0;1,0>:f\n"+store(34,22)+end,"two narrow lanes for a wide one");
+  // A running maximum over the rounds of a loop.
+  const auto running=[](uint32_t peak, uint32_t a, uint32_t b, bool carried=true) {
+    return imm(50,0)+"LTop:\n"+load(10,30)+load(11,31)+load(12,32)+load(13,33)+sel(21,a,b,"(W) ","ge","(abs)")+
+        sel(22,a==10 && b==11 ? 12 : 11,13,"(W) ","ge","(abs)")+sel(23,21,22)+sel(peak,carried ? peak : 23,23)+
+        "(W&f0.1) jmpi LTop\n"+store(34,peak)+end;
+  };
+  same(running(50,10,11),running(50,10,12),"re-paired inside a loop");
+  differs(running(50,10,11),running(50,10,11,false),"a maximum that no longer carries");
+}
+
+void other_ways() {
+  // Independent instructions may change places.
+  same(imm(10,1)+imm(11,2)+add(12,10,10)+add(13,11,11)+store(14,12)+store(14,13)+end,
+      imm(11,2)+add(13,11,11)+imm(10,1)+add(12,10,10)+store(14,12)+store(14,13)+end,"independent lines in another order");
+  // A predicated sel and a predicated write over the other value are one thing.
+  const std::string flag="(W) cmp (8|M0) (gt)f0.1 null<1>:f r10.0<1;1,0>:f 0.0:f\n";
+  const std::string times="mul (8|M0) r21.0<1>:f r10.0<1;1,0>:f 32767.0:f\n";
+  same(load(10,30)+flag+"(W) "+times+"(W&f0.1) sel (8|M0) r20.0<1>:f r21.0<1;1,0>:f 0.0:f\n"+store(34,20)+end,
+      load(10,30)+flag+"(W) mov (8|M0) r21.0<1>:f 0.0:f\n(W&f0.1) "+times+store(34,21)+end,"a select as a predicated write");
+  differs(load(10,30)+flag+"(W) "+times+"(W&f0.1) sel (8|M0) r20.0<1>:f r21.0<1;1,0>:f 0.0:f\n"+store(34,20)+end,
+      load(10,30)+flag+"(W) mov (8|M0) r21.0<1>:f 0.0:f\n(W&~f0.1) "+times+store(34,21)+end,"the other predicate");
+  // A value computed once and copied, and computed twice.
+  same(load(10,30)+add(20,10,10)+add(21,10,10)+store(34,20)+store(34,21)+end,
+      load(10,30)+add(20,10,10)+store(34,20)+store(34,20)+end,"a second computation dropped");
+  // Code that moves out of a loop it must stay in.
+  const auto sum=[](bool inside) {
+    return imm(10,0)+imm(11,1)+(inside ? "LTop:\n"+add(10,10,11) : add(10,10,11)+"LTop:\n")+"(W&f0.0) jmpi LTop\n"+store(13,10)+end;
+  };
+  differs(sum(true),sum(false),"an add moved before its loop");
+}
 }
 
 int main() {
@@ -39,7 +125,9 @@ int main() {
   const std::string renamed=imm(20,1)+imm(11,2)+add(22,20,11)+store(13,22)+end;
   same(plain,renamed,"two values under other names");
   const auto report=scan(plain,renamed);
-  test_require(report.renamed==3 && report.compared && !report.copies_before && !report.copies_after,"what was counted");
+  test_require(report.compared && !report.copies_before && !report.copies_after,"what was counted");
+  maxima();
+  other_ways();
   differs(plain,imm(20,1)+imm(11,2)+add(22,10,11)+store(13,22)+end,"a source left under the old name");
   differs(plain,imm(10,1)+imm(10,2)+add(12,10,10)+store(13,12)+end,"a value written over one that is still needed");
   const auto wrong=scan(plain,imm(10,1)+imm(11,2)+add(12,10,11)+store(13,11)+end);
@@ -115,14 +203,13 @@ int main() {
   test_require(!swapped.findings.empty() &&
       swapped.findings[0].message=="source 2 (r30) has another part of what r1 held at the start than before","another part");
 
-  // Anything but a name or a plain copy is refused.
+  // Another value is an error at the message that gets it; another set of messages is refused.
+  differs(plain,imm(10,1)+imm(11,3)+add(12,10,11)+store(13,12)+end,"another immediate");
+  differs(plain,imm(10,1)+add(12,10,10)+store(13,12)+end,"an instruction gone");
+  differs(plain,imm(10,1)+imm(11,2)+"(W) mul (8|M0) r12.0<1>:f r10.0<1;1,0>:f r11.0<1;1,0>:f\n"+store(13,12)+end,"another opcode");
   const auto a=test_value(parse_asm(plain));
-  const std::string other=imm(10,1)+imm(11,3)+add(12,10,11)+store(13,12)+end;
-  const auto b=test_value(parse_asm(other));
-  test_require(!check_renamed(a,b),"another immediate");
-  const std::string shorter=imm(10,1)+add(12,10,10)+store(13,12)+end;
-  const auto c=test_value(parse_asm(shorter));
-  test_require(!check_renamed(a,c),"an instruction gone");
+  const auto twice=test_value(parse_asm(imm(10,1)+imm(11,2)+add(12,10,11)+store(13,12)+store(13,12)+end));
+  test_require(!check_renamed(a,twice),"a message more");
 
   // What goes through a0 is not followed, and said so.
   const std::string indirect="(W) mov (8|M0) r10.0<1>:ud r[a0.0]<1,0>:ud\n"+store(13,10)+end;

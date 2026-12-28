@@ -29,12 +29,30 @@ std::vector<Finding> found(const std::string& text) {
 }
 
 int main() {
+  // Integer instructions lose about a third of what floats do, and address arithmetic is full of them: they are listed
+  // only with --report, only in loops, and only from eight lanes on.
   const std::string integer="        mad (8|M0) r20.0<1>:d r4.0<1;0>:d r68.0<1;0>:d r9.0<1>:d\n";
-  const auto whole=found("L1:\n"+integer+"(W&f0.0) jmpi L1\n");
-  test_require(whole.size()==1 && whole[0].level==AsmLevel::report && whole[0].line==2 && whole[0].message==
-      "r4 and r68 collide in an integer mad in a loop (the cost was timed for floats)","an integer mad");
-  test_require(found(integer).empty(),"outside a loop");
-  test_require(found("L1:\n        mad (8|M0) r20.0<1>:d r4.0<1;0>:d r6.0<1;0>:d r9.0<1>:d\n(W&f0.0) jmpi L1\n").empty(),"no collision");
+  const auto loop_of=[&](const std::string& line) { return found("L1:\n"+line+"(W&f0.0) jmpi L1\n"); };
+  for (const std::string_view name:{"mad","add","mul","and","shl","sel","cmp"}) {
+    const auto line="        "+std::string(name)+" (8|M0) r20.0<1>:d r4.0<1;1,0>:d r68.0<1;1,0>:d\n";
+    const auto hit=loop_of(line);
+    test_require(hit.size()==1 && hit[0].level==AsmLevel::report && hit[0].line==2 && hit[0].message==
+        "r4 and r68 collide in an integer "+std::string(name)+" in a loop (they lose less than floats do)",name);
+    test_require(found(line).empty(),"outside a loop");
+  }
+  for (const std::string_view name:{"or","xor","shr","asr"}) {
+    const auto hit=loop_of("        "+std::string(name)+" (8|M0) r20.0<1>:ud r4.0<1;1,0>:ud r68.0<1;1,0>:ud\n");
+    test_require(hit.size()==1 && hit[0].message.starts_with("r4 and r68 collide in an integer "+std::string(name)),name);
+  }
+  // Three sources; a function code after the name, as in `bfn.0x96`, is not part of it.
+  for (const std::string_view name:{"add3","bfn.0x96","dp4a","csel"}) {
+    const auto hit=loop_of("        "+std::string(name)+" (8|M0) r20.0<1>:d r4.0<1;0>:d r68.0<1;0>:d r9.0<1>:d\n");
+    test_require(hit.size()==1 && hit[0].message.starts_with(
+        "r4 and r68 collide in an integer "+std::string(name.substr(0,name.find('.')))),name);
+  }
+  test_require(loop_of("        add (1|M0) r20.0<1>:d r4.0<0;1,0>:d r68.0<0;1,0>:d\n").empty(),"a scalar address");
+  test_require(loop_of("        rol (8|M0) r20.0<1>:ud r4.0<1;1,0>:ud r68.0<1;1,0>:ud\n").empty(),"not timed");
+  test_require(loop_of("        mad (8|M0) r20.0<1>:d r4.0<1;0>:d r6.0<1;0>:d r9.0<1>:d\n").empty(),"no collision");
   // rA and rB collide when A/2 and B/2 are equal mod 16.
   is(add(4,68),1,1,0,77,"64 apart");
   is(add(4,36),1,1,0,77,"32 apart");
@@ -63,7 +81,18 @@ int main() {
   is(least,1,1,0,77,"sel of a register pair");
   is("(W&f0.0) sel (8|M0) r20.0<1>:f r4.0<1;1,0>:f r68.0<1;1,0>:f\n",1,1,0,77,"sel under a predicate");
   is("        sel (8|M0)    (lt)f0.0   r20.0<1>:d r4.0<1;1,0>:d r68.0<1;1,0>:d\n",0,0,0,0,"an integer sel");
-  // Only add, mul, mad and sel have been measured; comments, messages and dpas are not counted.
+  // A compare reads the same way, with or without a result register.
+  is("(W) cmp (8|M0) (lt)f0.0 null<1>:f r4.0<1;1,0>:f r68.0<1;1,0>:f\n",1,1,0,77,"cmp");
+  is("        cmp (8|M0)    (lt)f0.1   r20.0<1>:d r4.0<1;1,0>:d r68.0<1;1,0>:d\n",0,0,0,0,"an integer cmp");
+  // A float csel reads three registers and loses to a pair on one bank; three of one parity cost it nothing.
+  const auto csel=[](uint32_t a, uint32_t b, uint32_t c) {
+    return "        csel (8|M0) (lt)f0.0 r90.0<1>:f r"+std::to_string(a)+".0<1;0>:f r"+std::to_string(b)+".0<1;0>:f r"+
+        std::to_string(c)+".0<1>:f\n";
+  };
+  is(csel(4,68,9),1,1,0,53,"csel with a pair on one bank");
+  is(csel(68,4,36),1,1,0,168,"csel with all three");
+  is(csel(16,18,20),1,0,0,0,"csel of one parity");
+  // Only add, mul, mad, sel, csel and cmp count here; comments, messages and dpas do not.
   is("        mov (8|M0) r10.0<1>:f r4.0<1;1,0>:f\n        add3 (8|M0) r10.0<1>:d r4.0<1;0>:d r68.0<1;0>:d r5.0<1>:d\n"
       "// add r4 r68\n        dpas.8x8 (8|M0) r10.0:f r4.0:f r68.0:hf r36.0:hf {$0}\n",0,0,0,0,"other instructions");
   // Integer address arithmetic is not what sets the pace.

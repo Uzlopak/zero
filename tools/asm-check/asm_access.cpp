@@ -73,7 +73,9 @@ Result<AsmAccess> asm_access(const AsmInstruction& in) {
     add_flag(in.predicate_flag,in.lanes,access.guard);
     return access;
   }
-  access.banked=in.base=="add" || in.base=="mul" || in.base=="mad" || in.base=="sel";
+  constexpr std::array<std::string_view,15> kTimed{"add","mul","mad","sel","cmp","and","or","xor","shl","shr","asr",
+      "add3","bfn","csel","dp4a"};
+  access.banked=std::ranges::contains(kTimed,in.base);
   bool any_float=false, any_integer=false, any_wide=false, float_result=false, destination=true;
   for (const auto& operand:in.operands) {
     if (!operand.type.empty()) {

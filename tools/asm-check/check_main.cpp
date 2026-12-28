@@ -23,7 +23,7 @@ constexpr std::string_view kUsage="usage: asm-check [--only RULE,...] [--report]
     "  --report  also the findings of level report\n"
     "  --view    show the findings in the file; needs a terminal\n"
     "  --map     what each register holds on those lines, and which are free\n"
-    "  --renamed whether every source in PATH has the value it has in BEFORE: only registers and plain movs may differ\n";
+    "  --renamed whether every message and jump in PATH gets the values it gets in BEFORE, however they are computed\n";
 
 struct Options { Selection selection; std::vector<std::string> paths; bool view=false; std::string map, before; };
 
@@ -98,9 +98,9 @@ Result<bool> compare_renamed(const Options& options) {
     std::cout<<path<<':'<<f.line<<": "<<f.rule<<": "<<asm_level_name(f.level)<<": "<<f.message<<'\n';
     errors+=asm_fails(f);
   }
-  std::cout<<std::format("{}: renamed: {} sources compared with {}, {} lines under other registers, "
-      "plain copies {} before and {} now; {} differ. Waits are not compared: run the rules too.\n",path,report->compared,old_path,report->renamed,
-      report->copies_before,report->copies_after,errors);
+  std::cout<<std::format("{}: renamed: {} sources of {} messages, jumps and other effects compared with {}, "
+      "plain copies {} before and {} now; {} differ. Waits are not compared: run the rules too.\n",path,report->compared,
+      report->effects,old_path,report->copies_before,report->copies_after,errors);
   return errors>0;
 }
 
@@ -110,7 +110,7 @@ struct Banks { std::string path; BankReport report; };
 void print_banks(std::vector<Banks>& files) {
   std::ranges::stable_sort(files,std::greater{},[](const Banks& f) { return std::tuple(f.report.lost_in_loops,f.report.lost_outside); });
   for (const auto& [path,report]:files)
-    std::cout<<std::format("{}: banks: {} float add/mul/mad/sel, {} collide, {} of one parity; clocks lost: {:.0f} in loops, {:.0f} outside\n",
+    std::cout<<std::format("{}: banks: {} float add/mul/mad/sel/csel/cmp, {} collide, {} of one parity; clocks lost: {:.0f} in loops, {:.0f} outside\n",
         path,report.instructions,report.collisions,report.one_parity,report.lost_in_loops/100.0,report.lost_outside/100.0);
 }
 
