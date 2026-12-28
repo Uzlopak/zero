@@ -165,9 +165,10 @@ Three steps, each the one before with one change:
   processes; 0.996 over 16 at 64 rows).
 
 Re-pairing a maximum tree changes which NaN survives. A tree that keeps the first and the last value where they were
-gives the same bytes; noise and the case files never fill a 32-channel block with NaNs, so `chain/check.cpp` takes
-`NANS=1` for that. A copy with the two operands of the last `sel`s swapped says `same` on noise and `differs` there. The
-shipped order does the same as the old kernel's, also in `shorter-peak-chain`'s scalar `sel`s.
+gives the same bytes. Noise and the case files never fill a 32-channel block with NaNs. `ctest` `qwen4_ze_pack_decode`
+holds such a block, and `chain/check.cpp` takes `NANS=1` to fill a whole input. A copy with the two operands of the last
+`sel`s swapped says `same` on noise, `differs` on NaNs and fails that test at the block's scale word. The shipped order
+does the same as the old kernel's, also in `shorter-peak-chain`'s scalar `sel`s.
 
 Checks of the shipped kernel: the three tests three times and `--boundary 1`, the eight edge cases, the NaN input at 1-1024
 rows, `asm-check`, `ctest` 593 of 593. The model and `zero bench` were not run.

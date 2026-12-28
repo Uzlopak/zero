@@ -36,7 +36,9 @@ std::vector<uint32_t> input(std::mt19937& rng,int special) {
     }
     if (special==2) v=0.f;
     bits[i]=std::bit_cast<uint32_t>(v);
-    if (special==1 && i/32==40) bits[i]=0x7fc00000u+uint32_t(i%32);  // NaN payloads: which one is the maximum
+    // NaN payloads: which one is the maximum. A block of NaNs alone shows the order a kernel takes its maxima in, so a
+    // q16_pack or pack_decode that changes that order fails here; no noise fills a block with them.
+    if (special==1 && i/32==40) bits[i]=0x7fc00000u+uint32_t(i%32);
     if (special==1 && i/32==41 && i%32!=3) bits[i]=0xffc00100u+uint32_t(i%32);
   }
   return bits;

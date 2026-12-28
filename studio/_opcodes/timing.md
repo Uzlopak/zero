@@ -40,8 +40,38 @@
 |---|---|---|
 | `add:f` | 0.48 | 0.82 |
 | `sel:f` | 0.40 | 0.85 |
-| `cmp:f`, every one writing `f0.0` | 1.88 | 2.00 |
 | `add:d` | 0.73 | 0.86 |
+
+Variants `banks-integer` and `banks-integer-wide`, the same pairs in slots 1-10, 7 runs:
+
+| Instruction | Two banks | One bank |
+|---|---|---|
+| `cmp:f`, writing `f0.0`, `f0.1`, `f1.1` in turns | 0.71 | 1.13 |
+| `and:ud` | 0.74 | 0.85 |
+| `mul:d` by a word | 0.70 | 0.83 |
+| `shl:d` | 0.73 | 0.86 |
+| `sel:d` | 0.71 | 0.80 |
+
+With every `cmp` writing `f0.0` it was 1.88 against 2.00: each waited for the flag of the one before (16 clocks one
+thread, 15 on two banks), which hid the collision.
+
+Variants `banks-more` and `banks-more-wide`, pairs in slots 1-16, 7 runs. Each pair's loop is new and stands in front
+of the slot's base loop, which then runs once:
+
+| Instruction | Two banks | One bank |
+|---|---|---|
+| `or:ud` | 0.69-0.70 | 0.82 |
+| `xor:ud` | 0.70 | 0.83-0.84 |
+| `shr:ud` | 0.70 | 0.80-0.81 |
+| `asr:d` | 0.69-0.71 | 0.81-0.82 |
+| `add3:d` | 0.69 | 0.83 |
+| `bfn.0x96:ud` | 0.69-0.70 | 0.83 |
+| `dp4a:d` | 0.70 | 0.81 |
+| `csel:f` | 0.55 | 0.83 |
+
+Slot 17 is `csel:f` with `r16`, `r18`, `r20`, three of one parity on three banks: 0.41. That is no slower than the mixed
+`r16`, `r19`, `r20` of slot 14: sixteen of them took 107 clocks a turn against 110 (one bank: 137). A `mad` loses time
+to three of one parity.
 
 The table of this program takes the slowest thread and did not show it: `add:f` came out slower on two banks (1.67
 against 1.52). So take `--raw`. To run it, put the two `.bin` of `build/studio/_opcodes/timing/banks*` as

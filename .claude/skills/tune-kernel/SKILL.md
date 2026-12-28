@@ -359,6 +359,9 @@ and a read through it, `dp4a`, `math.rsqtm`, `madm`, and the list above from `bf
 ALU (`ze_opcodes alu cmpn csel mac avg`), all right: `mov`, `sel.l` and `sel.ge` (`:d`, `:f`), `csel`, `cmp`, `cmpn`, `and`, `or`, `xor`, `not`,
 `shl`, `shr`, `asr`, `add` (also `(sat)`), `mul :d <- :d*:w`, `avg`, `mac`.
 
+`sel.ge` and `sel.l` on `:f` with NaNs: one NaN gives the number, two give the second source's (quieted). `-0` is below `+0`. `mov :d` from
+a NaN gives 0 (`studio/_opcodes/probes/sel-nan`).
+
 **These hang the GPU** (engine reset for the whole desktop). `ocloc` assembles all of them. Each was alone in its kernel, one run each:
 
 | Instruction | Use instead |
@@ -463,10 +466,14 @@ Beyond the pitfalls in the docs:
 - Renaming registers by hand (bank findings, loading ahead) has two helpers that need no GPU:
   - Before: `build/asm-check --map FIRST-LAST PATH` shows what each register does on those lines and which are free, with their bank. Free
     means no value to keep, no message still reading it and no load still to write it.
-  - After: `build/asm-check --renamed BEFORE PATH` shows that every source of every instruction still has the value it had. Only registers and
-    plain `mov`s may differ: a changed offset or opcode is refused, and so is a changed order, except that two lines of one shape that changed
-    places show as differences. It follows each lane through `goto`, and `(W)` writes that run while
-    a lane waits. It does not follow registers named through `a0`, or `(W)` reads of lanes that are off.
+  - After: `build/asm-check --renamed BEFORE PATH` shows that every message, jump and other effect still gets the values it got. A value is the
+    expression that made it, so registers, plain `mov`s, the order of independent lines and the number of lines may differ, and code that
+    computes a value nothing reads is not compared. Another opcode, type or region is another value, but:
+    - an `:f` minimum or maximum (`sel` `(lt)` or `(ge)`) may be bracketed and ordered any way, as long as the value that comes last stays
+      (of two NaNs `sel` keeps the second);
+    - `(f) sel a b` is `mov b` then `(f) mov a`.
+    Messages and jumps must be the same ones in the same order, else it refuses. It follows each lane through `goto`, and `(W)` writes that run
+    while a lane waits. It does not follow registers named through `a0`, or `(W)` reads of lanes that are off.
   - Then run `build/asm-check PATH`: it compares no waits, and new names need new ones.
 - Carry from `acc0.0` arrives only in the same lane (`.0`), and only if the `addc` wrote its sum to `.0` too: `addc (1|M0) r4.2` loses it. The address is
   then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `build/asm-check` on every variant and
@@ -538,14 +545,20 @@ Beyond the pitfalls in the docs:
   - `rA` and `rB` collide when `A / 2` and `B / 2` (rounded down) are equal mod 16: 32 or 64 apart, or the two halves of a pair such as `r34` and
     `r35`. A scalar such as `r35.3<0>` counts as its whole register. `dpas` hardly cares (up to 4 %).
   - Keep running sums in `acc0`-`acc7` (`acc0`-`acc3` with 128 registers), so that a `mad` reads two registers and not three.
-  - `sel` (a minimum or maximum) collides like `add`, so a tree of maxima must not pair `r10` with `r11`. Clocks an instruction and EU, one bank
-    against two (2026-12-28, `studio/_opcodes/timing/variants/banks`): `sel:f` 0.85 against 0.40, `add:f` 0.82 against 0.48, `add:d` 0.86
-    against 0.73. `cmp` was 2.00 against 1.88, held back by its flag write there, so it is not judged. Re-pairing a maximum tree changes which
-    NaN survives: keep the first and last value where they were (0, 2 and 1, 3 for 0, 1 and 2, 3), and compare on an input of NaNs only
-    (`NANS=1 build/q16_pack-chain`), as noise and the case files never fill a block with them.
-  - `build/asm-check --only banks FILE.asm` (`tools/asm-check/check_banks.cpp`) lists the float `add`, `mul`, `mad` and `sel` that collide, and those with three
-    registers of one parity. It counts lines, not loop rounds. Three of one parity are as slow as a collision: in `dflash2_bf16` all 128
-    `mad` were in that class, and permuting the sum registers gave the arithmetic 6-9 % (`studio/dflash2_bf16`).
+  - `sel` (a minimum or maximum) and `cmp` collide like `add`, so a tree of maxima must not pair `r10` with `r11`. Clocks an instruction and EU,
+    one bank against two (2026-12-28, `studio/_opcodes/timing.md`): `sel:f` 0.85 against 0.40, `cmp:f` 1.13 against 0.71, `add:f` 0.82 against
+    0.48. Integer `add`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `asr`, `sel`, `add3`, `bfn` and `dp4a` lose a third of that
+    (0.80-0.86 against 0.69-0.74).
+  - `csel:f` with two sources on one bank takes 0.83 against 0.55. Three registers of one parity cost a `csel` nothing, unlike a `mad`.
+    - To time a `cmp`, write the flags in turns (`f0.0`, `f0.1`, `f1.1`): writing one flag each time, every `cmp` waits for the one before and
+      the collision hides.
+  - Re-pairing a maximum tree changes which NaN survives: keep the first and last value where they were (0, 2 and 1, 3 for 0, 1 and 2, 3). Only
+    an input of NaNs alone shows it, as noise and the case files never fill a block with them: `ctest` `qwen4_ze_pack_decode` holds such a block
+    for `q16_pack`, and `NANS=1 build/q16_pack-chain` fills a whole input.
+  - `build/asm-check --only banks FILE.asm` (`tools/asm-check/check_banks.cpp`) lists the float `add`, `mul`, `mad`, `sel`, `csel` and `cmp` that
+    collide, and those with three registers of one parity (not `csel`). With `--report` it also lists integer collisions of eight lanes or more in
+    loops. It does not know integer `mad`, `rol` or `ror`, which were not timed. It counts lines, not loop rounds. Three of one parity are as slow as a collision: in `dflash2_bf16` all 128 `mad` were in that class, and permuting the sum
+    registers gave the arithmetic 6-9 % (`studio/dflash2_bf16`).
   - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_prefill` 2-4 %.
   - It matters only where arithmetic sets the pace. At the memory limit it gives nothing.
   - `hc_up_mix_batch16` and `hc_up_mix_gdn`: 32 partial sums in registers became 8 at a time in `acc0`-`acc7`, 6-9 % faster with the same bits.

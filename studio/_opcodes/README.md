@@ -77,6 +77,21 @@ assembler takes every form (`int-to-hf`, `int-to-hf-strided`). Byte sources of a
 register. So one `mov` replaces a pair of 8-lane `mov`s from `.0<2;1,0>` and `.1<2;1,0>`. With `:hf` for both, the same region is
 ignored without an error: the register comes out unchanged.
 
+### NaN and zeros in `sel`, NaN to an integer (`probes/sel-nan`, 2026-12-28)
+
+`alu` with chosen pairs, run once with denormals kept (`or cr0.0 0x4C0`) and once flushed (line 24 changed to
+`and cr0.0 0xFFFFFB3F`). `:f` only, both `(ge)` and `(lt)`:
+
+- One NaN: the number comes out. Two NaNs: the second source's, quieted, also for signalling NaNs.
+- `-0` ranks below `+0`, whichever source it is in.
+- So a chain or tree of `sel` gives the same bits for any bracketing and any order that keeps the last value.
+
+`rnde` keeps a NaN, and `mov :d` from a NaN gives 0. So `q16_pack` stores a NaN activation as 0.
+
+To run it: assemble into `DIR/alu/base/opcodes_alu.bin` and `build/ze_opcodes --kernels DIR --show alu`. The probes `sel.ge d`
+(slot 2, `(ge)` of set A), `sel.l f` (3, `(lt)` of A), `cmp.l d` (5, `(ge)` of set B), `and` (7, `(lt)` of B), `or` (8, `rnde`) and
+`xor` (9, `mov :d`) then report `WRONG`, and `--show` prints what they hold.
+
 ## Messages, fences and barriers (`tool/messages.cpp`)
 
 All run only when named. 2026-12-26:
