@@ -11,4 +11,7 @@ stages:
     grid: [1024, 1, 1]
     group: [128, 1, 1]
     args: [scores, cells, steps, 512, 2048, 2052]
+    variants:
+      threads-32:   {grid: [1024, 1, 1], group: [256, 1, 1]}
+      threads-64:   {grid: [1024, 1, 1], group: [512, 1, 1]}
 outputs: [cells]

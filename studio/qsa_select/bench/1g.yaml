@@ -13,6 +13,8 @@ stages:
     group: [128, 1, 1]
     args: [scores, cells, steps, 512, 976562, 2052]
     variants:
+      threads-32:   {grid: [256, 1, 1], group: [256, 1, 1]}
+      threads-64:   {grid: [256, 1, 1], group: [512, 1, 1]}
       replicate: {grid: [256, 1, 1], group: [128, 1, 1]}
       rank:      {grid: [256, 1, 1], group: [128, 1, 1]}
       both:      {grid: [256, 1, 1], group: [128, 1, 1]}
