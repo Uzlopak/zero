@@ -30,6 +30,24 @@
 - A BF16 `src1` of `mad` costs nothing over FP32; no `mov` to FP32 is needed first.
 - Not timed: `dpas`, sends, the spliced forms of `forced_pow` and `forced_srnd`.
 
+## Two sources on one register bank
+
+2026-12-28, variants `timing/variants/banks` and `banks-wide`: slots 1-8 read two registers of one bank (`r16`, `r17`;
+`r22`, `r23`) or of two (`r16`, `r18`; `r21`, `r23`). Clocks an instruction and EU of the **median** thread, the same in
+7 runs:
+
+| Instruction | Two banks | One bank |
+|---|---|---|
+| `add:f` | 0.48 | 0.82 |
+| `sel:f` | 0.40 | 0.85 |
+| `cmp:f`, every one writing `f0.0` | 1.88 | 2.00 |
+| `add:d` | 0.73 | 0.86 |
+
+The table of this program takes the slowest thread and did not show it: `add:f` came out slower on two banks (1.67
+against 1.52). So take `--raw`. To run it, put the two `.bin` of `build/studio/_opcodes/timing/banks*` as
+`DIR/timing/base` and `DIR/timing/wide`, and pass `--kernels DIR --runs 1 --raw`; slot `s` costs
+(wide median - narrow median) / 64.
+
 ## How it is measured
 
 - A thread reads `tm0` around 16384 turns of a loop. The variant `wide` runs every body twice; the difference of the two

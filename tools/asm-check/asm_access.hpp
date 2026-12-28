@@ -16,7 +16,7 @@ struct AsmAccess {
   std::vector<uint32_t> reads, writes;
   // The flag the predicate reads, apart from `reads`: the hardware holds the instruction back for it itself.
   std::vector<uint32_t> guard;
-  // The first and last register of each register source, in order; `banked` marks add, mul and mad.
+  // The first and last register of each register source, in order; `banked` marks add, mul, mad and sel.
   struct Source { uint32_t first=0, last=0; };
   std::vector<Source> sources;
   bool banked=false;

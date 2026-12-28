@@ -538,7 +538,12 @@ Beyond the pitfalls in the docs:
   - `rA` and `rB` collide when `A / 2` and `B / 2` (rounded down) are equal mod 16: 32 or 64 apart, or the two halves of a pair such as `r34` and
     `r35`. A scalar such as `r35.3<0>` counts as its whole register. `dpas` hardly cares (up to 4 %).
   - Keep running sums in `acc0`-`acc7` (`acc0`-`acc3` with 128 registers), so that a `mad` reads two registers and not three.
-  - `build/asm-check --only banks FILE.asm` (`tools/asm-check/check_banks.cpp`) lists the float `add`, `mul` and `mad` that collide, and those with three
+  - `sel` (a minimum or maximum) collides like `add`, so a tree of maxima must not pair `r10` with `r11`. Clocks an instruction and EU, one bank
+    against two (2026-12-28, `studio/_opcodes/timing/variants/banks`): `sel:f` 0.85 against 0.40, `add:f` 0.82 against 0.48, `add:d` 0.86
+    against 0.73. `cmp` was 2.00 against 1.88, held back by its flag write there, so it is not judged. Re-pairing a maximum tree changes which
+    NaN survives: keep the first and last value where they were (0, 2 and 1, 3 for 0, 1 and 2, 3), and compare on an input of NaNs only
+    (`NANS=1 build/q16_pack-chain`), as noise and the case files never fill a block with them.
+  - `build/asm-check --only banks FILE.asm` (`tools/asm-check/check_banks.cpp`) lists the float `add`, `mul`, `mad` and `sel` that collide, and those with three
     registers of one parity. It counts lines, not loop rounds. Three of one parity are as slow as a collision: in `dflash2_bf16` all 128
     `mad` were in that class, and permuting the sum registers gave the arithmetic 6-9 % (`studio/dflash2_bf16`).
   - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_prefill` 2-4 %.

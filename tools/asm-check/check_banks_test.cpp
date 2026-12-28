@@ -58,7 +58,12 @@ int main() {
   is(add(3,36,"16"),1,1,0,77,"the second half collides");
   // Sixteen words fill one register and run once.
   is("        add (16|M0) r10.0<1>:hf r4.0<1;1,0>:hf r68.0<1;1,0>:hf\n",1,1,0,77,"sixteen words");
-  // Only add, mul and mad have been measured; comments, messages and dpas are not counted.
+  // A float minimum or maximum reads as add does.
+  const std::string least="        sel (8|M0)    (ge)f0.0   acc0.0<1>:f   (abs)r10.0<1;1,0>:f  (abs)r11.0<1;1,0>:f\n";
+  is(least,1,1,0,77,"sel of a register pair");
+  is("(W&f0.0) sel (8|M0) r20.0<1>:f r4.0<1;1,0>:f r68.0<1;1,0>:f\n",1,1,0,77,"sel under a predicate");
+  is("        sel (8|M0)    (lt)f0.0   r20.0<1>:d r4.0<1;1,0>:d r68.0<1;1,0>:d\n",0,0,0,0,"an integer sel");
+  // Only add, mul, mad and sel have been measured; comments, messages and dpas are not counted.
   is("        mov (8|M0) r10.0<1>:f r4.0<1;1,0>:f\n        add3 (8|M0) r10.0<1>:d r4.0<1;0>:d r68.0<1;0>:d r5.0<1>:d\n"
       "// add r4 r68\n        dpas.8x8 (8|M0) r10.0:f r4.0:f r68.0:hf r36.0:hf {$0}\n",0,0,0,0,"other instructions");
   // Integer address arithmetic is not what sets the pace.

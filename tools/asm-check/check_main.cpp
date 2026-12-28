@@ -110,7 +110,7 @@ struct Banks { std::string path; BankReport report; };
 void print_banks(std::vector<Banks>& files) {
   std::ranges::stable_sort(files,std::greater{},[](const Banks& f) { return std::tuple(f.report.lost_in_loops,f.report.lost_outside); });
   for (const auto& [path,report]:files)
-    std::cout<<std::format("{}: banks: {} float add/mul/mad, {} collide, {} of one parity; clocks lost: {:.0f} in loops, {:.0f} outside\n",
+    std::cout<<std::format("{}: banks: {} float add/mul/mad/sel, {} collide, {} of one parity; clocks lost: {:.0f} in loops, {:.0f} outside\n",
         path,report.instructions,report.collisions,report.one_parity,report.lost_in_loops/100.0,report.lost_outside/100.0);
 }
 

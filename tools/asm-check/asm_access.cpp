@@ -73,7 +73,7 @@ Result<AsmAccess> asm_access(const AsmInstruction& in) {
     add_flag(in.predicate_flag,in.lanes,access.guard);
     return access;
   }
-  access.banked=in.base=="add" || in.base=="mul" || in.base=="mad";
+  access.banked=in.base=="add" || in.base=="mul" || in.base=="mad" || in.base=="sel";
   bool any_float=false, any_integer=false, any_wide=false, float_result=false, destination=true;
   for (const auto& operand:in.operands) {
     if (!operand.type.empty()) {
