@@ -52,13 +52,19 @@ Status run_chat_loop(std::istream& in, std::ostream& out, std::ostream& info,
       info << "[conversation reset]" << std::endl;
       continue;
     }
+    if (message == "/context" && backend.context) {
+      if (const auto usage = backend.context()) info << context_report(*usage, terminal.dim) << std::flush;
+      else info << usage.error().message << std::endl;
+      continue;
+    }
     const auto word = message.substr(0, message.find_first_of(" \t"));
-    if (word != message && (word == "/reset" || word == "/exit" || word == "/quit")) {
+    if (word != message && (word == "/reset" || word == "/exit" || word == "/quit" ||
+                            (word == "/context" && backend.context))) {
       info << word << " takes no arguments" << std::endl;
       continue;
     }
     if (looks_like_command(message)) {
-      info << "unknown command " << message << "; use /reset, /exit or /quit" << std::endl;
+      info << "unknown command " << message << "; use /context, /reset, /exit or /quit" << std::endl;
       continue;
     }
     bool streamed = false, open_line = false;

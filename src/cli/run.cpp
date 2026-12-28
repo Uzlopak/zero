@@ -130,7 +130,8 @@ Status generate(const CliOptions& o) {
   };
   return converse({o.prompt,o.chat,o.draft||!o.drafter.empty()||o.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,
                    o.penalties,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all,!o.cache_disk.empty()},drafter,
-                   o.trace.prefill,o.trace.decode,o.trace.graph_dir,std::move(constraint),o.filters.enabled()},tokenizer,*model,encode,
+                   o.trace.prefill,o.trace.decode,o.trace.graph_dir,std::move(constraint),o.filters.enabled(),
+                   context_model_name(o.gguf)},tokenizer,*model,encode,
                   context);
 }
 }

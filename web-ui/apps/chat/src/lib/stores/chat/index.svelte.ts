@@ -262,12 +262,29 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			console.error('Failed to add system prompt:', error);
 		}
 	}
+	/**
+	 * The context, in tokens, at which an agentic conversation is compacted on its own: its budget
+	 * of the window of `model`, the run's, or else the active conversation's, leaving room for a
+	 * response of max_tokens. Null while auto-compact is off or the window is unknown.
+	 */
+	autoCompactThreshold(model?: string | null): number | null {
+		const config = settingsStore.config;
+
+		if (config[SETTINGS_KEYS.AGENTIC_AUTO_COMPACT] !== true) return null;
+
+		return compactionThreshold(
+			model ? modelsStore.contextSizeOf(model) : modelsStore.activeContextSize,
+			Number(config[SETTINGS_KEYS.AGENTIC_AUTO_COMPACT_BUDGET_PERCENT]),
+			Number(config.max_tokens) || 0
+		);
+	}
 	cancelPreEncode(): void {
 		if (this.preEncodeAbortController) {
 			this.preEncodeAbortController.abort();
 			this.preEncodeAbortController = null;
 		}
 	}
+
 	/**
 	 * Whether the branch holds a step to summarize before the steps a
 	 * compaction preserves.
@@ -297,7 +314,6 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		this.chatStreamingStates.delete(convId);
 	}
-
 	clearEditMode(): void {
 		this.isEditModeActive = false;
 		this.addFilesHandler = null;
@@ -305,6 +321,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	clearPendingEditMessageId(): void {
 		this.pendingEditMessageId = null;
 	}
+
 	clearPendingMessage(convId: string): void {
 		this.pendingMessages.delete(convId);
 	}
@@ -792,7 +809,6 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		if (index !== -1) conversationsStore.updateMessageAtIndex(index, { content });
 	}
-
 	async sendMessage(content: string, extras?: DatabaseMessageExtra[]): Promise<void> {
 		if (!content.trim() && (!extras || extras.length === 0)) return;
 
@@ -933,6 +949,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			});
 		}
 	}
+
 	setChatLoading(convId: string, loading: boolean): void {
 		if (loading) {
 			this.activity.markLocal(convId);
@@ -1547,23 +1564,6 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 		if (!this.canCompact(messages)) return;
 
 		await this.compactConversation();
-	}
-
-	/**
-	 * The context, in tokens, at which an agentic conversation is compacted on its own: its budget
-	 * of the window of `model`, the run's, or else the active conversation's, leaving room for a
-	 * response of max_tokens. Null while auto-compact is off or the window is unknown.
-	 */
-	private autoCompactThreshold(model?: string | null): number | null {
-		const config = settingsStore.config;
-
-		if (config[SETTINGS_KEYS.AGENTIC_AUTO_COMPACT] !== true) return null;
-
-		return compactionThreshold(
-			model ? modelsStore.contextSizeOf(model) : modelsStore.activeContextSize,
-			Number(config[SETTINGS_KEYS.AGENTIC_AUTO_COMPACT_BUDGET_PERCENT]),
-			Number(config.max_tokens) || 0
-		);
 	}
 
 	/**

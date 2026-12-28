@@ -79,7 +79,7 @@ target_sources(zero_core PRIVATE
   src/core/startup_trace.cpp src/core/dispatch_trace.cpp src/core/dispatch_label.cpp src/text/tokenizer.cpp src/text/tokenizer_pretokenize.cpp src/text/jinja.cpp src/text/jinja_time.cpp
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
   src/format/safetensors.cpp src/core/parallel.cpp src/format/read_ahead.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/preset.cpp src/cli/options.cpp src/runner/model_sampler.cpp
-  src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp
+  src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp src/cli/context_usage.cpp
   src/model/config.cpp src/model/vision.cpp src/model/vision_cache_identity.cpp src/model/projector.cpp
   src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
 target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
@@ -792,6 +792,9 @@ add_test(NAME chat_session COMMAND chat_session_test)
 add_executable(chat_turn_test src/cli/chat_turn_test.cpp src/cli/chat_session.cpp)
 target_link_libraries(chat_turn_test PRIVATE zero_core)
 add_test(NAME chat_turn COMMAND chat_turn_test)
+add_executable(context_usage_test src/cli/context_usage_test.cpp)
+target_link_libraries(context_usage_test PRIVATE zero_core)
+add_test(NAME context_usage COMMAND context_usage_test)
 add_executable(model_sampler_test src/runner/model_sampler_test.cpp)
 target_link_libraries(model_sampler_test PRIVATE zero_core)
 add_test(NAME model_sampler COMMAND model_sampler_test)

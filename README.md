@@ -98,7 +98,8 @@ Run a single prompt with your chosen table.
 ./build/zero -m "$MODEL" --ple "$PLE" -p "Why is the sky blue?" -n 128
 ```
 
-Omit `-p` for interactive chat. Use `/reset` to clear the conversation and
+Omit `-p` for interactive chat. Use `/context` to see what fills the context,
+`/reset` to clear the conversation and
 `/exit` to quit. If the full model does not fit, add
 `--expert-cache-max-slots 64` to either command.
 

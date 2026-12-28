@@ -110,11 +110,36 @@ void test_loop() {
   const auto unwritable = run_chat_loop(line, closed, info, {}, fake.backend());
   check(!unwritable && unwritable.error().code == ErrorCode::io, "output failure is reported");
 }
+
+void test_context_command() {
+  Fake fake;
+  auto backend = fake.backend();
+  backend.context = []() -> Result<ContextUsage> {
+    return ContextUsage{.system = 10, .user = 20, .replies = 30, .context = 1000, .model = "qwen4"};
+  };
+  std::istringstream in("/context\n/context now\n");
+  std::ostringstream out, info;
+  test_ok(run_chat_loop(in, out, info, {}, backend));
+  check(fake.said.empty() && out.str().empty() && info.str().find("60 / 1.0k tokens (6.0%)") != std::string::npos &&
+        info.str().find("/context takes no arguments") != std::string::npos, "/context reports to the info stream");
+  backend.context = []() -> Result<ContextUsage> { return failure("tokenizer lacks <|im_start|>"); };
+  std::istringstream refused("/context\nHallo\n");
+  test_ok(run_chat_loop(refused, out, info, {}, backend));
+  check(info.str().find("tokenizer lacks") != std::string::npos && fake.said.size() == 1,
+        "a model without the chat frame keeps the chat open");
+  Fake plain;
+  std::istringstream without("/context\n");
+  std::ostringstream plain_info;
+  test_ok(run_chat_loop(without, out, plain_info, {}, plain.backend()));
+  check(plain.said.empty() && plain_info.str().find("unknown command /context") != std::string::npos,
+        "a backend without counts has no /context");
+}
 }
 
 bool run_model_chat_tests() {
   test_footer();
   test_loop();
+  test_context_command();
   std::cout << "PASS model_chat footer and command loop\n";
   return true;
 }

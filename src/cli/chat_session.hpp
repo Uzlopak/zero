@@ -42,6 +42,7 @@ struct ChatSessionOptions {
   std::string graph_dir{};  // --trace-graph: where each traced phase's flowchart goes; empty: none
   CliConstraint constraint{};
   bool filters=false;
+  std::string model_name{};  // heads the /context report
 };
 
 // Bytes of a trailing, still incomplete UTF-8 sequence.
@@ -198,6 +199,14 @@ struct ChatSession {
   std::vector<uint32_t> held{};
   std::ostream* trace_out=&std::cerr;  // where --trace reports go
 
+  [[nodiscard]] Result<ContextUsage> context_usage() const {
+    ZERO_ASSIGN(marks,context_marks(tokenizer));
+    auto usage=count_context(history,marks);
+    usage.context=context;
+    usage.model=options.model_name;
+    return usage;
+  }
+
   [[nodiscard]] Result<ChatTurnStats> turn(std::string_view user, const ChatStream& emit) {
     using clock=std::chrono::steady_clock;
     const auto seconds=[](clock::duration d) { return std::chrono::duration<double>(d).count(); };
@@ -329,6 +338,7 @@ template <class Model>
         session.history.clear();
         model.reset();
         return {};
-      }});
+      },
+      [&]() { return session.context_usage(); }});
 }
 }

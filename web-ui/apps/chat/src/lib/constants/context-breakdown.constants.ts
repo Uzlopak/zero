@@ -2,12 +2,14 @@ import { ToolSource } from '#lib/enums/index.ts';
 
 /** The parts of the context the gauge's panel tells apart. */
 export const CONTEXT_PART = {
+	BUFFER: 'autocompact-buffer',
 	FREE: 'free',
 	MESSAGES: 'messages',
 	SYSTEM_PROMPT: 'system-prompt'
 } as const;
 
 export const CONTEXT_PART_LABELS = {
+	[CONTEXT_PART.BUFFER]: 'Autocompact buffer',
 	[CONTEXT_PART.FREE]: 'Free space',
 	[CONTEXT_PART.MESSAGES]: 'Messages',
 	[CONTEXT_PART.SYSTEM_PROMPT]: 'System prompt'
@@ -18,6 +20,7 @@ export const CONTEXT_TOOLS_LABEL = (group: string) => `${group} tools`;
 
 /** The fill of each part's swatch and of its stretch of the bar. */
 export const CONTEXT_PART_COLOR_CLASSES = {
+	[CONTEXT_PART.BUFFER]: 'bg-(--blue-550)/40',
 	[CONTEXT_PART.FREE]: 'bg-muted',
 	[CONTEXT_PART.MESSAGES]: 'bg-(--blue-550)',
 	[CONTEXT_PART.SYSTEM_PROMPT]: 'bg-muted-foreground/60'

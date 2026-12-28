@@ -297,6 +297,21 @@ export function compactionThreshold(
 		: budget;
 }
 
+/**
+ * What is left of a window holding `used` tokens: the buffer past the threshold auto-compaction
+ * acts at, and the free space before it. Without auto-compaction it is all free.
+ */
+export function contextRoom(
+	total: number,
+	used: number,
+	threshold: number | null
+): { buffer: number; free: number } {
+	const room = Math.max(0, total - used);
+	const buffer = threshold === null ? 0 : Math.min(room, Math.max(0, total - threshold));
+
+	return { buffer, free: room - buffer };
+}
+
 /** Whether a conversation holding `used` tokens has reached the threshold it compacts at. */
 export function shouldAutoCompact(used: number | null, threshold: number | null): boolean {
 	return used !== null && threshold !== null && used >= threshold;

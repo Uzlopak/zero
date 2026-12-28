@@ -211,3 +211,44 @@ describe('compact button', () => {
 		expect(screen.getByTestId('compact-blocker').query()).toBeNull();
 	});
 });
+
+describe('autocompact buffer', () => {
+	let restore: (() => void) | null = null;
+
+	const seed = (agenticAutoCompact: boolean) => {
+		restore = seedStores({
+			activeConversation: conversation,
+			activeMessages: conversationMessages(6000),
+			config: { agenticAutoCompact, agenticAutoCompactBudgetPercent: 80 },
+			modelProps: {
+				[MODEL_NAME]: modelServerProps({
+					default_generation_settings: { n_ctx: N_CTX }
+				} as Partial<ApiLlamaCppServerProps>)
+			},
+			serverProps: modelServerProps(),
+			serverRole: ServerRole.MODEL
+		});
+	};
+
+	afterEach(() => {
+		restore?.();
+		restore = null;
+	});
+
+	it('is set aside while the conversation compacts itself', async () => {
+		seed(true);
+
+		const screen = render(ContextGaugePanel);
+
+		await expect.element(screen.getByText('Autocompact buffer')).toBeVisible();
+	});
+
+	it('is left out with automatic compaction off', async () => {
+		seed(false);
+
+		const screen = render(ContextGaugePanel);
+
+		await expect.element(screen.getByText('Free space')).toBeVisible();
+		expect(screen.getByText('Autocompact buffer').query()).toBeNull();
+	});
+});

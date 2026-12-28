@@ -18,6 +18,9 @@
 
 	const PERCENT_DIGITS = 1;
 
+	// set aside rather than filled, so it sits at the bar's far end
+	const buffer = $derived(parts.find((part) => part.key === CONTEXT_PART.BUFFER));
+
 	const percentText = (part: ContextPart) =>
 		part.percent === null ? '' : `${part.percent.toFixed(PERCENT_DIGITS)}%`;
 </script>
@@ -32,6 +35,14 @@
 			></div>
 		{/if}
 	{/each}
+
+	{#if buffer?.percent}
+		<div
+			style:width="{buffer.percent}%"
+			class={['ml-auto h-full shrink-0', buffer.colorClass]}
+			title={buffer.label}
+		></div>
+	{/if}
 </div>
 
 <ul class="flex flex-col gap-2 pt-1 text-caption max-md:gap-3 max-md:text-body-sm">

@@ -367,6 +367,7 @@ export {
 	compactionCut,
 	compactionThreshold,
 	compactionTokensBefore,
+	contextRoom,
 	contextTokensOf,
 	estimateTokens,
 	keptSteps,

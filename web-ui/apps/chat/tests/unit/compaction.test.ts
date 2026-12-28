@@ -7,6 +7,7 @@ import {
 	compactionCut,
 	compactionThreshold,
 	compactionTokensBefore,
+	contextRoom,
 	contextTokensOf,
 	estimateTokens,
 	keptSteps,
@@ -614,5 +615,20 @@ describe('compactionBlocker', () => {
 
 	it('has its own reason when nothing is kept and nothing exists', () => {
 		expect(compactionBlocker([], 0)).toBe('Nothing to compact yet');
+	});
+});
+
+describe('contextRoom', () => {
+	it('sets aside what lies past the compaction threshold', () => {
+		expect(contextRoom(100000, 30000, 80000)).toEqual({ buffer: 20000, free: 50000 });
+	});
+
+	it('gives the buffer up to a context that has grown into it', () => {
+		expect(contextRoom(100000, 90000, 80000)).toEqual({ buffer: 10000, free: 0 });
+		expect(contextRoom(100000, 120000, 80000)).toEqual({ buffer: 0, free: 0 });
+	});
+
+	it('is all free without auto-compaction', () => {
+		expect(contextRoom(100000, 30000, null)).toEqual({ buffer: 0, free: 70000 });
 	});
 });

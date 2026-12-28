@@ -17,12 +17,15 @@ import {
 } from '#lib/constants/index.ts';
 import { MessageRole } from '#lib/enums/index.ts';
 import { TokenizeService } from '#lib/services/tokenize.service.ts';
+import { agentMode } from '#lib/stores/agent-mode.svelte.ts';
 import {
+	chatStore,
 	contextStatsStore,
 	conversationsStore,
 	settingsStore,
 	toolsStore
 } from '#lib/stores/index.ts';
+import { contextRoom } from '#lib/utils/index.ts';
 import { SvelteMap } from 'svelte/reactivity';
 
 export interface ContextPart {
@@ -37,7 +40,7 @@ export interface ContextPart {
 }
 
 export interface UseContextBreakdownReturn {
-	/** Every part that takes room, largest claims first as the context lists them, then the free space. */
+	/** Every part that takes room, then the free space and the autocompact buffer while there is one. */
 	readonly parts: ContextPart[];
 	/** The parts that fill the bar: all but the free space. */
 	readonly used: ContextPart[];
@@ -169,16 +172,21 @@ export function useContextBreakdown(): UseContextBreakdownReturn {
 		const parts = [...used];
 
 		if (total !== null && total > 0) {
-			const freeTokens = Math.max(0, total - usedTokens);
-
-			parts.push({
-				colorClass: CONTEXT_PART_COLOR_CLASSES[CONTEXT_PART.FREE],
+			// only an agentic conversation is compacted on its own
+			const threshold = agentMode.enabled ? chatStore.autoCompactThreshold(model) : null;
+			const room = contextRoom(total, usedTokens, threshold);
+			const roomPart = (key: 'free' | 'autocompact-buffer', tokens: number): ContextPart => ({
+				colorClass: CONTEXT_PART_COLOR_CLASSES[key],
 				estimated: false,
-				key: CONTEXT_PART.FREE,
-				label: CONTEXT_PART_LABELS[CONTEXT_PART.FREE],
-				percent: percentOf(freeTokens),
-				tokens: freeTokens
+				key,
+				label: CONTEXT_PART_LABELS[key],
+				percent: percentOf(tokens),
+				tokens
 			});
+
+			parts.push(roomPart(CONTEXT_PART.FREE, room.free));
+
+			if (threshold !== null) parts.push(roomPart(CONTEXT_PART.BUFFER, room.buffer));
 		}
 
 		return { parts, used };

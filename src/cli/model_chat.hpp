@@ -1,4 +1,5 @@
 #pragma once
+#include "cli/context_usage.hpp"
 #include "core/status.hpp"
 
 #include <cstddef>
@@ -29,6 +30,7 @@ using ChatStream = std::function<Status(std::string_view)>;
 struct ChatBackend {
   std::function<Result<ChatReply>(std::string_view, const ChatStream&)> say;
   std::function<Status()> reset;
+  std::function<Result<ContextUsage>()> context{};  // empty: no /context
 };
 struct ChatTerminal { bool prompt = false, dim = false; };
 
