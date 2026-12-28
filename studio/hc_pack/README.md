@@ -103,3 +103,69 @@ same norm; the jump takes threads 2 and up. One compare value changed. The kerne
 All four cases `same` in three rounds, 544 of 544 tests. Time against the old kernel at 1, 8 and 1,024 tokens (4 streams each,
 combine, three processes of 30 runs): 25 and 25 us, 56-58 and 55-60 us, 1.87-1.88 and 1.86-1.87 ms, no difference. Not soaked in the
 model.
+
+## Tuning again (2026-12-28): nothing shipped
+
+`asm-check --report` lists only register bank collisions, all outside loops: r10 with r11 and r12 with r13 (the gate), and the 16 `mad`s that add the
+block (`r48+i` with `r80+i`).
+
+### Shipped kernel
+
+One call from idle (`ze_studio`, 30 runs) and calls back to back (`bench/chain-*.yaml`, warm buffers), in us:
+
+| tokens | combine, from idle | combine, back to back | plain, from idle | plain, back to back |
+|---:|---:|---:|---:|---:|
+| 2 | 26 | 6 | 20 | 4 |
+| 8 | 43 | 13 | 30 | 7 |
+| 32 | 103 | 40 | 62 | 18 |
+| 64 | 120 | 73 | 42 | 33 |
+| 128 | 211 | 139 | 73 | 63 |
+| 256 | 293 | | 135 | |
+| 512 | 560 | | 258 | |
+| 1,024 | 1,095 | | 507 | |
+
+With combine at 1,024 tokens it moves about 72 MB (`x` read and written, the block read once from memory): 66 GB/s.
+
+### What sets the pace
+
+Copies in `probes/` with a part taken out. Their results are wrong, so they are not in `variants/`. To time one, copy its folder under `build/`, run
+`ocloc asm -file hc_pack.bin -dump COPY -device arl-h`, put the `.bin` into `DIR/hc_pack/<name>/` and pass `--variants DIR`. ms:
+
+| copy | 64 tokens, back to back | 128, back to back | 1,024 |
+|---|---:|---:|---:|
+| shipped | 0.074 | 0.141 | 1.090 |
+| `no-stores` (no write of `x`) | 0.042 | 0.080 | 0.622 |
+| `one-address` (every load and store of `x` and the block at one place) | 0.051 | 0.111 | 0.960 |
+| `one-address-no-stores` | 0.008 | 0.011 | 0.163 |
+| `exit-at-once` | 0.003 | 0.004 | 0.017 |
+
+The memory traffic sets the pace; thread start and arithmetic are a small part. `one-address` has all threads store to the same lines, which is
+slow by itself, so it says little about the loads.
+
+### Variants: same bits, none faster
+
+Each ran alone first, then all four `tests/` cases three times: `same` throughout.
+
+| variant | what |
+|---|---|
+| `banks` | block loaded into r64, low into r9, copies of the gate in r8-r10: one collision left (r12, r13) |
+| `stores-l1-streaming` | residual stores with cache setting 6 |
+| `stores-l1-through` | setting 4 |
+| `stores-l1-uncached` | setting 2 |
+| `loads-l1-uncached` | the loads of `x` and the block with setting 2 |
+
+Medians in ms, range of three runs, with an unchanged copy first and last (`long-1024`, `chain-*` with its stages 2-8):
+
+| case | shipped and copies | `loads-l1-uncached` | the other four |
+|---|---:|---:|---:|
+| 8 tokens | 0.013 | 0.014 | 0.013 |
+| 32 tokens | 0.041 | 0.042 | 0.040-0.041 |
+| 64 tokens | 0.074-0.075 | 0.076-0.077 | 0.074-0.075 |
+| 128 tokens | 0.141-0.142 | 0.143-0.144 | 0.141-0.142 |
+| 1,024 tokens | 1.086-1.098 | 1.089-1.096 | 1.084-1.101 |
+
+### What is left
+
+Only moving less data. After the combine, `hc_down_prefill` or `hc_down_prefill_long` reads `x` again at once. A down kernel that did the
+addition and the norms itself would save that read: 32 MB per 1,024 tokens in each layer, about 0.46 ms at 69.5 GB/s. That is arithmetic, not
+measured, and not built. `x` still has to be written, as `hc_up_mix_*` reads it.

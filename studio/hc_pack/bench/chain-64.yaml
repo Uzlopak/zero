@@ -1,0 +1,44 @@
+# Eight calls back to back at 64 tokens, combine: the engine's buffers are warm, unlike a single call from idle.
+name: hc_pack-chain-64
+elements: 524288
+buffers:
+  x: {bytes: 2097152, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  packed: {bytes: 2097152}
+  norms: {bytes: 1024}
+  block: {bytes: 524288, fill: noise}
+  low: {bytes: 66560, fill: noise}
+stages:
+  - kernel: hc_pack
+    grid: [256, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 1]
+  - kernel: hc_pack
+    grid: [256, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 1]
+  - kernel: hc_pack
+    grid: [256, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 1]
+  - kernel: hc_pack
+    grid: [256, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 1]
+  - kernel: hc_pack
+    grid: [256, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 1]
+  - kernel: hc_pack
+    grid: [256, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 1]
+  - kernel: hc_pack
+    grid: [256, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 1]
+  - kernel: hc_pack
+    grid: [256, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 1]
+outputs: [x, norms]

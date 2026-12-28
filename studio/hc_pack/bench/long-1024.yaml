@@ -1,0 +1,16 @@
+# One call at 1,024 tokens with combine, the engine's largest piece: x is far past the 8 MB L2.
+name: hc_pack-long-1024
+elements: 8388608
+buffers:
+  x: {bytes: 33554432, fill: noise}
+  w: {bytes: 32768, fill: noise}
+  packed: {bytes: 33554432}
+  norms: {bytes: 16384}
+  block: {bytes: 8388608, fill: noise}
+  low: {bytes: 1064960, fill: noise}
+stages:
+  - kernel: hc_pack
+    grid: [4096, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, packed, norms, block, low, 0.000001, 1]
+outputs: [x, norms]
