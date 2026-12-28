@@ -358,8 +358,8 @@ Medians against the kernel before (three runs of 30 rounds, nine of 40 from 128 
 `variants/compacted` is what ships: `decode-tail-after-loads` with 570 more `{Compacted}` tags, added by `scripts/studio_add_compacted.sh`. The code is
 18,992 instead of 23,552 bytes. Same bits.
 
-The position test: both kernels as they are and with 32 `nop`s behind the third instruction (`probes/shifted-*`), against the kernel without the tags.
-The third instruction carries the kernel's one relocation, so the `nop`s must not come before it.
+The position test: both kernels as they are and with 32 `nop`s in front of the fifth instruction (`probes/shifted-*`), against the kernel without the
+tags. The `nop`s stand behind the third instruction, where the kernel's one relocation points; whether the driver writes there is not known.
 
 | Tokens x rows | `compacted` | shifted `compacted` | shifted, no tags | Unchanged copy |
 |---|---:|---:|---:|---:|
