@@ -2,7 +2,8 @@
 // group of 16 SIMD8 threads a token. Thread t owns block keys [t * chunk, (t + 1) * chunk), chunk a multiple of 32.
 // - Key = score bits & 0x7FFFFFFF, NaN as 0, compared signed; -1 marks a lane outside the thread's range.
 // - Select: keep lo, hi with count(key >= lo) > blocks > count(key >= hi). A pass counts the keys >= 16 thresholds
-//   lo + j * step; every thread publishes its 16 counts in SLM and reads all 16 threads' counts after one barrier, so
+//   lo + j * step (first pass: the bits of 0, 1, 2^-12, 2^-10, ... 2^14, so a cut among zero scores ends there);
+//   every thread publishes its 16 counts in SLM and reads all 16 threads' counts after one barrier, so
 //   it knows each total and the total of the threads before it. It stops when a threshold has exactly blocks keys
 //   above it, or at hi = lo + 1 (ties). No other barrier: the last pass's sums place each thread's kept blocks.
 // - Keep: key >= hi, and the first blocks - count(key >= hi) keys in [lo, hi) in block order.
@@ -13,7 +14,8 @@
 // start .4, visible - 32 .5, windows .6, pass .7. r10: lo .0, hi .1, plo .2, phi .3, count(>= hi) .4, final .5,
 // window .6, group .7. r14 0..15, r17-r18 thresholds, r19:w 0..15, r21-r22 thread counts (final pass: before r21.0,
 // room r21.1, ties seen r21.2), r28-r29 (1 << i) - 1, r32-r63 key window, r64-r67 the group's keys, r72-r73 totals,
-// r74-r75 totals of earlier threads, r76-r107 counts, then the 16 x 16 matrix.
+// r74-r75 totals of earlier threads, r76-r107 counts, then the 16 x 16 matrix. r30-r31 -1 for each earlier thread.
+// The counting cmps take turns on f0.0-f1.1: on one flag register each waits for the one before.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud
@@ -78,7 +80,11 @@ L0:
 (W)     mov (8|M0)               r10.0<1>:ud   0x0:ud
 (W)     mov (1|M0)               r10.1<1>:ud   0x80000000:ud                         {I@1}
 (W)     mov (16|M0)              r17.0<1>:d    r19.0<1;1,0>:w
-(W)     shl (16|M0)              r17.0<1>:d    r17.0<1;1,0>:d    27:w                {I@1}
+(W)     shl (16|M0)              r17.0<1>:d    r17.0<1;1,0>:d    24:w                {I@1}
+// First pass: 0, 1, then 2^-12, 2^-10, ... 2^14 (the bits of 2^-16 plus j two-exponent steps).
+(W)     add (16|M0)              r17.0<1>:d    r17.0<1;1,0>:d    0x37800000:d        {I@1}
+(W)     mov (1|M0)               r17.0<1>:d    0x0:d                                 {I@1}
+(W)     mov (1|M0)               r17.1<1>:d    0x1:d
 
 // ---- pass loop ----
 LPASS:
@@ -174,6 +180,10 @@ LGRP:
 (W)     cmp (16|M0)   (gt)f0.1   null<1>:ud    r66.0<1;1,0>:ud   0x7F800000:ud       {I@2}
 (W&f0.0) mov (16|M0)             r64.0<1>:ud   0x0:ud                                {I@1}
 (W&f0.1) mov (16|M0)             r66.0<1>:ud   0x0:ud                                {I@1}
+// A group with start + 32 <= visible starts unclamped, so it is this thread's and visible in all 32 lanes.
+(W)     add (1|M0)               r11.4<1>:d    r11.3<0;1,0>:d    32:d                {A@1}
+(W)     cmp (1|M0)    (le)f0.0   null<1>:d     r11.4<0;1,0>:d    r9.1<0;1,0>:d       {I@1}
+(W&f0.0) jmpi                                  LRANGE
 (W)     add (1|M0)               r11.4<1>:d    r11.3<0;1,0>:d    -r12.6<0;1,0>:d     {A@1}
 (W)     add (1|M0)               r11.5<1>:d    r11.4<0;1,0>:d    -16:d               {I@1}
 (W)     cmp (16|M0)   (lt)f0.0   null<1>:d     r14.0<1;1,0>:d    r11.4<0;1,0>:d      {I@2}
@@ -187,55 +197,56 @@ LGRP:
 (W)     cmp (16|M0)   (ge)f0.1   null<1>:d     r14.0<1;1,0>:d    r11.7<0;1,0>:d      {I@2}
 (W&f0.0) mov (16|M0)             r64.0<1>:d    -1:d                                  {A@1}
 (W&f0.1) mov (16|M0)             r66.0<1>:d    -1:d                                  {I@1}
-(W)     cmp (1|M0)    (ne)f1.0   null<1>:ud    r10.5<0;1,0>:ud   0x0:ud
+LRANGE:
+(W)     cmp (1|M0)    (ne)f1.0   null<1>:ud    r10.5<0;1,0>:ud   0x0:ud              {A@1}
 (W&f1.0) jmpi                                  LCOMPACT
 // Count the group's keys >= each threshold (a match adds -1).
 (W)     cmp (16|M0)   (ge)f0.0   r68.0<1>:d    r64.0<1;1,0>:d    r17.0<0;1,0>:d      {A@1}
-(W)     cmp (16|M0)   (ge)f0.0   r70.0<1>:d    r66.0<1;1,0>:d    r17.0<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r116.0<1>:d   r64.0<1;1,0>:d    r17.1<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r118.0<1>:d   r66.0<1;1,0>:d    r17.1<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f0.1   r70.0<1>:d    r66.0<1;1,0>:d    r17.0<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.0   r116.0<1>:d   r64.0<1;1,0>:d    r17.1<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.1   r118.0<1>:d   r66.0<1;1,0>:d    r17.1<0;1,0>:d
 (W)     add3 (16|M0)             r76.0<1>:d    r76.0<1;0>:d      r68.0<1;0>:d      r70.0<1>:d      {I@3}
 (W)     add3 (16|M0)             r78.0<1>:d    r78.0<1;0>:d      r116.0<1;0>:d     r118.0<1>:d     {I@2}
 (W)     cmp (16|M0)   (ge)f0.0   r68.0<1>:d    r64.0<1;1,0>:d    r17.2<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r70.0<1>:d    r66.0<1;1,0>:d    r17.2<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r116.0<1>:d   r64.0<1;1,0>:d    r17.3<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r118.0<1>:d   r66.0<1;1,0>:d    r17.3<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f0.1   r70.0<1>:d    r66.0<1;1,0>:d    r17.2<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.0   r116.0<1>:d   r64.0<1;1,0>:d    r17.3<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.1   r118.0<1>:d   r66.0<1;1,0>:d    r17.3<0;1,0>:d
 (W)     add3 (16|M0)             r80.0<1>:d    r80.0<1;0>:d      r68.0<1;0>:d      r70.0<1>:d      {I@3}
 (W)     add3 (16|M0)             r82.0<1>:d    r82.0<1;0>:d      r116.0<1;0>:d     r118.0<1>:d     {I@2}
 (W)     cmp (16|M0)   (ge)f0.0   r68.0<1>:d    r64.0<1;1,0>:d    r17.4<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r70.0<1>:d    r66.0<1;1,0>:d    r17.4<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r116.0<1>:d   r64.0<1;1,0>:d    r17.5<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r118.0<1>:d   r66.0<1;1,0>:d    r17.5<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f0.1   r70.0<1>:d    r66.0<1;1,0>:d    r17.4<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.0   r116.0<1>:d   r64.0<1;1,0>:d    r17.5<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.1   r118.0<1>:d   r66.0<1;1,0>:d    r17.5<0;1,0>:d
 (W)     add3 (16|M0)             r84.0<1>:d    r84.0<1;0>:d      r68.0<1;0>:d      r70.0<1>:d      {I@3}
 (W)     add3 (16|M0)             r86.0<1>:d    r86.0<1;0>:d      r116.0<1;0>:d     r118.0<1>:d     {I@2}
 (W)     cmp (16|M0)   (ge)f0.0   r68.0<1>:d    r64.0<1;1,0>:d    r17.6<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r70.0<1>:d    r66.0<1;1,0>:d    r17.6<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r116.0<1>:d   r64.0<1;1,0>:d    r17.7<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r118.0<1>:d   r66.0<1;1,0>:d    r17.7<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f0.1   r70.0<1>:d    r66.0<1;1,0>:d    r17.6<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.0   r116.0<1>:d   r64.0<1;1,0>:d    r17.7<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.1   r118.0<1>:d   r66.0<1;1,0>:d    r17.7<0;1,0>:d
 (W)     add3 (16|M0)             r88.0<1>:d    r88.0<1;0>:d      r68.0<1;0>:d      r70.0<1>:d      {I@3}
 (W)     add3 (16|M0)             r90.0<1>:d    r90.0<1;0>:d      r116.0<1;0>:d     r118.0<1>:d     {I@2}
 (W)     cmp (16|M0)   (ge)f0.0   r68.0<1>:d    r64.0<1;1,0>:d    r18.0<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r70.0<1>:d    r66.0<1;1,0>:d    r18.0<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r116.0<1>:d   r64.0<1;1,0>:d    r18.1<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r118.0<1>:d   r66.0<1;1,0>:d    r18.1<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f0.1   r70.0<1>:d    r66.0<1;1,0>:d    r18.0<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.0   r116.0<1>:d   r64.0<1;1,0>:d    r18.1<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.1   r118.0<1>:d   r66.0<1;1,0>:d    r18.1<0;1,0>:d
 (W)     add3 (16|M0)             r92.0<1>:d    r92.0<1;0>:d      r68.0<1;0>:d      r70.0<1>:d      {I@3}
 (W)     add3 (16|M0)             r94.0<1>:d    r94.0<1;0>:d      r116.0<1;0>:d     r118.0<1>:d     {I@2}
 (W)     cmp (16|M0)   (ge)f0.0   r68.0<1>:d    r64.0<1;1,0>:d    r18.2<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r70.0<1>:d    r66.0<1;1,0>:d    r18.2<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r116.0<1>:d   r64.0<1;1,0>:d    r18.3<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r118.0<1>:d   r66.0<1;1,0>:d    r18.3<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f0.1   r70.0<1>:d    r66.0<1;1,0>:d    r18.2<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.0   r116.0<1>:d   r64.0<1;1,0>:d    r18.3<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.1   r118.0<1>:d   r66.0<1;1,0>:d    r18.3<0;1,0>:d
 (W)     add3 (16|M0)             r96.0<1>:d    r96.0<1;0>:d      r68.0<1;0>:d      r70.0<1>:d      {I@3}
 (W)     add3 (16|M0)             r98.0<1>:d    r98.0<1;0>:d      r116.0<1;0>:d     r118.0<1>:d     {I@2}
 (W)     cmp (16|M0)   (ge)f0.0   r68.0<1>:d    r64.0<1;1,0>:d    r18.4<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r70.0<1>:d    r66.0<1;1,0>:d    r18.4<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r116.0<1>:d   r64.0<1;1,0>:d    r18.5<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r118.0<1>:d   r66.0<1;1,0>:d    r18.5<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f0.1   r70.0<1>:d    r66.0<1;1,0>:d    r18.4<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.0   r116.0<1>:d   r64.0<1;1,0>:d    r18.5<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.1   r118.0<1>:d   r66.0<1;1,0>:d    r18.5<0;1,0>:d
 (W)     add3 (16|M0)             r100.0<1>:d   r100.0<1;0>:d     r68.0<1;0>:d      r70.0<1>:d      {I@3}
 (W)     add3 (16|M0)             r102.0<1>:d   r102.0<1;0>:d     r116.0<1;0>:d     r118.0<1>:d     {I@2}
 (W)     cmp (16|M0)   (ge)f0.0   r68.0<1>:d    r64.0<1;1,0>:d    r18.6<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r70.0<1>:d    r66.0<1;1,0>:d    r18.6<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r116.0<1>:d   r64.0<1;1,0>:d    r18.7<0;1,0>:d
-(W)     cmp (16|M0)   (ge)f0.0   r118.0<1>:d   r66.0<1;1,0>:d    r18.7<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f0.1   r70.0<1>:d    r66.0<1;1,0>:d    r18.6<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.0   r116.0<1>:d   r64.0<1;1,0>:d    r18.7<0;1,0>:d
+(W)     cmp (16|M0)   (ge)f1.1   r118.0<1>:d   r66.0<1;1,0>:d    r18.7<0;1,0>:d
 (W)     add3 (16|M0)             r104.0<1>:d   r104.0<1;0>:d     r68.0<1;0>:d      r70.0<1>:d      {I@3}
 (W)     add3 (16|M0)             r106.0<1>:d   r106.0<1;0>:d     r116.0<1;0>:d     r118.0<1>:d     {I@2}
 (W)     jmpi                                   LNEXTGRP
@@ -443,18 +454,42 @@ LNEXTGRP:
 (W)     add (8|M0)               r72.0<1>:d    r72.0<1;1,0>:d    r106.0<1;1,0>:d     {I@2}
 (W)     add (8|M0)               r73.0<1>:d    r73.0<1;1,0>:d    r107.0<1;1,0>:d     {I@2}
 // Totals of the threads before this one.
-(W)     mov (16|M0)              r74.0<1>:d    0x0:d
-(W)     mov (1|M0)               r11.1<1>:ud   r8.5<0;1,0>:ud
-(W)     cmp (1|M0)    (eq)f0.0   null<1>:ud    r11.1<0;1,0>:ud   0x0:ud              {I@1}
-(W&f0.0) jmpi                                  LSEARCH
-(W)     mov (1|M0)               a0.0<1>:uw    0x980:uw
-LPRE:
-(W)     add (8|M0)               r74.0<1>:d    r74.0<1;1,0>:d    r[a0.0,0]<1;1,0>:d  {A@1}
-(W)     add (8|M0)               r75.0<1>:d    r75.0<1;1,0>:d    r[a0.0,32]<1;1,0>:d
-(W)     add (1|M0)               a0.0<1>:uw    a0.0<0;1,0>:uw    64:uw               {A@1}
-(W)     add (1|M0)               r11.1<1>:d    r11.1<0;1,0>:d    -1:d
-(W)     cmp (1|M0)    (ne)f0.0   null<1>:d     r11.1<0;1,0>:d    0:d                 {I@1}
-(W&f0.0) jmpi                                  LPRE
+// The matrix is not read again this pass: clear the rows of this and the later threads (r30: -1 per earlier
+// thread, 0 otherwise), then add all 16.
+(W)     add (16|M0)              r30.0<1>:d    r14.0<1;1,0>:d    -r8.5<0;1,0>:d      {A@1}
+(W)     asr (16|M0)              r30.0<1>:d    r30.0<1;1,0>:d    31:w                {I@1}
+(W)     and (16|M0)              r76.0<1>:d    r76.0<1;1,0>:d    r30.0<0;1,0>:d      {I@1}
+(W)     and (16|M0)              r78.0<1>:d    r78.0<1;1,0>:d    r30.1<0;1,0>:d
+(W)     and (16|M0)              r80.0<1>:d    r80.0<1;1,0>:d    r30.2<0;1,0>:d
+(W)     and (16|M0)              r82.0<1>:d    r82.0<1;1,0>:d    r30.3<0;1,0>:d
+(W)     and (16|M0)              r84.0<1>:d    r84.0<1;1,0>:d    r30.4<0;1,0>:d
+(W)     and (16|M0)              r86.0<1>:d    r86.0<1;1,0>:d    r30.5<0;1,0>:d
+(W)     and (16|M0)              r88.0<1>:d    r88.0<1;1,0>:d    r30.6<0;1,0>:d
+(W)     and (16|M0)              r90.0<1>:d    r90.0<1;1,0>:d    r30.7<0;1,0>:d
+(W)     and (16|M0)              r92.0<1>:d    r92.0<1;1,0>:d    r31.0<0;1,0>:d
+(W)     and (16|M0)              r94.0<1>:d    r94.0<1;1,0>:d    r31.1<0;1,0>:d
+(W)     and (16|M0)              r96.0<1>:d    r96.0<1;1,0>:d    r31.2<0;1,0>:d
+(W)     and (16|M0)              r98.0<1>:d    r98.0<1;1,0>:d    r31.3<0;1,0>:d
+(W)     and (16|M0)              r100.0<1>:d   r100.0<1;1,0>:d   r31.4<0;1,0>:d
+(W)     and (16|M0)              r102.0<1>:d   r102.0<1;1,0>:d   r31.5<0;1,0>:d
+(W)     and (16|M0)              r104.0<1>:d   r104.0<1;1,0>:d   r31.6<0;1,0>:d
+(W)     and (16|M0)              r106.0<1>:d   r106.0<1;1,0>:d   r31.7<0;1,0>:d
+(W)     add3 (8|M0)              r74.0<1>:d    r76.0<1;0>:d      r78.0<1;0>:d      r80.0<1>:d      {A@1}
+(W)     add3 (8|M0)              r75.0<1>:d    r77.0<1;0>:d      r79.0<1;0>:d      r81.0<1>:d
+(W)     add3 (8|M0)              r74.0<1>:d    r74.0<1;0>:d      r82.0<1;0>:d      r84.0<1>:d      {I@2}
+(W)     add3 (8|M0)              r75.0<1>:d    r75.0<1;0>:d      r83.0<1;0>:d      r85.0<1>:d      {I@2}
+(W)     add3 (8|M0)              r74.0<1>:d    r74.0<1;0>:d      r86.0<1;0>:d      r88.0<1>:d      {I@2}
+(W)     add3 (8|M0)              r75.0<1>:d    r75.0<1;0>:d      r87.0<1;0>:d      r89.0<1>:d      {I@2}
+(W)     add3 (8|M0)              r74.0<1>:d    r74.0<1;0>:d      r90.0<1;0>:d      r92.0<1>:d      {I@2}
+(W)     add3 (8|M0)              r75.0<1>:d    r75.0<1;0>:d      r91.0<1;0>:d      r93.0<1>:d      {I@2}
+(W)     add3 (8|M0)              r74.0<1>:d    r74.0<1;0>:d      r94.0<1;0>:d      r96.0<1>:d      {I@2}
+(W)     add3 (8|M0)              r75.0<1>:d    r75.0<1;0>:d      r95.0<1;0>:d      r97.0<1>:d      {I@2}
+(W)     add3 (8|M0)              r74.0<1>:d    r74.0<1;0>:d      r98.0<1;0>:d      r100.0<1>:d     {I@2}
+(W)     add3 (8|M0)              r75.0<1>:d    r75.0<1;0>:d      r99.0<1;0>:d      r101.0<1>:d     {I@2}
+(W)     add3 (8|M0)              r74.0<1>:d    r74.0<1;0>:d      r102.0<1;0>:d     r104.0<1>:d     {I@2}
+(W)     add3 (8|M0)              r75.0<1>:d    r75.0<1;0>:d      r103.0<1;0>:d     r105.0<1>:d     {I@2}
+(W)     add (8|M0)               r74.0<1>:d    r74.0<1;1,0>:d    r106.0<1;1,0>:d     {I@2}
+(W)     add (8|M0)               r75.0<1>:d    r75.0<1;1,0>:d    r107.0<1;1,0>:d     {I@2}
 LSEARCH:
 (W)     cmp (16|M0)   (eq)f0.0   null<1>:d     r72.0<1;1,0>:d    r4.6<0;1,0>:d       {A@1}
 (W)     cmp (16|M0)   (ge)f0.1   null<1>:d     r72.0<1;1,0>:d    r4.6<0;1,0>:d
