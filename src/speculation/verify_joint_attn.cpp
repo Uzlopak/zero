@@ -7,11 +7,11 @@ Status Qwen4ZeVerify::joint_attn(ZeBatch& batch,const std::string& p,const ZeBuf
   const uint32_t d=c_.head_dim,heads=c_.heads,kv=c_.kv_heads,nseg=qwen4_attn_segments;
   const uint32_t iw=qwen4_qsa_width,iq=qwen4_qsa_heads*iw,blocks=c_.indexer_top_k/c_.pool,cells=qwen4_qsa_row(blocks);
   const auto u=ZeArg::u32;
-  // With NVFP4 KV, sharing a stage barrier across mixed-position sequences
-  // intermittently corrupts attention on Arc 140T (qwen4_cache_ttft --stress).
-  const bool separate=kernels_.at("attn_prep").kernel.info().name=="attn_prep_nvfp4";
-  const auto add=[&](const char* name,std::array<uint32_t,3> grid,std::initializer_list<ZeArg> args,bool wait) {
-    return batch.add(name,kernels_.at(name).kernel,grid,{128,1,1},args,separate || wait);
+  // Every dispatch here waits for the one before it: sharing a stage barrier across mixed-position sequences
+  // intermittently corrupts attention on Arc 140T (NVFP4: qwen4_cache_ttft --stress; FP32: qwen4_ze_speculation lost the
+  // second sequence's partial sums about once in 55 processes).
+  const auto add=[&](const char* name,std::array<uint32_t,3> grid,std::initializer_list<ZeArg> args) {
+    return batch.add(name,kernels_.at(name).kernel,grid,{128,1,1},args);
   };
   // A segment opens exactly one attention gate, so the two paths can share their output.
   struct Cache { const ZeBuffer *keys,*values,*pooled; };
@@ -32,19 +32,19 @@ Status Qwen4ZeVerify::joint_attn(ZeBatch& batch,const std::string& p,const ZeBuf
       ZERO_CHECK(binding.append(batch,s.count,c_.rope_dims,at(s,"qg",2*d*heads),qn,kn,at(s,"q",d*heads),
           at(s,"k",d*kv),at(s,"v",d*kv),s.step,true));
     } else ZERO_CHECK(add("attn_prep",{heads+kv,s.count,1},{at(s,"qg",2*d*heads),qn,kn,at(s,"q",d*heads),at(s,"k",d*kv),
-      at(s,"v",d*kv),*keys,*values,s.step,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
+      at(s,"v",d*kv),*keys,*values,s.step,u(heads),u(kv),u(d),u(c_.rope_dims)}));
     ZERO_CHECK(add("qsa_keys",{s.count,1,1},{at(s,"index_q",iq),at(s,"index_k",iw),*raw,*pooled,index_qn,index_kn,
-      s.step,u(c_.rope_dims),u(blocks)},s.first+s.count==width));
+      s.step,u(c_.rope_dims),u(blocks)}));
   }
   for(auto& s:segments_) {
     batch.set_gate(&s.sparse);
     ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,s.count},{at(s,"index_q",iq),*caches[s.first].pooled,
-      at(s,"scores",stride_),ZeArg(step_,size_t(s.first+1)*16),u(blocks),u(stride_)},s.first+s.count==width));
+      at(s,"scores",stride_),ZeArg(step_,size_t(s.first+1)*16),u(blocks),u(stride_)}));
   }
   for(auto& s:segments_) {
     batch.set_gate(&s.sparse);
     ZERO_CHECK(add("qsa_select",{s.count,1,1},{at(s,"scores",stride_),at(s,"cells",cells),
-      ZeArg(step_,size_t(s.first+1)*16),u(blocks),u(stride_),u(cells)},s.first+s.count==width));
+      ZeArg(step_,size_t(s.first+1)*16),u(blocks),u(stride_),u(cells)}));
   }
   for(auto& s:segments_) {
     const auto& cache=caches[s.first];
@@ -57,10 +57,10 @@ Status Qwen4ZeVerify::joint_attn(ZeBatch& batch,const std::string& p,const ZeBuf
       continue;
     }
     batch.set_gate(&s.sparse);
-    ZERO_CHECK(add("attn_qsa",{kv,s.count,nseg},{q,partials,*cache.keys,*cache.values,at(s,"cells",cells),u(cells),u(kv)},false));
+    ZERO_CHECK(add("attn_qsa",{kv,s.count,nseg},{q,partials,*cache.keys,*cache.values,at(s,"cells",cells),u(cells),u(kv)}));
     batch.set_gate(&s.dense);
     ZERO_CHECK(add("attn_g8",{kv,s.count,nseg},{q,partials,*cache.keys,*cache.values,
-      ZeArg(step_,size_t(s.first+1)*16),u(kv)},s.first+s.count==width));
+      ZeArg(step_,size_t(s.first+1)*16),u(kv)}));
   }
   batch.set_gate(nullptr);
   return {};
