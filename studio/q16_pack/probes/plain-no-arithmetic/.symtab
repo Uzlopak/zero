@@ -1,0 +1,4 @@
+Id, Name, Section, Value, Type, Visibility, Binding
+0, UNDEF, UNDEF, 0, 0, 0, 0
+1, _entry, .text.q16_pack, 0, 0, 0, 0
+2, q16_pack, .text.q16_pack, 0, 2, 0, 0

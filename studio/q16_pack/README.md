@@ -107,6 +107,71 @@ that `short-rows1` took at 512 SiLU, without a second kernel.
 To ship it: copy `.text.q16_pack.asm`, `.ze_info`, `.symtab`, `sections.txt` and the notes of this folder over
 `shaders/qwen4/dense/q16_pack/` and delete its `.rel.text.q16_pack` and `.spv`. No host change.
 
+## The engine's plain list, and `asm-check --report` (2026-12-28): ships `scales-off-bank`
+
+Shipped before this round: `addresses-in-load-wait-pair-scales` (`7dc7ead0`; the headings above say "to ship"). All numbers
+above come from the studio's timed list, which misses the L2. `chain/check.cpp` times the plain list. Kernel of that day, us:
+
+| rows x channels | studio's timed list | plain list |
+|---|---|---|
+| 1024 x 512 SiLU | 80 | 12.3 |
+| 512 x 2048 | 95 | 15.7 |
+| 1024 x 2048 (10.3 MB, past the L2) | 187 | 182 |
+
+What sets the pace below the L2, 2048 channels (`probes/plain-*`, wrong results; `empty` is `m = 0` on the same grid):
+
+| rows | empty | loads only | stores only | scale store only | tile stores only | full |
+|---|---|---|---|---|---|---|
+| 64 | 1.3 | 1.9-2.5 | 2.1-2.5 | 1.9 | 2.3 | 3.3 |
+| 256 | 2.6 | 5.1 | 6.2 | 3.5 | 5.2 | 8.1-9.2 |
+| 512 | 4.2 | 8.7 | 10.8 | 6.0 | 9.4 | 15-16 |
+
+Without the arithmetic (`plain-no-arithmetic`) it is no faster, so messages and dispatch set the pace, not the ALUs. The
+store columns come from a different run than the rest of their rows.
+
+The three findings of `asm-check --report`:
+
+- `banks`: `r75` collided with `r10` and `r11`. `variants/scales-off-bank` keeps the scales in `r87`. Same bits, no
+  difference in time at any size, also not on copies without any send to memory (`probes/no-sends-*`: 2.15 and 2.15 us
+  at 256 rows of SiLU, 8.00 and 8.00 at 1024). Shipped anyway: it is the correct code.
+- `stall` (81 clocks, once): fixed, see the next section.
+- `diverge` on the `goto`: the condition is the same in all lanes, and the `goto` keeps a fused pair apart. Nothing to do.
+
+Also tried on the plain list, no gain:
+
+- Store cache settings (`block-loads-cache2`, `-cache6` against `block-loads`).
+- More rows a thread with the old loads: `rows4` is level with `rows2-staged` from 256 rows on and slower below; `lines`
+  (8 rows) is 1.16x of `rows2-staged` at 512 x 2048 and 1.05x at 1024 x 512 SiLU, and 1.7-2x slower at 8 rows. Not
+  rebuilt with block loads.
+- Newest rows first (`probes/newest-rows-first`), with `hc_pack` in front writing the input (`PRODUCER=`): the pair takes
+  1256-1268 us at 1024 rows in either order, and the same at 64-768.
+
+Checks of the shipped `scales-off-bank`: the three tests and the eight `probes/edge-inputs/` cases three times each, all
+21 kernels `same` (the `WRONG` edge cases are against the CPU reference, which does not define those inputs);
+`asm-check` and `--renamed` against the old kernel; `ctest` 593 of 593. `--boundary 1` and the model were not run.
+
+## Stalls and the banks of the maxima (2026-12-28): ships `peak-pairs-across-banks`
+
+Three steps, each the one before with one change:
+
+- `shorter-peak-chain`: the last four lanes of each row's maximum go by scalar `sel`s (two steps, not three), and the
+  zero-block `sel` became a predicated `mul`. The report's model: 227 to 214 clocks for the main stretch, the finding
+  stays (83). No difference in time.
+- `addresses-among-peaks`: the 13 address instructions stand in the gaps of the float chain. Model 151, finding 20 (the
+  reporting floor). Over 12 processes, SiLU on 512 channels is 2.7-3.8 % faster at 1-64 rows; 2048 channels and 128-1016
+  rows are level. The model counts no load latency, so most of the 81 clocks were not there to gain.
+- `peak-pairs-across-banks`: each `sel` of the maximum tree read two registers of one bank (`r10` with `r11`), which
+  `asm-check` did not look for. It now pairs 0 with 2 and 1 with 3. Level with the step before (within 1.5 % over 8
+  processes; 0.996 over 16 at 64 rows).
+
+Re-pairing a maximum tree changes which NaN survives. A tree that keeps the first and the last value where they were
+gives the same bytes; noise and the case files never fill a 32-channel block with NaNs, so `chain/check.cpp` takes
+`NANS=1` for that. A copy with the two operands of the last `sel`s swapped says `same` on noise and `differs` there. The
+shipped order does the same as the old kernel's, also in `shorter-peak-chain`'s scalar `sel`s.
+
+Checks of the shipped kernel: the three tests three times and `--boundary 1`, the eight edge cases, the NaN input at 1-1024
+rows, `asm-check`, `ctest` 593 of 593. The model and `zero bench` were not run.
+
 ### Tests
 
 - `tests/q16_pack.yaml` and `q16_pack_silu.yaml` compare with the CPU reference on exact inputs (`words:`): every block's peak is a power of
