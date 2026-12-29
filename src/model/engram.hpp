@@ -1,6 +1,7 @@
 #pragma once
 #include "format/gguf.hpp"
 #include "model/config.hpp"
+#include "model/engram_keeper.hpp"
 #include <span>
 #include <string>
 
@@ -24,5 +25,8 @@ class Qwen4Engram {
   GgufType type_=GgufType::Unknown;
   uint64_t rows_=0, byte_offset_=0;
   uint32_t row_bytes_=0;
+  // Reads a random block of the table while lookups keep coming, so the drive does not doze between tokens. It holds
+  // the file's descriptor: declared after file_, so it stops first.
+  std::unique_ptr<EngramKeeper> keeper_;
 };
 }

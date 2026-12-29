@@ -14,9 +14,22 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph,std::span<const uint32_t> tokens,con
   // One read for the whole piece: the disk then gets every row's request before the first wait.
   std::vector<uint32_t> rows;
   ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,start,rows));
-  ZERO_CHECK(engram_.read(rows,graph.rows(0,uint32_t(tokens.size()))));
-  ZERO_CHECK(graph.run(tokens,start,profiling_?&profile_:nullptr,yield,{},0,
-                       profiling_ && prefill_observer_?&prefill_observer_:nullptr));
+  // One token's graph waits before the engram's layer: its rows are read while the GPU runs the layers before it.
+  const bool overlap=graph.holds() && !profiling_ && !yield && engram_reader_;
+  const auto into=graph.rows(0,uint32_t(tokens.size()));
+  if (overlap) ZERO_CHECK(engram_reader_->start(rows,into));
+  else ZERO_CHECK(engram_.read(rows,into));
+  bool reading=overlap;
+  const std::function<Status()> arrive=[&]() -> Status {
+    reading=false;
+    return engram_reader_->finish();
+  };
+  const Status ran=graph.run(tokens,start,profiling_?&profile_:nullptr,yield,{},0,
+                             profiling_ && prefill_observer_?&prefill_observer_:nullptr,overlap?&arrive:nullptr);
+  // A run that stopped before it submitted leaves the read under way, and it borrows `rows`.
+  const Status drained=reading?engram_reader_->finish():Status{};
+  ZERO_CHECK(ran);
+  ZERO_CHECK(drained);
   if (activity_) {
     if (tokens.size()==1) ZERO_CHECK(collect_experts(1,decode?0u:1u));
     else ZERO_CHECK(collect_prompt(graph));

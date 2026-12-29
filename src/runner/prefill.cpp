@@ -252,6 +252,11 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       ZERO_CHECK(p->batches_.back().add("vision_embed",p->kernels_.at("vision_embed").kernel,{config.hidden/128,width,1},
           {128,1,1},{*p->buffers_.at("residual"),vision->embeddings,vision->positions,p->step_,
           ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count)}));
+    // One token's GPU time before the engram's layer covers the read of its rows (Qwen4Ze::chunk).
+    if (width==1 && together && !p->midpoint_ && i==config.ple.layer) {
+      ZERO_CHECK(p->batches_.back().hold());
+      p->holds_=true;
+    }
     if (adjacent) ZERO_CHECK(p->record_adjacent(p->batches_.back(),i,layers));
     else ZERO_CHECK(p->record_layer(p->batches_.back(),i,layers));
     if (!together || i+1==layers || i+1==p->midpoint_) ZERO_CHECK(p->batches_.back().prepare());
@@ -286,7 +291,10 @@ const void* Qwen4ZePrefill::residual(uint32_t t) const {
 
 Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
                            ZeProfile* profile,const std::function<void()>& yield,
-                           std::span<const uint32_t> peer,uint32_t peer_position,const Observer* observer) {
+                           std::span<const uint32_t> peer,uint32_t peer_position,const Observer* observer,
+                           const std::function<Status()>* arrive) {
+  if (arrive && (!holds_ || profile || yield))
+    return failure("Qwen4: this prompt graph cannot wait for its engram rows",ErrorCode::internal);
   const bool part=flexible_ && !peer.size() && tokens.size() && tokens.size()<width && tokens.size()%widths.back()==0;
   if (!part && (tokens.size()!=(pair_.peer?pair_.split:width) || peer.size()!=width-tokens.size()))
     return failure("Qwen4: a prompt chunk has a fixed width");
@@ -347,13 +355,22 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     ZERO_CHECK(open(*half.dense,*half.sparse,*half.full,*half.merge,*half.list,adjacent_chunk,position+(i+1)*adjacent_chunk-1));
   } else ZERO_CHECK(open(*dense_gate_,*sparse_gate_,*full_gate_,*merge_gate_,*list_gate_,live_,end-1));
   if (gdn_lazy_) gdn_lazy_->before_decode(position);
-  ZERO_CHECK(submit(position,end,profile,yield,observer));
+  ZERO_CHECK(submit(position,end,profile,yield,observer,arrive));
   if (gdn_lazy_) gdn_lazy_->decoded();
   return {};
 }
 
 Status Qwen4ZePrefill::submit(uint32_t position,uint32_t end,ZeProfile* profile,const std::function<void()>& yield,
-                              const Observer* observer) {
+                              const Observer* observer,const std::function<Status()>* arrive) {
+  if (arrive) {
+    ZeBatch& batch=batches_.front();
+    ZERO_CHECK(batch.start());
+    const Status arrived=(*arrive)();
+    // Release and drain even when the read failed: the GPU waits for both.
+    ZERO_CHECK(batch.release());
+    ZERO_CHECK(batch.finish());
+    return arrived;
+  }
   if (yield) {
     if (!midpoint_ || profile) return failure("invalid prefill layer yield",ErrorCode::internal);
     ZERO_CHECK(batches_.front().run());

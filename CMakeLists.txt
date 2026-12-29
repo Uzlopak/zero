@@ -81,7 +81,8 @@ target_sources(zero_core PRIVATE
   src/format/safetensors.cpp src/core/parallel.cpp src/format/read_ahead.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/preset.cpp src/cli/options.cpp src/runner/model_sampler.cpp
   src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp src/cli/context_usage.cpp
   src/model/config.cpp src/model/vision.cpp src/model/vision_cache_identity.cpp src/model/projector.cpp
-  src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
+  src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/engram_keeper.cpp
+  src/model/ple_hash.cpp)
 target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
 target_link_libraries(zero_core PUBLIC rapidyaml)
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
@@ -615,6 +616,9 @@ endforeach()
 add_executable(qwen4_engram_test src/model/engram_test.cpp)
 target_link_libraries(qwen4_engram_test PRIVATE zero_core)
 add_test(NAME qwen4_engram COMMAND qwen4_engram_test)
+add_executable(qwen4_engram_keeper_test src/model/engram_keeper_test.cpp)
+target_link_libraries(qwen4_engram_keeper_test PRIVATE zero_core)
+add_test(NAME qwen4_engram_keeper COMMAND qwen4_engram_keeper_test)
 add_executable(qwen4_ple_hash_test src/model/ple_hash_test.cpp)
 target_link_libraries(qwen4_ple_hash_test PRIVATE zero_core)
 add_test(NAME qwen4_ple_hash COMMAND qwen4_ple_hash_test)

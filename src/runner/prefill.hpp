@@ -152,10 +152,15 @@ class Qwen4ZePrefill {
   // Diagnostic views expire on return. Cells are present only for sparse attention layers.
   using Observer=std::function<Status(uint32_t position,uint32_t layer,uint32_t rows,
                                       std::span<const uint32_t> counts,std::span<const uint32_t> cells)>;
-  // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
+  // The one-token graph waits before the engram's layer, so its rows may still be on their way when it is submitted.
+  bool holds() const { return holds_; }
+  // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name. With
+  // `arrive`, which needs holds() and no profile, the rows are complete once it returns: the GPU meanwhile runs the
+  // layers before them.
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position,
                            ZeProfile* profile=nullptr,const std::function<void()>& yield={},
-                           std::span<const uint32_t> peer={},uint32_t peer_position=0,const Observer* observer=nullptr);
+                           std::span<const uint32_t> peer={},uint32_t peer_position=0,const Observer* observer=nullptr,
+                           const std::function<Status()>* arrive=nullptr);
 
  private:
   Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
@@ -166,7 +171,8 @@ class Qwen4ZePrefill {
                                     PrefillHalf* half=nullptr);
   [[nodiscard]] Status record_adjacent(ZeBatch&,uint32_t layer,uint32_t layers);
   // The submission part of run(), whose tokens end before `end`.
-  [[nodiscard]] Status submit(uint32_t position,uint32_t end,ZeProfile*,const std::function<void()>& yield,const Observer*);
+  [[nodiscard]] Status submit(uint32_t position,uint32_t end,ZeProfile*,const std::function<void()>& yield,const Observer*,
+                              const std::function<Status()>* arrive);
   ZeContext& context_;
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;
@@ -183,6 +189,7 @@ class Qwen4ZePrefill {
   std::unique_ptr<AdjacentPrefill> adjacent_;
   std::vector<ZeBatch> batches_;
   uint32_t midpoint_=0;
+  bool holds_=false;
   std::vector<ZeBuffer> layer_counts_;  // Preserve every layer's counts when profiling a single submission.
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   // full: attn_full_prefill_nvfp4, which takes the place of attn_g8 and the merge; merge: attn_merge_q16_compact, for the paths
