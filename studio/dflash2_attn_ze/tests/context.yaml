@@ -1,0 +1,31 @@
+# 16 heads over 2 KV heads, 8 rows, window and ring of 2048. Context of 15 to 22 keys (one turn of 14, then a pair or
+# less), of 100 to 107 (seven turns), and of 2047 keys from ring row 58 (past the ring's end). exact and same compare bytes
+# with build/ze.
+name: dflash2_attn_ze-context
+elements: 16384
+buffers:
+  q: {bytes: 65536, fill: noise}
+  bk: {bytes: 8192, fill: noise}
+  bv: {bytes: 8192, fill: noise}
+  ck: {bytes: 2097152, fill: noise}
+  cv: {bytes: 2097152, fill: noise}
+  short: {bytes: 65536}
+  mid: {bytes: 65536}
+  wrapped: {bytes: 65536}
+  at15: {bytes: 16, words: [15, 15, 15, 15]}
+  at100: {bytes: 16, words: [100, 100, 100, 100]}
+  at2106: {bytes: 16, words: [2106, 2106, 2106, 2106]}
+stages:
+  - kernel: dflash2_attn_ze
+    grid: [16, 8, 1]
+    group: [128, 1, 1]
+    args: [q, bk, bv, ck, cv, short, at15, 16, 2, 2048, 2048, 1, 8]
+  - kernel: dflash2_attn_ze
+    grid: [16, 8, 1]
+    group: [128, 1, 1]
+    args: [q, bk, bv, ck, cv, mid, at100, 16, 2, 2048, 2048, 1, 8]
+  - kernel: dflash2_attn_ze
+    grid: [16, 8, 1]
+    group: [128, 1, 1]
+    args: [q, bk, bv, ck, cv, wrapped, at2106, 16, 2, 2048, 2048, 0, 8]
+outputs: [short, mid, wrapped]

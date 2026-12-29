@@ -1,0 +1,17 @@
+# The engine's shape: 16 heads over 2 KV heads, a block of 8 rows, window and ring of 2048, 300 positions of context.
+name: dflash2_attn_ze-pos-300
+elements: 16384
+buffers:
+  q: {bytes: 65536, fill: noise}
+  bk: {bytes: 8192, fill: noise}
+  bv: {bytes: 8192, fill: noise}
+  ck: {bytes: 2097152, fill: noise}
+  cv: {bytes: 2097152, fill: noise}
+  out: {bytes: 65536}
+  position: {bytes: 16, words: [300, 300, 300, 300]}
+stages:
+  - kernel: dflash2_attn_ze
+    grid: [16, 8, 1]
+    group: [128, 1, 1]
+    args: [q, bk, bv, ck, cv, out, position, 16, 2, 2048, 2048, 1, 8]
+outputs: [out]
