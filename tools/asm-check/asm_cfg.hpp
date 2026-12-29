@@ -7,7 +7,8 @@ namespace zero {
 // Where instruction `at` goes when it jumps: its labels. Empty for anything but a jump.
 [[nodiscard]] std::vector<size_t> asm_targets(const AsmProgram& program, size_t at);
 // The instructions that can follow instruction `at`. Fused pairs and lane masks are not modelled: a jump goes to each of
-// its labels, and on to the next instruction unless it is an unpredicated jmpi.
+// its labels, and on to the next instruction unless it is an unpredicated jmpi. A join that a thread cannot reach without
+// a lane only goes on.
 [[nodiscard]] std::vector<size_t> asm_successors(const AsmProgram& program, size_t at);
 // The same for one lane: a goto takes it to its second label or on to the next instruction, and a join does nothing to it.
 // Where no lane goes, the thread does not run, so this tells what a thread of alike lanes reaches.

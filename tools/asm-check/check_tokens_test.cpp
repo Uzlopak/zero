@@ -1,5 +1,6 @@
 #include "core/test_support.hpp"
 #include "check_tokens.hpp"
+#include <format>
 #include <string>
 using namespace zero;
 
@@ -58,6 +59,107 @@ int main() {
   clean("(W&f1.0) "+body+"(W&~f1.0) jmpi LNone\nsync.allwr\nLNone:\n"+read20+end,"a load and its wait skipped under one flag");
   found("(W&f1.0) "+body+"(W) cmp (1|M0) (eq)f1.0 null<1>:ud r1.0<0;1,0>:ud 0:uw\n(W&~f1.0) jmpi LNone\nsync.allwr\nLNone:\n"+read20+end,
       "a wait skipped under a flag written again");
+  // A compare gives the same answer wherever it is made, until the value is written.
+  const auto over=[](const std::string& what) {
+    return "(W) cmp (1|M0) (gt)f0.1 null<1>:ud r0.4<0;1,0>:ud "+what+":ud\n";
+  };
+  const std::string change="(W) mov (1|M0) r0.4<1>:ud 0x0:ud\n";
+  const auto skipped=[&](const std::string& loads, const std::string& waits, const std::string& between="") {
+    return over(loads)+"(W&~f0.1) jmpi LnoLoad\n"+load+"LnoLoad:\n"+between+over("7")+over(waits)+
+        "(W&~f0.1) jmpi LnoWait\nsync.allwr\nLnoWait:\n"+read20+"sync.allwr\n"+end;
+  };
+  test_require(!hazards(skipped("1","1")),"a load and its wait under the same compare");
+  test_require(!hazards(skipped("3","1")),"more than three is more than one");
+  test_require(hazards(skipped("1","3")),"more than one is not more than three");
+  // Unsigned, -4 is a huge bound.
+  test_require(hazards(skipped("4","-4")),"a negative bound of an unsigned value");
+  test_require(hazards(skipped("1","1",change)),"the value is changed between the compares");
+  test_require(!hazards("(W&f0.0) jmpi LNext\n"+change+"LNext:\n"+skipped("1","1")),"changed before the first compare");
+  // The flag keeps the old answer, so the wait behind it goes the way the load did.
+  test_require(!hazards(over("1")+"(W&~f0.1) jmpi LnoLoad\n"+load+"LnoLoad:\n"+change+
+      "(W&~f0.1) jmpi LnoWait\nsync.allwr\nLnoWait:\n"+read20+"sync.allwr\n"+end),"the flag of the old value");
+  // A constant written to a value answers the compares of it.
+  const auto after=[&](const std::string& writes, const std::string& asks) {
+    return writes+load+"(W) cmp (1|M0) "+asks+" null<1>:ud r6.4<0;1,0>:ud 0:uw\n(W&f0.0) jmpi LNoWait\nsync.allwr\nLNoWait:\n"+
+        read20+"sync.allwr\n"+end;
+  };
+  const std::string zero="(W) mov (1|M0) r6.4<1>:ud 0:uw\n";
+  clean(after(zero,"(ne)f0.0"),"a value just written as zero is not anything else");
+  found(after(zero,"(eq)f0.0"),"it is zero");
+  found(after("(W) mov (1|M0) r6.4<1>:ud 1:uw\n","(ne)f0.0"),"another constant");
+  clean(after("(W) mov (1|M0) r6.4<1>:ud 1:uw\n","(eq)f0.0"),"is not zero");
+  found(after("mov (1|M0) r6.4<1>:ud 0:uw\n","(ne)f0.0"),"a write a lane may skip");
+  found(after("(W&f0.1) mov (1|M0) r6.4<1>:ud 0:uw\n","(ne)f0.0"),"a write under a flag");
+  found(after("(W) mov (1|M0) r6.9<1>:uw 0:uw\n","(ne)f0.0"),"half of the value only");
+  // Every lane of a wide compare of one value gets the same answer.
+  auto wide=skipped("1","1");
+  wide.replace(wide.find("cmp (1|M0)"),10,"cmp (16|M0)");
+  test_require(!hazards(wide),"a compare in 16 lanes");
+  // A compare under its own flag is an `or`: a load under it is waited for where either side holds.
+  const auto either=[&](const std::string& second) {
+    const auto over2="(W) cmp (1|M0) (gt)f0.0 null<1>:ud r4.2<0;1,0>:ud 2:uw\n";
+    const auto under3=[](const std::string& bound) { return "cmp (1|M0) (lt)f0.0 null<1>:ud r5.5<0;1,0>:ud "+bound+":uw\n"; };
+    return over2+("(W&~f0.0) "+under3("3"))+"(W&~f0.0) jmpi LnoLoad\n"+load+"LnoLoad:\n"+over2+
+        "(W&~f0.0) jmpi Lsecond\nsync.allwr\n(W) jmpi Lwaited\nLsecond:\n(W) "+under3(second)+
+        "(W&~f0.0) jmpi Lwaited\nsync.allwr\nLwaited:\n"+read20+"sync.allwr\n"+end;
+  };
+  clean(either("3"),"waited for on both sides of an or");
+  found(either("2"),"the second side asks less than it loaded for");
+  // Below a bound before a constant is added is below the bound plus the constant after.
+  const auto counted=[&](const std::string& step, const std::string& asks) {
+    return "(W) cmp (1|M0) (lt)f0.0 null<1>:ud r5.5<0;1,0>:ud 3:uw\n(W&~f0.0) jmpi LnoLoad\n"+load+"LnoLoad:\n"
+        "(W) add (1|M0) r5.5<1>:ud r5.5<0;1,0>:ud "+step+":uw\n(W) cmp (1|M0) (lt)f0.0 null<1>:ud r5.5<0;1,0>:ud "+asks+
+        ":uw\n(W&~f0.0) jmpi LnoWait\nsync.allwr\nLnoWait:\n"+read20+"sync.allwr\n"+end;
+  };
+  clean(counted("1","4"),"one more than below three is below four");
+  clean(counted("1","5"),"and below five");
+  found(counted("1","3"),"but not below three");
+  found(counted("2","4"),"two more is not below four");
+  // A load before a loop, waited for in odd rounds and sent again there for the odd round after. Counted from a constant,
+  // the rounds are known one by one, and so is which one the loop leaves after.
+  const auto alternating=[&](const std::string& start, const std::string& rounds, const std::string& again) {
+    return "(W) mov (1|M0) r4.3<1>:ud "+start+"\n"+load+"LRound:\n"
+        "(W) and (1|M0) (eq)f0.1 null<1>:ud r4.3<0;1,0>:ud 1:uw\n(W&f0.1) jmpi LEven\nsync.allwr\n"
+        "(W) cmp (1|M0) (lt)f0.0 null<1>:ud r4.3<0;1,0>:ud "+again+":uw\n(W&f0.0) send.ugm (1|M0) r20 r10 null:0 0x0 0x02100500 {$1}\n"
+        "LEven:\n(W) add (1|M0) r4.3<1>:ud r4.3<0;1,0>:ud 1:uw\n(W) cmp (1|M0) (lt)f0.1 null<1>:ud r4.3<0;1,0>:ud "+rounds+
+        ":uw\n(W&f0.1) jmpi LRound\n"+read20+"sync.allwr\n"+end;
+  };
+  clean(alternating("0:ud","16","14"),"the last round is odd and sends nothing");
+  found(alternating("0:ud","16","16"),"the last round sends again");
+  found(alternating("0:ud","17","16"),"the last round is even and does not wait");
+  found(alternating("r1.0<0;1,0>:ud","16","14"),"a counter from the header");
+  clean(alternating("1:ud","16","14"),"counted from one");
+  found(alternating("0:ud","1001","1000"),"past the values followed, any round may be the last");
+  // A write through an address register that starts at a constant and only grows leaves what lies below alone.
+  const auto through=[&](const std::string& starts) {
+    auto text=alternating("0:ud","16","14");
+    text.insert(text.find("(W) add (1|M0) r4.3"),"(W) add (1|M0) a0.2<1>:uw a0.2<0;1,0>:uw 32:uw\n"
+        "(W) mov (8|M0) r[a0.2,-256]<2>:uw r168.0<2;1,0>:uw\n");
+    return "(W) mov (1|M0) a0.2<1>:uw "+starts+"\n"+text;
+  };
+  clean(through("1280:uw"),"far above the counter");
+  clean(through("448:uw"),"just above the counter");
+  found(through("384:uw"),"from below the counter on");
+  found(through("r1.0<0;1,0>:uw"),"an address from the header");
+  // The register held a descriptor before it became an address: what it can hold follows the order of the program.
+  clean("(W) mov (1|M0) a0.1<1>:ud r2.0<0;1,0>:ud\n"+through("1280:uw"),"a descriptor in it earlier");
+  auto later=through("1280:uw");
+  later.insert(later.find("(W) add (1|M0) a0.2"),"(W) mov (1|M0) a0.1<1>:ud r2.0<0;1,0>:ud\n");
+  found(later,"a descriptor in it between the start and the write");
+  // Six loads, each waited for under its own compare, are 64 ways to arrive between them: all are told apart.
+  std::string loads, waits;
+  for (int i=0; i<6; ++i) {
+    const auto compare=std::format("(W) cmp (1|M0) (gt)f0.1 null<1>:ud r1.{}<0;1,0>:ud 0:uw\n(W&~f0.1) jmpi Lskip",i);
+    loads+=std::format("{}{}\n(W) send.ugm (1|M0) r{} r10 null:0 0x0 0x02100500 {{${}}}\nLskip{}:\n",compare,i,20+i,i,i);
+    waits+=std::format("{}w{}\nsync.allwr (${})\nLskipw{}:\n(W) mov (8|M0) r30.0<1>:ud r{}.0<1;1,0>:ud\n",compare,i,i,i,20+i);
+  }
+  clean(loads+waits+"sync.allwr\n"+end,"six loads under six compares");
+  // Every value compared doubles what a route can know, so past a number of routes the answers are dropped.
+  std::string many;
+  for (int i=0; i<24; ++i)
+    many+=std::format("(W) cmp (1|M0) (gt)f0.1 null<1>:ud r{}.{}<0;1,0>:ud 0:uw\n(W&~f0.1) jmpi Lmany{}\n"
+        "(W) mov (1|M0) r100.0<1>:ud 0x0:ud\nLmany{}:\n",1+i/8,i%8,i,i);
+  found(many+load+read20+end,"a hazard behind many compares");
   found(math+"mov (8|M0) r41.0<1>:f 0.0:f\nsync.allwr\n"+end,"a math source rewritten");
   found(dpas+"mov (8|M0) r63.0<1>:f 0.0:f\nsync.allwr\n"+end,"a dpas source rewritten");
   clean(dpas+"mov (8|M0) r64.0<1>:f 0.0:f\nsync.allwr\n"+end,"beside the dpas sources");

@@ -29,6 +29,15 @@ int main() {
   test_require(after("(W)     jmpi L1\n"+a+"L1:\n"+a,0)==List{2},"an unconditional one has no way on");
   test_require(after("(f0.0) goto (8|M0) L1 L2\n"+a+"L1:\n"+a+"L2:\n"+a,0)==List{2,3,1},"both labels of a goto, and the next");
   test_require(after("join (8|M0) L1\n"+a+"L1:\n",0)==List{1},"a label at the end is no instruction");
+  // A join jumps only when the thread arrives with no lane enabled.
+  const std::string join="join (8|M0) Lout\n", out=a+"Lout:\n"+a;
+  test_require(after("(W)     jmpi Ljoin\nLjoin:\n"+join+out,1)==List{2},"a thread with lanes runs on");
+  test_require(after("(f0.0) goto (8|M0) Ljoin Ljoin\n"+a+"Ljoin:\n"+join+out,2)==List{3},"a goto's second label enables its lanes there");
+  test_require(after("goto (8|M0) Ljoin Lout\nLjoin:\n"+join+out,1)==List{3,2},"all lanes wait at the second label");
+  test_require(after("goto (8|M0) Lon Lout\nLon:\n"+a+join+out,2)==List{4,3},"no lane up to the join behind the jump");
+  test_require(after("goto (8|M0) Ljoin Lafter\nLjoin:\n"+join+a+"Lout:\njoin (8|M0) Lafter\n"+a+"Lafter:\n"+a,3)==List{5,4},
+      "a join jumps on with no lane");
+  test_require(after("(f0.0) if (8|M0) Ljoin Ljoin\nLjoin:\n"+join+out,1)==List{3,2},"other jumps: not followed");
   loops(a+a,"..","no loop");
   loops(a+"L1:\n"+a+"(W&f1.0) jmpi L1\n"+a,".LL.","a backward jmpi");
   loops(a+"L1:\n"+a+"(W&f1.0)jmpi L1\n"+a,".LL.","a predicate written against its jmpi");

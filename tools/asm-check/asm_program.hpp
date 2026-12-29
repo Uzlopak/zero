@@ -34,6 +34,7 @@ struct AsmProgram {
   std::vector<size_t> label_lines;
   std::vector<AsmMark> marks;
   std::vector<std::string_view> lines;                  // the source, line by line
+  std::vector<bool> may_arrive_empty;                   // asm_empty.hpp, per instruction
 };
 // A line that is not understood is an error.
 [[nodiscard]] Result<AsmProgram> parse_asm(std::string_view text);

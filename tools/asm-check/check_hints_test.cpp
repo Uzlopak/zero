@@ -1,5 +1,6 @@
 #include "core/test_support.hpp"
 #include "check_hints.hpp"
+#include <format>
 #include <string>
 using namespace zero;
 
@@ -32,6 +33,36 @@ int main() {
   const auto product=run(check_matrix,loop(mads));
   test_require(product.size()==1 && product[0].message.find("matrix unit")!=std::string::npos,"a product in mads");
   test_require(run(check_matrix,mads).empty(),"not in a loop");
+  // y += a*x on rows loaded each round is a scaled add: nothing is summed, and dpas only sums.
+  std::string scaled="(W) send.ugm (1|M0) r48 r10 null:0 0x0 0x0280C500 {$1}\n"
+                     "(W) send.ugm (1|M0) r56 r11 null:0 0x0 0x0280C500 {$2}\n";
+  std::string sums=scaled, kept;
+  for (int i=0;i<16;++i) {
+    const auto add=[&](int to) { return std::format("mad (8|M0) r{}.0<1>:f r{}.0<1;0>:f r{}.0<1;0>:f r99.0<0>:f\n",to,to,80+i); };
+    scaled+=add(48+i);
+    sums+=add(48+i)+add(48+i);
+    kept+=add(20+i)+add(40+i);
+  }
+  test_require(run(check_matrix,loop(scaled+scaled)).empty(),"a scaled add onto rows loaded before each use");
+  test_require(run(check_matrix,loop(sums)).size()==1,"two terms on a loaded row");
+  test_require(run(check_matrix,loop(kept)).size()==1,"sums kept from round to round");
+  // A dequantisation, value = q*scale - min, adds onto nothing, and a register set again starts a new sum.
+  std::string unpacked, again, accumulated;
+  for (int i=0;i<32;++i) {
+    unpacked+="mad (8|M0) r20.0<1>:f r99.0<0;0>:f r30.0<1;0>:f r98.0<0>:f\n"
+              "mad (8|M0) acc0.0<1>:f r99.0<0;0>:f r30.0<1;0>:f r98.0<0>:f\n";
+    again+="mul (8|M0) r21.0<1>:f r30.0<1;1,0>:f r31.0<1;1,0>:f\n"
+           "mad (8|M0) r21.0<1>:f r21.0<1;0>:f r30.0<1;0>:f r98.0<0>:f\n";
+    accumulated+="mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r30.0<1;0>:f r98.0<0>:f\n";
+  }
+  test_require(run(check_matrix,loop(unpacked)).empty(),"dequantisations");
+  test_require(run(check_matrix,loop(again)).empty(),"one term a sum");
+  test_require(run(check_matrix,loop(accumulated)).size()==1,"a sum in an accumulator");
+  // Compiled code gives each partial sum a new register.
+  std::string renamed;
+  for (int i=0;i<32;++i)
+    renamed+=std::format("mad (8|M0) r{}.0<1>:f r{}.0<1;0>:f r30.0<1;0>:f r98.0<0>:f\n",101+i,100+i);
+  test_require(run(check_matrix,loop(renamed)).size()==1,"a sum handed on from register to register");
 
   const std::string fence="(W) send.ugm (1|M0) r2 r3 null:0 0x0 0x0210001F {$1}\n";
   const auto fenced=run(check_fences,loop(fence+fence));

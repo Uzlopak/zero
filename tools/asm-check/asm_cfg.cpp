@@ -25,7 +25,8 @@ std::vector<size_t> asm_targets(const AsmProgram& program, size_t at) {
 std::vector<size_t> asm_successors(const AsmProgram& program, size_t at) {
   const auto& in=program.code[at];
   if (in.base.starts_with("send") && in.has_tag("EOT")) return {};
-  std::vector<size_t> next=asm_targets(program,at);
+  const bool runs_on=in.base=="join" && at<program.may_arrive_empty.size() && !program.may_arrive_empty[at];
+  std::vector<size_t> next=runs_on ? std::vector<size_t>{} : asm_targets(program,at);
   const bool leaves=in.base=="jmpi" && in.predicate_flag.empty() && !next.empty();
   if (!leaves && at+1<program.code.size()) next.push_back(at+1);
   return next;

@@ -492,7 +492,8 @@ Beyond the pitfalls in the docs:
   every static check of that time and 1,154 bit checks. The `tokens` rule of `build/asm-check` does (`--only tokens` for it alone).
   - An `error` is a missing wait: no route from the message to the use waits for it. It found one in the shipped `expert_lists` (a store's addresses
     overwritten by the next instruction, 2026-12-27).
-  - A `warning` line waits on some route and not on another, so it depends on the jumps; the rule knows only the flags of scalar `(W&f)` jumps and sends. It does not fail `ctest`, so
+  - A `warning` line waits on some route and not on another, so it depends on the jumps; the rule follows compares of a scalar with a constant
+    and the values of loop counters whose bits are tested, not compares of one register with another. It does not fail `ctest`, so
     compare the variant's warnings with the shipped kernel's and read each new one. All lines of the shipped kernels were read on 2026-12-27:
     `expert_pool_plan` and `moe_q4k_f16` lacked waits; one of them, behind a loop's exit, would still only warn. Do not add `check-ok`
     comments to kernels.

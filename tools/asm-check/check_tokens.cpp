@@ -2,6 +2,7 @@
 #include "asm_cfg.hpp"
 #include "asm_flow.hpp"
 #include "check_tokens_access.hpp"
+#include "check_tokens_flags.hpp"
 #include "check_tokens_route.hpp"
 #include <algorithm>
 #include <array>
@@ -75,25 +76,6 @@ Result<std::vector<Step>> steps_of(const AsmProgram& program, TokenNotes& notes)
   return steps;
 }
 
-// A scalar `(W&f)` or `(W&~f)`: the flag's unit and whether it is negated.
-std::optional<std::pair<uint32_t,bool>> scalar(const AsmInstruction& in) {
-  auto text=in.predicate;
-  if (!text.starts_with("W&")) return {};
-  text.remove_prefix(2);
-  const bool negated=text.starts_with('~');
-  if (negated) text.remove_prefix(1);
-  if (text.size()!=4 || text[0]!='f' || text[2]!='.') return {};
-  return std::pair{uint32_t(text[1]-'0')*2+uint32_t(text[3]-'0'),negated};
-}
-// The flags an instruction writes, as bits.
-uint32_t written_flags(const AsmInstruction& in) {
-  uint32_t bits=0;
-  if (in.flag.size()>=4) bits|=1u<<(uint32_t(in.flag[1]-'0')*2+uint32_t(in.flag[3]-'0'))%8;
-  if (!in.operands.empty() && in.operands[0].file==AsmFile::flag && !in.operands[0].region.empty())
-    bits|=1u<<(in.operands[0].reg*2+in.operands[0].sub)%8;
-  return bits;
-}
-
 // Whether a route from the message to the use waits for the open register: what ends it in the analysis below, but with
 // any fence that takes a token for the token's answer.
 class Waits {
@@ -133,12 +115,13 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
   std::map<std::pair<size_t,std::string>,uint64_t> hazards;   // (line, message) -> the open register
   std::map<size_t,std::set<std::string>> open_at_end;         // the end message's line -> the loads open there
   std::set<std::pair<size_t,uint32_t>> overwritten;           // (sender, register) of a source that is written while open
-  // A node is an instruction with what is known about the flags: at<<16 | known<<8 | values. A scalar predicate on a
-  // jmpi or a send fixes its flag on each path until an instruction writes it again, so that a load and its wait
-  // skipped under the same flag are not crossed over.
+  // A node is an instruction with what the route knows about the flags: at<<32 | context. A scalar predicate on a jmpi
+  // a send or a compare fixes its flag on each path, so that a load and its wait skipped under the same condition are not
+  // crossed over.
+  ZERO_ASSIGN(flags,AsmFlags::build(program));
   std::unordered_map<uint64_t,AsmList> states;
   const auto visit=[&](uint64_t node, const AsmList& incoming, const auto& emit) {
-    const size_t at=size_t(node>>16);
+    const size_t at=size_t(node>>32);
     const auto& in=program.code[at];
     const Step& step=steps[at];
     // A fence answers only when the thread's earlier messages to that memory are complete, so their sources are read.
@@ -151,12 +134,13 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
       if (in.opcode=="sync.bar" && program.code[sender_of(e)].opcode=="send.gtwy") return false;
       return result_of(e) || (!(step.source_waits>>token_of(e)&1) && !std::ranges::contains(fenced,steps[sender_of(e)].function));
     });
-    uint32_t known=uint32_t(node>>8)&0xFF, values=uint32_t(node)&0xFF;
-    known&=~written_flags(in);
-    values&=known;
+    const auto guard=asm_scalar_guard(in);
+    const bool guarded_compare=guard && in.base=="cmp" && in.lanes==1;
+    // A compare under a flag is made on one path only.
+    const uint32_t context=guarded_compare ? uint32_t(node) : flags.written(uint32_t(node),at);
 
-    // One way out: what it fixes, whether the instruction runs, and which successors.
-    const auto way=[&](uint32_t fixed, uint32_t value, bool runs, int which) {
+    // One way out: what it knows, whether the instruction runs, and which successors.
+    const auto way=[&](uint32_t here_knows, bool runs, int which) {
       AsmList here=live;
       if (runs) {
         if (step.holds) std::erase_if(here,[&](uint64_t e) { return token_of(e)==*in.token; });
@@ -206,18 +190,17 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
       // A jmpi that holds takes its targets, one that does not goes on.
       if (which>0 && !next.empty()) next.pop_back();
       if (which<0 && !next.empty()) next={next.back()};
-      const uint64_t flags=uint64_t(known|fixed)<<8 | ((values&~fixed)|value);
-      for (const size_t n:next) emit(uint64_t(n)<<16 | flags,here);
+      for (const size_t n:next) emit(uint64_t(n)<<32 | flags.arriving(here_knows,n),here);
     };
-    const auto guard=scalar(in);
-    if (!guard || (in.base!="send" && in.base!="sendc" && in.base!="jmpi")) { way(0,0,true,0); return; }
+    if (!guard || (in.base!="send" && in.base!="sendc" && in.base!="jmpi" && !guarded_compare)) { way(context,true,0); return; }
     const auto [flag,negated]=*guard;
-    const uint32_t bit=1u<<flag%8;
+    const auto known=flags.value(context,flag);
     for (const bool holds:{true,false}) {
       const bool value=holds!=negated;
-      if ((known&bit) && bool(values&bit)!=value) continue;
-      if (in.base=="jmpi") way(bit,value ? bit : 0,true,holds ? 1 : -1);
-      else way(bit,value ? bit : 0,holds,0);
+      if (known && *known!=value) continue;
+      const uint32_t knows=flags.fixed(context,flag,value);
+      if (in.base=="jmpi") way(knows,true,holds ? 1 : -1);
+      else way(guarded_compare && holds ? flags.written(knows,at) : knows,holds,0);
     }
   };
   if (!program.code.empty()) asm_flow(states,0,AsmList{},visit);

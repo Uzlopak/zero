@@ -1,4 +1,5 @@
 #include "asm_program.hpp"
+#include "asm_empty.hpp"
 #include <array>
 
 namespace zero {
@@ -159,6 +160,7 @@ Result<AsmProgram> parse_asm(std::string_view text) {
     labelled=false;
     program.code.push_back(std::move(*parsed));
   }
+  program.may_arrive_empty=asm_may_arrive_empty(program);
   return program;
 }
 }

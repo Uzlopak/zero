@@ -409,9 +409,9 @@ target_link_libraries(ze_paged_test PRIVATE zero_ze)
 add_test(NAME ze_paged COMMAND ze_paged_test)
 file(GLOB_RECURSE zero_ze_asm CONFIGURE_DEPENDS shaders/.text.*.asm)
 # asm-check: the rules for the Level Zero assembly (docs/asm-check-plan.md).
-set(zero_asm_check_modules asm_operand asm_program asm_info asm_access asm_units asm_cfg asm_message asm_lanes asm_lanes_step
+set(zero_asm_check_modules asm_operand asm_program asm_empty asm_info asm_access asm_units asm_cfg asm_message asm_lanes asm_lanes_step
   asm_lanes_value asm_schedule check_code check_fill check_hints check_kernel check_loops check_memory check_merge check_merge_walk check_shared check_widen check_forms check_forms_units check_waits
-  asm_uses asm_graph asm_values check_renamed check_map check_pointer check_carry check_affine check_affine_value check_race check_reach check_contention check_lines check_cold check_shuffle check_barrier check_chain check_stall check_thread check_tokens check_tokens_access check_tokens_route check_pairs check_pairs_effects check_pairs_why check_pairs_entry
+  asm_uses asm_graph asm_values check_renamed check_map check_pointer check_carry check_affine check_affine_value check_race check_reach check_contention check_lines check_cold check_shuffle check_barrier check_chain check_stall check_thread check_tokens check_tokens_access check_tokens_flags check_tokens_counters check_tokens_route check_pairs check_pairs_effects check_pairs_why check_pairs_entry
   check_pairs_values check_pairs_bits check_pitch check_banks check_latency check_latency_order check_baling check_hoist check_speed check_bytes check_unset check_file check_input check_view check_term)
 list(TRANSFORM zero_asm_check_modules REPLACE "(.+)" "tools/asm-check/\\1.cpp" OUTPUT_VARIABLE zero_asm_check_sources)
 add_library(asm_check STATIC ${zero_asm_check_sources})
