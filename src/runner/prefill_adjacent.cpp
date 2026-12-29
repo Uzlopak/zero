@@ -146,7 +146,7 @@ Status Qwen4ZePrefill::record_adjacent(ZeBatch& batch,uint32_t layer,uint32_t la
   }
   for (const auto& half:adjacent_->halves) {
     const HcPrefill hc{batch,kernels_,half.buffers,adjacent_chunk,c_.epsilon,layers,c_.ple.layer};
-    ZERO_CHECK(hc.finish_experts(w_,hc.next_attention(layer),adjacent_chunk,used,true,*half.buffers.at("routes")));
+    ZERO_CHECK(hc.finish_experts(w_,hc.next_attention(layer),adjacent_chunk,used,*half.buffers.at("routes")));
   }
   return {};
 }

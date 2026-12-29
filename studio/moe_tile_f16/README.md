@@ -40,3 +40,15 @@ the tiles that exist would avoid the rest; it needs the engine to size the grid 
 `hand-rows` with its tile stores L1 streaming and L3 write-back, same bits as the compiled kernel (kept as
 `variants/shipped-compiled`): 1.038x on `1g` and 1.017x on `engine`. On `dead` alone (every list empty, about 1 us) it is
 0.973x; no call of the engine is only that.
+
+## `flag-bfn-waits-at-end` (2026-12-29): shipped, from the `asm-check --report` findings
+
+- The last two `or`s of the start test are one `bfn.0xFE` that also sets the flag (`(gt)`; `bfn` has no `(ne)`).
+- `sync.allwr` before the end message: the thread could end with the next tile's loads open, unless the last round's predicate was off.
+
+Same bits (both cases). `bench/dead.yaml` 1.018x, `bench/engine.yaml` 1.000x.
+
+The other `bfn` finding (`and` then `or`, two shifts in between) stays: fusing it was 0.96x on `engine.yaml` and 0.89x on `dead.yaml`
+(`bfn-without-flag`, `bfn-start-test`, `bfn-start-test-padded` with the code behind it where it was). Cause not found.
+
+The `banks` and `latency` findings are all in the compiler-made code behind `Lcompiled`, which the engine does not run for this model.

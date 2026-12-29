@@ -54,9 +54,8 @@ Status Qwen4ZeVerify::record_experts(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(batch.add("shared_down",kernels_.at("shared_down_verify").kernel,{hidden/32,1,1},{64,1,1},
         {buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),u(shared),u(hidden),u(m)},true));
   else ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
-  ZERO_CHECK(add("moe_q4k_m8",{(hidden+127)/128,m*used,1},{buffer("e_act"),*down,routes,buffer("outputs"),
-      u(width_),u(hidden),u(width_),u(used),u(m)}));
-  return add("moe_sum",{(hidden+127)/128,m,1},{buffer("shared"),buffer("gate_sum"),buffer("outputs"),routes,
-      buffer("block"),u(hidden),u(used)});
+  // verify_record.cpp sums the outputs, together with the residual add.
+  return add("moe_q4k_m8",{(hidden+127)/128,m*used,1},{buffer("e_act"),*down,routes,buffer("outputs"),
+      u(width_),u(hidden),u(width_),u(used),u(m)});
 }
 }

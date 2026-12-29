@@ -41,7 +41,7 @@ The cheapest gains. Each still needs the shapes the engine uses, a bit check and
 | `screen_pair` | `unroll2` | 1.057x | size check; joint drafting only | |
 | `vision_embed`, `add`, `tap_copy` | `vec4`, `block8`/`load256`, `vec4` | 1.07x, 1.05x, 1.037x | small cases | |
 | `dense_q6k_m8` | `rows2` | 1.023x, about 0.13 ms a head call (against the kernel before the atomic `best`) | **To be reviewed** (2026-12-27): `rows2` and `block4` do not write `best`, which `head_choice` reads, and the studio cases compare only the logits. Do not ship as they are. A port needs a rewrite: all 128 registers are named, and 8 tokens of 2 rows must stay live; expected gain in the model about 0.2 % with MTP at most | |
-| `moe_q4k_f16` | `write-back-stores` | 1.7-2 % at 2,048 tokens, nothing below 1,024 | rebase | |
+| `moe_q4k_f16` | `write-back-stores` | 1.7-2 % at 2,048 tokens, nothing below 1,024 | shipped 2026-12-29 (1.015x at 2,048, `studio/moe_q4k_f16`) | |
 | `moe_iq4xs_joint` | `gather16` | 1.010x on an older kernel | port and time again | |
 
 ### Engine changes, little or no kernel work
@@ -1221,7 +1221,7 @@ Second round: the assembly of every kernel the engine runs was read line by line
 | 4 | moe_iq4xs_row + moe_q4k_row | one kernel for both | one launch and gap a layer | README bound: at most 10 us a layer (under 1 %) | large | yes |
 | 5 | moe_iq4xs (f32 decode) | load the next step ahead; 16-lane gathers | the only kernel of the group with no load-ahead: all three loads waited at once; its studio case is below the memory limit | unmeasured | medium-large | yes |
 | 6 | moe_iq4xs_joint | port `gather16`; `dpasw` macros | gather16 measured 1.0101-1.0107x before pairs and dpasw, never shipped; macros not tried | 0-1 % of this kernel each | medium / small | yes |
-| 7 | moe_q4k_f16 | rebase `variants/write-back-stores` | already measured a gain without a loss | 1.7-2 % at 2,048 tokens, 0.3 % at 1,024, nothing below (about 0.1 % of a prompt) | small | yes |
+| 7 | moe_q4k_f16 | rebase `variants/write-back-stores` | done 2026-12-29 | 1.015-1.016x at 2,048 tokens, 1.003-1.005x at 1,024 | done | yes |
 | 8 | moe_iq4xs_joint | activation tiles three ahead in the 16 free registers | README lists it as not tried | unmeasured (check stalls on $12-$15 first) | medium | yes |
 | 9 | moe_q4k_f16 | 16-lane and/shr/bfn, 16-lane movs, `dpas` macro pairs | about 100 instructions fewer a pass | at most 0-2 % (memory-paced), likely under 0.5 % | small | yes |
 | 10 | moe_top (prompts) | `variants/simd8`; repair `block-load-maxima` | 1.063x on 917,504 tokens, 0.77x on one token; block loads replace 16 gathers but the variant is wrong | about 40 us per 1,024 tokens (simd8) | small / medium | yes (to prove for block load) |

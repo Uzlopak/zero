@@ -73,3 +73,10 @@ All compute y = W x, in two summation orders that agree only to rounding. Median
 - Sixteen partials: this kernel and `ple_bf16_batch`, which the engine ran only for the last 8 tokens of a piece. Same bits, so this one took over
   and the other is in `studio/_archive/`.
 - Eight partials: `dense_bf16_decode` (decoding) and `dense_bf16_verify` (MTP verify). Same bits for a token, but `_m` is slower for one token on the index matrices.
+
+## `partials-crossed` (2026-12-29): shipped, the `banks` findings of `asm-check --report`
+
+A `mad` whose sum, weights and values all lie in odd or all in even registers reads them slower: 104 did. Each row's two partial sums have traded
+places (k 0-7 of a step now in the even register), and the adds of the reduction name them in the other order, so that k 0-7 still comes first.
+Three of one parity 104 to 0, collisions 48 to 46, clocks lost 81 to 26 a pass. `--renamed`: no difference. Same bits, 1.000-1.003x at the four
+engine shapes: arithmetic does not set the pace of this kernel.

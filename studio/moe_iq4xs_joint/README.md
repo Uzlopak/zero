@@ -192,3 +192,11 @@ header is kept in r252..255. 16 lookups are still waited for that soon. Same bit
 
 `bench/` is level (0.999-1.002x). With `nop`s before the loop that move the code by 3 and by 17 instructions, for both kernels, the gain stayed
 (1.002-1.008x at 1,024 and 2,048). So waiting soon was not what held the lookups back; most likely their bank conflicts do (above).
+
+## `codebook-stores-merged` (2026-12-29): shipped, the `merge` and `pairs` findings
+
+- The four 64-byte SLM stores of the codebook are one 256-byte store (`merge`).
+- With width 0 the kernel ends at once. Before, it jumped past the loop to the epilogue, which reads `r0` values that only the loop's start
+  sets, and jumped on them in a thread pair (`pairs`). The host never passes width 0.
+
+Same bits at 64 to 2,048 tokens and the same time (0.997-1.002, `timing/threads_in_pairs.cpp`). No gain was expected: both are once per thread.

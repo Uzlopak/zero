@@ -57,11 +57,12 @@ struct HcPrefill {
     return pack(*weight,true);
   }
 
-  [[nodiscard]] Status finish_experts(Qwen4ZeWeights& weights,const std::string& next,uint32_t live,uint32_t used,bool fuse,
+  // The experts' sum and what follows it, in one launch where one serves, with the bits of moe_sum then hc_pack or
+  // hc_combine: before an attention moe_hc_pack adds the residual and takes its norms, else moe_combine_decode (for
+  // Qwen4's width and eight experts) adds the residual.
+  [[nodiscard]] Status finish_experts(Qwen4ZeWeights& weights,const std::string& next,uint32_t live,uint32_t used,
                                       const ZeBuffer& routes) const {
-    // Only a following attention can consume the packed residual. PLE and
-    // the final layer need the standalone combination.
-    if (fuse && !next.empty() && kernels.contains("moe_hc_pack")) {
+    if (!next.empty() && kernels.contains("moe_hc_pack")) {
       ZERO_ASSIGN(weight,weights.plain(next+"_norm.weight",GgufType::F32,1,hidden*streams));
       batch.spread({.axis=0});
       return batch.add("moe_hc_pack",kernels.at("moe_hc_pack").kernel,{live,1,1},{128,1,1},
@@ -69,8 +70,8 @@ struct HcPrefill {
            buffer("gate_sum"),buffer("outputs"),routes,ZeArg::f32(epsilon)});
     }
     batch.spread({.axis=1});
-    // One token: one launch sums the experts and adds the four streams, for Qwen4's width and eight experts.
-    if (live==1 && hidden==2048 && streams==4 && used==8 && kernels.contains("moe_combine_decode"))
+    // At one token the next layer's down kernel takes its norms itself, so the residual add is enough there too.
+    if ((next.empty() || live==1) && hidden==2048 && streams==4 && used==8 && kernels.contains("moe_combine_decode"))
       return batch.add("moe_combine_decode",kernels.at("moe_combine_decode").kernel,{hidden/128,live,1},{128,1,1},
           {buffer("shared"),buffer("gate_sum"),buffer("outputs"),routes,buffer("block"),
            ZeArg(buffer("low"),rank*sizeof(float)),buffer("residual"),ZeArg::u32(rows)});

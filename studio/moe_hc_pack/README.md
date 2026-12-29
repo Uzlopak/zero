@@ -58,3 +58,41 @@ cases. Two experts added in the other order on 1 channel in 16 are WRONG only in
 ## No packed copy at any count (2026-12-26): shipped
 
 The same change as in `hc_pack`, with its bits and timings (`studio/hc_pack/README.md`). `shipped-copy-below-128` is the kernel before.
+
+## The `asm-check --report` findings (2026-12-29): `banks-gates-ahead` shipped
+
+| variant | change on top of the one before |
+|---|---|
+| `banks` | registers renamed (`--renamed` proves it): the sum at r83:r98, route weights also in r80, so that no `mad` collides |
+| `banks-fused` | EU fusion on |
+| `banks-gates` | the four stream gates loaded and computed once, in SIMD4, before the loop |
+| `banks-gates-unfused` | fusion off again |
+| `banks-gates-ahead` | each stream's residual rows asked for one round early (r64:r79), the loop unrolled twice |
+| `banks-gates-ahead-loads-l1-uncached` | the residual loads past L1 |
+
+Time against the kernel before, a plain list of 40 layers (`timing/variants.cpp`), two runs each; above 1 is faster:
+
+| tokens | 1-4 | 8 | 16-32 | 128-1,024 |
+|---|---|---|---|---|
+| `banks` | 1.00-1.02 | 1.00-1.02 | 1.00 | 1.00-1.01 |
+| `banks-fused` | 0.98-1.00 | 1.00 | 1.00-1.03 | 0.98-1.00 |
+| `banks-gates` | 1.05-1.10 | 1.07 | 1.01-1.04 | 0.98-1.00 |
+| `banks-gates-unfused` | 1.05-1.07 | 1.03-1.07 | 1.01-1.02 | 1.00 |
+| `banks-gates-ahead` | 1.14-1.18 | 1.03-1.05 | 1.00-1.01 | 0.99-1.01 |
+| `...-loads-l1-uncached` | 1.14-1.16 | 0.99 | 0.93-0.94 | 0.99-1.00 |
+
+A second copy of the base in the same runs read 0.99-1.03. The fusion loss at 128-1,024 tokens showed in both fused variants,
+so fusion stays off and that finding stays. The L1 bypass shows one run.
+
+Proof of the shipped one: residual, norms and the untouched packed buffer bit for bit at 1-1,024 tokens (ordinary values, both gate
+clamps, specials); `SOAK=700`: 112,000 dispatches at 1-32 tokens with `moe_sum` beside each and no barrier, none differs;
+`qwen4_ze_hc_tiled_test`, the 4 GiB boundary sweep (`studio/moe_sum/timing/boundary.cpp`), the three `tests/` cases, `ctest` 595/595.
+Not run: a soak in the model, `zero bench`.
+
+Findings left, and why:
+
+- `fusion`: measured above.
+- `edges`: the predicated load is the last stream's, which has no next one to ask for.
+- `lines`: four threads store the token's four norms, one float each, once.
+- `cache`: the store settings are above (2026-12-25), the load setting is the last row of the table.
+- `stall`: once a thread, in straight code.

@@ -29,7 +29,8 @@ int main(int argc,char** argv) {
   const float special[]={0.0f,-0.0f,1e-40f,-1e-40f,1.0f,-1.0f,105.0f,-105.0f,105.00001f,-105.00001f,88.7f,-88.7f,
                          3.4e38f,-3.4e38f,std::bit_cast<float>(0x7f800000u),std::bit_cast<float>(0xff800000u),
                          std::bit_cast<float>(0x7fc00000u),1e-38f,200.0f,-200.0f};
-  for (const uint32_t tokens:{1u,3u})
+  // One token in decode, up to eight in the MTP check, any count in a prompt's layers without a next attention.
+  for (const uint32_t tokens:{1u,3u,8u,136u})
     for (int kind=0;kind<3;++kind) {
       const size_t wide=size_t(tokens)*kWidth*4;
       const auto shared=qwen4_test_device(c,wide), gate=qwen4_test_device(c,size_t(tokens)*64),

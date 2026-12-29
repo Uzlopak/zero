@@ -56,23 +56,17 @@ LLean:
 (W)     add (1|M0) r48.0<1>:ud r10.0<0;1,0>:ud 0:w
         or (8|M0) r16.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
         or (8|M0) r17.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@3}
-(W)     send.slm (1|M0) null r48 r16:2 0x0 0x0200D504 {A@1,$0}
 (W)     shl (1|M0) r14.0<1>:ud r11.1<0;1,0>:uw 16:w
-(W)     add (1|M0) r49.0<1>:ud r10.0<0;1,0>:ud 64:w
-        or (8|M0) r18.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
-        or (8|M0) r19.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@3}
-(W)     send.slm (1|M0) null r49 r18:2 0x0 0x0200D504 {A@1,$1}
+        or (8|M0) r18.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@1}
+        or (8|M0) r19.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
 (W)     shl (1|M0) r14.0<1>:ud r11.2<0;1,0>:uw 16:w
-(W)     add (1|M0) r50.0<1>:ud r10.0<0;1,0>:ud 128:w
-        or (8|M0) r20.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
-        or (8|M0) r21.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@3}
-(W)     send.slm (1|M0) null r50 r20:2 0x0 0x0200D504 {A@1,$2}
+        or (8|M0) r20.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@1}
+        or (8|M0) r21.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
 (W)     shl (1|M0) r14.0<1>:ud r11.3<0;1,0>:uw 16:w
-(W)     add (1|M0) r51.0<1>:ud r10.0<0;1,0>:ud 192:w
-        or (8|M0) r22.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
-        or (8|M0) r23.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@3}
-(W)     send.slm (1|M0) null r51 r22:2 0x0 0x0200D504 {A@1,$3}
-        sync.allrd ($0,$1,$2,$3)
+        or (8|M0) r22.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@1}
+        or (8|M0) r23.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
+(W)     send.slm (1|M0) null r48 r16:8 0x0 0x0200F504 {A@1,$0}
+        sync.allrd ($0)
 (W)     send.slm (1|M0)          r88      r2      null:0  0x0            0x0210001F           {$9} // wr:1+0, rd:1; fence.slm.none.group
 (W)     mov (1|M0)               r87.2<1>:f    0.0:f                               {Compacted}
 (W)     mov (2|M0)               r87.10<1>:ub  r2.11<0;1,0>:ub                  {F@1}
@@ -219,7 +213,8 @@ L1784:
         mov (8|M0)               r173.0<1>:d   0:w
         mov (8|M0)               r174.0<1>:d   0:w
         mov (8|M0)               r175.0<1>:d   0:w
-        goto (8|M0)                          L2824                  L8600
+        // Width 0 has no output rows: end here. The epilogue reads r0, which only the loop's start sets.
+(W)     jmpi                                 L17032
 L2824:
         join (8|M0)                          L8600
 L2840:

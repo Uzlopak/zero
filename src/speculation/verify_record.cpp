@@ -50,7 +50,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
   }
 
   const uint32_t lows=rank+streams;
-  const auto connect=[&](const std::string& prefix, auto&& block)->Status {
+  const auto connect=[&](const std::string& prefix, auto&& block, auto&& finish)->Status {
     ZERO_ASSIGN(norm,w_.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
@@ -65,13 +65,25 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
       else if(taps_)ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
     }
     ZERO_CHECK(block());
+    return finish();
+  };
+  const auto combine=[&]()->Status {
     return add("hc_combine",{hidden/128,m*streams,1},{buffer("residual"),buffer("block"),ZeArg(buffer("low"),size_t(rank)*4),
         u(hidden),u(streams),u(lows)});
   };
 
   ZERO_CHECK(connect(p+"hc_attn",[&]()->Status {
     return c_.recurrent[i]?record_delta_net(batch,i):record_attention(batch,i);
-  }));
-  return connect(p+"hc_ffn",[&]()->Status { return record_experts(batch,i); });
+  },combine));
+  return connect(p+"hc_ffn",[&]()->Status { return record_experts(batch,i); },[&]()->Status {
+    const auto& routes=w_.expert_buffer(i,buffer("routes"));
+    // For Qwen4's shape one launch sums the experts and adds the streams, with the bits of the two.
+    if (hidden==2048 && streams==4 && c_.experts_used==8)
+      return add("moe_combine_decode",{hidden/128,m,1},{buffer("shared"),buffer("gate_sum"),buffer("outputs"),routes,
+          buffer("block"),ZeArg(buffer("low"),size_t(rank)*4),buffer("residual"),u(lows)});
+    ZERO_CHECK(add("moe_sum",{(hidden+127)/128,m,1},{buffer("shared"),buffer("gate_sum"),buffer("outputs"),routes,
+        buffer("block"),u(hidden),u(c_.experts_used)}));
+    return combine();
+  });
 }
 }

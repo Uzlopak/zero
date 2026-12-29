@@ -13,8 +13,7 @@ L0:
 (W)     shr (1|M0) r4.3<1>:ud r2.4<0;1,0>:ud 14:w
 (W)     shr (1|M0) r4.4<1>:ud r2.5<0;1,0>:ud 16:w
 (W)     or (1|M0) r4.2<1>:ud r4.2<0;1,0>:ud r4.3<0;1,0>:ud {A@1}
-(W)     or (1|M0) r4.2<1>:ud r4.2<0;1,0>:ud r4.4<0;1,0>:ud {A@1}
-(W)     or (1|M0) (ne)f0.0 r4.2<1>:ud r4.2<0;1,0>:ud r2.7<0;1,0>:ud {A@1}
+(W)     bfn.0xFE (1|M0) (gt)f0.0 r4.2<1>:ud r4.2<0;0>:ud r4.4<0;0>:ud r2.7<0>:ud {A@1}
         sync.nop null {A@1}
 (W&f0.0) jmpi Lcompiled
 // r4.0: expert * 4. r4.1: the tile's first entry. A tile past the end of the list ends here.
@@ -232,6 +231,8 @@ Lloop:
         sync.nop null {A@1}
 (W&f0.1) jmpi Lloop
 Lhand_done:
+        // The loads of a tile past the last one are predicated off; wait for whatever the last rounds still asked for.
+        sync.allwr null
 (W)     mov (8|M0) r127.0<1>:f r0.0<1;1,0>:f {A@1}
 (W)     send.gtwy (1|M0) null r127 null:0 0x0 0x02000010 {EOT,A@1}
 Lcompiled:

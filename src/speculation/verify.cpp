@@ -51,8 +51,8 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   }
   for (const char* name:{"embed_q5k","hc_norm","hc_down_verify","hc_up_q6k_m8","hc_mix","hc_combine","dense_q5k_gdn_verify",
        "dense_proj_q8_m8","shared_down_verify","dense_q6k_m8","conv","gdn_out_sigmoid","conv_commit","attn_prep","attn_g8",
-       "attn_merge","dense_bf16_verify","moe_router_m8","moe_top","moe_iq4xs_m8","moe_q4k_m8","swiglu","moe_sum",v->ple_decoder_,
-       "ple_gate","ple_conv_batch","ple_accept","head_choice","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
+       "attn_merge","dense_bf16_verify","moe_router_m8","moe_top","moe_iq4xs_m8","moe_q4k_m8","swiglu","moe_sum",
+       "moe_combine_decode",v->ple_decoder_,"ple_gate","ple_conv_batch","ple_accept","head_choice","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const std::string_view key(name);
     if (prefix_only && (key=="sample" || key=="head_choice")) continue;
     if (direct && key=="conv_commit") continue;

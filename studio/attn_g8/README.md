@@ -85,3 +85,21 @@ per-thread payload; `slm_size` stays 10336.
 256 registers for the `keys4` family, keys more than half a part ahead, `{Compacted}`, cache settings on the loads, another
 switch to setting 5 than 32 tokens (a probe with it at 8 tokens was level), and one kernel for attention and merge (as
 `attn_full_prefill_nvfp4` does for NVFP4).
+
+## `odd-value-rows` (2026-12-29): shipped, `banks` findings of `asm-check --report`
+
+In the value sums, half the `mad`s read a sum, a value and a weight that were all odd or all even. A value row's two registers hold its
+channels 0..7 and 8..15, like the two sums they go to, so each row is now loaded one register higher (`r49`-`r64`): every such `mad` reads
+both parities. No instruction more. All five loads of rows move, the first one before the softmax included.
+
+Findings 115 to 51. Same bits in the five cases of `tests/` and the bench cases. Speed level (0.998-1.002) in all of `bench/` on the plain
+list (`ze_studio --plain 8`, 25 rounds).
+
+`asm-check --renamed` reports 16 sources as different: it follows a route where the B rows' `mad`s run although they were not loaded. Those
+`mad`s are reached where `r7.5 + 1 < r7.6`, which is when the rows are loaded.
+
+Left: `r16`/`r17` and `r20`/`r21` on one bank in the key sums, and one parity in the pieces around them.
+
+`zero bench` with all eight kernels changed that day (`attn_g8` among them), against commit c4456cde, f32 KV, four alternating runs of 10:
+pp1024 953 to 962 tok/s, pp2048 906 to 911. With NVFP4 KV, which does not run `attn_g8`: 980 to 984 and 984 to 981. All within the spread
+between runs.

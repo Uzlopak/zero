@@ -195,7 +195,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_CHECK(block());
     if (!attention_block) {
       if (defer_experts) return {};
-      return hc.finish_experts(w_,next,live,c_.experts_used,!pending,routes);
+      return hc.finish_experts(w_,next,live,c_.experts_used,routes);
     }
     return hc.combine(w_,live==1?"":next);
   };

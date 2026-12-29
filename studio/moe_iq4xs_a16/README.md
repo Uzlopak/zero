@@ -44,3 +44,16 @@ Same bits, 1.004x (`float-bias-scales` 1.002x; 256 registers and unpaired thread
 The byte-to-word `mov` and the 16 `or`s ran as pairs of 8 lanes, each filling half a register; one `(16|M0)` instruction does a
 pair. The one before is `variants/shipped-8-lane-or`. Same bits in the test case; 1.022x on average over 12 runs of it, faster in
 all 12 (48.0 to 47.0 us). The 1 GB case was not timed, the kernel was not soaked in the model.
+
+## `acc-converted-bfn` (2026-12-29): shipped, the `bfn` and `banks` findings
+
+- The matrix results convert into `acc0`, so each `mad` reads two registers instead of three.
+- The up scale lives in `r2` and the product in `r4`: `r4` no longer shares a register pair with the scalars in `r5`.
+- The eight `xor` pairs are `bfn.0x96`.
+
+Same bits. `timing/threads_in_pairs.cpp` of `moe_iq4xs_joint`: 1.005x at 64 tokens, 1.005-1.006x at 512, 1.006-1.007x at 1,024.
+
+Left in the report:
+
+- `banks`: four in the loop, `r4` against the sum registers `r36`, `r37`, `r68` and `r69`. Every free register is a pair of some sum.
+- `latency`: the next tile's loads are waited for at once. All 128 registers are in use, and 256 were slower here.

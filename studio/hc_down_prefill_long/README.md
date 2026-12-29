@@ -183,3 +183,12 @@ tokens, decode and the MTP check now add in its order. The variants of before re
 
 `{Atomic}` on the four pairs of `dpas.8x4` for the gate rows, which read the same operand. Same bits. 20 rounds: 1.00x at 128 tokens, 1.01x
 (1.00-1.01) at 256. Not shipped. The `dpasw` chains of the main loop read different operands and were left alone.
+
+## `scale-copies` (2026-12-29): not shipped, a `banks` finding of `asm-check --report`
+
+In the four tiles of a step the sum, the term and the row scale of half the `mad`s were all odd or all even. The two scales of a step are
+copied into `r195` and `r196`, the other parity, and every second `mad` reads the copy: three of one parity 24 to 4, clocks lost 36 to 23 a pass.
+`--renamed`: the same values reach every message. Same bits. The studio's timed list said 1.00x, but on the plain list (`ze_studio --plain`),
+as the engine records it, the variant is 0.4-0.6 % slower at 128 and 256 tokens (101 rounds, twice) and level at 1,024.
+
+Left: sum and term registers 128 or 160 apart (`dpas` fixes where its results lie) and the scale `mul`s of the converted quarter.
