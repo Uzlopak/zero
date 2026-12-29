@@ -94,10 +94,14 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     const auto name=gdn_dispatch(adjacent?adjacent_chunk:width).kernel;
     ZERO_ASSIGN(recurrence,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(recurrence));
+    if (std::string_view(name)=="gdn_prefill") {
+      ZERO_ASSIGN(convolved,Qwen4ZeKernel::load(context,directory,"gdn_conv_prefill"));
+      p->kernels_.emplace("gdn_conv_prefill",std::move(convolved));
+    }
   }
   for (const char* name:{"embed_q5k","hc_pack","hc_down_prefill","hc_down_prefill_long","hc_up_mix_batch","hc_up_mix_batch16","hc_up_mix_short","hc_combine","dense_q5k_prefill",
        "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","gdn_out_prefill","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
-       "moe_router_decode","moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
+       "moe_router_decode","moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_iq4xs_joint_rows","f16_pack","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
        "f16_pack_tiled","moe_sum","moe_combine_decode",p->ple_decoder_,"dense_bf16_prefill","ple_gate","ple_gate_prefill",
        "ple_conv_batch","ple_accept",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
@@ -408,7 +412,7 @@ Status Qwen4ZePrefill::submit(uint32_t position,uint32_t end,ZeProfile* profile,
       uint64_t bytes=times.dispatch_weight_bytes[i];
       const size_t mark=std::min(name.find('.'),name.size());
       const std::string_view kernel=std::string_view(name).substr(0,mark),suffix=std::string_view(name).substr(mark);
-      const bool joint=kernel=="moe_iq4xs_row" || kernel=="moe_iq4xs_joint" ||
+      const bool joint=kernel=="moe_iq4xs_row" || kernel=="moe_iq4xs_joint" || kernel=="moe_iq4xs_joint_rows" ||
                        kernel=="moe_iq4xs_verify" || kernel=="moe_iq4xs_a16";
       const bool down=kernel=="moe_q4k_f16" || kernel=="moe_q4k_row";
       if (counts && w_.experts() && (joint || down)) {

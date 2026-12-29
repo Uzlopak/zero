@@ -15,6 +15,10 @@ int main(int argc, char** argv) {
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
   const auto group=load("moe_group"), pack=load("moe_tile_f16"), product=load("moe_iq4xs_f16");
   const auto joint=load("moe_iq4xs_joint"), down=load("moe_q4k_f16");
+  const auto joint_rows=load("moe_iq4xs_joint_rows");
+  test_require(joint_rows.kernel.info().subgroup_size==8 && joint_rows.kernel.info().registers==256 &&
+      !joint_rows.kernel.info().spill_bytes && !joint_rows.kernel.info().private_bytes &&
+      joint_rows.kernel.info().local_bytes==1024,"the rows kernel keeps the joint kernel's resources");
   const auto verify=load("moe_iq4xs_verify");
   const auto& vi=verify.kernel.info();
   test_require(vi.subgroup_size==8 && vi.registers==128 && vi.local_bytes==1024 &&
@@ -119,7 +123,8 @@ int main(int argc, char** argv) {
   auto counts=device(experts*4), order=device(size_t(experts)*capacity*4), starts=device(experts*4);
   const size_t entries=size_t(slots)+8*experts;
   auto input=device(entries*hidden*2), gate=device(size_t(slots)*width*4), up=device(gate.size());
-  auto expected=device(entries*width*2), got=device(expected.size());
+  auto expected=device(entries*width*2), got=device(expected.size()), got_rows=device(expected.size());
+  auto rows=device(size_t(capacity)*hidden*2), low=device(rows.size()), far_order=device(order.size()*2);
   auto expected_down=device(size_t(slots)*hidden*4), got_down=device(expected_down.size());
   auto readback=test_value(ZeBuffer::create(*context,expected_down.size()));
   auto reference=test_value(ZeBuffer::create(*context,expected_down.size()));
@@ -170,6 +175,40 @@ int main(int argc, char** argv) {
     const std::string label="joint FP16 tiles for "+std::to_string(tokens)+" tokens";
     same(label.c_str(),got,expected);
     same("joint down outputs",got_down,expected_down);
+    // The same products from the tokens' own FP16 rows, found through the lists. Rows past the live tokens stay NaN.
+    {
+      test_ok(context->fill_zero(got_rows.mapped(),got_rows.size()));
+      const std::vector<uint16_t> unset(size_t(capacity)*hidden,0x7e00);
+      test_ok(context->copy(rows.mapped(),unset.data(),rows.size()));
+      auto again=test_value(ZeBatch::create(*context,2));
+      if (tokens) test_ok(again.add("row pack",row_pack.kernel,{tokens*(hidden/256),1,1},{128,1,1},
+          {xb,xb,rows,low,u(0)}));
+      test_ok(again.add("joint rows",joint_rows.kernel,{(capacity+63)/64,width/32,experts},{32,1,1},
+          {rows,gate_weights,counts,up_weights,starts,got_rows,u(hidden),u(width),u(capacity),order}));
+      test_ok(again.prepare());
+      test_ok(again.run());
+      same(("joint rows for "+std::to_string(tokens)+" tokens").c_str(),got_rows,expected);
+      // Lists as an expert cache gives them: the weights lie one slot past the expert's number (the length's upper half)
+      // and order starts in the second half of its buffer.
+      std::vector<uint32_t> far(experts);
+      test_ok(context->copy(far.data(),counts.mapped(),counts.size()));
+      for (uint32_t e=0;e+1<experts;++e) if (far[e]) far[e]|=1u<<16;
+      const auto far_counts=upload(far);
+      test_ok(context->fill_zero(far_order.mapped(),far_order.size()));
+      test_ok(context->copy(static_cast<char*>(far_order.mapped())+order.size(),order.mapped(),order.size()));
+      for (const auto* out:{&got,&got_rows}) test_ok(context->fill_zero(out->mapped(),out->size()));
+      auto cached=test_value(ZeBatch::create(*context,2));
+      test_ok(cached.add("far joint",joint.kernel,{(capacity+63)/64,width/32,experts},{32,1,1},
+          {input,gate_weights,far_counts,up_weights,starts,got,u(hidden),u(width),u(capacity)}));
+      test_ok(cached.add("far joint rows",joint_rows.kernel,{(capacity+63)/64,width/32,experts},{32,1,1},
+          {rows,gate_weights,far_counts,up_weights,starts,got_rows,u(hidden),u(width),u(capacity),
+           ZeArg(far_order,order.size())}));
+      test_ok(cached.prepare());
+      test_ok(cached.run());
+      same(("cached lists for "+std::to_string(tokens)+" tokens").c_str(),got_rows,got);
+      // The comparisons below read the tiles of the resident lists.
+      test_ok(context->copy(got.mapped(),expected.mapped(),expected.size()));
+    }
     if (tokens>=2 && tokens<=8) {
       // Rebuild the lists with the verifier's short stride. Expert zero is repeated
       // on every row, while shuffled routes exercise different first owners.

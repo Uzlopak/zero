@@ -273,16 +273,23 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       ZERO_ASSIGN(peer_memory,pair_.peer->state(p+"memory",memory->size()));
       for (uint32_t slot:{0u,1u}) {
         const size_t first=slot?pair_.split:0;
-        const ZeArg header(step,(width+2+slot)*16),x(*mixed,first*channels*4);
-        ZERO_CHECK(add("conv",{heads,1,1},128,{ZeArg(*input,first*channels*4),*conv,x,
-            slot?*peer_history:*history,header,u(heads),u(2*c_.key_heads),u(0)}));
-        ZERO_CHECK(add("gdn_prefill",{1,vh,1},128,{x,*dt,*a,ZeArg(buffer("delta"),first*inner*4),
-            slot?*peer_memory:*memory,ZeArg(*alpha,first*vh*4),ZeArg(buffer("beta"),first*vh*4),header}));
+        const ZeArg header(step,(width+2+slot)*16),x(*mixed,first*channels*4),raw(*input,first*channels*4);
+        const ZeBuffer& past=slot?*peer_history:*history;
+        const bool fused=kernels_.contains("gdn_conv_prefill");
+        ZERO_CHECK(add("conv",{fused?2*c_.key_heads:heads,1,1},128,{raw,*conv,x,past,header,u(heads),u(2*c_.key_heads),u(0)}));
+        const ZeArg delta(buffer("delta"),first*inner*4),rows(*alpha,first*vh*4),gates(buffer("beta"),first*vh*4);
+        const ZeBuffer& kept=slot?*peer_memory:*memory;
+        if (fused) ZERO_CHECK(add("gdn_conv_prefill",{1,vh,1},128,{x,*dt,*a,delta,kept,rows,gates,header,raw,*conv,past}));
+        else ZERO_CHECK(add("gdn_prefill",{1,vh,1},128,{x,*dt,*a,delta,kept,rows,gates,header}));
       }
     } else if (joint) {
       ZERO_CHECK(pending->joint_gdn(batch,p,*input,*mixed,*alpha,*conv,*dt,*a));
     } else {
-      ZERO_CHECK(add("conv",{heads,1,1},128,{*input,*conv,*mixed,*history,chunk,u(heads),
+      const auto scan=gdn_dispatch(half?adjacent_chunk:width);
+      // gdn_conv_prefill convolves the value heads itself, so conv then takes the key and query heads alone.
+      const bool fused=!pending && !gdn_lazy_ && std::string_view(scan.kernel)=="gdn_prefill" &&
+                       kernels_.contains("gdn_conv_prefill");
+      ZERO_CHECK(add("conv",{fused?2*c_.key_heads:heads,1,1},128,{*input,*conv,*mixed,*history,chunk,u(heads),
           u(2*c_.key_heads),u(pending?2:0)}));
       if (pending) {
         ZERO_CHECK(pending->defer_gdn(batch,p,*input,*mixed,*alpha,*history,*memory,*dt,*a));
@@ -290,8 +297,11 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
         ZERO_ASSIGN(lazy,gdn_lazy_->lazy(p,{dt,a,memory}));
         ZERO_CHECK(add(gdn_dispatch(1).kernel,{gdn_dispatch(1).groups_per_head,vh,1},128,{*mixed,*dt,*a,buffer("delta"),
             *memory,*alpha,buffer("beta"),chunk,lazy.log,lazy.pending}));
-      } else if (const auto gdn=gdn_dispatch(half?adjacent_chunk:width); kernels_.contains(gdn.kernel)) {
-        ZERO_CHECK(add(gdn.kernel,{gdn.groups_per_head,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,
+      } else if (fused) {
+        ZERO_CHECK(add("gdn_conv_prefill",{scan.groups_per_head,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,
+            *alpha,buffer("beta"),chunk,*input,*conv,*history}));
+      } else if (kernels_.contains(scan.kernel)) {
+        ZERO_CHECK(add(scan.kernel,{scan.groups_per_head,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,
             *alpha,buffer("beta"),chunk}));
       } else {
         ZERO_CHECK(add("gdn",{state/64,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,
@@ -544,10 +554,18 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       ZERO_CHECK(add("moe_group",{1,1,1},n,{routes,counts,buffer("order"),buffer("starts"),ZeArg(step,4),u(used),
           u(m)}));
       const auto* plan=cache && w_.captures_experts() && !capture_routes?&logical:nullptr;
+      // moe_iq4xs_joint_rows reads each entry's row through the lists, so one FP16 copy of the rows takes the place of
+      // the token/slot tiles. Layer zero and the MTP check of resident experts keep the tiles.
+      const bool by_rows=i!=0 && used==8 && !(pending && !w_.experts()) && kernels_.contains("moe_iq4xs_joint_rows");
       const auto tile=[&]()->Status {
         // Reuse the shared expert pack for layer zero. Rounding this input to FP16 can
         // change the top-eight cutoff in later layers. Both paths write the same down tiles.
         ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
+        if (by_rows) {
+          spread({.axis=0,.times=hidden/256});
+          return add("f16_pack",{m*(hidden/256),1,1},128,
+              {buffer("mixed"),buffer("mixed"),buffer("x16_tiles"),buffer("x16lo"),u(0)});
+        }
         const std::array<uint32_t,3> lists{n,(m+7)/8,1};
         spread({.axis=1,.per=8});
         if (i==0)
@@ -572,10 +590,16 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
                u(hidden),u(w),u(m),order}));
         } else {
           spread({.axis=0,.per=entries});
-          const char* kernel=i==0?"moe_iq4xs_a16":"moe_iq4xs_joint";
-          ZERO_CHECK(batch.add(std::string(kernel)+expert_list_suffix[which],kernels_.at(kernel).kernel,
-              {(m+entries-1)/entries,w/rows,bound},{rows,1,1},
-              {buffer("x16_tiles"),*weights.gate,lengths,*weights.up,starts,buffer("slot_tiles"),u(hidden),u(w),u(m)}));
+          const char* kernel=i==0?"moe_iq4xs_a16":by_rows?"moe_iq4xs_joint_rows":"moe_iq4xs_joint";
+          const std::string name=std::string(kernel)+expert_list_suffix[which];
+          const std::array<uint32_t,3> grid{(m+entries-1)/entries,w/rows,bound}, group{rows,1,1};
+          if (by_rows) {
+            ZERO_CHECK(batch.add(name,kernels_.at(kernel).kernel,grid,group,{buffer("x16_tiles"),*weights.gate,lengths,
+                *weights.up,starts,buffer("slot_tiles"),u(hidden),u(w),u(m),order}));
+          } else {
+            ZERO_CHECK(batch.add(name,kernels_.at(kernel).kernel,grid,group,{buffer("x16_tiles"),*weights.gate,lengths,
+                *weights.up,starts,buffer("slot_tiles"),u(hidden),u(w),u(m)}));
+          }
         }
         return Status{};
       };

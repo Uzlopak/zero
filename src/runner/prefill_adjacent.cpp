@@ -105,15 +105,26 @@ Status Qwen4ZePrefill::record_adjacent(ZeBatch& batch,uint32_t layer,uint32_t la
       {b("routes"),counts,b("order"),b("starts"),ZeArg(step_,size_t(2*adjacent_steps-1)*16+4),u(used),u(m)}));
   // One plan for both chunks, so an expert they share is read once. Every overflow expert fits in the scratch.
   const auto* plan=cache && w_.captures_experts()?&w_.expert_buffer(layer,b("counts")):nullptr;
+  // As in record_layer(): a copy of the rows and the joint kernel that finds them through the lists, else the tiles.
+  const bool by_rows=used==8 && kernels_.contains("moe_iq4xs_joint_rows");
   const auto tile=[&]()->Status {
+    if (by_rows)
+      return batch.add("f16_pack",kernels_.at("f16_pack").kernel,{m*(k/256),1,1},{128,1,1},
+          {b("mixed"),b("mixed"),b("x16_tiles"),b("x16_tiles"),u(0)});
     return batch.add("moe_tile_f16",kernels_.at("moe_tile_f16").kernel,{n,m/8,1},{64,1,1},
         {b("mixed"),b("mixed"),counts,b("order"),b("starts"),b("x16_tiles"),u(k),u(m),u(used),u(0)});
   };
   // `which` is the array of counts with the lengths (expert_lists): 0 the lists by expert, 1 to 3 cached ones.
   const auto gate_up=[&](ExpertPlanes weights,uint32_t bound,uint32_t which)->Status {
-    return batch.add(std::string("moe_iq4xs_joint")+expert_list_suffix[which],kernels_.at("moe_iq4xs_joint").kernel,
-        {m/64,w/32,bound},{32,1,1},{b("x16_tiles"),*weights.gate,ZeArg(counts,size_t(which)*n*4),*weights.up,
-         ZeArg(b("starts"),which?n*4:0),b("slot_tiles"),u(k),u(w),u(m)});
+    const size_t offset=which?n*4:0;
+    const ZeArg lengths(counts,size_t(which)*n*4),starts(b("starts"),offset);
+    const std::string name=std::string(by_rows?"moe_iq4xs_joint_rows":"moe_iq4xs_joint")+expert_list_suffix[which];
+    const std::array<uint32_t,3> grid{m/64,w/32,bound}, group{32,1,1};
+    if (by_rows)
+      return batch.add(name,kernels_.at("moe_iq4xs_joint_rows").kernel,grid,group,{b("x16_tiles"),*weights.gate,lengths,
+          *weights.up,starts,b("slot_tiles"),u(k),u(w),u(m),ZeArg(b("order"),offset*m)});
+    return batch.add(name,kernels_.at("moe_iq4xs_joint").kernel,grid,group,{b("x16_tiles"),*weights.gate,lengths,
+        *weights.up,starts,b("slot_tiles"),u(k),u(w),u(m)});
   };
   const auto down=[&](ExpertPlanes weights,uint32_t bound,uint32_t which)->Status {
     const size_t offset=which?n*4:0;
