@@ -2,6 +2,7 @@
 // exists (bit-identical per token) and the one-token kernel once per token where none does. The mixers are in
 // verify_record_mix.cpp and verify_record_experts.cpp, the head in verify_head.cpp.
 #include "speculation/verify.hpp"
+#include "layers/hc.hpp"
 
 namespace zero {
 Status Qwen4ZeVerify::dispatch(ZeBatch& batch,const char* kernel,std::array<uint32_t,3> grid,
@@ -55,8 +56,8 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     if (rank!=256 || hidden%32) return failure("Qwen4: unsupported hyper-connection shape");
-    ZERO_CHECK(add("hc_down_verify",{(lows+15)/16,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
-        buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
+    ZERO_CHECK(add("hc_down_verify",{qwen4_ze_hc_down_groups(lows,16),1,1},{buffer("residual"),*norm,*down.words,
+        *down.scales,buffer("low"),buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
     // Four SIMD8 subgroups per stream each project two columns of the same gate tile.
     ZERO_CHECK(add("hc_up_q6k_m8",{hidden/8,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
         buffer("mixed"),u(hidden),u(lows),u(m)}));

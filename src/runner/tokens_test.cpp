@@ -1,6 +1,7 @@
 // The verify trunk's m-token kernels against their one-token decode kernels, run once per token: the
 // results must be bit-identical, so a verified token equals the one plain decoding would choose.
 #include "layers/dense.hpp"
+#include "layers/hc.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -261,10 +262,10 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
     auto batch=test_value(ZeBatch::create(context,2*m+2));
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (uint32_t t=0;t<m;++t)
-      test_ok(batch.add("hc_down_decode",down.kernel,{(n+7)/8,1,1},{64,1,1},
+      test_ok(batch.add("hc_down_decode",down.kernel,{qwen4_ze_hc_down_groups(n,8),1,1},{64,1,1},
           {ZeArg(residual,size_t(t)*total*4),norm,q8,q8_scales,ZeArg(low,size_t(t)*n*4),ZeArg(norms,size_t(t)*streams*4),
            u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f)}));
-    test_ok(batch.add("hc_down_verify",down_m.kernel,{(n+15)/16,1,1},{128,1,1},
+    test_ok(batch.add("hc_down_verify",down_m.kernel,{qwen4_ze_hc_down_groups(n,16),1,1},{128,1,1},
         {residual,norm,q8,q8_scales,low_m,norms_m,u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(m)}));
     // Both up kernels read the same (per-token) low rows and norms.
     for (uint32_t t=0;t<m;++t)

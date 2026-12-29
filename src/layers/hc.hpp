@@ -11,6 +11,12 @@
 
 namespace zero {
 struct Qwen4ZeHcShape { uint32_t width, streams, rank; float epsilon; };
+// The groups of hc_down_decode (eight rank rows a group) and hc_down_verify (sixteen) for `rows` rows, 256 rank rows and the
+// gate rows after them (none or four): the rank groups, then a group for each gate row, which spreads the gate rows' reads
+// over the Xe cores.
+constexpr uint32_t qwen4_ze_hc_down_groups(uint32_t rows, uint32_t rank_rows_per_group) {
+  return 256 / rank_rows_per_group + (rows - 256);
+}
 class Qwen4ZeHc {
  public:
   [[nodiscard]] static Result<Qwen4ZeHc> create(ZeContext&, const std::string& kernel_directory);

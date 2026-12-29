@@ -2,10 +2,11 @@
 // hc_down_prefill_long's order, so that the rows have its bits. Fixed shape: width 2048, rank 256, n 260 (with the gate rows)
 // or 256, scale 0.25; of the values after norms only epsilon is read. Words and scales as pack_q8_interleaved gives them.
 //
-// Grid 33 groups (32 without the gate rows) of 8 SIMD8 threads. Group g < 32 has the rank rows 8g..8g+7, one a lane: thread t takes the channels
-// 1024t..1024t+1023, which is long's partial sum t of each row, and threads 0 and 1 add the eight in order. Group 32 has the
-// gate rows 256..259 (lanes 4-7 repeat them): thread j folds block j of every chunk of 256 channels, as long does, and
-// threads 0 and 1 add the eight folds as (g0+g4)+(g2+g6) and so on.
+// Grid 36 groups (32 without the gate rows) of 8 SIMD8 threads. Group g < 32 has the rank rows 8g..8g+7, one a lane: thread t takes the channels
+// 1024t..1024t+1023, which is long's partial sum t of each row, and threads 0 and 1 add the eight in order. Group g >= 32 has
+// the one gate row 256 + (g - 32), all eight lanes alike: thread j folds block j of every chunk of 256 channels, as long does,
+// and threads 0 and 1 add the eight folds as (g0+g4)+(g2+g6) and so on. A group a gate row, so that the gate rows' bytes are
+// read by four Xe cores and not by the one that a 33rd group would give them to.
 //
 // The norms first: thread t squares stream t >> 1, its 128-channel chunks 8 (t & 1) .. + 7, lane l the values 16l..16l+15,
 // in hc_down_decode's order; the sixteen partials of a stream meet in shared local memory and are added in order.
@@ -28,10 +29,10 @@ L0:
 (W)     mov (1|M0) r254.2<1>:ud 0:ud
 (W)     mov (2|M0) r254.10<1>:ub r0.11<0;1,0>:ub {A@1}
         sync.nop null {$0.dst}
-// a0.0 x, a0.1 w, a0.2 words, a0.3 scales, a0.4 y, a0.5 norms. f1.0: the gate group.
+// a0.0 x, a0.1 w, a0.2 words, a0.3 scales, a0.4 y, a0.5 norms. f1.0: a gate group.
 (W)     mov (4|M0) a0.0<1>:ud r2.0<1;1,0>:ud
 (W)     mov (2|M0) a0.4<1>:ud r2.4<1;1,0>:ud
-(W)     cmp (8|M0) (eq)f1.0 null<1>:ud r4.1<0;1,0>:ud 32:uw {A@1}
+(W)     cmp (8|M0) (ge)f1.0 null<1>:ud r4.1<0;1,0>:ud 32:uw {A@1}
 // Squares. r186, r187: the lanes' byte offsets of the first and second eight values of a chunk.
 (W)     shr (1|M0) r5.0<1>:ud r4.0<0;1,0>:ud 1:w
 (W)     and (1|M0) r5.1<1>:ud r4.0<0;1,0>:ud 1:uw
@@ -340,8 +341,8 @@ L0:
 // The setup's chains take turns, so that none waits for its own results.
 // r8.0, r8.1 are channels. r8.2, r8.3: the same two distances in the scales; r8.4, r8.5: in the weights.
 // Interleaved weights: rows 8g..8g+7 take turns every 32 bytes (the gate rows 256..259 every 128); the scales lie row by
-// row, 512 bytes each. Lane l's row is 8g + l, or gate row l & 3. r6 = g * 65536 + channel * 8 + lane * 32
-// (gate: channel * 4), r7 = g * 4096 + lane * 512 + channel / 16.
+// row, 512 bytes each. Lane l's row is 8g + l, or gate row g & 3. r6 = g * 65536 + channel * 8 + lane * 32, r7 = g * 4096 +
+// lane * 512 + channel / 16 (gate: 32 for g in both, channel * 4, and g & 3 for the lane).
 (W)     shl (1|M0) r10.0<1>:ud r4.0<0;1,0>:ud 10:w {A@1}
 (W)     mov (8|M0) r9.0<1>:ud r1.0<1;1,0>:uw
 (W)     mov (1|M0) r8.0<1>:ud 32:uw
@@ -349,8 +350,10 @@ L0:
 (W)     shr (1|M0) r4.5<1>:ud r4.0<0;1,0>:ud 1:w
 (W)     shl (1|M0) r10.1<1>:ud r4.1<0;1,0>:ud 16:w
 (W)     shl (1|M0) r10.3<1>:ud r4.1<0;1,0>:ud 12:w
+(W&f1.0) mov (1|M0) r10.1<1>:ud 0x200000:ud {I@2}
+(W&f1.0) mov (1|M0) r10.3<1>:ud 0x20000:ud {I@2}
 (W&f1.0) shl (1|M0) r10.0<1>:ud r4.0<0;1,0>:ud 5:w {I@7}
-(W&f1.0) and (8|M0) r9.0<1>:ud r1.0<1;1,0>:uw 3:uw {I@7}
+(W&f1.0) and (8|M0) r9.0<1>:ud r4.1<0;1,0>:ud 3:uw {I@7}
 (W&f1.0) mov (1|M0) r8.0<1>:ud 256:uw {I@7}
 (W&f1.0) mov (1|M0) r8.1<1>:ud 512:uw {I@7}
 (W)     shl (1|M0) r4.5<1>:ud r4.5<0;1,0>:ud 2:w {I@7}
@@ -731,8 +734,10 @@ Lgate:
 (W)     add (8|M0) r64.0<1>:f r64.0<1;1,0>:f r66.0<1;1,0>:f {F@2}
 (W)     add (8|M0) r60.0<1>:f r60.0<1;1,0>:f r64.0<1;1,0>:f {F@1}
 (W)     mul (8|M0) r68.0<1>:f r60.0<1;1,0>:f 0x3C000000:f {F@1}
-(W)     mov (1|M0) r39.0<1>:ud 1024:uw
-(W)     send.ugm (1|M0) null r39 r68:1 a0.4 0x2200B504 {ExBSO,A@1,$2}
+// The row's sum is in every lane: one value goes to y[256 + (g & 3)], at byte 4g + 896.
+(W)     shl (1|M0) r39.0<1>:ud r4.1<0;1,0>:ud 2:w
+(W)     add (1|M0) r39.0<1>:ud r39.0<0;1,0>:ud 896:uw {I@1}
+(W)     send.ugm (1|M0) null r39 r68:1 a0.4 0x22008504 {ExBSO,A@1,$2}
 Ldone:
         sync.allrd null
 (W)     send.gtwy (1|M0) null r255 null:0 0x0 0x02000010 {EOT,A@1}

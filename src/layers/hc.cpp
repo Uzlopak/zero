@@ -6,10 +6,10 @@
 namespace zero {
 namespace {
 using Format=Qwen4ZeMatrix::Format;
-// hc_down_decode takes eight rows per group (the four gate rows in a group of their own); hc_up_q6k eight rows per
+// hc_down_decode takes eight rank rows per group and a group for each gate row; hc_up_q6k eight rows per
 // subgroup of 8 and four subgroups per stream, so 32 values of each stream per group (both fixed in the kernels,
 // as are the four streams).
-constexpr uint32_t down_rows=8, up_values=32, stream_count=4;
+constexpr uint32_t up_values=32, stream_count=4;
 // hc_down_decode also fixes the Q8_0 down matrix at 256 rank rows of four streams of 2048.
 constexpr uint32_t down_width=2048, down_rank=256;
 }
@@ -72,7 +72,7 @@ Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& r
   const bool fused=w.up.format()==Format::q6k;
   if (!fused) ZERO_CHECK(record_norm(false));
   // Its store scales by 1/streams and puts the first `rank` rows through SiLU; group 0 stores the norms.
-  ZERO_CHECK(batch.add("hc_down_decode",kernel(down),{(rows+down_rows-1)/down_rows,1,1},{64,1,1},
+  ZERO_CHECK(batch.add("hc_down_decode",kernel(down),{qwen4_ze_hc_down_groups(rows,8),1,1},{64,1,1},
       {residual,w.norm,w.down.words(),*w.down.scales(),state.low,state.norms,ZeArg::u32(s.width),ZeArg::u32(rows),
        ZeArg::u32(s.rank),ZeArg::f32(1.f/float(s.streams)),ZeArg::f32(s.epsilon)}));
   if (!fused) {

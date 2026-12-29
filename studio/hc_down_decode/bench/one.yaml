@@ -1,4 +1,5 @@
-# The engine's shape: four streams of 2048, 256 rank rows and 4 gate rows, one token, 33 groups.
+# The engine's shape: four streams of 2048, 256 rank rows and 4 gate rows, one token, 36 groups. The variants from before
+# gate-row-groups take the four gate rows in one group, 33 groups: with 36 they would run past the buffers.
 name: hc_down_decode-one
 elements: 1024
 buffers:
@@ -10,7 +11,15 @@ buffers:
   norms: {bytes: 64}
 stages:
   - kernel: hc_down_decode
-    grid: [33, 1, 1]
+    grid: [36, 1, 1]
     group: [64, 1, 1]
     args: [residual, norm, words, scales, low, norms, 2048, 260, 256, 0.25, 0.000001]
+    variants:
+      norm-loads-ahead:           {grid: [33, 1, 1], group: [64, 1, 1]}
+      no-stalls:                  {grid: [33, 1, 1], group: [64, 1, 1]}
+      no-findings:                {grid: [33, 1, 1], group: [64, 1, 1]}
+      no-findings-weights-l1uc:   {grid: [33, 1, 1], group: [64, 1, 1]}
+      no-findings-weights-l1s:    {grid: [33, 1, 1], group: [64, 1, 1]}
+      weights-prefetched:         {grid: [33, 1, 1], group: [64, 1, 1]}
+      gate-scales-prefetched:     {grid: [33, 1, 1], group: [64, 1, 1]}
 outputs: [low, norms]

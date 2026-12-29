@@ -1,6 +1,7 @@
 // Compare fused packing and tiled HC down with separate combination and single-token decode. The one-token, short and
 // long down kernels give the same bits.
 #include "format/q8_codec.hpp"
+#include "layers/hc.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -99,7 +100,7 @@ int main(int argc,char** argv) {
     test_ok(batch.add("pack",pack.kernel,{m*streams,1,1},{128,1,1},
         {ref,weight,want_products,want_norms,block,inject,f(1e-6f),u(0)}));
     for (uint32_t t=0;t<m;t++)
-      test_ok(batch.add("scalar",scalar.kernel,{(n+7)/8,1,1},{64,1,1},
+      test_ok(batch.add("scalar",scalar.kernel,{qwen4_ze_hc_down_groups(n,8),1,1},{64,1,1},
           {ZeArg(ref,t*wide*4),weight,weights,scales,ZeArg(want_low,t*n*4),ZeArg(want_norms,t*streams*4),
            u(width),u(n),u(rank),f(0.25f),f(1e-6f)}));
     test_ok(batch.add("combine_pack",pack.kernel,{m*streams,1,1},{128,1,1},

@@ -17,9 +17,12 @@
 using namespace zero;
 
 int main(int argc,char** argv) {
-  test_require(argc==3 || argc==4,"check SHIPPED.bin NEW.bin [ROUNDS]");
+  test_require(argc>=3 && argc<=6,"check SHIPPED.bin NEW.bin [ROUNDS [TIMED_ROWS [one-gate-group]]]");
   constexpr size_t H=2048, K=4*H, N=260, RANK=256, W=8, GUARD=N+32;
-  const size_t rounds=argc==4?std::stoul(argv[3]):400;
+  const size_t rounds=argc>=4?std::stoul(argv[3]):400;
+  const uint32_t timed_rows=argc>=5?uint32_t(std::stoul(argv[4])):uint32_t(N);
+  // NEW takes the four gate rows in one group, as the variants from before gate-row-groups do.
+  const bool one_gate_group=argc==6 && std::string(argv[5])=="one-gate-group";
   auto ctx=test_value(ZeContext::create());
   auto& c=*ctx;
   auto load=[&](const std::string& file) {
@@ -40,7 +43,9 @@ int main(int argc,char** argv) {
       n_other=device(32*4);
   auto add=[&](ZeBatch& to,const ZeKernel& kernel,const ZeBuffer& in,const ZeBuffer& weights,const ZeBuffer& factors,
                const ZeBuffer& y,const ZeBuffer& norms,uint32_t rows) {
-    return to.add("hc_down_decode",kernel,{(rows+7)/8,1,1},{64,1,1},{in,w,weights,factors,y,norms,ZeArg::u32(H),
+    const bool row_groups=rows>RANK && !(one_gate_group && &kernel==&fresh.second);
+    const uint32_t groups=row_groups?uint32_t(RANK/8+rows-RANK):(rows+7)/8;
+    return to.add("hc_down_decode",kernel,{groups,1,1},{64,1,1},{in,w,weights,factors,y,norms,ZeArg::u32(H),
         ZeArg::u32(rows),ZeArg::u32(RANK),ZeArg::f32(0.25f),ZeArg::f32(1e-6f)});
   };
 
@@ -94,22 +99,25 @@ int main(int argc,char** argv) {
   }
   const ZeKernel* kernels[]={&shipped.second,&fresh.second,&shipped.second};
   const char* names[]={"shipped","new","shipped again"};
-  std::vector<ZeBatch> batches[3];
-  for (size_t i=0;i<W;++i)
-    for (size_t kind=0;kind<3;++kind) {
-      auto one=test_value(ZeBatch::create(c,1));
-      test_ok(add(one,*kernels[kind],x,more_words[i],more_scales[i],y_new,n_new,N));
-      test_ok(one.prepare());
-      batches[kind].push_back(std::move(one));
-    }
+  // One list of many dispatches for each kind: a lone dispatch leaves the GPU idle, and its clock low, as the model does not.
+  constexpr size_t LIST=64;
+  std::vector<ZeBatch> batches;
+  for (size_t kind=0;kind<3;++kind) {
+    auto list=test_value(ZeBatch::create(c,LIST));
+    for (size_t i=0;i<LIST;++i)
+      test_ok(add(list,*kernels[kind],x,more_words[i%W],more_scales[i%W],y_new,n_new,timed_rows));
+    test_ok(list.prepare());
+    batches.push_back(std::move(list));
+  }
   std::vector<double> times[3];
   for (size_t round=0;round<rounds;++round)
     for (size_t kind=0;kind<3;++kind) {
-      // Each kind goes through all eight matrices, and takes each place in the round equally often.
-      const size_t which=(kind+round/W)%3;
-      auto& one=batches[which][round%W];
-      test_ok(one.run(true));
-      times[which].push_back(test_value(one.timings()).dispatch_ms.back()*1e3);
+      // Each kind takes each place in the round equally often.
+      const size_t which=(kind+round)%3;
+      test_ok(batches[which].run(true));
+      double sum=0;
+      for (const double ms:test_value(batches[which].timings()).dispatch_ms) sum+=ms;
+      times[which].push_back(sum*1e3/LIST);
     }
   for (size_t kind=0;kind<3;++kind) {
     std::ranges::sort(times[kind]);

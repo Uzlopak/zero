@@ -57,3 +57,36 @@ these findings.
 
 Two mistakes on the way, neither flagged by `asm-check`: a predicated `mov (4|M0)` on a flag written by a `(1|M0)` `and` (lanes
 1-3 stale), and `mov r19.0:f r19.1:f`, which reads the aligned lanes and ignores the offset. Both changed only the four gate rows.
+
+## The bandwidth that was left: `gate-row-groups` (2026-12-29, shipped)
+
+Asked: the dispatch streams about 50 GB/s of the machine's 69.5, so change how the weights are read. The reading itself was not
+the brake. Timed as lists of 64 dispatches (`check.cpp`; a lone dispatch leaves the GPU idle and its clock low, and the figures
+above this section were taken that way):
+
+| 256 rows | us |
+|---|---:|
+| plain read of the 2.1 MB of weights (`probes/floor.cpp`) | 32.1 (66 GB/s) |
+| shipped | 39.4 |
+| no arithmetic (`probes/no-arithmetic`) | 37.2 |
+| norm pass skipped (`probes/no-norm-pass`) | 36.3 |
+| no weight loads (`probes/no-weight-loads`) | 18.2 (lone dispatches: 29.4) |
+
+- Each group of 8 rank rows adds 0.98 us from 192 to 256 rows: 67 GB/s. The loop already streams at the limit.
+- No gain from another shape of reads (wrong rows, ceilings): block loads of 256 and 512 bytes (`probes/reads-block*`), a
+  weight order that makes all threads sweep the matrix front to back (`probes/linear-sweep*`). So no new weight order.
+- No gain from prefetching each thread's weights to L3 at the start (`variants/weights-prefetched`: 1.00x at 260, 0.98x at 256),
+  nor the gate rows' scales (`variants/gate-scales-prefetched`: 1.00x). Same bits, both.
+- The 33rd group, the gate rows, cost 3.3 us at 260 rows: its core read 32 KB more than the others. A gate group that runs one
+  step: 38.2 against 41.5; the same steps with its weights in cache: 39.2 against 40.65 (`probes/gate-*`).
+
+`variants/gate-row-groups`: groups 32..35 take one gate row each on all eight lanes; the host sends 36 groups. Same bits (384
+runs). 260 rows: 40.9 to 38.7 us (1.056x, three runs); 256 rows unchanged; cached (`ze_studio --plain 5`) 1.00x. Full `ctest`
+596/596. Not measured in the model (`zero bench`).
+
+What is left at 256 rows: about 6 us of start and end around the loop, which is no matter of reading order.
+
+## Findings left (2026-12-29)
+
+`asm-check --report` has only reports here, and none led to a change: `indirect` and `edges` are loads a step ahead and predicated
+ones past the last step; the copies into dpas operands had a ceiling of 1.005x from memory; other cache settings were about level.

@@ -1,6 +1,7 @@
 // One layer of the batched prompt graph. The engram computes its pointwise stages over the chunk,
 // then its causal convolution reads the prior history and the chunk's inputs before committing history.
 #include "layers/attn_policy.hpp"
+#include "layers/hc.hpp"
 #include "runner/prefill.hpp"
 #include "runner/hc_prefill.hpp"
 #include "runner/prefill_scratch.hpp"
@@ -155,8 +156,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     const ZeBuffer* ranks=fused?&buffer("mixed"):m>8?&buffer("block"):nullptr;
     // Both single-row kernels preserve the prefill reduction order going into the router.
     if (live==1) {
-      ZERO_CHECK(add("hc_down_decode",{(lows+7)/8,1,1},64,{buffer("residual"),*norm,*down.words,*down.scales,
-          buffer("low"),buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon)}));
+      ZERO_CHECK(add("hc_down_decode",{qwen4_ze_hc_down_groups(lows,8),1,1},64,{buffer("residual"),*norm,*down.words,
+          *down.scales,buffer("low"),buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon)}));
       if (pack_in_mix && attention_block)
         ZERO_CHECK(add("hc_up_mix_gdn_decode",{1,hidden/16,1},64,
             {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(live),u(hidden),u(lows),
