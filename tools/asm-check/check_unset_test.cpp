@@ -46,6 +46,24 @@ int main() {
   one(both+"(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n",3,"counts words");
   none(both+"(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n(W) mov (1|M0) r41.0<1>:ud r7.2<0;1,0>:ud\n");
   none(both+"(W) mov (1|M0) r40.0<1>:ud r7.4<0;1,0>:uw\n");
+  // A single value read by every lane is the same slip.
+  one(both+"(W) mul (8|M0) r40.0<1>:ud r41.0<1;1,0>:ud r7.2<0;1,0>:uw\n",3,"counts words");
+  // A later use of the register reads other values: this dword was replaced before anything read it.
+  const std::string reuse="(W) mov (8|M0) r7.0<1>:uw 0x32103210:uv\n(W) shl (8|M0) r40.0<1>:ud r7.0<1;1,0>:uw 3:uw\n";
+  one(both+"(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n"+reuse,3,"counts words");
+  // Not a slip: the word is read after the dword was replaced, or the dword is read on one way or a round later.
+  none(both+reuse+"(W) mov (1|M0) r41.0<1>:ud r7.2<0;1,0>:uw\n");
+  none(both+"(W&f0.0) jmpi L1\n(W) mov (1|M0) r41.0<1>:ud r7.2<0;1,0>:ud\nL1:\n(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n");
+  none(both+"L1:\n(W) mov (1|M0) r41.0<1>:ud r7.2<0;1,0>:ud\n(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n"
+      "(W) mov (1|M0) r7.2<1>:ud 0x1:ud\n(W&f0.0) jmpi L1\n");
+  // Names used on purpose: a dword name that is read as a dword elsewhere (the last, unused advance of a pointer in
+  // moe_q4k_f16), and one that is also written as a word (the archived dit_gemm).
+  none(both+"(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n(W) mov (1|M0) r7.2<1>:ud 0x2:ud\n"
+      "(W) mov (1|M0) r41.0<1>:ud r7.2<0;1,0>:ud\n");
+  none(both+"(W) mov (1|M0) r7.2<1>:uw 0x4:uw\n(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n");
+  none(both+"(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n(W&f0.0) mov (1|M0) r7.2<1>:ud 0x2:ud\n"
+      "(W) mov (1|M0) r41.0<1>:ud r7.2<0;1,0>:ud\n");
+  none(both+"(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n(W) send.ugm (1|M0) null r7 null:0 0x0 0x02000504 {$1}\n");
 
   // A thread or group id of the header that is the thread's on one way here and overwritten on another. Kernels
   // take r0 as scratch on purpose (moe_q4k_f16), so an id replaced on every way is not a finding.

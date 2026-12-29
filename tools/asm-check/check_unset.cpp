@@ -20,6 +20,7 @@ struct Step {
   std::vector<uint32_t> written;                         // bytes
   bool anywhere=false;                                   // a destination nobody can name: indirect, or a length in a register
   std::vector<std::pair<const AsmOperand*,std::vector<uint32_t>>> reads;   // direct register operands
+  std::vector<uint32_t> payload;                         // bytes a message or dpas reads
 };
 
 bool one_lane(const AsmInstruction& in) { return in.lanes<=1; }
@@ -37,6 +38,7 @@ Result<Step> step_of(const AsmInstruction& in) {
     TokenNotes notes;
     ZERO_ASSIGN(access,token_access(in,notes));
     for (const uint32_t u:access.written) for (uint32_t b=u*4;b<u*4+4 && b<kFile;++b) step.written.push_back(b);
+    for (const uint32_t u:access.read) for (uint32_t b=u*4;b<u*4+4 && b<kFile;++b) step.payload.push_back(b);
     step.anywhere=message(in) && !asm_descriptor(in) && in.operands[0].file==AsmFile::grf;
     return step;
   }
@@ -54,30 +56,59 @@ Result<Step> step_of(const AsmInstruction& in) {
 
 bool narrow(std::string_view type) { return type=="w" || type=="uw" || type=="b" || type=="ub"; }
 
-// The dword of a name is written and nothing reads it, while its word of the same number is read.
-void slips(const AsmProgram& program, const std::vector<Step>& steps, std::vector<Finding>& findings) {
-  std::bitset<kFile> read;
-  for (const auto& step:steps) for (const auto& [operand,bytes]:step.reads) for (const uint32_t b:bytes) read.set(b);
-  for (const auto& in:program.code) {
-    TokenNotes notes;
-    if (message(in) || in.base=="dpas" || in.base=="dpasw")
-      if (const auto access=token_access(in,notes))
-        for (const uint32_t u:access->read) for (uint32_t b=u*4;b<u*4+4 && b<kFile;++b) read.set(b);
+// Whether some line reads rN.S of `name` as a single dword, or writes it as a word or byte: then the program means it.
+bool meant(const AsmProgram& program, const std::vector<Step>& steps, const AsmOperand& name) {
+  const auto same=[&](const AsmOperand& other) { return other.reg==name.reg && other.sub==name.sub; };
+  for (size_t at=0;at<program.code.size();++at) {
+    for (const auto& [from,bytes]:steps[at].reads)
+      if (same(*from) && asm_type_bytes(from->type)==4 && bytes.size()==4) return true;
+    const auto& in=program.code[at];
+    if (!steps[at].written.empty() && !message(in) && same(in.operands[0]) && narrow(in.operands[0].type)) return true;
   }
+  return false;
+}
+
+// The dword of a name is written and nothing reads that value before it is replaced, while, as long as it holds, the
+// word of the same number is read as a single value.
+void slips(const AsmProgram& program, const std::vector<Step>& steps, std::vector<Finding>& findings) {
   for (size_t w=0;w<program.code.size();++w) {
     const auto& write=program.code[w];
     if (!one_lane(write) || steps[w].written.size()!=4 || !write.operands[0].sub) continue;
-    if (std::ranges::any_of(steps[w].written,[&](uint32_t b) { return read[b]; })) continue;
     const auto& to=write.operands[0];
-    for (size_t at=0;at<program.code.size();++at) {
-      if (!one_lane(program.code[at])) continue;
-      for (const auto& [from,bytes]:steps[at].reads)
-        if (from->reg==to.reg && from->sub==to.sub && narrow(from->type) && !bytes.empty() &&
-            !std::ranges::contains(findings,program.code[at].line,&Finding::line))   // already said: nothing writes it
-          findings.push_back({program.code[at].line,"unset",AsmLevel::error,std::format(
-              "reads r{}.{}:{}, and r{}.{}:{} (line {}) is never read: a :{} subregister counts words, not dwords",
-              from->reg,from->sub,from->type,to.reg,to.sub,to.type,write.line,from->type),write.line,{}});
+    if (meant(program,steps,to)) continue;
+    const uint32_t first=steps[w].written.front();
+    std::vector<std::pair<size_t,const AsmOperand*>> words;
+    // Every way on from the write, with a bit for each byte of the dword that still holds its value.
+    std::set<std::pair<size_t,uint32_t>> seen;
+    std::vector<std::pair<size_t,uint32_t>> ways;
+    const auto go=[&](size_t at, uint32_t live) {
+      for (const size_t n:asm_successors(program,at))
+        if (n<program.code.size() && seen.insert({n,live}).second) ways.emplace_back(n,live);
+    };
+    go(w,0xF);
+    bool used=false;
+    while (!used && !ways.empty()) {
+      const auto [at,live]=ways.back();
+      ways.pop_back();
+      const auto holds=[&](uint32_t b) { return b>=first && b<first+4 && (live>>(b-first)&1); };
+      used=std::ranges::any_of(steps[at].payload,holds);
+      for (const auto& [from,bytes]:steps[at].reads) {
+        used=used || std::ranges::any_of(bytes,holds);
+        if (from->reg==to.reg && from->sub==to.sub && narrow(from->type) && bytes.size()==asm_type_bytes(from->type))
+          words.emplace_back(at,from);
+      }
+      const auto& in=program.code[at];
+      uint32_t left=live;
+      if (in.predicate.empty() || in.predicate=="W")
+        for (const uint32_t b:steps[at].written) if (holds(b)) left&=~(1u<<(b-first));
+      if (left && !in.has_tag("EOT")) go(at,left);
     }
+    if (used) continue;
+    for (const auto& [at,from]:words)
+      if (!std::ranges::contains(findings,program.code[at].line,&Finding::line))   // already said: nothing writes it
+        findings.push_back({program.code[at].line,"unset",AsmLevel::error,std::format(
+            "reads r{}.{}:{}, and r{}.{}:{} (line {}) is never read: a :{} subregister counts words, not dwords",
+            from->reg,from->sub,from->type,to.reg,to.sub,to.type,write.line,from->type),write.line,{}});
   }
 }
 }

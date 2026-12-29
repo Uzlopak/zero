@@ -55,6 +55,9 @@ so it is not tried again), and the kernel's `.asm`, `.cl` and callers in `src/`.
   packing of `hc_pack` made the pair no faster. `hc_down_prefill_long` reads each token once, and there the same move gave 19 % on the pair at 512
   and 1,024 tokens (`studio/hc_down_prefill_long`): retest such a result when the reading kernel changes.
   - The reader must not gather its way back to the packed order: with gathers it lost 0.2-0.4 ms per 1,024 tokens of what the pack kernel saved.
+  - A reader that only needs other rows may gather them: `moe_iq4xs_joint_rows` finds each token's row through the route list, one `d64` SIMD16
+    gather for 32 bytes of each of four rows, and was no slower than reading tiles. Dropping `moe_tile_f16` gave 1.7 % on prompts (2026-12-29).
+    Probe it first: change only the messages and addresses of the reader and time it (`studio/moe_iq4xs_joint/probes/row-gather`).
     Choose which input a thread takes so that it can block-load contiguous source, and permute in registers. There a thread's quarter became 64
     adjacent channels. The bits stay as long as each row of local memory, and so each tile, holds the same channels as before.
 - Look at what two kernels in a row pass each other through memory. `attn_g8` and `attn_qsa` wrote 1,032 bytes of partial sums a token, head and
@@ -505,8 +508,10 @@ Beyond the pitfalls in the docs:
     answer means the earlier messages to that memory are done.
 - A load moved above a jump that sends some threads to the end message leaves them ending with a load open. Issue it after the split.
 - `:uw` subregisters count words: `r7.2:uw` is the second word of `r7.1`, not of `r7.2`. The `waits`, `pointer` and `carry` rules pass such a slip.
-  The `unset` rule of `build/asm-check` finds it where nothing writes `r7.1`, or where `r7.2:ud` is written and never read; not where
-  both dwords are in use.
+  The `unset` rule of `build/asm-check` finds it where nothing writes `r7.1`, or where the value of a `r7.2:ud` write is never read, no line
+  reads `r7.2` as a dword and none writes it as a word; not where both dwords are in use.
+- A wrong stride hides behind an offset of zero: with one token (or row, or expert) every size gives the right address. Check the bits at two or
+  more: `moe_iq4xs_joint_rows` took its row size from the wrong register, passed at 1 token and failed at 2.
 - `mov (8|M0) r20.0<1>:f r[a0.0]<1,0>:f` (indirect per lane, float type) returned wrong values without an error; with `:ud` on both sides it was
   right (`sample`, one kernel, not probed in `ze_opcodes`). No shipped kernel uses the float form.
 - Wider messages raise the alignment the arguments need (`d32x*t` 4 bytes, `d64` 8): compare with what the host's record function rejects.
