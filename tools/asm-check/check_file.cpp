@@ -1,4 +1,5 @@
 #include "check_file.hpp"
+#include "check_ahead.hpp"
 #include "check_baling.hpp"
 #include "check_banks.hpp"
 #include "check_barrier.hpp"
@@ -39,10 +40,10 @@ struct Rule {
   std::string_view name;
   Result<std::vector<Finding>> (*check)(const AsmProgram&, const AsmInfo&);
 };
-constexpr std::array<Rule,51> kRules{{{"forms",check_forms},{"waits",check_waits},{"pointer",check_pointer},
+constexpr std::array<Rule,52> kRules{{{"forms",check_forms},{"waits",check_waits},{"pointer",check_pointer},
     {"carry",check_carry},{"tokens",check_tokens},{"pairs",check_pairs},{"bytes",check_bytes},
     {"unset",check_unset},{"banks",check_banks},
-    {"latency",check_latency},{"fusion",check_fusion},{"serial",check_serial},
+    {"latency",check_latency},{"ahead",check_ahead},{"fusion",check_fusion},{"serial",check_serial},
     {"jumps",check_jumps},{"bfn",check_bfn},{"math",check_math},{"indirect",check_indirect},
     {"lanes",check_lanes},{"slmbank",check_slm_banks},{"atomics",check_atomics},{"merge",check_merge},
     {"reload",check_reload},{"registers",check_registers},{"spills",check_spills},{"slots",check_slots},

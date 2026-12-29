@@ -147,7 +147,7 @@ line, then time it. Page numbers and the reason for each rule without a check ar
 | Neighbouring lanes, neighbouring elements: one block message, unit stride | `lanes` | 37-38, 56-57, 128, 211-215, 326 |
 | Longer messages, and one for two neighbouring pieces, of a block or of each lane of a gather or scatter | `merge` | 38-39, 125-126 |
 | Keep what a thread stored in registers, not loaded back from SLM or global memory | `reload` | 39-40, 53-55, 299-301 |
-| Send loads long before their first use, and send independent ones together before waiting for any. Local memory too: it answers in about 30 clocks | `latency` (local memory and outside loops: report) | 75, 111, 299-301 |
+| Send loads long before their first use, and send independent ones together before waiting for any. Local memory too: it answers in about 30 clocks | `latency` (local memory and outside loops: report), `ahead` (a short loop that could have the next turn's loads under way: more items a turn, or load ahead) | 75, 111, 299-301 |
 | Prefetch far enough ahead, once a cache line (not once a lane), with no fence before the use | `prefetch` | 90-94, 272-278 |
 | SLM lanes on different banks (16 banks of 4 bytes) | `slmbank` | 66 |
 | Add up in registers or SLM, then one atomic a group; no compare-exchange loop; no global atomic every round | `atomics` | 83-86, 94-99, 278-282, 300-303 |
@@ -566,7 +566,8 @@ Beyond the pitfalls in the docs:
   - It matters only where arithmetic sets the pace. At the memory limit it gives nothing.
   - `hc_up_mix_batch16` and `hc_up_mix_gdn`: 32 partial sums in registers became 8 at a time in `acc0`-`acc7`, 6-9 % faster with the same bits.
     Renaming the weights alone gave 0-1 % there.
-- Time a version with `{Compacted}` on every instruction that allows it: 8 bytes instead of 16. `ocloc asm` never does it by itself, so
+- Time a version with `{Compacted}` on every instruction that allows it (`scripts/studio_add_compacted.sh IN.asm OUT.asm` adds the tags):
+  8 bytes instead of 16. `ocloc asm` never does it by itself, so
   hand-written code silently grows. In a loop of about 3,000 instructions the code no longer fits close to the threads: the `acc` version above was 9 % *slower*
   until it was compacted, and the shipped kernel without its tags lost 10-13 %.
   - Do not compact blindly. Of 12 other shipped kernels (7-32 KB) 10 did not change, `moe_q4k_decode` gained 2 %, and `gdn_prefill` *lost* 8 % at

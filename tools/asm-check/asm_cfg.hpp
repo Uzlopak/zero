@@ -19,6 +19,10 @@ using AsmSuccessors=std::vector<size_t>(*)(const AsmProgram& program, size_t at)
 // The branches each of the `reached` instructions is control dependent on: those that decide whether it runs.
 [[nodiscard]] std::map<size_t,std::set<size_t>> asm_control_dependence(const AsmProgram& program,
     const std::vector<size_t>& reached, AsmSuccessors successors=asm_successors);
+// A natural loop: what reaches a backward jump without passing the place it goes to, and the jumps back.
+struct AsmLoop { std::set<size_t> body, latches; };
+// By header. A backward jump into the middle of what reaches it makes none.
+[[nodiscard]] std::map<size_t,AsmLoop> asm_loops(const AsmProgram& program);
 // For each instruction, whether it can run again: whether its block lies on a cycle of the jumps.
 [[nodiscard]] std::vector<bool> asm_in_loops(const AsmProgram& program);
 }

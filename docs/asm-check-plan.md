@@ -74,6 +74,7 @@ exit 2.
 | `unset` | error | new: a read of a register that cannot hold what the line names |
 | `banks` | speed | `asm_banks.cpp` |
 | `latency` | speed | new: a global load in a loop waited for before the thread has other work |
+| `ahead` | speed | new: a loop that waits every turn for its own global loads, although the next turn's could be sent |
 | `fusion` | speed | new: `.ze_info` switches EU fusion off |
 | `serial` | speed | new: 3 in 5 of 200 or more instructions carry `{A@1}` |
 | `jumps`, `bfn`, `widen` | speed | guide: a jump over three instructions, two logic instructions that are one `bfn`, narrow instructions on neighbours (two of 8 lanes too, on 16-bit data of one kind) |
@@ -292,6 +293,13 @@ kernels on 2026-12-28. The limit of 16 comes from kernels before and after loadi
 with more loops in the new kernel. Some findings cannot be fixed, as where the next address comes from the loaded value, and
 at the memory limit other threads hide the wait. `fusion` reports 20 kernels, `serial` two (`sample`, `expert_pool_plan`).
 None of the three says what a change would gain: that takes a timing.
+
+`ahead` asks the same of a whole loop, and reports fewer places: 162 loops in 77 kernels on 2026-12-29. It takes an innermost
+loop that waits, in every turn, for each global load it sent in that turn, does fewer than 100 instructions a turn (a load takes
+300-500 clocks, a thread issues one every 2.6), takes no address and no way out from what it loads, has no barrier or fence, and
+has registers and tokens free for the next turn's loads. It came from `dflash2_attn_ze`: its two-key loop (39 instructions a
+turn) took 14 keys a turn instead and ran 1.4-1.6x faster. It does not know how often a loop turns, whether other threads fill
+the wait, or how long the turn's `math` and `dpas` take.
 
 The first cut between the two levels, straight code or not, left all five missing waits under "Result" as warnings. A
 `tokens` finding is now an **error** when no route from the instruction to the use waits for it (`check_tokens_route.cpp`):

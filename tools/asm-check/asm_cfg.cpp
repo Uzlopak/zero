@@ -86,6 +86,30 @@ std::map<size_t,std::set<size_t>> asm_control_dependence(const AsmProgram& progr
   return depends;
 }
 
+std::map<size_t,AsmLoop> asm_loops(const AsmProgram& program) {
+  std::vector<std::vector<size_t>> next(program.code.size()), before(program.code.size());
+  for (size_t i=0;i<next.size();++i) {
+    next[i]=asm_successors(program,i);
+    for (const size_t s:next[i]) if (s<next.size()) before[s].push_back(i);
+  }
+  std::map<size_t,AsmLoop> loops;
+  for (size_t latch=0;latch<next.size();++latch)
+    for (const size_t header:next[latch]) {
+      if (header>latch) continue;
+      std::set<size_t> body{header};
+      std::vector<size_t> open{latch};
+      while (!open.empty()) {
+        const size_t at=open.back();
+        open.pop_back();
+        if (body.insert(at).second) open.insert(open.end(),before[at].begin(),before[at].end());
+      }
+      if (header && body.contains(0)) continue;   // the header is not the only way in
+      loops[header].body.merge(body);
+      loops[header].latches.insert(latch);
+    }
+  return loops;
+}
+
 std::vector<bool> asm_in_loops(const AsmProgram& program) {
   const size_t size=program.code.size();
   // Blocks begin at a label and behind a branch or the end.

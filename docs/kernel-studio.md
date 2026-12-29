@@ -71,7 +71,8 @@ buffer of floats only that holds denormals says `as: f32`.
   `send`, `math` or `dpas` touched before its `$n` wait; a load open at a thread's end is a warning), `bytes` (a `d8u32` load read
   wider than a byte), `unset` (a read of a register that cannot hold what the line names, as after a `:uw` subregister slip),
   `pairs` (jumps that may differ in a fused pair; with `--report` also the `(W) send` behind such a `goto`), and at level `speed`
-  `banks` (float instructions that lose clocks to register banks), `latency` (a load in a loop waited for at once), `fusion`
+  `banks` (float instructions that lose clocks to register banks), `latency` (a load in a loop waited for at once), `ahead` (a loop that waits every turn for its own loads, although the next
+  turn's could be under way), `fusion`
   (EU fusion switched off) and `serial` (most instructions wait for all earlier work). Only
   an `error` fails. A `speed` finding costs clocks, not results. A `warning` is printed, `ctest` passes, and many of them are right code: after changing a kernel, compare its
   warnings with those from before and read the new ones. A `tokens` finding is an error when no route to the use waits, so

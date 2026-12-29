@@ -53,32 +53,8 @@ bool plain(const AsmInstruction& in) {
   });
 }
 
-struct Loop { std::set<size_t> body, latches; };
-
-// The natural loops by header: what reaches a backward jump without passing the place it goes to.
-std::map<size_t,Loop> loops_of(const std::vector<std::vector<size_t>>& next) {
-  std::vector<std::vector<size_t>> before(next.size());
-  for (size_t i=0;i<next.size();++i) for (const size_t s:next[i]) if (s<next.size()) before[s].push_back(i);
-  std::map<size_t,Loop> loops;
-  for (size_t latch=0;latch<next.size();++latch)
-    for (const size_t header:next[latch]) {
-      if (header>latch) continue;
-      std::set<size_t> body{header};
-      std::vector<size_t> open{latch};
-      while (!open.empty()) {
-        const size_t at=open.back();
-        open.pop_back();
-        if (body.insert(at).second) open.insert(open.end(),before[at].begin(),before[at].end());
-      }
-      if (header && body.contains(0)) continue;   // the header is not the only way in
-      loops[header].body.merge(body);
-      loops[header].latches.insert(latch);
-    }
-  return loops;
-}
-
 // Every way round and out passes `at`, and nothing on the way there reads the result of the round before.
-bool every_round(const std::vector<std::vector<size_t>>& next, const std::vector<Use>& uses, size_t header, const Loop& loop,
+bool every_round(const std::vector<std::vector<size_t>>& next, const std::vector<Use>& uses, size_t header, const AsmLoop& loop,
     size_t at) {
   std::set<size_t> seen{at};
   std::vector<size_t> open{header};
@@ -95,7 +71,7 @@ bool every_round(const std::vector<std::vector<size_t>>& next, const std::vector
   return true;
 }
 
-bool fixed(const std::vector<Use>& uses, const Loop& loop, size_t at) {
+bool fixed(const std::vector<Use>& uses, const AsmLoop& loop, size_t at) {
   return std::ranges::none_of(loop.body,[&](size_t i) {
     return overlap(uses[at].read,uses[i].written) || (i!=at && overlap(uses[at].written,uses[i].written));
   });
@@ -110,7 +86,7 @@ Result<std::vector<Finding>> check_hoist(const AsmProgram& program, const AsmInf
     ZERO_ASSIGN(use,use_of(program.code[i]));
     uses.push_back(std::move(use));
   }
-  const auto loops=loops_of(next);
+  const auto loops=asm_loops(program);
   // Each instruction is judged in the smallest loop that holds it.
   std::map<size_t,size_t> home;
   for (const auto& [header,loop]:loops)
