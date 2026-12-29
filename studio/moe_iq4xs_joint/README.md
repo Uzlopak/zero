@@ -209,3 +209,14 @@ The studio's arithmetic gain was tried where the clock is under a power limit. `
 
 The model's profile shows fewer GB/s than the studio for this kernel and `moe_q4k_f16`, because the profile counts weights only and
 the studio also counts activations and outputs. That is not a gap by itself.
+
+## Is it slower in the model than in the studio? (2026-12-29): no, not to speak of
+
+The model's counters gave about 52 GB/s and `bench/m1024.yaml` about 68. These are not comparable: the case gives all 256 experts 32
+entries each. A real 1,024-token layer uses 164-227 experts, a fifth to two fifths of them with 8 entries or fewer and the largest with
+170-450. Studio cases with the counts of four real layers (starts rounded up to 8), counters as in the model:
+
+- They run faster than the even case, 3.9-4.6 ms against 4.8, as fewer experts mean fewer weights.
+- Time against memory read: model (117 dispatches, `unitrace`) 1.76 ms + 1.07 ms per 100 MB; studio 2.04 + 0.87. At the model's mean of
+  189 MB they differ by about 3 %, at 290 MB by about 7 %, and the studio has no point under 219 MB.
+- The part that does not depend on the bytes is why layers with few experts show few GB/s.

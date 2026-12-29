@@ -84,3 +84,22 @@ In the model (NVFP4, 64 generated tokens, three alternating profiled pairs) its 
 
 Soak (2026-12-25): 80 rounds of 64 one-token steps after a 64-token prompt, NVFP4, and 20 rounds with f32: no round differs, and
 the logits hash equals the old kernels' (`build/decode-tune/ab/soak.cpp`).
+
+## Weights asked early on the 512 x 2,048 path (2026-12-29): not shipped
+
+A second try at loads ahead on the current kernel, without `short-path-ahead`'s second register set and long code: the next step's weights
+go into the same registers once `dpas` has read the current ones. Same bits (`row`, `row_dstart`, `one_token`, `row-k512-n2048`).
+`build/decode-tune/A/proj`, `SHAPES=512x2048`, three runs of 100 rounds; an unchanged copy gives 1.000x.
+
+| Variant | When a step's weights are asked for | Speed |
+|---|---|---:|
+| `weights-after-dpas` | block 0 after its `dpas`, block 1 after its own | 0.967-0.970x |
+| `weights-after-step` | both together, after block 1's `dpas` | 0.973-0.993x |
+
+- Not code position: shifted by `nop`s, `weights-after-dpas` gave 0.954-0.968x and the shipped kernel 1.006-1.007x.
+- Counters, shipped against `weights-after-dpas`: 94.7 and 95.2 % stalled, 1.2 MB read by both. The kernel takes 16.7-17.1 us for 1.11 MB,
+  about 66 GB/s with the start of the dispatch in it, so memory sets the pace and there is no wait to hide.
+- The loss is larger when the two blocks are asked for apart. The order of requests at the memory is the likely reason; the counters here
+  cannot show it. The older finding that this path prefers its order (four others 0.1-1.4 % slower) points the same way.
+- `asm-check` warns of a load open at the end and of a store address being a load's source: the sends are switched off by `f0.1` on the
+  last step, which it does not follow.
