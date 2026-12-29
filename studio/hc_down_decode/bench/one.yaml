@@ -1,0 +1,16 @@
+# The engine's shape: four streams of 2048, 256 rank rows and 4 gate rows, one token, 33 groups.
+name: hc_down_decode-one
+elements: 1024
+buffers:
+  residual: {bytes: 32768, fill: noise}
+  norm: {bytes: 8192, fill: noise}
+  words: {bytes: 2129920, fill: noise}
+  scales: {bytes: 133120, fill: noise}
+  low: {bytes: 2048}
+  norms: {bytes: 64}
+stages:
+  - kernel: hc_down_decode
+    grid: [33, 1, 1]
+    group: [64, 1, 1]
+    args: [residual, norm, words, scales, low, norms, 2048, 260, 256, 0.25, 0.000001]
+outputs: [low, norms]
