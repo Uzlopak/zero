@@ -63,3 +63,8 @@ Timed with the activations a token a row. The seven variants of that order no lo
 `WRONG` by 7e-03 against the CPU reference is rounding. The kernel writes a half-precision value and, in a second plane, its rounding error. Where the value lies between two
 halves, the last bit decides which one is taken, and both planes jump. Their sum is what counts: over 1.6 million values it differs
 by at most 1.9e-06, or 6.4e-07 of the size of the four terms it adds up (`compare/planes.cpp`). With large gates, where the sigmoid is 0 or 1, only 32 of 0.8 million differ.
+
+## `banks` (2026-12-29): shipped, `banks` findings of `asm-check --report`
+
+The token tail's parity swap of `hc_up_mix_batch16` (its README). Same bits as the shipped kernel, level on the plain list (0.991-1.004).
+The 16 collisions of `r30` with the sums stay for the reason given there.

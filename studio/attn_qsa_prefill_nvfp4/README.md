@@ -88,3 +88,13 @@ Why, before tokens select (both kernels then do the same sums over the same keys
 - Position. A sparse group scores 1,024 keys in one round of its threads and needs a second one beyond: 64 tokens take 0.73 ms at 1,008 and 1.02 at 1,152.
 
 Once tokens select there is no choice: only the sparse kernel computes that result. Its time stays level (64 tokens: 1.23-1.26 ms from 2,048 to 7,936).
+
+## `banks` (2026-12-29): shipped, `banks` and `bfn` findings of `asm-check --report`
+
+The softmax's last max step runs as three 8-lane `sel`s, the value-peak reduction loads its two halves into separate registers, the mass, the
+peak and the output scales moved to registers that share no bank with what they meet, and two `and`s are one `bfn`. Speed findings 16 to 5.
+Same words as the old pair in eight shapes (`check.cpp`, 48 runs), times overlap the shipped kernel's (they vary by 15 % between runs here).
+
+Left: `r228`/`r229` in the total's chain (a copy would cost more than it saves), `r236` with `r172`/`r173` in the first value loop, both
+shared loads and both latency findings. **`--map` and `--renamed` do not see registers read through `a0`:** moving the chunk factors to
+`r96`/`r97`, shown as free, overwrote value rows read through `a0.8` and every output word was wrong.

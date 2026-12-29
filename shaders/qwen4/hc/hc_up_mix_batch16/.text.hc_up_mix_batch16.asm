@@ -2945,30 +2945,30 @@ Ltoken:
         mov (8|M0) r48.0<1>:f r[a0.10]<8;8,1>:f {A@1}
         mov (8|M0) r49.0<1>:f r[a0.11]<8;8,1>:f {A@1}
 // Preserve the two-part range reduction and the separate exp2 products.
-        mul (8|M0) r50.0<1>:f r46.0<1;1,0>:f -1.442695e+00:f {F@4}
-        mul (8|M0) r51.0<1>:f r47.0<1;1,0>:f -1.442695e+00:f {F@4}
-        mul (8|M0) r52.0<1>:f r48.0<1;1,0>:f -1.442695e+00:f {F@4}
-        mul (8|M0) r53.0<1>:f r49.0<1;1,0>:f -1.442695e+00:f {F@4}
-        rndz (8|M0) r50.0<1>:f r50.0<1;1,0>:f {Compacted,F@4}
+        mul (8|M0) r51.0<1>:f r46.0<1;1,0>:f -1.442695e+00:f {F@4}
+        mul (8|M0) r50.0<1>:f r47.0<1;1,0>:f -1.442695e+00:f {F@4}
+        mul (8|M0) r53.0<1>:f r48.0<1;1,0>:f -1.442695e+00:f {F@4}
+        mul (8|M0) r52.0<1>:f r49.0<1;1,0>:f -1.442695e+00:f {F@4}
         rndz (8|M0) r51.0<1>:f r51.0<1;1,0>:f {Compacted,F@4}
-        rndz (8|M0) r52.0<1>:f r52.0<1;1,0>:f {Compacted,F@4}
+        rndz (8|M0) r50.0<1>:f r50.0<1;1,0>:f {Compacted,F@4}
         rndz (8|M0) r53.0<1>:f r53.0<1;1,0>:f {Compacted,F@4}
-        mad (8|M0) r54.0<1>:f -r46.0<1;0>:f r50.0<1;0>:f r45.0<0>:f {Compacted,F@4}
-        mad (8|M0) r55.0<1>:f -r47.0<1;0>:f r51.0<1;0>:f r45.0<0>:f {Compacted,F@4}
-        mad (8|M0) r56.0<1>:f -r48.0<1;0>:f r52.0<1;0>:f r45.0<0>:f {Compacted,F@4}
-        mad (8|M0) r57.0<1>:f -r49.0<1;0>:f r53.0<1;0>:f r45.0<0>:f {Compacted,F@4}
-        mad (8|M0) r54.0<1>:f r54.0<1;0>:f r50.0<1;0>:f r45.1<0>:f {Compacted,F@4}
-        mad (8|M0) r55.0<1>:f r55.0<1;0>:f r51.0<1;0>:f r45.1<0>:f {Compacted,F@4}
-        mad (8|M0) r56.0<1>:f r56.0<1;0>:f r52.0<1;0>:f r45.1<0>:f {Compacted,F@4}
-        mad (8|M0) r57.0<1>:f r57.0<1;0>:f r53.0<1;0>:f r45.1<0>:f {Compacted,F@4}
+        rndz (8|M0) r52.0<1>:f r52.0<1;1,0>:f {Compacted,F@4}
+        mad (8|M0) r54.0<1>:f -r46.0<1;0>:f r51.0<1;0>:f r45.0<0>:f {Compacted,F@4}
+        mad (8|M0) r55.0<1>:f -r47.0<1;0>:f r50.0<1;0>:f r45.0<0>:f {Compacted,F@4}
+        mad (8|M0) r56.0<1>:f -r48.0<1;0>:f r53.0<1;0>:f r45.0<0>:f {Compacted,F@4}
+        mad (8|M0) r57.0<1>:f -r49.0<1;0>:f r52.0<1;0>:f r45.0<0>:f {Compacted,F@4}
+        mad (8|M0) r54.0<1>:f r54.0<1;0>:f r51.0<1;0>:f r45.1<0>:f {Compacted,F@4}
+        mad (8|M0) r55.0<1>:f r55.0<1;0>:f r50.0<1;0>:f r45.1<0>:f {Compacted,F@4}
+        mad (8|M0) r56.0<1>:f r56.0<1;0>:f r53.0<1;0>:f r45.1<0>:f {Compacted,F@4}
+        mad (8|M0) r57.0<1>:f r57.0<1;0>:f r52.0<1;0>:f r45.1<0>:f {Compacted,F@4}
         mul (8|M0) r54.0<1>:f r54.0<1;1,0>:f 1.442695e+00:f {F@4}
         mul (8|M0) r55.0<1>:f r55.0<1;1,0>:f 1.442695e+00:f {F@4}
         mul (8|M0) r56.0<1>:f r56.0<1;1,0>:f 1.442695e+00:f {F@4}
         mul (8|M0) r57.0<1>:f r57.0<1;1,0>:f 1.442695e+00:f {F@4}
-        math.exp (8|M0) r58.0<1>:f r50.0<1;1,0>:f {$4}
-        math.exp (8|M0) r59.0<1>:f r51.0<1;1,0>:f {$5}
-        math.exp (8|M0) r60.0<1>:f r52.0<1;1,0>:f {$6}
-        math.exp (8|M0) r61.0<1>:f r53.0<1;1,0>:f {$7}
+        math.exp (8|M0) r58.0<1>:f r51.0<1;1,0>:f {$4}
+        math.exp (8|M0) r59.0<1>:f r50.0<1;1,0>:f {$5}
+        math.exp (8|M0) r60.0<1>:f r53.0<1;1,0>:f {$6}
+        math.exp (8|M0) r61.0<1>:f r52.0<1;1,0>:f {$7}
         math.exp (8|M0) r62.0<1>:f r54.0<1;1,0>:f {@1,$8}
         math.exp (8|M0) r63.0<1>:f r55.0<1;1,0>:f {@1,$9}
         math.exp (8|M0) r64.0<1>:f r56.0<1;1,0>:f {@1,$10}

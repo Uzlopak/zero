@@ -1,0 +1,19 @@
+# Extreme values at the engine's width.
+name: ple_gate_prefill-edges
+reference: ple_gate
+elements: 16384
+buffers:
+  key: {bytes: 65536, fill: edges}
+  residual: {bytes: 65536, fill: edges}
+  value: {bytes: 16384, fill: edges}
+  gated: {bytes: 69632}
+  normed: {bytes: 69632}
+  norm_key: {bytes: 32768, fill: noise}
+  norm_query: {bytes: 32768, fill: noise}
+  norm_conv: {bytes: 32768, fill: noise}
+stages:
+  - kernel: ple_gate_prefill
+    grid: [4, 2, 1]
+    group: [32, 1, 1]
+    args: [key, residual, value, gated, normed, norm_key, norm_query, norm_conv, 2048, 0.000001, 4]
+outputs: [gated, normed]

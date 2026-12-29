@@ -161,3 +161,10 @@ reads them again. Cases `studio/q8_xmx/bench/a16-k*-n*-m{256,512,1024}.yaml`, sh
 So two slices would help only the 4,096-channel shape: about 6 % of its time and a quarter of its reads, 0.3 % of a prompt. The kernel
 takes its token count and packed layout from one `m`, so it needs a token offset (or slices on the grid's third axis) first. The 1,024-token
 times are from a different run than the others. Not built.
+
+## `scale-banks` (2026-12-29): shipped, `banks` findings of `asm-check --report`
+
+A thread scales its integer sums by eight row scales in `r101`-`r108`, and 48 of the `mad`s that add them read two registers of one bank.
+Rows 0, 2, 4 and 6 now use `r105`, `r107`, `r101` and `r103`, which no sum or converted product of any of the four token tiles shares a
+bank with. Collisions 48 to 16, clocks lost 35 to 8 a loop pass; `--renamed`: 0 differ. Same bits (`studio/q8_xmx/tests`), level on the
+plain list at the seven `studio/q8_xmx/bench/a16-*` shapes (0.997-1.003). The 16 left pair a sum with a product.

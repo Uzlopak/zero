@@ -1,0 +1,21 @@
+# The engine's width and streams, three tokens; the 4 KiB behind both outputs must stay zero.
+name: ple_gate_prefill-test
+reference: ple_gate
+elements: 24576
+tolerance: 2.2e-6
+loose: "the GPU's sqrt, exp and reciprocals are approximate (1.2e-6 off the exact gate), and so is the FP32 reference (0.9e-6)"
+buffers:
+  key: {bytes: 98304, fill: noise}
+  residual: {bytes: 98304, fill: noise}
+  value: {bytes: 24576, fill: noise}
+  gated: {bytes: 102400}
+  normed: {bytes: 102400}
+  norm_key: {bytes: 32768, fill: noise}
+  norm_query: {bytes: 32768, fill: noise}
+  norm_conv: {bytes: 32768, fill: noise}
+stages:
+  - kernel: ple_gate_prefill
+    grid: [4, 3, 1]
+    group: [32, 1, 1]
+    args: [key, residual, value, gated, normed, norm_key, norm_query, norm_conv, 2048, 0.000001, 4]
+outputs: [gated, normed]

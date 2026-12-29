@@ -80,3 +80,10 @@ A `mad` whose sum, weights and values all lie in odd or all in even registers re
 places (k 0-7 of a step now in the even register), and the adds of the reduction name them in the other order, so that k 0-7 still comes first.
 Three of one parity 104 to 0, collisions 48 to 46, clocks lost 81 to 26 a pass. `--renamed`: no difference. Same bits, 1.000-1.003x at the four
 engine shapes: arithmetic does not set the pace of this kernel.
+
+## The `shared` findings of `asm-check --report` (2026-12-29): no gain to take
+
+The eight threads of four tokens load the same value lines in every step. `probes/values-still/` (wrong output) keeps every message and lets
+the value addresses stand still, so that all steps after the first hit L1: an upper bound for splitting or loading those lines ahead. Against
+the shipped kernel, plain list, 30 rounds: index keys 1.035 (0.98-1.09), index queries 1.015, engram value 1.024, engram key 1.004. Level, so
+nothing was built.

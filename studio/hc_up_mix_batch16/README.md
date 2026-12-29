@@ -128,3 +128,18 @@ This kernel does 32 tokens a group, so a short piece computes up to twice its ro
 | speed | 1.38 | 0.99 | 1.07 | 1.13 | 1.12 | 0.95 | 0.92 | 0.88 |
 
 So the prompt path records `hc_up_mix_short` below 49 tokens and this kernel from 49 on.
+
+## `banks` (2026-12-29): shipped, `banks` findings of `asm-check --report`
+
+The token tail's eight `mad`s on odd registers read three odd ones. `r50`/`r51` and `r52`/`r53` (the rounded exponents) swap, so
+every such `mad` reads both parities. 18 lines, same bits (`tests/`), level on the plain list (0.997-1.003, `bench/`).
+
+16 collisions stay. Each decoded weight row (`r30`) feeds 32 sums, `r128`-`r159` or `r160`-`r191`, which cover every bank, and the tail
+reads the sums through `a0`, so they cannot leave their block. A second copy of `r30` would cost a `mov` a decode for two `mad`s.
+`asm-check --renamed` does not follow `a0`: a variant that moved four sums passed it and was wrong.
+
+## `byte-offset-convert` (2026-12-29): wrong results
+
+The decode copies bytes 1-3 of each dword into place before it converts them, 6 `mov`s a section. This variant converts straight from
+`r2.1<4;1,0>:b` to `:f`. It is wrong by 9.5 (shipped: 1.4e-6): the subregister offset of a packed byte source is ignored with an `:f`
+destination too, as the probes showed for `:hf`. So the copies stay.

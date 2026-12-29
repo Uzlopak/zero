@@ -1,0 +1,7 @@
+ElfType 64b
+Section name, Section type
+.text.hc_up_mix_gdn, 1
+.symtab, 2
+.rel.text.hc_up_mix_gdn, 9
+.ze_info, 4278190097
+.note.intelgt.compat, 7

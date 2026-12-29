@@ -106,3 +106,9 @@ Counters of the shipped kernel (before / after `store-uncached`):
 | 8 | 6 / 6 % | 56 / 85 % | 61 / 80 % |
 | 64 | 27 / 28 % | 38 / 55 % | 63 / 77 % |
 | 512 | 67 / 68 % | 21 / 23 % | 86 / 89 % |
+
+## `chain-spread` (2026-12-29): slower, not shipped
+
+`asm-check --report` estimates up to 87 clocks of dependency waits a token. The variant spreads the softplus result's chain of eight dependent
+scalar instructions, `math.exp` included, one every six `mad`s of the dot product behind it: the estimate drops to 55, same bits, and it
+is slower, 0.974-0.989 at 1,024 tokens and 0.983-0.987 at 256 (`bench/`, plain list). Other threads fill those waits already.

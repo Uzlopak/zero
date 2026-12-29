@@ -465,7 +465,9 @@ Beyond the pitfalls in the docs:
   checks all passed.
 - Renaming registers by hand (bank findings, loading ahead) has two helpers that need no GPU:
   - Before: `build/asm-check --map FIRST-LAST PATH` shows what each register does on those lines and which are free, with their bank. Free
-    means no value to keep, no message still reading it and no load still to write it.
+    means no value to keep, no message still reading it and no load still to write it. **It does not see registers read through `a0`:** list the
+    kernel's `a0` ranges before taking a "free" one. A rename into such a range gave wrong output twice (`hc_up_mix_batch16`,
+    `attn_qsa_prefill_nvfp4`, 2026-12-29).
   - After: `build/asm-check --renamed BEFORE PATH` shows that every message, jump and other effect still gets the values it got. A value is the
     expression that made it, so registers, plain `mov`s, the order of independent lines and the number of lines may differ, and code that
     computes a value nothing reads is not compared. Another opcode, type or region is another value, but:
