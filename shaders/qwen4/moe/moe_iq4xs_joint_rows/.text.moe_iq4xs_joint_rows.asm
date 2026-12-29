@@ -419,6 +419,8 @@ LSumsReady:
 (W)     mul (1|M0)               r4.0<1>:d     r5.4<0;1,0>:d     48:w               {Compacted}
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r96.0<0;1,0>:d   0:w               {I@2}
 (W)     add3 (1|M0)              r96.0<1>:d   r96.4<0;0>:d     -r96.2<0;0>:d    7:w
+// The expert's count, for the panel loads: with 64 entries or fewer one group reads its weights, once.
+(W)     mov (1|M0) r248.0<1>:ud r96.4<0;1,0>:ud
         sync.nop                             null                             {A@1}
 (W)     mov (1|M0)               r53.0<1>:ud    r3.0<0;1,0>:ud                   {A@3}
 (W)     mov (1|M0)               r53.0<1>:ud    r4.0<0;1,0>:ud
@@ -470,8 +472,18 @@ LSumsReady:
 (W)     add (1|M0) r53.6<1>:ud r53.6<0;1,0>:ud r1.4<0;1,0>:ud {I@3}
 (W)     add3 (1|M0) r59.0<1>:d r57.0<0;0>:d r53.6<0;0>:d 256:w {I@1}
 (W)     add3 (1|M0) r60.0<1>:d r58.0<0;0>:d r53.6<0;0>:d 256:w {I@2}
-(W)     send.ugm (1|M0) r32 r59 null:0 a0.1 0x2284F500 {ExBSO,A@2,$10}
+// An expert with 64 entries or fewer has one group for these weights, so its panels go past the L2 and leave it to the
+// activation rows. A larger expert's panels are read again by its other groups and stay cached.
+(W)     cmp (1|M0) (gt)f1.1 null<1>:ud r248.0<0;1,0>:ud 64:uw {A@1}
+(W&f1.1) jmpi LPanelsCached0
+(W)     send.ugm (1|M0) r32 r59 null:0 a0.1 0x2282F500 {ExBSO,A@1,$10}
+(W)     send.ugm (1|M0) r40 r60 null:0 a0.2 0x2282F500 {ExBSO,A@1,$11}
+(W)     jmpi LPanelsSent0
+LPanelsCached0:
+(W)     send.ugm (1|M0) r32 r59 null:0 a0.1 0x2284F500 {ExBSO,A@1,$10}
 (W)     send.ugm (1|M0) r40 r60 null:0 a0.2 0x2284F500 {ExBSO,A@1,$11}
+LPanelsSent0:
+        sync.nop null {A@1}
 // The activations are the tokens' own FP16 rows, hidden * 2 bytes each. A list entry is token * 8 + slot. Lanes 0..3 of
 // r3, r4, r7, r111 hold the byte offsets of this thread's four rows of tiles 0, 2, 4, 6 and lanes 4..7 those of tiles
 // 1, 3, 5, 7. Rows past the list's end repeat its last entry, as the tiles did. The odd thread of a pair takes rows 4..7.
@@ -950,7 +962,14 @@ LHeaderReady:
 (W)     add (1|M0) r53.6<1>:ud r53.6<0;1,0>:ud r1.4<0;1,0>:ud {I@3}
 (W)     add3 (1|M0) r59.0<1>:d r57.0<0;0>:d r53.6<0;0>:d 256:w {I@1}
 (W)     add3 (1|M0) r60.0<1>:d r58.0<0;0>:d r53.6<0;0>:d 256:w {I@2}
-(W)     send.ugm (1|M0) r32 r59 null:0 a0.1 0x2284F500 {ExBSO,A@2,$10}
+// As at the first panels.
+(W)     cmp (1|M0) (gt)f1.1 null<1>:ud r248.0<0;1,0>:ud 64:uw {A@1}
+(W&f1.1) jmpi LPanelsCached1
+(W)     send.ugm (1|M0) r32 r59 null:0 a0.1 0x2282F500 {ExBSO,A@1,$10}
+(W)     send.ugm (1|M0) r40 r60 null:0 a0.2 0x2282F500 {ExBSO,A@1,$11}
+(W)     jmpi LNoNext
+LPanelsCached1:
+(W)     send.ugm (1|M0) r32 r59 null:0 a0.1 0x2284F500 {ExBSO,A@1,$10}
 (W)     send.ugm (1|M0) r40 r60 null:0 a0.2 0x2284F500 {ExBSO,A@1,$11}
 LNoNext:
         sync.nop null {A@1}

@@ -2,7 +2,8 @@
 
 `moe_iq4xs_joint` reading each entry's activation from the token's own FP16 row, found through the route list. A prompt
 then needs one FP16 copy of its rows (`f16_pack`) where it needed a token/slot tile copy (`moe_tile_f16`, about 2.6 % of
-prompt GPU time). Shipped in `shaders/qwen4/moe/moe_iq4xs_joint_rows` (2026-12-29); `kernel/` here is the same source.
+prompt GPU time). Shipped in `shaders/qwen4/moe/moe_iq4xs_joint_rows` (2026-12-29); since 2026-12-30 it is the variant
+`panels-past-l2-up-to-64` (below), and `shipped-cached-panels` is the first version.
 
 Arguments: those of `moe_iq4xs_joint`, with the rows in place of the tiles and the list (`order`) as argument 9. It
 assumes eight routes a token. The output is the same token/slot tiles.
@@ -45,3 +46,57 @@ and `paired_prefill_bench` passed plain and with `--edges`.
 | pp1024, 3 runs each | 1,006.2 | 1,014.3 | 1,031.9 | +1.7 % |
 | pp2048, 2 runs each | 1,016.0 | 1,024.8 | 1,042.6 | +1.7 % |
 | tg128, 3 runs each | 23.96 | 23.92 | 23.93 | level |
+
+## Weight panels past the L2 for experts of one block (2026-12-30): shipped
+
+Timed with `timing/joint_rows.cpp` (`ROUNDS OLD_DIR NEW_DIR`, from the repository root): a layer with the expert counts of
+real prompts (`studio/moe_q4k_f16/timing/routes.txt`), old and new in turn, and a bit compare. `EVEN=1` gives every
+expert the same count, `EMPTY=1` none. Starting the grid alone takes 15 us of a layer at 64 tokens and 100 us at 1,024.
+
+Where the time went, at 1,024 tokens (4.15 ms):
+
+- With every row offset 0 (`probes/rows-at-one-address`) a layer takes 3.28 ms. The rows lying exactly 4,096 bytes apart
+  is not the reason: 4,160 and 4,224 bytes (`probes/rows-*-apart`) changed nothing.
+- The counters gave about 25 MB more read from memory than the probe, for 4 MB of rows: the 192 MB of weights a layer
+  push the rows out of the 8 MB L2, and each row is read again for the next expert that takes its token.
+
+A group reads an expert's weights once for every 64 entries. An expert with 64 entries or fewer has one group for them,
+so caching them gains nothing: its panel loads now go past the L2 (`0x2282F500`, L1 and L3 uncached). A larger expert's
+panels stay cached (`0x2284F500`), as its other groups read them again. The count is kept in r248, which is free in the
+loop, and a `jmpi` picks the pair of sends; it is the same in both threads of a pair.
+
+| Tokens | 64 | 256 | 512 | 1,024 | 2,048 |
+|---|---:|---:|---:|---:|---:|
+| Real counts, us a layer, before | 2,270 | 2,840 | 3,254 | 4,151 | 6,440 |
+| after | 2,256 | 2,768 | 3,097 | 3,994 | 6,340 |
+| speed | 1.006 | 1.026 | 1.050 | 1.039 | 1.016 |
+
+With 256 experts of equal count (at most 64 entries each) it was 1.07x at 1,024 and 2,048.
+
+The same bits: the timing program's compare at 64 to 2,048 tokens, `ctest` `qwen4_ze_moe_joint`, all 600 tests, and a
+soak in the model (80 rounds each of 300, 1,024 and 2,413 tokens, NVFP4 KV, the logits of the old kernel every time).
+
+`zero bench` (all experts resident, NVFP4 KV), old and new in turn, mean of three runs each:
+
+| | pp512 | pp1024 | pp2048 | tg128 |
+|---|---:|---:|---:|---:|
+| before | 940.5 | 1,033.4 | 1,047.3 | 23.94 |
+| after | 949.1 | 1,041.9 | 1,050.5 | 23.94 |
+
+Variants that lost:
+
+| Variant | Change | Against shipped-cached-panels |
+|---|---|---|
+| `panels-past-l2` | every expert's panels past the L2 | 1.006x at 64, 0.96x at 1,024, 0.91x at 2,048 (1.07x with equal counts) |
+| `rows-prefetch` | prefetch of the next step's row lines into L1, in r48..51 | 0.98x at 1,024 |
+| `rows-l1uc` | row loads L1UC/L3C | 0.98x at 512, 0.94x at 1,024, 0.91x at 2,048 |
+| `rows-l1c` | row loads L1C/L3C | level |
+| `rows-l1stream` | row loads L1S/L3C | level to 512, 0.99x at 2,048 |
+
+| Variant | Change | Against the shipped threshold of 64 |
+|---|---|---|
+| `panels-past-l2-up-to-128` | threshold 128 | 0.97-0.99x from 256 tokens |
+| `panels-past-l2-up-to-256` | threshold 256 | 0.94-0.98x from 256 tokens |
+| `panels-and-headers-past-l2` | the block headers past the L2 too | within 0.4 % |
+
+Not tried: the same for `moe_q4k_f16` and `moe_iq4xs_a16`, which stream weights through the L2 as well.
