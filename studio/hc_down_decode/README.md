@@ -90,3 +90,5 @@ What is left at 256 rows: about 6 us of start and end around the loop, which is 
 
 `asm-check --report` has only reports here, and none led to a change: `indirect` and `edges` are loads a step ahead and predicated
 ones past the last step; the copies into dpas operands had a ceiling of 1.005x from memory; other cache settings were about level.
+
+`gate-row-groups` rerun on a quiet machine (2026-12-29, two runs of 400): 39.3 against 41.6 us, 1.057x at 260 rows.

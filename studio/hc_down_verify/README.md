@@ -49,3 +49,7 @@ Not measured in the model.
 
 `variants/no-findings-weights-l1uc` (built, not shipped): the weight loads uncached in L1, as `hc_down_decode` has them. Same bits,
 0.995-1.014x from memory in two runs. Not timed with the weights in cache, where `hc_down_decode` got its 1.02-1.03x.
+
+Rerun on a quiet machine (2026-12-29, two runs; earlier timings of the day overlapped another benchmark), the committed kernel
+against the one before the day's two changes (`1b7a1be7`): 260 rows 1.08x, 1.10x, 1.15x, 1.20x at 1, 2, 4, 8 tokens; 256 rows
+1.03x, 1.06x, 1.11x, 1.18x. The variant-by-variant figures above were not rerun.

@@ -11,3 +11,17 @@ whose logit it stores a second time with the same value. One compare value chang
 
 The case `same` in three rounds (`a64`, `rows2` and `sg16` too), 544 of 544 tests. Time against the old kernel: 31 us at 1 token and
 43-44 us at 8, no difference. Not soaked in the model.
+
+## The gate's seventeenth group (2026-12-29, nothing changed)
+
+`hc_down` gained from splitting the one group that only had gate rows. This kernel and `moe_route_decode` have the same shape: 16
+groups of experts and a 17th for the shared gate. `probes/gate-group.cpp` times the shipped binaries with 17 groups and with 16
+(no gate), over sixteen router matrices in turn. 17 against 16, two runs of 2000 on a quiet machine:
+
+| Tokens | 1 | 3 | 8 |
+|---|---:|---:|---:|
+| `moe_route_decode` | 0.99-1.00x | 1.06x | 1.00x |
+| `moe_router_decode` | 1.01x | 1.03x | 1.04x |
+
+That ratio is the most a better layout could give, as it still includes the gate's own work. At one token, the decode case, it is
+about 1 %: not worth a new kernel.

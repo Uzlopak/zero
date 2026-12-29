@@ -200,3 +200,12 @@ header is kept in r252..255. 16 lookups are still waited for that soon. Same bit
   sets, and jumped on them in a thread pair (`pairs`). The host never passes width 0.
 
 Same bits at 64 to 2,048 tokens and the same time (0.997-1.002, `timing/threads_in_pairs.cpp`). No gain was expected: both are once per thread.
+
+## `table-copies` in the model (2026-12-29): level, not shipped
+
+The studio's arithmetic gain was tried where the clock is under a power limit. `zero bench` with `ZERO_KERNELS` pointing at a copy of
+`build/ze` with the variant's binary (built on the kernel of 2026-12-28), shipped and variant in turn, 5 repetitions each, NVFP4,
+100 W charger: pp1024 1001 and 1001 t/s shipped against 997 and 998; pp256 733 and 740 against 740 and 740. Not ported.
+
+The model's profile shows fewer GB/s than the studio for this kernel and `moe_q4k_f16`, because the profile counts weights only and
+the studio also counts activations and outputs. That is not a gap by itself.

@@ -13,10 +13,9 @@ this kernel has 256 registers and at most 32 groups run at once, and its time go
 start another step sooner. Gate rows folded into the rank groups are not tried.
 
 Timed again on top of `no-findings` (`variants/gate-row-groups-no-findings`, same bits), every block count from 8 to 120 tokens,
-two runs of 100, beside one run of the old pair. Median of the three at 260 rows: 1.03x at 8 tokens; 0.99-1.01x at 16, 24, 32, 48,
-64, 80, 96 and 112; 0.95-0.97x at 40, 56, 72, 88, 104 and 120, the odd block counts from five on. The 256-row runs, where both send
-the same groups, stayed at 0.98-1.03x. At each of those odd counts 20 groups a block need more rounds of 32 groups than 17 do, but
-so do 10, 12 and 14 blocks (80, 96, 112 tokens), which are about level, so the rounds explain only part.
+two runs of 100 on a quiet machine (earlier runs overlapped another benchmark and are dropped). At 260 rows: 1.02x at 8 tokens,
+1.00x at 16, 24 and 96, 0.96-1.00x at 32 and 48, 0.94-0.98x at all other counts from 40 to 120. The 256-row runs, where both send
+the same groups, stayed at 0.99-1.01x. Rounds of 32 groups explain only part of the pattern.
 
 ## `no-findings` (2026-12-29, shipped)
 
