@@ -41,5 +41,27 @@ int main() {
   test_require(!stride(kIds+kDwords+"(W&f0.0) mov (8|M0) r16.0<1>:ud r9.0<0;1,0>:ud\n"+kSlm),"a predicated write");
   test_require(!stride(kIds+kDwords+"(W) mov (8|M0) r[a0.0]<1>:ud r9.0<0;1,0>:ud\n"+kSlm),"an indirect write");
   test_require(!stride(kIds+kDwords+"(W) send.ugm (1|M0) r16 r10 null:0 0x0 0x0210C580 {$1}\n"+kSlm),"a loaded address");
+  // Sixteen lanes take their addresses from r30 and r31. A gap between the two, where the code shows one, is no progression.
+  const std::string kWideSlm="(W) send.slm (16|M0) null r30 r40:2 0x0 0x04000504 {$5}\n";
+  const std::string kHalf=kIds+"(W) shl (8|M0) r30.0<1>:ud r4.0<1;1,0>:uw 2:uw\n";
+  const std::string kApart=kHalf+"(W) add (8|M0) r31.0<1>:ud r30.0<1;1,0>:ud 128:uw\n";
+  const std::string kTogether=kHalf+"(W) add (8|M0) r31.0<1>:ud r30.0<1;1,0>:ud 32:uw\n";
+  const std::string kBoth="(W) add (8|M0) r30.0<1>:ud r30.0<1;1,0>:ud 64:uw\n(W) add (8|M0) r31.0<1>:ud r31.0<1;1,0>:ud 64:uw\n";
+  const auto next=stride(kTogether+kWideSlm);
+  test_require(next && next->step==4,"two registers, one after the other");
+  test_require(!stride(kApart+kWideSlm),"a gap between two registers");
+  test_require(!stride(kApart+kBoth+kWideSlm),"the gap after both moved");
+  test_require(!stride(kApart+"(W) add (16|M0) r30.0<1>:ud r30.0<1;1,0>:ud r9.0<0;1,0>:ud\n"+kWideSlm),
+      "the gap after one instruction moved both");
+  test_require(!stride(kApart+"(W) mov (16|M0) r34.0<1>:ud r30.0<1;1,0>:ud\n"
+      "(W) send.slm (16|M0) null r34 r40:2 0x0 0x04000504 {$5}\n"),"the gap copied");
+  const auto moved=stride(kTogether+kBoth+kWideSlm);
+  test_require(moved && moved->step==4,"two registers moved by one add each");
+  const auto spread=stride("(W) shl (16|M0) r30.0<1>:ud r1.0<1;1,0>:uw 2:uw\n"+kWideSlm,true);
+  test_require(spread && spread->step==4,"one instruction writes both registers");
+  const auto closed=stride(kApart+"(W) add (8|M0) r31.0<1>:ud r30.0<1;1,0>:ud 32:uw\n"+kWideSlm);
+  test_require(closed && closed->step==4,"the gap written over");
+  const auto ways=stride(kTogether+"(W&f0.0) jmpi L2\n(W) add (8|M0) r31.0<1>:ud r30.0<1;1,0>:ud 128:uw\nL2:\n"+kWideSlm);
+  test_require(ways && ways->step==4,"a gap on one way only proves nothing");
   return 0;
 }

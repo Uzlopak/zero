@@ -59,7 +59,14 @@ Result<AsmOperand> parse_asm_operand(std::string_view text) {
     if (!text.starts_with("r[a0.") || close==text.npos) return failure("indirect operand "+std::string(text));
     auto inside=text.substr(5,close-5);
     ZERO_ASSIGN(sub,number(inside));
-    if (!inside.empty() && inside[0]!=',') return failure("indirect operand "+std::string(text));
+    if (!inside.empty()) {
+      if (inside[0]!=',') return failure("indirect operand "+std::string(text));
+      inside.remove_prefix(1);
+      const bool below=inside.starts_with('-');
+      if (below) inside.remove_prefix(1);
+      ZERO_ASSIGN(bytes,number(inside));
+      operand.offset=below ? -int32_t(bytes) : int32_t(bytes);
+    }
     operand.file=AsmFile::grf;
     operand.indirect=true;
     operand.sub=sub;

@@ -61,6 +61,26 @@ int main() {
   ids.local_ids=true;
   test_require(scan(on_id,ids).size()==1 && scan(on_id,group(16)).empty(),"local ids in r1");
   test_require(scan("(W) mov (1|M0) r9.0<1>:uw r127.0<0;0>:uw\n"+on_id,ids).empty(),"a kernel that loads its ids");
+  // A read through a0 is the same in both threads when the address is and the registers it can reach are.
+  const auto through=[](std::string_view setup, std::string_view read="r[a0.4,32]<0;1,0>:ud") {
+    return std::string(setup)+"(W) mov (1|M0) r8.0<1>:ud "+std::string(read)+"\n"
+        "(W) cmp (1|M0) (eq)f0.0 null<1>:ud r8.0<0;1,0>:ud 0:uw\n(W&f0.0) jmpi LEnd\nnop\nLEnd:\n"+end;
+  };
+  const std::string fixed="(W) mov (1|M0) a0.4<1>:uw 672:uw\n";
+  // The pair's bit is masked out of the address.
+  const std::string paired_address="(W) and (1|M0) r9.0<1>:ud r0.2<0;1,0>:ud 0xE:ud\n(W) shl (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 1:w\n"
+      "(W) add (1|M0) a0.4<1>:uw r9.0<0;1,0>:uw 672:uw\n";
+  const std::string split_address="(W) and (1|M0) r9.0<1>:ud r0.2<0;1,0>:ud 0x1:ud\n(W) shl (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 5:w\n"
+      "(W) add (1|M0) a0.4<1>:uw r9.0<0;1,0>:uw 672:uw\n";
+  test_require(scan(through(fixed)).empty() && scan(through(paired_address)).empty(),"the same registers in both threads");
+  test_require(scan(through(split_address)).size()==1,"an address that differs");
+  test_require(scan(through("(W) mov (1|M0) r22.0<1>:ud r0.2<0;1,0>:ud\n"+fixed)).size()==1,"a register in reach that differs");
+  test_require(scan(through("(W) mov (1|M0) r20.0<1>:ud r0.2<0;1,0>:ud\n"+fixed)).empty(),"a register below the address");
+  test_require(scan(through(fixed+"(W) mov (1|M0) r[a0.4,32]<1>:ud r0.2<0;1,0>:ud\n")).size()==1,"after a differing write through a0");
+  test_require(scan(through(fixed+"(W) mov (1|M0) r[a0.4,32]<1>:ud 0x0:ud\n")).empty(),"after an equal write through a0");
+  test_require(scan(through(fixed+"(W) add (1|M0) a0.4<1>:uw a0.4<0;1,0>:uw 64:uw\n")).empty(),"an address advanced by a constant");
+  test_require(scan(through("(W) mov (1|M0) r40.0<1>:ud r0.2<0;1,0>:ud\n(W) mov (1|M0) a0.4<1>:uw r10.0<0;1,0>:uw\n",
+      "r[a0.4,0]<0;1,0>:ud")).size()==1,"an address of unknown value");
   // A predicated write of an even value stays thread-dependent; a full one clears it.
   test_require(scan(head+"(W) mov (1|M0) r5.0<1>:ud 0x0:ud\n(W) cmp (1|M0) (eq)f0.0 null<1>:ud r5.0<0;1,0>:ud 0:uw\n"
       "(W&f0.0) jmpi LEnd\nnop\nLEnd:\n"+end).empty(),"overwritten");

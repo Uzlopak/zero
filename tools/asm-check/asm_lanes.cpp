@@ -28,7 +28,11 @@ Result<std::vector<std::optional<AsmStride>>> asm_strides(const AsmProgram& prog
     // 64-bit addresses are the low dwords of qwords; narrower ones fill the register.
     const bool fits=message->address_bytes==8 ? lane.kind==AsmLaneKind::pair
         : lane.kind==AsmLaneKind::lanes && lane.bytes==message->address_bytes;
-    if (fits) strides[at]=AsmStride{lane.step,lane.scaled};
+    // More lanes than one register of addresses holds: not where the code shows a gap between the registers.
+    const uint32_t registers=(program.code[at].lanes*message->address_bytes+kRegisterBytes-1)/kRegisterBytes;
+    bool gap=false;
+    for (uint32_t r=address.reg+1;r<address.reg+registers && r<state.registers.size();++r) gap|=state.registers[r].gap;
+    if (fits && !gap) strides[at]=AsmStride{lane.step,lane.scaled};
   }
   return strides;
 }

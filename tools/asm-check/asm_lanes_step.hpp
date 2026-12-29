@@ -12,6 +12,8 @@ struct AsmLane {
   uint8_t bytes=0;
   bool scaled=false;
   int64_t step=0;
+  // The code shows that the progression of the register before does not run on into this one: it added another constant.
+  bool gap=false;
   bool operator==(const AsmLane&) const=default;
 };
 struct AsmLanes { std::array<AsmLane,256> registers{}; };

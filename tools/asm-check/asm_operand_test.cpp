@@ -23,7 +23,9 @@ int main() {
   test_require(op("null:0").file==AsmFile::null && op("null").file==AsmFile::null && op("null<1>:ud").file==AsmFile::null &&
       op("null<1>:ud").region=="1" && op("null<1>:ud").type=="ud" && op("null:0").type=="0","null");
   const auto indirect=op("r[a0.4,32]<1;1,0>:f");
-  test_require(indirect.file==AsmFile::grf && indirect.indirect && indirect.sub==4 && indirect.type=="f","indirect");
+  test_require(indirect.file==AsmFile::grf && indirect.indirect && indirect.sub==4 && indirect.offset==32 && indirect.type=="f",
+      "indirect");
+  test_require(op("r[a0.15,-512]<1;1,0>:ud").offset==-512 && op("r[a0.0]<1>:ud").offset==0,"a negative offset, and none");
   test_require(op("a0.2<1>:uw").file==AsmFile::address && op("a0.2<1>:uw").sub==2,"the address register");
   test_require(op("acc0.0<1>:f").file==AsmFile::acc && op("f1.1").file==AsmFile::flag && op("f1.1<1>:uw").reg==1,"acc and flags");
   test_require(op("0x40:ud").file==AsmFile::immediate && op("-3:w").file==AsmFile::immediate && op("1.0:f").type=="f" &&

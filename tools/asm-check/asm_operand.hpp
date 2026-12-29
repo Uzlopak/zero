@@ -15,6 +15,7 @@ struct AsmOperand {
   std::string_view text;
   bool indirect=false;       // r[a0.n...]: `sub` is n
   uint32_t reg=0, sub=0;     // the subregister counts in elements of the type
+  int32_t offset=0;          // the bytes added to a0 in r[a0.n,offset]
   std::string_view region;   // inside <...>
   std::string_view type;     // after ':'; a send's source has its length there
   char modifier=0;           // '-', '~', 'a' for (abs) or 's' for (sat)

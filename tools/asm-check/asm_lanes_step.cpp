@@ -36,15 +36,50 @@ AsmLaneValue result(const AsmInstruction& in, const std::vector<AsmLaneValue>& v
   if (v.empty() || (base=="sel" && !in.predicate_flag.empty())) return {};
   return {true,false,0,{}};
 }
+
+// The register an instruction reads lane by lane: the one that brings the step, else the first.
+const AsmOperand* walked(const AsmInstruction& in, const std::vector<AsmLaneValue>& v) {
+  const AsmOperand* found=nullptr;
+  for (size_t i=1;i<in.operands.size();++i) {
+    const auto& source=in.operands[i];
+    if (source.file!=AsmFile::grf || source.indirect || source.region=="0;1,0" || source.region=="0") continue;
+    if (v[i-1].step) return &source;
+    if (!found) found=&source;
+  }
+  return found;
+}
+
+// Whether register `r` of those `in` writes from `first` on has a gap before it: `add rN r(N-1) c` with a constant other
+// than what the lanes of a register cover, or what the register it is computed from had.
+bool gap_before(const AsmInstruction& in, const std::vector<AsmLaneValue>& v, const AsmLane& next, uint32_t first,
+    uint32_t r, const AsmLanes& lanes) {
+  const AsmOperand* from=walked(in,v);
+  if (!from || next.kind==AsmLaneKind::unknown) return false;
+  const uint32_t element=next.kind==AsmLaneKind::pair ? 8 : next.bytes;
+  const uint32_t held=from->reg+(r-first)*asm_type_bytes(from->type)/element;
+  if (r==first && in.base=="add" && v.size()==2 && from->reg+1==r && !from->sub && in.lanes*element==kRegisterBytes) {
+    const auto& other=from==&in.operands[1] ? v[1] : v[0];
+    if (other.constant) return *other.constant!=next.step*int64_t(in.lanes);
+  }
+  // In place, and in the further registers of a source that is as long, what was there stays.
+  if (r==first ? held!=r : held==from->reg) return false;
+  return held<lanes.registers.size() && lanes.registers[held].gap;
+}
 }
 
 bool asm_join(AsmLanes& into, const AsmLanes& from) {
   bool changed=false;
-  for (size_t r=0;r<into.registers.size();++r)
-    if (into.registers[r].kind!=AsmLaneKind::unknown && !(into.registers[r]==from.registers[r])) {
-      into.registers[r]={};
-      changed=true;
-    }
+  for (size_t r=0;r<into.registers.size();++r) {
+    AsmLane& held=into.registers[r];
+    if (held.kind==AsmLaneKind::unknown) continue;
+    AsmLane other=from.registers[r];
+    const bool gap=held.gap && other.gap;   // only a gap that every way shows
+    other.gap=held.gap;
+    if (!(held==other)) held={};
+    else if (held.gap!=gap) held.gap=false;
+    else continue;
+    changed=true;
+  }
   return changed;
 }
 
@@ -73,8 +108,15 @@ Status asm_lanes_step(const AsmInstruction& in, AsmLanes& lanes) {
   // One lane, a part of a register from the middle or a predicate: nothing to say about the lanes.
   if (out.known && count>1 && to.sub==0 && in.predicate_flag.empty() && (pair || to.region=="1"))
     next={pair ? AsmLaneKind::pair : AsmLaneKind::lanes,uint8_t(width),out.scaled,out.step};
-  for (uint32_t r=bytes.front()/kRegisterBytes;r<=bytes.back()/kRegisterBytes && r<lanes.registers.size();++r)
-    lanes.registers[r]=next;
+  const uint32_t first=bytes.front()/kRegisterBytes, last=bytes.back()/kRegisterBytes;
+  // A write of new values ends what was known of the register behind them; one in place moves them along.
+  const AsmOperand* from=walked(in,values);
+  if ((!from || from->reg!=first) && last+1<lanes.registers.size()) lanes.registers[last+1].gap=false;
+  for (uint32_t r=first;r<=last && r<lanes.registers.size();++r) {
+    AsmLane written=next;
+    written.gap=gap_before(in,values,next,first,r,lanes);
+    lanes.registers[r]=written;
+  }
   return {};
 }
 }

@@ -69,9 +69,12 @@ PairReason pair_reason(const AsmProgram& program, const PairAnalysis& analysis, 
       for (const auto& effect:analysis.effects[i]) {
         std::vector<uint32_t> dependent;
         std::ranges::copy_if(effect.reads,std::back_inserter(dependent),[&](uint32_t u) { return state[u]; });
-        if (!std::ranges::contains(effect.touched,unit) || (!effect.by_itself && !guarded && dependent.empty())) continue;
+        // A read through a0 that differs is where the chain starts, unless its address says more.
+        const bool read_through=differs_through(effect,state);
+        if (!std::ranges::contains(effect.touched,unit) || (!effect.by_itself && !read_through && !guarded && dependent.empty()))
+          continue;
         lines.insert(in.line);
-        if (effect.by_itself) sources.insert(std::format("line {}",in.line));
+        if (effect.by_itself || (read_through && dependent.empty())) sources.insert(std::format("line {}",in.line));
         for (const uint32_t u:dependent) work.push_back({i,u});
         if (guarded) work.push_back({i,guard});
       }

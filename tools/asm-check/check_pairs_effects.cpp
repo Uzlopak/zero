@@ -41,6 +41,15 @@ std::vector<Effect> send_effects(const AsmInstruction& in) {
   return {effect};
 }
 
+// The operand's reach past its address, if one word of a0 gives the address of every lane (not `<w,h>` regions).
+std::optional<Through> through(const AsmOperand& o, uint32_t lanes, bool destination) {
+  if (o.region.find(',')!=o.region.npos && o.region.find(';')==o.region.npos) return {};
+  const auto elements=asm_region_elements(o.region.empty() ? std::string_view("1") : o.region,lanes,destination);
+  if (!elements || elements->empty()) return {};
+  const uint32_t size=asm_type_bytes(o.type), most=std::ranges::max(*elements);
+  return Through{o.sub,o.offset,o.offset+int32_t((most+1)*size)};
+}
+
 Result<std::vector<Effect>> dpas_effects(const AsmInstruction& in) {
   const size_t cross=in.opcode.find('x');
   if (cross==in.opcode.npos || in.operands.size()!=4 || in.operands[0].file!=AsmFile::grf) return failure("dpas not understood");
@@ -52,6 +61,18 @@ Result<std::vector<Effect>> dpas_effects(const AsmInstruction& in) {
   effect.touched=effect.full=asm_whole(in.operands[0].reg,rows);
   return std::vector<Effect>{effect};
 }
+}
+
+bool differs_through(const Effect& effect, const ThreadUnits& state) {
+  if (!effect.from.empty() && state.stored) return true;
+  return std::ranges::any_of(effect.from,[&](const Through& at) {
+    // From the least address the word can hold to the most.
+    const int32_t least=int32_t(state.floor[at.word]), most=int32_t(state.ones[kUnitAddress+at.word]&0xFFFF);
+    const uint32_t first=uint32_t(std::max(least+at.first,0))/4;
+    const uint32_t end=std::min(uint32_t(std::max(most+at.end,0)+3)/4,kUnitFlag);
+    for (uint32_t unit=first;unit<end;++unit) if (state[unit]) return true;
+    return false;
+  });
 }
 
 Result<std::vector<Effect>> thread_effects(const AsmInstruction& in) {
@@ -79,7 +100,13 @@ Result<std::vector<Effect>> thread_effects(const AsmInstruction& in) {
   Effect base;
   for (size_t i=1;i<in.operands.size();++i) {
     const auto& o=in.operands[i];
-    if (o.indirect || o.text.starts_with("sr0") || o.text.starts_with("tm0") || o.text.starts_with("msg")) {
+    if (o.indirect) {
+      const auto at=through(o,lanes,false);
+      if (at && o.sub<16) { base.from.push_back(*at); base.reads.push_back(kUnitAddress+o.sub); }
+      else base.by_itself=true;
+      continue;
+    }
+    if (o.text.starts_with("sr0") || o.text.starts_with("tm0") || o.text.starts_with("msg")) {
       base.by_itself=true;
       continue;
     }
@@ -88,9 +115,15 @@ Result<std::vector<Effect>> thread_effects(const AsmInstruction& in) {
   }
   if (in.base=="mach" || in.base=="mac") base.reads.push_back(kUnitAcc);
   const auto write=[&](const AsmUnits& units) {
-    effects.push_back({units.touched,units.full,base.reads,base.by_itself});
+    effects.push_back({units.touched,units.full,base.reads,base.by_itself,base.from});
   };
   if (destination.file!=AsmFile::null && !destination.indirect) { ZERO_ASSIGN(units,asm_units(destination,lanes,true)); write(units); }
+  if (destination.indirect) {
+    Effect stored{{},{},base.reads,base.by_itself,base.from,true};
+    if (destination.sub<16) stored.reads.push_back(kUnitAddress+destination.sub);
+    else stored.by_itself=true;
+    effects.push_back(std::move(stored));
+  }
   if (flag) write({{flag},{flag}});
   if (carries || in.base=="mul") write({{kUnitAcc},{kUnitAcc}});
   return effects;
@@ -100,16 +133,21 @@ void thread_step(const AsmInstruction& in, const std::vector<Effect>& effects, T
   if (thread_values(in,state)) return;
   const bool guarded=!in.predicate_flag.empty() &&
       state[asm_flag_unit(uint32_t(in.predicate_flag[1]-'0'),uint32_t(in.predicate_flag[3]-'0'))];
+  const auto differs=[&](uint32_t u) { return state[u]; };
   std::vector<bool> dependent(effects.size());
   for (size_t i=0;i<effects.size();++i)
-    dependent[i]=effects[i].by_itself || guarded || std::ranges::any_of(effects[i].reads,[&](uint32_t u) { return state[u]; });
+    dependent[i]=effects[i].by_itself || guarded || std::ranges::any_of(effects[i].reads,differs) ||
+        differs_through(effects[i],state);
   for (size_t i=0;i<effects.size();++i) {
+    if (effects[i].stores && dependent[i]) state.stored=true;
     if (dependent[i]) for (const uint32_t u:effects[i].touched) state.taint(u);
     else {
       // What is written is the same in both threads but of unknown value; a part left standing keeps its own.
       if (in.predicate_flag.empty()) for (const uint32_t u:effects[i].full) state.differs[u]=0;
       for (const uint32_t u:effects[i].touched) state.ones[u]=~0u;
     }
+    for (const uint32_t u:effects[i].touched)
+      if (u>=kUnitAddress && u<kUnitAddress+16) state.floor[u-kUnitAddress]=0;
   }
 }
 }

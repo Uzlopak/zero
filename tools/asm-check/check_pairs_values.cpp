@@ -69,6 +69,20 @@ std::optional<Bits> read(const ThreadUnits& state, const AsmOperand& o, uint32_t
   return bits;
 }
 
+// The least a word of a0 holds after `in`: known after a mov of a constant, and after adding one to a value that cannot
+// wrap with it; else 0.
+uint32_t least(const AsmInstruction& in, const ThreadUnits& state, uint32_t lanes) {
+  const auto& last=in.operands.back();
+  const auto constant=last.file==AsmFile::immediate ? immediate(last,0) : std::nullopt;
+  if (!constant || *constant>0xFFFF) return 0;
+  if (in.base=="mov" && in.operands.size()==2) return *constant;
+  if (in.base!="add" || in.operands.size()!=3) return 0;
+  const auto& added=in.operands[1];
+  const auto most=read(state,added,lanes,0);
+  if (!most || added.modifier || uint64_t(most->ones)+*constant>0xFFFF) return 0;
+  return *constant+(added.file==AsmFile::address && added.sub<state.floor.size() ? state.floor[added.sub] : 0);
+}
+
 struct Write { uint32_t unit, shift, mask; Bits bits; };
 void apply(ThreadUnits& state, const Write& w, bool merge) {
   const uint32_t field=w.mask<<w.shift;
@@ -121,9 +135,13 @@ bool thread_values(const AsmInstruction& in, ThreadUnits& state) {
   const bool predicated=!in.predicate_flag.empty();
   // Under a flag that differs, one thread writes and the other does not.
   const bool split=predicated && state[flag_unit(in.predicate_flag,1)];
+  const uint32_t floor=destination.file==AsmFile::address ? least(in,state,lanes) : 0;
   for (auto w:writes) {
     if (split) w.bits={~0u,~0u};
     apply(state,w,predicated);
+    if (destination.file!=AsmFile::address) continue;
+    auto& word=state.floor[w.unit-kUnitAddress];
+    word=predicated ? std::min(word,floor) : floor;
   }
   const auto set_flag=[&](uint32_t unit) {
     const bool differs=flag_differs || split || (predicated && state[unit]);
