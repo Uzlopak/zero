@@ -51,52 +51,117 @@ L408:
 (W)     mov (1|M0) r6.0<1>:ud 256:ud
 (W)     shl (1|M0) r4.0<1>:ud r43.0<0;1,0>:ud 1:w
 (W)     shl (1|M0) r5.0<1>:ud r44.0<0;1,0>:ud 1:w
-Lhigh:
+// Sums in acc0-acc3 (row0 lanes 0-7, 8-15, row1 likewise), BF16 weights read by the mad, and the next tile's
+// loads in flight while a tile is summed: tile A is x r8-23 and w r64-71, r96-103; tile B x r26-41, w r48-63.
+(W)     mov (8|M0) acc0.0<1>:f 0.0:f {A@1}
+(W)     mov (8|M0) acc1.0<1>:f 0.0:f
+(W)     mov (8|M0) acc2.0<1>:f 0.0:f
+(W)     mov (8|M0) acc3.0<1>:f 0.0:f
 (W)     send.ugm (1|M0) r8 r3 null:0 a0.2 0x2280F500 {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.2]
 (W)     send.ugm (1|M0) r16 r6 null:0 a0.2 0x2280F500 {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.2]
-(W)     send.ugm (1|M0) r64 r4 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
-(W)     send.ugm (1|M0) r72 r5 null:0 a0.0 0x2280F500 {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
-(W)     cmp (16|M0) (lt)f0.0 null<1>:ud r25.2<0;1,0>:ud r1.6<0;1,0>:ud
-(W)     add (1|M0) r25.2<1>:ud r25.2<0;1,0>:ud 128:uw {I@1}
+(W)     send.ugm (1|M0) r64 r4 null:0 a0.0 0x2284F500 {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0) r96 r5 null:0 a0.0 0x2284F500 {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
 (W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud 512:uw {$1.src}
+(W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 512:uw {$2.src}
 (W)     add (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud 256:uw {$3.src}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud 256:uw {$4.src}
+// r25.2 counts the columns whose loads are issued. Issue B if a tile follows A, then sum A.
+Lhigh:
+(W)     cmp (16|M0) (lt)f0.0 null<1>:ud r25.2<0;1,0>:ud r1.6<0;1,0>:ud {I@1}
+(W&f0.0) send.ugm (1|M0) r26 r3 null:0 a0.2 0x2280F500 {ExBSO,A@1,$5} // load.ugm.d32x64t.a32.bss[a0.2]
+(W&f0.0) send.ugm (1|M0) r34 r6 null:0 a0.2 0x2280F500 {ExBSO,A@1,$6} // load.ugm.d32x64t.a32.bss[a0.2]
+(W&f0.0) send.ugm (1|M0) r48 r4 null:0 a0.0 0x2284F500 {ExBSO,A@1,$7} // load.ugm.d32x64t.a32.bss[a0.0]
+(W&f0.0) send.ugm (1|M0) r56 r5 null:0 a0.0 0x2284F500 {ExBSO,A@1,$8} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud 512:uw {$5.src}
+(W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 512:uw {$6.src}
+(W)     add (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud 256:uw {$7.src}
+(W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud 256:uw {$8.src}
+        sync.allwr ($1,$2,$3,$4)
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r64.0<1;0>:bf r8.0<1>:f {F@1}
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r64.8<1;0>:bf r9.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r96.0<1;0>:bf r8.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r96.8<1;0>:bf r9.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r65.0<1;0>:bf r10.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r65.8<1;0>:bf r11.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r97.0<1;0>:bf r10.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r97.8<1;0>:bf r11.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r66.0<1;0>:bf r12.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r66.8<1;0>:bf r13.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r98.0<1;0>:bf r12.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r98.8<1;0>:bf r13.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r67.0<1;0>:bf r14.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r67.8<1;0>:bf r15.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r99.0<1;0>:bf r14.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r99.8<1;0>:bf r15.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r68.0<1;0>:bf r16.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r68.8<1;0>:bf r17.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r100.0<1;0>:bf r16.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r100.8<1;0>:bf r17.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r69.0<1;0>:bf r18.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r69.8<1;0>:bf r19.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r101.0<1;0>:bf r18.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r101.8<1;0>:bf r19.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r70.0<1;0>:bf r20.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r70.8<1;0>:bf r21.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r102.0<1;0>:bf r20.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r102.8<1;0>:bf r21.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r71.0<1;0>:bf r22.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r71.8<1;0>:bf r23.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r103.0<1;0>:bf r22.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r103.8<1;0>:bf r23.0<1>:f
+(W&~f0.0) jmpi Lsums
+// B holds the next tile. Issue A's loads if a tile follows B, then sum B.
+(W)     add (1|M0) r25.2<1>:ud r25.2<0;1,0>:ud 128:uw
+(W)     cmp (16|M0) (lt)f0.0 null<1>:ud r25.2<0;1,0>:ud r1.6<0;1,0>:ud {I@1}
+(W&f0.0) send.ugm (1|M0) r8 r3 null:0 a0.2 0x2280F500 {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.2]
+(W&f0.0) send.ugm (1|M0) r16 r6 null:0 a0.2 0x2280F500 {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.2]
+(W&f0.0) send.ugm (1|M0) r64 r4 null:0 a0.0 0x2284F500 {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W&f0.0) send.ugm (1|M0) r96 r5 null:0 a0.0 0x2284F500 {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud 512:uw {$1.src}
 (W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 512:uw {$2.src}
-// Reconstruct the original FP32 bits before each multiply-add.
-(W)     shl (16|M0) r26.0<1>:ud r64.0<1;1,0>:uw 16:ud {$3.dst}
-(W)     shl (16|M0) r46.0<1>:ud r72.0<1;1,0>:uw 16:ud {$4.dst}
-(W)     shl (16|M0) r28.0<1>:ud r65.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r48.0<1>:ud r73.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r30.0<1>:ud r66.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r50.0<1>:ud r74.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r32.0<1>:ud r67.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r52.0<1>:ud r75.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r34.0<1>:ud r68.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r54.0<1>:ud r76.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r36.0<1>:ud r69.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r56.0<1>:ud r77.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r38.0<1>:ud r70.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r58.0<1>:ud r78.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r40.0<1>:ud r71.0<1;1,0>:uw 16:ud
-(W)     shl (16|M0) r60.0<1>:ud r79.0<1;1,0>:uw 16:ud
-(W)     sync.nop null {I@1}
-(W)     mad (16|M0) acc0.0<1>:f r94.0<1;0>:f r8.0<1;0>:f r26.0<1>:f {$1.dst}
-(W)     mad (16|M0) acc2.0<1>:f r92.0<1;0>:f r8.0<1;0>:f r46.0<1>:f
-(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r10.0<1;0>:f r28.0<1>:f
-(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r10.0<1;0>:f r48.0<1>:f
-(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r12.0<1;0>:f r30.0<1>:f
-(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r12.0<1;0>:f r50.0<1>:f
-(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r14.0<1;0>:f r32.0<1>:f
-(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r14.0<1;0>:f r52.0<1>:f
-(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r16.0<1;0>:f r34.0<1>:f {$2.dst}
-(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r16.0<1;0>:f r54.0<1>:f
-(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r18.0<1;0>:f r36.0<1>:f
-(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r18.0<1;0>:f r56.0<1>:f
-(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r20.0<1;0>:f r38.0<1>:f
-(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r20.0<1;0>:f r58.0<1>:f
-(W)     mad (16|M0) r94.0<1>:f acc0.0<1;0>:f r22.0<1;0>:f r40.0<1>:f
-(W)     mad (16|M0) r92.0<1>:f acc2.0<1;0>:f r22.0<1;0>:f r60.0<1>:f
-(W&f0.0) jmpi Lhigh
+(W)     add (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud 256:uw {$3.src}
+(W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud 256:uw {$4.src}
+        sync.allwr ($5,$6,$7,$8)
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r48.0<1;0>:bf r26.0<1>:f {F@1}
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r48.8<1;0>:bf r27.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r56.0<1;0>:bf r26.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r56.8<1;0>:bf r27.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r49.0<1;0>:bf r28.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r49.8<1;0>:bf r29.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r57.0<1;0>:bf r28.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r57.8<1;0>:bf r29.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r50.0<1;0>:bf r30.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r50.8<1;0>:bf r31.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r58.0<1;0>:bf r30.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r58.8<1;0>:bf r31.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r51.0<1;0>:bf r32.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r51.8<1;0>:bf r33.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r59.0<1;0>:bf r32.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r59.8<1;0>:bf r33.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r52.0<1;0>:bf r34.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r52.8<1;0>:bf r35.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r60.0<1;0>:bf r34.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r60.8<1;0>:bf r35.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r53.0<1;0>:bf r36.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r53.8<1;0>:bf r37.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r61.0<1;0>:bf r36.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r61.8<1;0>:bf r37.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r54.0<1;0>:bf r38.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r54.8<1;0>:bf r39.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r62.0<1;0>:bf r38.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r62.8<1;0>:bf r39.0<1>:f
+(W)     mad (8|M0) acc0.0<1>:f acc0.0<1;0>:f r55.0<1;0>:bf r40.0<1>:f
+(W)     mad (8|M0) acc1.0<1>:f acc1.0<1;0>:f r55.8<1;0>:bf r41.0<1>:f
+(W)     mad (8|M0) acc2.0<1>:f acc2.0<1;0>:f r63.0<1;0>:bf r40.0<1>:f
+(W)     mad (8|M0) acc3.0<1>:f acc3.0<1;0>:f r63.8<1;0>:bf r41.0<1>:f
+(W&~f0.0) jmpi Lsums
+(W)     add (1|M0) r25.2<1>:ud r25.2<0;1,0>:ud 128:uw
+(W)     jmpi Lhigh
+Lsums:
+(W)     mov (8|M0) r94.0<1>:f acc0.0<1;1,0>:f {F@1}
+(W)     mov (8|M0) r95.0<1>:f acc1.0<1;1,0>:f
+(W)     mov (8|M0) r92.0<1>:f acc2.0<1;1,0>:f
+(W)     mov (8|M0) r93.0<1>:f acc3.0<1;1,0>:f
 (W)     jmpi L1576
 L464:
 (W)     mov (1|M0)               a0.2<1>:ud    r2.0<0;1,0>:d                    {A@1}
