@@ -6,6 +6,7 @@
 #include "ze/batch.hpp"
 #include "ze/boundary.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -51,11 +52,13 @@ Result<ZeArg> argument(const Buffers& buffers, const std::string& text) {
   return ZeArg::u32(word);
 }
 
-// The chain with `choices[i]` as stage i.
+// The chain with `choices[i]` as stage i, `calls` times.
 Result<ZeBatch> record(ZeContext& ze, const StudioCase& spec, const Buffers& buffers,
-                       const std::vector<const Choice*>& choices) {
-  ZERO_ASSIGN(batch,ZeBatch::create(ze,uint32_t(spec.stages.size())));
-  for (size_t s=0;s<spec.stages.size();++s) {
+                       const std::vector<const Choice*>& choices, uint32_t calls=1) {
+  if (calls>UINT32_MAX/spec.stages.size()) return failure("studio: too many calls for one list");
+  ZERO_ASSIGN(batch,ZeBatch::create(ze,uint32_t(spec.stages.size())*calls));
+  for (size_t i=0;i<spec.stages.size()*calls;++i) {
+    const size_t s=i%spec.stages.size();
     const auto& stage=spec.stages[s];
     std::vector<ZeArg> a;
     const Choice& c=*choices[s];
@@ -271,6 +274,10 @@ Result<std::vector<StudioResult>> run_studio_case(const StudioCase& spec, const 
         mark.passed=mark.passed && mark.boundary.empty();
       }
       if (i==0) { shipped_ok=mark.passed; shipped_mark=mark; }
+      if (options.repeat && options.plain) {
+        ZERO_ASSIGN(repeated,record(*ze,spec,buffers,chain,options.plain));
+        batch=std::move(repeated);
+      }
       batches.push_back(std::move(batch));
     } else {  // the later shipped stages ran in the first one's chain
       mark=shipped_mark;
@@ -294,13 +301,21 @@ Result<std::vector<StudioResult>> run_studio_case(const StudioCase& spec, const 
     for (size_t k=0;k<count;++k) {
       const size_t b=(k+round)%count;
       ZERO_CHECK(restore(*ze,spec,buffers,inputs));  // outside the timed dispatch
-      ZERO_CHECK(batches[b].run(true));
+      const auto started=std::chrono::steady_clock::now();
+      ZERO_CHECK(batches[b].run(!options.plain));
+      const std::chrono::duration<double,std::milli> took=std::chrono::steady_clock::now()-started;
       if (round<kWarmup) continue;
-      ZERO_ASSIGN(times,batches[b].timings());
-      ZERO_ASSIGN(counted,batches[b].counters());
+      ZeBatch::Times times;
+      std::vector<DispatchCounters> counted;
+      if (!options.plain) {
+        ZERO_ASSIGN(measured,batches[b].timings());
+        ZERO_ASSIGN(read,batches[b].counters());
+        times=std::move(measured);
+        counted=std::move(read);
+      }
       const auto keep=[&](size_t result, size_t stage) {
-        results[result].ms.push_back(times.dispatch_ms[stage]);
-        if (ze->metrics()) results[result].counters.push_back(counted[stage]);
+        results[result].ms.push_back(options.plain?took.count()/options.plain:times.dispatch_ms[stage]);
+        if (!options.plain && ze->metrics()) results[result].counters.push_back(counted[stage]);
       };
       if (b==0) for (size_t s=0;s<stages;++s) keep(s,s);
       else keep(stages+b-1,choices[stages+b-1].stage);

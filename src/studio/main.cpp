@@ -1,5 +1,5 @@
 // Runs a studio case: checks each variant's output against the shipped kernel and, with --repeat, times them.
-// usage: ze_studio CASE.yaml [--kernels DIR] [--variants DIR] [--repeat N] [--boundary 1] [--results FILE] [--label TEXT]
+// usage: ze_studio CASE.yaml [--kernels DIR] [--variants DIR] [--repeat N] [--plain CALLS] [--boundary 1] [--results FILE] [--label TEXT]
 #include "core/file_read.hpp"
 #include "studio/report.hpp"
 #include "studio/run.hpp"
@@ -9,7 +9,7 @@
 namespace zero {
 namespace {
 Status studio(int argc, char** argv) {
-  if (argc<2) return failure("usage: ze_studio CASE.yaml [--kernels DIR] [--variants DIR] [--repeat N] [--boundary 1] [--results FILE] [--label TEXT]");
+  if (argc<2) return failure("usage: ze_studio CASE.yaml [--kernels DIR] [--variants DIR] [--repeat N] [--plain CALLS] [--boundary 1] [--results FILE] [--label TEXT]");
   StudioOptions options;
   std::string results_path, label;
   for (int i=2;i<argc;i+=2) {
@@ -21,6 +21,7 @@ Status studio(int argc, char** argv) {
     else if (flag=="--label") label=argv[i+1];
     else if (flag=="--boundary") options.boundary=std::string_view(argv[i+1])!="0";
     else if (flag=="--repeat") { ZERO_ASSIGN(n,parse_number<uint32_t>(argv[i+1],"--repeat")); options.repeat=n; }
+    else if (flag=="--plain") { ZERO_ASSIGN(n,parse_number<uint32_t>(argv[i+1],"--plain")); options.plain=n; }
     else return failure("unknown option "+std::string(flag));
   }
   std::ifstream file(argv[1]);

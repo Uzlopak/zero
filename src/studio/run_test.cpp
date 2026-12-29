@@ -37,6 +37,11 @@ outputs: [c]
 )"));
   const auto timed=test_value(run_studio_case(spec,{argv[1],work.string(),false,2}));
   for (const auto& r:timed) test_require(r.ms.size()==2,"one time a repeat for "+r.variant);
+  // The same on the plain list: outputs are still checked, and each time is one call's share of 5 calls.
+  const auto plain=test_value(run_studio_case(spec,{argv[1],work.string(),false,2,5}));
+  for (const auto& r:plain)
+    test_require(r.passed==(r.variant!="half") && r.ms.size()==2 && r.ms[0]>0 && r.counters.empty(),
+                 "a plain-list time a repeat for "+r.variant);
   // A kernel used by two stages reports under two names, so each stage is compared with its own shipped row.
   const auto twice=test_value(parse_studio_case(R"(name: twice
 buffers:

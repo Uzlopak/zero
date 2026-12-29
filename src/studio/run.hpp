@@ -14,6 +14,9 @@ struct StudioOptions {
   std::string variants="build/studio"; // <variants>/<kernel>/<variant>/<kernel>.bin
   bool boundary=false;                 // only the shipped kernels, and again with their buffers across a 4 GiB address boundary
   uint32_t repeat=0;                   // 0: only check outputs, time nothing
+  // N: time each chain N times back to back in the engine's plain list, by the host clock, instead of the timed
+  // list, whose events write the GPU's caches back. A time is then the whole chain's per call, for every stage of it.
+  uint32_t plain=0;
 };
 struct StudioResult {
   std::string kernel, variant;

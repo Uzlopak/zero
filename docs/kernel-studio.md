@@ -14,6 +14,11 @@ build/ze_studio studio/add/bench/1g.yaml --repeat 20 --results studio/add/result
 A variant is a folder `studio/<kernel>/variants/<variant>/` holding an `ocloc disasm` dump; its
 `.text.<kernel>.asm` is the source. A different launch size goes in the case file.
 
+`--repeat` times each dispatch by its own events, which write the GPU's caches back, so data that fits the L2 comes from memory
+every time: 3-5x too slow there, and variants can rank wrongly. Add `--plain CALLS` to time the engine's kind of list instead,
+each chain CALLS times back to back, by the host clock. A time is then the whole chain's per call, for every stage of it, and a
+kernel that writes its own input keeps adding to it between those calls.
+
 **Tests.** A case names a CPU reference that states what the kernel computes
 (`studio/<kernel>/reference/`). The shipped kernel and every variant must match it bit for bit.
 `ctest -R ze_studio_case` runs every `studio/<kernel>/tests/*.yaml`: small, extreme values, guard tail.
