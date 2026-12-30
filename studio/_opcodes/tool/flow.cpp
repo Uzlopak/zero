@@ -47,6 +47,20 @@ Family wait_jump() {
   probe.thread_bytes=512;
   return probe;
 }
+
+// A flag written by `cmp` and read as a register. Each slot counts, over 1,000 rounds whose flag value changes every round,
+// the rounds in which the read did not give this round's value. 0: the read is right.
+Family flag_read() {
+  const Lane none=[](uint32_t) { return 0u; };
+  std::vector<Probe> probes;
+  uint32_t slot=0;
+  for (const char* name:{"no wait","A@1","I@1","sync.nop","1 between","2 between","4 between","6 between","10 between",
+                         "float cmp","cmp of 1 lane","cmp of 16 lanes","predicate","or after cmp","or 4 behind","or, I@1"})
+    probes.push_back(lane(name,slot++,none));
+  Family probe=family("flag_read",std::move(probes));
+  probe.thread_bytes=512;
+  return probe;
+}
 }
 
 std::vector<Family> flow_families() {
@@ -89,6 +103,7 @@ std::vector<Family> flow_families() {
       lane("jmpi, false",1,[](uint32_t) { return 101u; }),
       lane("jmpi, back",2,[](uint32_t) { return 5u; })}),
     wait_jump(),
+    flag_read(),
   };
 }
 }

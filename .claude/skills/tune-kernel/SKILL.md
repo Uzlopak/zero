@@ -540,6 +540,7 @@ Beyond the pitfalls in the docs:
 - A flag read as a register can be stale: after `cmp (lt)f1.0`, `cmp (eq)f1.1` and `(f1.1) cmp (lt)f1.1`, the instruction
   `or f1.0 f1.0 f1.1` read bit 0 of `f1.0` from before the first `cmp`, despite `{A@1}` (`expert_pool_plan`, 2026-12-26). It failed the
   same way every run only in the cases with that bit set before. Take minima with `sel`, or let the `cmp` write its mask into a register.
+  `ze_opcodes flag_read` did not bring it back on one thread (2026-12-30), the two-flag `or` included: that does not show it safe.
 - A predicated instruction reads one flag bit a lane: after `cmp (1|M0)`, a `(W&f0.0) mov (2|M0)` takes its second lane from a stale bit. Give the
   `cmp` the lanes of what it guards. Every result was wrong (`moe_iq4xs_joint_rows`, 2026-12-30). The `flags` rule of `asm-check` warns about it
   since; it stays silent where some way to the read never writes the flag, so it is not proof.

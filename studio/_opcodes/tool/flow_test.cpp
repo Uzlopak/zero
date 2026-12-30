@@ -8,9 +8,10 @@ int main() {
   using namespace zero::opcodes;
   using zero::test_require;
   const std::vector<Family> families=flow_families();
-  const std::array<const char*,13> names{"flow_nop","flow_sendc","flow_if","flow_loop","flow_goto","flow_call","flow_halt",
-                                         "flow_calla","flow_brd","flow_sync_host","flow_movi","flow_jmpi","wait_jump"};
-  test_require(families.size()==names.size(),"thirteen kernels");
+  const std::array<const char*,14> names{"flow_nop","flow_sendc","flow_if","flow_loop","flow_goto","flow_call","flow_halt",
+                                         "flow_calla","flow_brd","flow_sync_host","flow_movi","flow_jmpi","wait_jump",
+                                         "flag_read"};
+  test_require(families.size()==names.size(),"fourteen kernels");
   for (size_t i=0;i<names.size();++i)
     test_require(families[i].name==names[i] && families[i].on_request && !families[i].probes.empty(),names[i]);
   const auto at=[&](const std::string& family, size_t probe, size_t lane) {
@@ -40,5 +41,7 @@ int main() {
       at("wait_jump",2,3)==0x48F3E580u,"read behind the last round's write");
   for (size_t between=8;between<16;++between)
     test_require(at("wait_jump",between,3)==500500,"a control without a jump");
+  for (size_t slot=0;slot<16;++slot)
+    test_require(at("flag_read",slot,3)==0,"no round may read a stale flag");
   test_require(at("flow_brd",0,2)==1 && at("flow_brd",1,2)==101 && at("flow_brd",2,1)==1 && at("flow_brd",2,2)==101,"branches");
 }

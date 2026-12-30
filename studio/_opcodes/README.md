@@ -130,6 +130,10 @@ once. All run only when named. 2026-12-26:
 | `flow_brd` and variants | `brd`, `brc` | right when all lanes or none take it. Mixed lanes: `brd` moves the taking lanes and turns the others off; `brc` turns the taking lanes off and runs on with the others. A `join` behind it brought none back |
 | `flow_sync_host` | `sync.host` | hangs the GPU |
 | `wait_jump` | a write and its read with no wait, 1,000 rounds, behind a taken jump or behind 0 to 10 other instructions | 2026-12-28, five runs: right behind a taken `jmpi` (back, forward; `:d`, `:f`, `:f` to `:d`), `while` and `goto`; stale with 0 to 4 instructions and no jump between, right with 5, 6, 8 and 10 |
+| `flag_read`, `/read-before-cmp` | a flag written by `cmp`, read as a register: 1,000 rounds whose value changes every round, one thread | 2026-12-30: right in all 16 slots: `mov` back to back and behind 1, 2, 4, 6 and 10 instructions, with `A@1`, `I@1`, `sync.nop`, after a `:f` `cmp` and `cmp` of 1, 8, 16 lanes, and `expert_pool_plan`'s sequence with its `or` of two flags. The control reads before the `cmp` and counts 999 wrong rounds. Three runs, no reset |
+
+The stale flag read of `expert_pool_plan` (2026-12-26) did not come back in `flag_read`. That is one thread with the GPU to itself,
+so it does not show the read to be safe: `asm-check` (`forms`) still refuses an instruction that combines two flags.
 
 `wait_jump`'s slots without a jump say `WRONG` on purpose: the stale value is the result. So it shows 10 of 16 as expected. It is
 one kernel alone on the GPU; the distance-8 errors of the split Q5_K kernels appeared only with other kernels beside them
