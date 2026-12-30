@@ -61,9 +61,10 @@ buffer of floats only that holds denormals says `as: f32`.
   the carry reaches neither `acc0.0` nor `acc0.2`. The address is then right until its buffer crosses a 4 GiB boundary, which depends on where the
   driver places it. `ple_gate`, `hc_norm`, `gdn`, `gdn_decode` and `gdn_replay` had this until 2026-12-24.
   The `carry` rule of `build/asm-check` finds both mistakes.
-- For renaming registers by hand: `build/asm-check --map FIRST-LAST PATH` shows which registers are free on those lines, and
+- For renaming registers by hand: `build/asm-check --map FIRST-LAST PATH` shows which registers are free on those lines (one that
+  an access through `a0` may reach is marked `a` and listed with the lines of those accesses, not among the free), and
   `build/asm-check --renamed BEFORE PATH` that a renamed copy gives every source the value it had (only registers, FP32
-  accumulators among them, and plain `mov`s may differ; waits are not compared).
+  accumulators among them, and plain `mov`s may differ; waits are not compared, and `a0` is not followed).
 - `build/asm-check PATH...` (a kernel folder or `.asm` files, the `.ze_info` beside each) checks the assembly without the GPU; the
   `ze_asm_check` test runs it on every shipped kernel. `--view` shows the findings in the files, `--only RULE` picks rules:
   `forms` (instructions that hang or compute wrong values), `waits` (registers, flags and accumulators used up to 11 instructions

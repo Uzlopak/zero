@@ -476,9 +476,10 @@ Beyond the pitfalls in the docs:
   checks all passed.
 - Renaming registers by hand (bank findings, loading ahead) has two helpers that need no GPU:
   - Before: `build/asm-check --map FIRST-LAST PATH` shows what each register does on those lines and which are free, with their bank. Free
-    means no value to keep, no message still reading it and no load still to write it. **It does not see registers read through `a0`:** list the
-    kernel's `a0` ranges before taking a "free" one. A rename into such a range gave wrong output twice (`hc_up_mix_batch16`,
-    `attn_qsa_prefill_nvfp4`, 2026-12-29).
+    means no value to keep, no message still reading it, no load still to write it and no access through `a0` that reaches it.
+    A register marked `a` is named by no line there, but an `a0` access may read or write it: the map lists those lines by the registers
+    they reach. Most ranges have a start and no end (a loop steps `a0`, or a load or the payload builds it), so read them before taking one.
+    Two renames into such a register gave wrong output (`hc_up_mix_batch16`, `attn_qsa_prefill_nvfp4`, 2026-12-29).
   - After: `build/asm-check --renamed BEFORE PATH` shows that every message, jump and other effect still gets the values it got. A value is the
     expression that made it, so registers, plain `mov`s, the order of independent lines and the number of lines may differ, and code that
     computes a value nothing reads is not compared. Another opcode, type or region is another value, but:
@@ -486,7 +487,7 @@ Beyond the pitfalls in the docs:
       (of two NaNs `sel` keeps the second);
     - `(f) sel a b` is `mov b` then `(f) mov a`.
     Messages and jumps must be the same ones in the same order, else it refuses. It follows each lane through `goto`, and `(W)` writes that run
-    while a lane waits. It does not follow registers named through `a0`, or `(W)` reads of lanes that are off.
+    while a lane waits. Unlike `--map`, it does not follow registers named through `a0`, or `(W)` reads of lanes that are off.
   - Then run `build/asm-check PATH`: it compares no waits, and new names need new ones.
   - No rule checks a flag read as a register (`mov r73.0:uw f0.0`): `waits` leaves it out on purpose, as Intel's compiler tracks only general
     registers there. After reordering by hand, find each such read and keep it behind its `cmp` with a wait that reaches that `cmp`.

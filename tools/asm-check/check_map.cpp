@@ -1,4 +1,5 @@
 #include "check_map.hpp"
+#include "asm_a0.hpp"
 #include "asm_cfg.hpp"
 #include "asm_flow.hpp"
 #include "asm_uses.hpp"
@@ -10,7 +11,7 @@
 namespace zero {
 namespace {
 using Bytes=std::bitset<kSlotFlag>;   // of the register file
-constexpr std::string_view kStates=".vusl";
+constexpr std::string_view kStates=".avusl";
 
 Bytes after(const AsmProgram& program, const std::vector<Bytes>& live, size_t i) {
   Bytes out;
@@ -38,6 +39,26 @@ std::vector<Bytes> live_bytes(const AsmProgram& program, const std::vector<AsmUs
   for (const AsmSkip& skip:asm_skips(program))
     for (size_t i=skip.first;i<=skip.last;++i) held[i]|=live[skip.arrival];
   return held;
+}
+
+// The bytes that hold something at each instruction: written on some way there, its own writes among them.
+std::vector<Bytes> written_bytes(const AsmProgram& program, const std::vector<AsmUse>& uses,
+    const std::vector<AsmA0Reach>& reaches) {
+  std::vector<Bytes> own(program.code.size()), before(program.code.size());
+  for (size_t i=0;i<program.code.size();++i)
+    for (const uint32_t s:uses[i].writes) if (s<kSlotFlag) own[i].set(s);
+  for (const AsmA0Reach& r:reaches)
+    if (r.write) for (uint32_t b=r.first;b<=r.last;++b) own[r.at].set(b);
+  for (bool again=true;again;) {
+    again=false;
+    for (size_t i=0;i<program.code.size();++i) {
+      const Bytes out=before[i]|own[i];
+      for (const size_t n:asm_successors(program,i))
+        if (const Bytes joined=before[n]|out;joined!=before[n]) { before[n]=joined; again=true; }
+    }
+  }
+  for (size_t i=0;i<program.code.size();++i) before[i]|=own[i];
+  return before;
 }
 
 // An open register of a message, math or dpas: which, the token, and whether it is written.
@@ -104,8 +125,19 @@ std::string by_token(const std::vector<std::pair<uint32_t,uint32_t>>& open) {
 
 Result<RegisterMap> register_map(const AsmProgram& program, uint32_t grf, size_t first, size_t last) {
   ZERO_ASSIGN(uses,asm_uses(program));
-  RegisterMap map{first,last,std::string(std::min(grf,kSlotFlag/32),'.'),{},{}};
+  RegisterMap map{first,last,std::string(std::min(grf,kSlotFlag/32),'.'),{},{},{}};
   const auto held=live_bytes(program,uses);
+  // The same again with what a0 reads counted as read: what that adds, no line names.
+  ZERO_ASSIGN(reaches,asm_a0_reaches(program,uint32_t(map.state.size())));
+  auto through=uses;
+  for (const AsmA0Reach& r:reaches) {
+    if (r.write) continue;
+    AsmRead read{r.operand,{}};
+    for (uint32_t b=r.first;b<=r.last;++b) read.slots.push_back(b);
+    through[r.at].reads.push_back(std::move(read));
+  }
+  const auto held_a0=live_bytes(program,through);
+  const auto written=written_bytes(program,uses,reaches);
   const auto open=open_registers(program,uses);
   const auto mark=[&](uint32_t reg, char what) {
     if (reg<map.state.size() && kStates.find(what)>kStates.find(map.state[reg])) map.state[reg]=what;
@@ -113,7 +145,7 @@ Result<RegisterMap> register_map(const AsmProgram& program, uint32_t grf, size_t
   bool found=false;
   for (size_t i=0;i<program.code.size();++i) {
     const size_t line=program.code[i].line;
-    if (uses[i].unknown) map.unknown.push_back(line);
+    if (uses[i].unknown && program.code[i].base.starts_with("send")) map.unknown.push_back(line);
     if (line<first || line>last) continue;
     found=true;
     for (uint32_t s=0;s<kSlotFlag;++s) if (held[i][s]) mark(s/32,'v');
@@ -125,22 +157,48 @@ Result<RegisterMap> register_map(const AsmProgram& program, uint32_t grf, size_t
       mark(reg,e&1 ? 'l' : 's');
       if (e&1) map.open.push_back({reg,uint32_t(e>>1)&31});
     }
+    const Bytes only=held_a0[i]&written[i]&~held[i];
+    for (uint32_t s=0;s<kSlotFlag;++s) if (only[s]) mark(s/32,'a');
+    for (const AsmA0Reach& r:reaches)
+      if (r.at==i && r.write) for (uint32_t reg=r.first/32;reg<=r.last/32;++reg) mark(reg,'a');
   }
   if (!found) return failure(std::format("no instruction on lines {}-{}",first,last));
   std::ranges::sort(map.open);
   map.open.erase(std::ranges::unique(map.open).begin(),map.open.end());
+  // The accesses behind the marks: the writes on these lines, and the reads of anything marked.
+  for (const AsmA0Reach& r:reaches) {
+    const size_t line=program.code[r.at].line;
+    if (r.write && (line<first || line>last)) continue;
+    const MapA0Access access{line,r.first/32,r.last/32};
+    bool marked=false;
+    for (uint32_t reg=access.first;reg<=access.last && reg<map.state.size();++reg) marked=marked || map.state[reg]=='a';
+    if (marked && !std::ranges::contains(map.a0,access)) map.a0.push_back(access);
+  }
   return map;
 }
 
 std::string describe_map(const RegisterMap& map) {
-  std::string out=std::format("lines {}-{}:  . holds nothing  v holds a value used later  u read or written here"
-      "  s a message may still read it  l a load may still write it\n",map.first,map.last);
+  std::string out=std::format("lines {}-{}:  . holds nothing  a only a0 may use it  v holds a value used later"
+      "  u read or written here  s a message may still read it  l a load may still write it\n",map.first,map.last);
   for (size_t r=0;r<map.state.size();r+=16)
     out+=std::format("r{:<4}{} {}\n",r,map.state.substr(r,8),r+8<map.state.size() ? map.state.substr(r+8,8) : "");
   out+="free, with its bank:"+bank_list(map.state,'.')+'\n';
   if (!map.open.empty()) out+="a load or math may still write, by token:\n"+by_token(map.open);
+  if (!map.a0.empty()) {
+    out+="named by no line here, but only a0 may use them; read the accesses before taking one:"+
+        bank_list(map.state,'a')+'\n';
+    std::map<std::pair<uint32_t,uint32_t>,std::vector<size_t>> ranges;
+    for (const MapA0Access& a:map.a0) ranges[{a.first,a.last}].push_back(a.line);
+    for (const auto& [range,lines]:ranges) {
+      out+=std::format("  r{}",range.first);
+      if (range.second>range.first) out+=std::format("-{}",range.second);
+      out+=':';
+      for (const size_t line:lines) out+=std::format(" {}",line);
+      out+='\n';
+    }
+  }
   if (!map.unknown.empty()) {
-    out+="registers named through a0 are not counted, on lines:";
+    out+="messages with their length in a register are not counted, on lines:";
     for (const size_t line:map.unknown) out+=std::format(" {}",line);
     out+='\n';
   }

@@ -412,13 +412,13 @@ file(GLOB_RECURSE zero_ze_asm CONFIGURE_DEPENDS shaders/.text.*.asm)
 # asm-check: the rules for the Level Zero assembly (docs/asm-check-plan.md).
 set(zero_asm_check_modules asm_operand asm_program asm_empty asm_info asm_access asm_units asm_cfg asm_message asm_lanes asm_lanes_step
   asm_lanes_value asm_schedule check_code check_fill check_hints check_kernel check_loops check_memory check_merge check_merge_walk check_shared check_widen check_forms check_forms_units check_waits
-  asm_uses asm_graph asm_values check_renamed check_map check_pointer check_carry check_affine check_affine_value check_race check_reach check_contention check_lines check_cold check_shuffle check_barrier check_chain check_stall check_thread check_tokens check_tokens_access check_tokens_flags check_tokens_counters check_tokens_route check_pairs check_pairs_effects check_pairs_why check_pairs_entry
+  asm_uses asm_a0 asm_a0_value asm_graph asm_values check_renamed check_map check_pointer check_carry check_affine check_affine_value check_race check_reach check_contention check_lines check_cold check_shuffle check_barrier check_chain check_stall check_thread check_tokens check_tokens_access check_tokens_flags check_tokens_counters check_tokens_route check_pairs check_pairs_effects check_pairs_why check_pairs_entry
   check_pairs_values check_pairs_bits check_pitch check_banks check_ahead check_latency check_latency_order check_baling check_hoist check_speed check_bytes check_unset check_flags check_file check_input check_view check_term)
 list(TRANSFORM zero_asm_check_modules REPLACE "(.+)" "tools/asm-check/\\1.cpp" OUTPUT_VARIABLE zero_asm_check_sources)
 add_library(asm_check STATIC ${zero_asm_check_sources})
 add_executable(asm-check tools/asm-check/check_main.cpp)
 target_link_libraries(asm-check PRIVATE asm_check)
-foreach(module IN ITEMS asm_operand asm_program asm_access asm_cfg asm_message asm_lanes check_code check_fill check_hints check_kernel
+foreach(module IN ITEMS asm_operand asm_program asm_access asm_a0 asm_cfg asm_message asm_lanes check_code check_fill check_hints check_kernel
     check_renamed check_map check_loops check_memory check_merge check_shared check_widen check_forms check_waits check_pointer check_carry check_affine check_race check_contention check_lines check_cold check_shuffle check_barrier check_chain check_stall check_tokens
     check_tokens_route check_pairs check_pitch check_banks check_ahead check_latency check_latency_order check_baling check_hoist check_speed check_bytes check_unset check_flags check_file check_input check_view check_term)
   add_executable(ze_${module}_test tools/asm-check/${module}_test.cpp)

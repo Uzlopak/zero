@@ -61,7 +61,31 @@ int main() {
   const auto program=test_value(parse_asm(text));
   test_require(!register_map(program,128,100,200),"lines without an instruction");
 
-  // Registers named through a0 are not counted, and the map says which lines.
-  const auto through=scan("(W) mov (8|M0) r10.0<1>:ud r[a0.0]<1,0>:ud\n"+end,1,1);
-  test_require(through.unknown==std::vector<size_t>{1},"a0");
+  // A value only a0 reads is not free: r30 has no line that names it again, but the read of line 3 reaches it.
+  const std::string table="(W) mov (8|M0) r30.0<1>:ud 0x1:ud\n"              // 1
+      "(W) mov (1|M0) a0.4<1>:uw 960:uw\n"                                   // 2
+      "(W) mov (8|M0) r10.0<1>:ud r[a0.4]<1;1,0>:ud\n"                       // 3
+      "(W) mov (8|M0) r11.0<1>:ud r10.0<1;1,0>:ud\n"+end;                    // 4
+  test_require(at(table,2,{30,31})=="a.","read through a0 later; r31 is out of its reach");
+  test_require(at(table,4,{30})==".","and free behind the last read");
+  const auto read=describe_map(scan(table,2,2));
+  const size_t own=read.find("only a0 may use them");
+  test_require(own!=std::string::npos && read.find("r30(15)",own)!=std::string::npos &&
+      read.substr(0,own).find("r30(")==std::string::npos,"not on the free list, on its own one");
+  test_require(read.find("r30: 3\n")!=std::string::npos,"the line that reads it");
+  // A register nothing has written holds nothing, however far a0 reaches.
+  const std::string far="(W) mov (8|M0) r30.0<1>:ud 0x1:ud\n(W) mov (1|M0) a0.4<1>:uw r5.0<0;1,0>:uw\n"
+      "(W) mov (8|M0) r10.0<1>:ud r[a0.4]<1;1,0>:ud\n"+end;
+  test_require(at(far,2,{30,31})=="a.","an unknown address");
+  // A value put where a0 writes would be lost.
+  const std::string into="(W) mov (1|M0) a0.4<1>:uw 960:uw\n(W) mov (8|M0) r[a0.4]<1>:ud r20.0<1;1,0>:ud\n"+end;
+  test_require(at(into,2,{30,31})=="a.","written through a0");
+  // A name beats a0.
+  const std::string both="(W) mov (8|M0) r30.0<1>:ud 0x1:ud\n(W) mov (1|M0) a0.4<1>:uw 960:uw\n"
+      "(W) mov (8|M0) r10.0<1>:ud r[a0.4]<1;1,0>:ud\n(W) mov (8|M0) r11.0<1>:ud r30.0<1;1,0>:ud\n"+end;
+  test_require(at(both,2,{30})=="v","a value a line names later");
+  // A message whose length is in a register is not counted, and the map says which lines.
+  const auto unknown=scan("(W) send.ugm (8|M0) r10 r11 null:0 a0.2 a0.0 {$0}\nsync.nop null {$0.dst}\n"+end,1,1);
+  test_require(unknown.unknown==std::vector<size_t>{1},"an unknown length");
+  test_require(scan(far,2,2).unknown.empty(),"an indirect operand is no message");
 }
