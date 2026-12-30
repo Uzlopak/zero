@@ -48,3 +48,9 @@ The variants use a shorter SiLU: held at -105 below, the input itself above 105,
 - **Keep rows and weights over 4 or 8 tokens: built, no gain** (`-keep`). It assumed dilation 1; the model's is 3, so four tokens share little.
 
 Channels must be a multiple of 256 (512 for the `c32` and `c64` variants); the kernel before took any number. The engine has 8,192.
+
+## `banks` (2026-12-30): shipped, `banks` findings of `asm-check --report`
+
+The two sums moved from `r32`/`r33` (the registers of the loaded pair) to `r47`/`r46`, so that no `mad` reads three registers of one
+parity, the two in the tap loop included; the `rndz` results of the sigmoid moved from `r38`/`r41` to `r48`/`r50`. 11 findings to 0,
+`asm-check --renamed`: 0 differ. Same bits in all ten tests and `1g`, 1 GB 1.000x (0.995-1.006).

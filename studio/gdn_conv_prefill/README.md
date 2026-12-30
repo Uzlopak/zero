@@ -62,3 +62,15 @@ g++ -std=c++23 -O2 -fno-exceptions -Isrc studio/gdn_conv_prefill/check.cpp -Wl,-
 It loads `conv.bin` and `gdn_prefill.bin` from `build/ze` and the new kernel from `build/gdn_conv_prefill/kernel/`, or
 from the file `GDN_CONV_BIN` names (assemble a copy of the folder there with `ocloc asm -file gdn_conv_prefill.bin
 -dump COPY -device arl-h` and read its output).
+
+## `banks` findings (2026-12-30): `variants/factor-off-bank` shipped
+
+The eight collisions are gone: `r30`, the factor all 128 state registers are multiplied by, shares a bank pair with
+`r62`, `r94`, `r126` and `r158`, and the state spans all sixteen pairs, so a copy in `r240` serves those four. One scalar
+`mov` a token. Same bits at all eight token counts of `check.cpp`; three alternating runs level (1,024 tokens, plain
+list: 1,951-1,963 us before, 1,949-1,956 after).
+
+Left: `shared` (both threads of a pair load their head's K and Q; passing them over would take SLM and a barrier a
+token), one `latency` (the gates are asked for at the top of the token that uses them), and the report notes on the
+state loads in the setup (`lanes`), the 32 KB token stride of the QKV projection (`stride`) and the history's 12 bytes a
+channel (`lines`), which are layouts other kernels read.

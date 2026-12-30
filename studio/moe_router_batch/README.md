@@ -45,3 +45,25 @@ In the model (NVFP4, 5 runs each): MTP decode 46.20 to 46.56 t/s (code) and 26.0
 pp1024 949.8 to 956.0 and tg128 23.25 to 23.31. Prompt logits keep their hashes in 80 rounds at 57 and 1,144 tokens.
 
 Open: the one-row gate from 16 rows on (a group a block of eight rows, so long prompts lose little: derived, not measured).
+
+## The one-row gate beside the dense router (2026-12-30): not shipped
+
+The gate takes 0.5 % of a 1,024-token prompt, about what reading its 8 MB of activations from memory would cost, and the
+dense router reads the same activations in slices of 512 tokens just before. `prefill_record.cpp` recorded the gate a
+slice at a time, after each router slice. Same answer and same logits (`qwen4_ze_check --text`), but no gain: the profile
+kept 0.5 % for the gate, and `zero bench` pp1024 (NVFP4, 4 runs of 3 each, in turns) gave 1,037.2-1,039.5 before and
+1,034.6-1,038.3 after. So reads from memory do not set the gate's time; what does was not measured.
+
+## `banks` (2026-12-30): `variants/weights-on-odd-registers` shipped
+
+The `mad`s read three registers of one parity (39) or two on one bank. The converted weights now start on odd registers
+(`r113`, `r117`, `r121`, `r125` in the compact loop, `r117` and `r123` for FP32 rows), and tokens 1 and 2, 4 and 5, and 6
+and 7 trade response registers. 51 clocks a pass in loops went to 2; `asm-check --renamed`: every message gets the values
+it got. Exact against the reference in the three test cases and four bench cases.
+
+No gain, level: the one-row gate over 1,024 tokens takes about 5 us with its input cached and about 100 us without, so
+memory sets its time in the engine (`bench/engine-shared-1024`; its `read_bw` stage alone is 0.51 ms of the list).
+`probes/loads-at-first-pass` showed it: every pass at the first pass's addresses.
+
+Left: 4 collisions of a tile with a weight row (every even bank holds some tile), 4 once a thread, `shared` (both threads
+of a pair load the same rows) and `latency` (FP32 rows only).

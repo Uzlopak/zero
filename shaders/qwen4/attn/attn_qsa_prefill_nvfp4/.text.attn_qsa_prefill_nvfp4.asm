@@ -775,13 +775,14 @@ LValues:
         sync.allrd null
 (W) mov (1|M0) r8.7<1>:d r9.0<0;1,0>:d {A@1}
 (W) mov (1|M0) r9.2<1>:d r9.1<0;1,0>:d
-// r236: the chunk's decays, 0 where a run starts; r237: its factors, 0 while its run goes on.
+// r192: the chunk's decays, 0 where a run starts; r193: its factors, 0 while its run goes on. Bank 0: none of
+// the sums they multiply shares it (in r236 they shared the bank of r172 and r173).
 (W) shl (1|M0) r12.0<1>:d r8.7<0;1,0>:d 7:w {I@2}
-(W) send.slm (1|M0) r236 r12 null:0 0x0 0x0220D500 {A@1,$0}
-(W) add (8|M0) r237.0<1>:f r237.0<1;1,0>:f -r254.0<1;1,0>:f {$0.dst}
-(W) mul (8|M0) r237.0<1>:f r237.0<1;1,0>:f 0x3FB8AA3B:f {A@1}
+(W) send.slm (1|M0) r192 r12 null:0 0x0 0x0220D500 {A@1,$0}
+(W) add (8|M0) r193.0<1>:f r193.0<1;1,0>:f -r254.0<1;1,0>:f {$0.dst}
+(W) mul (8|M0) r193.0<1>:f r193.0<1;1,0>:f 0x3FB8AA3B:f {A@1}
         sync.nop null {A@1}
-(W) math.exp (8|M0) r237.0<1>:f r237.0<1;1,0>:f {$1}
+(W) math.exp (8|M0) r193.0<1>:f r193.0<1;1,0>:f {$1}
 // Its weights: heads 0-7 in r16-r79, 64 keys each.
 (W) shl (1|M0) r9.6<1>:d r8.7<0;1,0>:d 11:w {A@1}
 (W) add (1|M0) r184.0<1>:d r10.2<0;1,0>:d r9.6<0;1,0>:d {I@1}
@@ -942,14 +943,14 @@ LList1:
 LNoFetch:
         sync.allwr ($8,$9,$10,$11,$12,$13,$14,$15)
 // Heads 0-3: the run's sums so far, times the decay, in acc0-acc7; then 64 rows in order.
-(W) mul (8|M0) acc0.0<1>:f r168.0<1;1,0>:f r236.0<0;1,0>:f {A@1}
-(W) mul (8|M0) acc1.0<1>:f r169.0<1;1,0>:f r236.0<0;1,0>:f
-(W) mul (8|M0) acc2.0<1>:f r170.0<1;1,0>:f r236.1<0;1,0>:f
-(W) mul (8|M0) acc3.0<1>:f r171.0<1;1,0>:f r236.1<0;1,0>:f
-(W) mul (8|M0) acc4.0<1>:f r172.0<1;1,0>:f r236.2<0;1,0>:f
-(W) mul (8|M0) acc5.0<1>:f r173.0<1;1,0>:f r236.2<0;1,0>:f
-(W) mul (8|M0) acc6.0<1>:f r174.0<1;1,0>:f r236.3<0;1,0>:f
-(W) mul (8|M0) acc7.0<1>:f r175.0<1;1,0>:f r236.3<0;1,0>:f
+(W) mul (8|M0) acc0.0<1>:f r168.0<1;1,0>:f r192.0<0;1,0>:f {A@1}
+(W) mul (8|M0) acc1.0<1>:f r169.0<1;1,0>:f r192.0<0;1,0>:f
+(W) mul (8|M0) acc2.0<1>:f r170.0<1;1,0>:f r192.1<0;1,0>:f
+(W) mul (8|M0) acc3.0<1>:f r171.0<1;1,0>:f r192.1<0;1,0>:f
+(W) mul (8|M0) acc4.0<1>:f r172.0<1;1,0>:f r192.2<0;1,0>:f
+(W) mul (8|M0) acc5.0<1>:f r173.0<1;1,0>:f r192.2<0;1,0>:f
+(W) mul (8|M0) acc6.0<1>:f r174.0<1;1,0>:f r192.3<0;1,0>:f
+(W) mul (8|M0) acc7.0<1>:f r175.0<1;1,0>:f r192.3<0;1,0>:f
 (W) mov (1|M0) a0.4<1>:uw 512:uw
 (W) mov (1|M0) a0.5<1>:uw 768:uw
 (W) mov (1|M0) a0.6<1>:uw 1024:uw
@@ -1046,22 +1047,22 @@ LSum0:
 (W) mov (8|M0) r173.0<1>:f acc5.0<1;1,0>:f
 (W) mov (8|M0) r174.0<1>:f acc6.0<1;1,0>:f
 (W) mov (8|M0) r175.0<1>:f acc7.0<1;1,0>:f
-(W) mad (8|M0) r238.0<1>:f r238.0<1;0>:f acc0.0<1;0>:f r237.0<0>:f
-(W) mad (8|M0) r239.0<1>:f r239.0<1;0>:f acc1.0<1;0>:f r237.0<0>:f
-(W) mad (8|M0) r240.0<1>:f r240.0<1;0>:f acc2.0<1;0>:f r237.1<0>:f
-(W) mad (8|M0) r241.0<1>:f r241.0<1;0>:f acc3.0<1;0>:f r237.1<0>:f
-(W) mad (8|M0) r242.0<1>:f r242.0<1;0>:f acc4.0<1;0>:f r237.2<0>:f
-(W) mad (8|M0) r243.0<1>:f r243.0<1;0>:f acc5.0<1;0>:f r237.2<0>:f
-(W) mad (8|M0) r244.0<1>:f r244.0<1;0>:f acc6.0<1;0>:f r237.3<0>:f
-(W) mad (8|M0) r245.0<1>:f r245.0<1;0>:f acc7.0<1;0>:f r237.3<0>:f
-(W) mul (8|M0) acc0.0<1>:f r176.0<1;1,0>:f r236.4<0;1,0>:f {A@1}
-(W) mul (8|M0) acc1.0<1>:f r177.0<1;1,0>:f r236.4<0;1,0>:f
-(W) mul (8|M0) acc2.0<1>:f r178.0<1;1,0>:f r236.5<0;1,0>:f
-(W) mul (8|M0) acc3.0<1>:f r179.0<1;1,0>:f r236.5<0;1,0>:f
-(W) mul (8|M0) acc4.0<1>:f r180.0<1;1,0>:f r236.6<0;1,0>:f
-(W) mul (8|M0) acc5.0<1>:f r181.0<1;1,0>:f r236.6<0;1,0>:f
-(W) mul (8|M0) acc6.0<1>:f r182.0<1;1,0>:f r236.7<0;1,0>:f
-(W) mul (8|M0) acc7.0<1>:f r183.0<1;1,0>:f r236.7<0;1,0>:f
+(W) mad (8|M0) r238.0<1>:f r238.0<1;0>:f acc0.0<1;0>:f r193.0<0>:f
+(W) mad (8|M0) r239.0<1>:f r239.0<1;0>:f acc1.0<1;0>:f r193.0<0>:f
+(W) mad (8|M0) r240.0<1>:f r240.0<1;0>:f acc2.0<1;0>:f r193.1<0>:f
+(W) mad (8|M0) r241.0<1>:f r241.0<1;0>:f acc3.0<1;0>:f r193.1<0>:f
+(W) mad (8|M0) r242.0<1>:f r242.0<1;0>:f acc4.0<1;0>:f r193.2<0>:f
+(W) mad (8|M0) r243.0<1>:f r243.0<1;0>:f acc5.0<1;0>:f r193.2<0>:f
+(W) mad (8|M0) r244.0<1>:f r244.0<1;0>:f acc6.0<1;0>:f r193.3<0>:f
+(W) mad (8|M0) r245.0<1>:f r245.0<1;0>:f acc7.0<1;0>:f r193.3<0>:f
+(W) mul (8|M0) acc0.0<1>:f r176.0<1;1,0>:f r192.4<0;1,0>:f {A@1}
+(W) mul (8|M0) acc1.0<1>:f r177.0<1;1,0>:f r192.4<0;1,0>:f
+(W) mul (8|M0) acc2.0<1>:f r178.0<1;1,0>:f r192.5<0;1,0>:f
+(W) mul (8|M0) acc3.0<1>:f r179.0<1;1,0>:f r192.5<0;1,0>:f
+(W) mul (8|M0) acc4.0<1>:f r180.0<1;1,0>:f r192.6<0;1,0>:f
+(W) mul (8|M0) acc5.0<1>:f r181.0<1;1,0>:f r192.6<0;1,0>:f
+(W) mul (8|M0) acc6.0<1>:f r182.0<1;1,0>:f r192.7<0;1,0>:f
+(W) mul (8|M0) acc7.0<1>:f r183.0<1;1,0>:f r192.7<0;1,0>:f
 (W) mov (1|M0) a0.4<1>:uw 1536:uw
 (W) mov (1|M0) a0.5<1>:uw 1792:uw
 (W) mov (1|M0) a0.6<1>:uw 2048:uw
@@ -1158,14 +1159,14 @@ LSum1:
 (W) mov (8|M0) r181.0<1>:f acc5.0<1;1,0>:f
 (W) mov (8|M0) r182.0<1>:f acc6.0<1;1,0>:f
 (W) mov (8|M0) r183.0<1>:f acc7.0<1;1,0>:f
-(W) mad (8|M0) r246.0<1>:f r246.0<1;0>:f acc0.0<1;0>:f r237.4<0>:f
-(W) mad (8|M0) r247.0<1>:f r247.0<1;0>:f acc1.0<1;0>:f r237.4<0>:f
-(W) mad (8|M0) r248.0<1>:f r248.0<1;0>:f acc2.0<1;0>:f r237.5<0>:f
-(W) mad (8|M0) r249.0<1>:f r249.0<1;0>:f acc3.0<1;0>:f r237.5<0>:f
-(W) mad (8|M0) r250.0<1>:f r250.0<1;0>:f acc4.0<1;0>:f r237.6<0>:f
-(W) mad (8|M0) r251.0<1>:f r251.0<1;0>:f acc5.0<1;0>:f r237.6<0>:f
-(W) mad (8|M0) r252.0<1>:f r252.0<1;0>:f acc6.0<1;0>:f r237.7<0>:f
-(W) mad (8|M0) r253.0<1>:f r253.0<1;0>:f acc7.0<1;0>:f r237.7<0>:f
+(W) mad (8|M0) r246.0<1>:f r246.0<1;0>:f acc0.0<1;0>:f r193.4<0>:f
+(W) mad (8|M0) r247.0<1>:f r247.0<1;0>:f acc1.0<1;0>:f r193.4<0>:f
+(W) mad (8|M0) r248.0<1>:f r248.0<1;0>:f acc2.0<1;0>:f r193.5<0>:f
+(W) mad (8|M0) r249.0<1>:f r249.0<1;0>:f acc3.0<1;0>:f r193.5<0>:f
+(W) mad (8|M0) r250.0<1>:f r250.0<1;0>:f acc4.0<1;0>:f r193.6<0>:f
+(W) mad (8|M0) r251.0<1>:f r251.0<1;0>:f acc5.0<1;0>:f r193.6<0>:f
+(W) mad (8|M0) r252.0<1>:f r252.0<1;0>:f acc6.0<1;0>:f r193.7<0>:f
+(W) mad (8|M0) r253.0<1>:f r253.0<1;0>:f acc7.0<1;0>:f r193.7<0>:f
 (W) cmp (1|M0) (lt)f0.0 null<1>:d r9.0<0;1,0>:d r8.3<0;1,0>:d {A@1}
 (W&f0.0) jmpi LValues
 // Gate and Q16. v = sum / mass / (1 + exp(-gate)); a block of 32 channels, held by the two threads of a pair, shares one scale.

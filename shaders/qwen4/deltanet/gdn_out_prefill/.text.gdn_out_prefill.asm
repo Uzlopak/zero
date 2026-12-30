@@ -81,7 +81,8 @@ L272:
         add (8|M0)               r7.0<1>:f     acc0.0<1;1,0>:f   acc1.0<1;1,0>:f 
         add (8|M0)               r9.0<1>:f     acc2.0<1;1,0>:f   acc3.0<1;1,0>:f 
         mul (8|M0)               r40.0<1>:f    r58.0<1;1,0>:f    r58.0<1;1,0>:f   {Compacted,$4.dst}
-        mul (8|M0)               r41.0<1>:f    r59.0<1;1,0>:f    r59.0<1;1,0>:f   {Compacted}
+// The second of a pair of sums goes to another bank than the first (r49, r52, r53 here; r116-r120 below).
+        mul (8|M0)               r49.0<1>:f    r59.0<1;1,0>:f    r59.0<1;1,0>:f   {Compacted}
         sync.nop                             null                             {Compacted,$11.src}
         mul (8|M0)               r11.0<1>:f    r73.0<1;1,0>:f    r73.0<1;1,0>:f   {Compacted,$5.dst}
         mul (8|M0)               r36.0<1>:f    r74.0<1;1,0>:f    r74.0<1;1,0>:f   {Compacted}
@@ -92,12 +93,12 @@ L272:
         mul (8|M0)               acc1.0<1>:f   r61.0<1;1,0>:f    r61.0<1;1,0>:f   {Compacted}
         sync.nop                             null                             {Compacted,$12.src}
         add (8|M0)               r3.0<1>:f     r7.0<1;1,0>:f     r9.0<1;1,0>:f    {Compacted,F@7}
-        add (8|M0)               r40.0<1>:f    r40.0<1;1,0>:f    r41.0<1;1,0>:f   {Compacted,F@7}
+        add (8|M0)               r40.0<1>:f    r40.0<1;1,0>:f    r49.0<1;1,0>:f   {Compacted,F@7}
         add (8|M0)               r11.0<1>:f    r11.0<1;1,0>:f    r36.0<1;1,0>:f   {Compacted,F@7}
         add (8|M0)               r37.0<1>:f    acc2.0<1;1,0>:f   acc3.0<1;1,0>:f 
 (W)     add (1|M0)               r2.4<1>:f     r39.0<0;1,0>:f    r39.1<0;1,0>:f   {A@3}
 (W)     add (1|M0)               r2.7<1>:f     r39.2<0;1,0>:f    r39.3<0;1,0>:f  
-        add (8|M0)               r8.0<1>:f     acc0.0<1;1,0>:f   acc1.0<1;1,0>:f 
+        add (8|M0)               r52.0<1>:f    acc0.0<1;1,0>:f   acc1.0<1;1,0>:f
 (W)     add (1|M0)               r2.1<1>:f     r3.0<0;1,0>:f     r3.1<0;1,0>:f    {F@7}
 (W)     add (1|M0)               r2.3<1>:f     r3.2<0;1,0>:f     r3.3<0;1,0>:f   
         mul (8|M0)               r35.0<1>:f    r63.0<1;1,0>:f    r63.0<1;1,0>:f   {Compacted,$6.dst}
@@ -112,7 +113,7 @@ L272:
         mul (8|M0)               acc3.0<1>:f   r64.0<1;1,0>:f    r64.0<1;1,0>:f   {Compacted}
         add (8|M0)               r7.0<1>:f     r11.0<1;1,0>:f    r37.0<1;1,0>:f   {Compacted}
 (W)     add (1|M0)               r4.4<1>:f     r2.4<0;1,0>:f     r2.7<0;1,0>:f   
-        add (8|M0)               r20.0<1>:f    r40.0<1;1,0>:f    r8.0<1;1,0>:f    {Compacted}
+        add (8|M0)               r20.0<1>:f    r40.0<1;1,0>:f    r52.0<1;1,0>:f   {Compacted}
 (W)     add (1|M0)               r4.1<1>:f     r2.1<0;1,0>:f     r2.3<0;1,0>:f   
         mul (8|M0)               acc1.0<1>:f   r65.0<1;1,0>:f    r65.0<1;1,0>:f   {Compacted}
         mul (8|M0)               acc2.0<1>:f   r66.0<1;1,0>:f    r66.0<1;1,0>:f   {Compacted}
@@ -129,7 +130,7 @@ L272:
 (W)     add (1|M0)               r6.4<1>:f     r4.1<0;1,0>:f     0.0:f              
         add (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   acc2.0<1;1,0>:f 
         mul (8|M0)               r38.0<1>:f    r85.0<1;1,0>:f    r85.0<1;1,0>:f   {Compacted,$9.dst}
-        mul (8|M0)               r39.0<1>:f    r86.0<1;1,0>:f    r86.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               r53.0<1>:f    r86.0<1;1,0>:f    r86.0<1;1,0>:f   {Compacted}
         mul (8|M0)               r37.0<1>:f    r84.0<1;1,0>:f    r84.0<1;1,0>:f   {Compacted}
 (W)     add (1|M0)               r8.2<1>:f     r7.4<0;1,0>:f     r7.5<0;1,0>:f   
 (W)     add (1|M0)               r8.3<1>:f     r7.6<0;1,0>:f     r7.7<0;1,0>:f   
@@ -146,7 +147,7 @@ L272:
         mul (8|M0)               acc1.0<1>:f   r69.0<1;1,0>:f    r69.0<1;1,0>:f   {Compacted}
         mul (8|M0)               acc0.0<1>:f   r70.0<1;1,0>:f    r70.0<1;1,0>:f   {Compacted}
         mul (8|M0)               acc3.0<1>:f   r71.0<1;1,0>:f    r71.0<1;1,0>:f   {Compacted}
-        add (8|M0)               r38.0<1>:f    r38.0<1;1,0>:f    r39.0<1;1,0>:f   {Compacted}
+        add (8|M0)               r38.0<1>:f    r38.0<1;1,0>:f    r53.0<1;1,0>:f   {Compacted}
 (W)     add (1|M0)               r4.6<1>:f     r8.2<0;1,0>:f     r8.3<0;1,0>:f   
         add (8|M0)               acc2.0<1>:f   acc2.0<1;1,0>:f   r37.0<1;1,0>:f   {Compacted}
 (W)     add (1|M0)               r4.7<1>:f     r10.0<0;1,0>:f    r10.1<0;1,0>:f  
@@ -442,9 +443,10 @@ L5024:
         math.inv (8|M0)          r19.0<1>:f    r8.0<1;1,0>:f                    {@7,$6}
         mul (8|M0)               r9.0<1>:f     r73.0<1;1,0>:f    r43.5<0;1,0>:f   {Compacted}
         math.inv (8|M0)          r6.0<1>:f     r23.0<1;1,0>:f                   {$9}
-        mul (8|M0)               r10.0<1>:f    r74.0<1;1,0>:f    r43.5<0;1,0>:f   {Compacted}
+(W)     mov (1|M0)               r116.0<1>:f   r43.5<0;1,0>:f
+        mul (8|M0)               r10.0<1>:f    r74.0<1;1,0>:f    r116.0<0;1,0>:f  {Compacted,F@1}
         math.inv (8|M0)          r7.0<1>:f     r24.0<1;1,0>:f                   {$10}
-        mul (8|M0)               r3.0<1>:f     r75.0<1;1,0>:f    r43.5<0;1,0>:f   {Compacted}
+        mul (8|M0)               r3.0<1>:f     r75.0<1;1,0>:f    r116.0<0;1,0>:f  {Compacted}
         mul (8|M0)               r4.0<1>:f     r76.0<1;1,0>:f    r43.5<0;1,0>:f   {Compacted}
         sync.nop                             null                             {Compacted,$4.dst}
         mul (8|M0)               r14.0<1>:f    r14.0<1;1,0>:f    r44.0<1;1,0>:f   {Compacted,F@7}
@@ -454,7 +456,7 @@ L5024:
         math.inv (8|M0)          r12.0<1>:f    r21.0<1;1,0>:f                   {@7,$7}
         mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     r44.0<1;1,0>:f   {Compacted,F@7}
         math.inv (8|M0)          r13.0<1>:f    r22.0<1;1,0>:f                   {$8}
-        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    r45.0<1;1,0>:f   {Compacted,F@7}
+        mul (8|M0)               r118.0<1>:f   r10.0<1;1,0>:f    r45.0<1;1,0>:f   {Compacted,F@7}
         mul (8|M0)               r3.0<1>:f     r3.0<1;1,0>:f     r46.0<1;1,0>:f   {Compacted,F@7}
         mul (8|M0)               r4.0<1>:f     r4.0<1;1,0>:f     r47.0<1;1,0>:f   {Compacted,F@7}
         sync.nop                             null                             {Compacted,$9.dst}
@@ -462,17 +464,17 @@ L5024:
         sync.nop                             null                             {Compacted,$6.dst}
         mul (8|M0)               r8.0<1>:f     r17.0<1;1,0>:f    r19.0<1;1,0>:f   {Compacted,F@6}
         sync.nop                             null                             {Compacted,$7.src}
-        mul (8|M0)               r21.0<1>:f    r15.0<1;1,0>:f    r7.0<1;1,0>:f    {Compacted,$10.dst}
+        mul (8|M0)               r120.0<1>:f   r15.0<1;1,0>:f    r7.0<1;1,0>:f    {Compacted,$10.dst}
         sync.nop                             null                             {Compacted,$8.src}
         mul (8|M0)               r22.0<1>:f    r16.0<1;1,0>:f    r18.0<1;1,0>:f   {Compacted,$5.dst}
         sync.nop                             null                             {Compacted,$3.dst}
         mul (8|M0)               acc1.0<1>:f   r9.0<1;1,0>:f     r5.0<1;1,0>:f    {Compacted,F@7}
-        mul (8|M0)               acc0.0<1>:f   r10.0<1;1,0>:f    r11.0<1;1,0>:f   {Compacted,F@7}
+        mul (8|M0)               acc0.0<1>:f   r118.0<1;1,0>:f   r11.0<1;1,0>:f   {Compacted,F@7}
         sync.nop                             null                             {Compacted,$7.dst}
         mul (8|M0)               acc3.0<1>:f   r3.0<1;1,0>:f     r12.0<1;1,0>:f   {Compacted,F@7}
         sync.nop                             null                             {Compacted,$8.dst}
         mul (8|M0)               acc2.0<1>:f   r4.0<1;1,0>:f     r13.0<1;1,0>:f   {Compacted,F@7}
-        sel (8|M0)    (ge)f0.0   r5.0<1>:f     (abs)r20.0<1;1,0>:f  (abs)r21.0<1;1,0>:f {Compacted,F@6}
+        sel (8|M0)    (ge)f0.0   r5.0<1>:f     (abs)r20.0<1;1,0>:f  (abs)r120.0<1;1,0>:f {Compacted,F@6}
         sel (8|M0)    (ge)f0.0   r11.0<1>:f    (abs)r22.0<1;1,0>:f  (abs)r8.0<1;1,0>:f {Compacted,F@6}
 (f1.0)  sel (8|M0)               r23.0<1>:f    acc1.0<1;1,0>:f   0.0:f              
 (f1.0)  sel (8|M0)               r24.0<1>:f    acc0.0<1;1,0>:f   0.0:f              
@@ -510,7 +512,7 @@ L5024:
         mul (8|M0)               acc2.0<1>:f   r8.0<1;1,0>:f     r3.0<0;1,0>:f    {Compacted}
         mul (8|M0)               r10.0<1>:f    r20.0<1;1,0>:f    r3.0<0;1,0>:f    {Compacted}
 (W&f1.1) sel (1|M0)              r3.1<1>:f     r2.2<0;1,0>:f     0.0:f              
-        mul (8|M0)               r11.0<1>:f    r21.0<1;1,0>:f    r3.0<0;1,0>:f    {Compacted}
+        mul (8|M0)               r11.0<1>:f    r120.0<1;1,0>:f   r3.0<0;1,0>:f    {Compacted}
         mul (8|M0)               acc3.0<1>:f   acc3.0<1;1,0>:f   r3.1<0;1,0>:f    {Compacted,F@2}
         mul (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   r3.1<0;1,0>:f    {Compacted}
         rnde (8|M0)              r12.0<1>:f    acc0.0<1;1,0>:f                  {Compacted}
@@ -643,7 +645,7 @@ L7328:
         math.inv (8|M0)          r12.0<1>:f    r21.0<1;1,0>:f                   {@7,$14}
         mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     r49.0<1;1,0>:f   {Compacted,F@7}
         math.inv (8|M0)          r13.0<1>:f    r22.0<1;1,0>:f                   {$15}
-        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    r50.0<1;1,0>:f   {Compacted,F@7}
+        mul (8|M0)               r118.0<1>:f   r10.0<1;1,0>:f    r50.0<1;1,0>:f   {Compacted,F@7}
         mul (8|M0)               r3.0<1>:f     r3.0<1;1,0>:f     r51.0<1;1,0>:f   {Compacted,F@7}
         mul (8|M0)               r4.0<1>:f     r4.0<1;1,0>:f     r52.0<1;1,0>:f   {Compacted,F@7}
         sync.nop                             null                             {Compacted,$0.dst}
@@ -651,17 +653,17 @@ L7328:
         sync.nop                             null                             {Compacted,$13.dst}
         mul (8|M0)               r8.0<1>:f     r17.0<1;1,0>:f    r19.0<1;1,0>:f   {Compacted,F@6}
         sync.nop                             null                             {Compacted,$14.src}
-        mul (8|M0)               r21.0<1>:f    r15.0<1;1,0>:f    r7.0<1;1,0>:f    {Compacted,$1.dst}
+        mul (8|M0)               r120.0<1>:f   r15.0<1;1,0>:f    r7.0<1;1,0>:f    {Compacted,$1.dst}
         sync.nop                             null                             {Compacted,$15.src}
         mul (8|M0)               r22.0<1>:f    r16.0<1;1,0>:f    r18.0<1;1,0>:f   {Compacted,$5.dst}
         sync.nop                             null                             {Compacted,$12.dst}
         mul (8|M0)               acc1.0<1>:f   r9.0<1;1,0>:f     r5.0<1;1,0>:f    {Compacted,F@7}
-        mul (8|M0)               acc0.0<1>:f   r10.0<1;1,0>:f    r11.0<1;1,0>:f   {Compacted,F@7}
+        mul (8|M0)               acc0.0<1>:f   r118.0<1;1,0>:f   r11.0<1;1,0>:f   {Compacted,F@7}
         sync.nop                             null                             {Compacted,$14.dst}
         mul (8|M0)               acc3.0<1>:f   r3.0<1;1,0>:f     r12.0<1;1,0>:f   {Compacted,F@7}
         sync.nop                             null                             {Compacted,$15.dst}
         mul (8|M0)               acc2.0<1>:f   r4.0<1;1,0>:f     r13.0<1;1,0>:f   {Compacted,F@7}
-        sel (8|M0)    (ge)f0.0   r5.0<1>:f     (abs)r20.0<1;1,0>:f  (abs)r21.0<1;1,0>:f {Compacted,F@6}
+        sel (8|M0)    (ge)f0.0   r5.0<1>:f     (abs)r20.0<1;1,0>:f  (abs)r120.0<1;1,0>:f {Compacted,F@6}
         sel (8|M0)    (ge)f0.0   r11.0<1>:f    (abs)r22.0<1;1,0>:f  (abs)r8.0<1;1,0>:f {Compacted,F@6}
 (f1.0)  sel (8|M0)               r23.0<1>:f    acc1.0<1;1,0>:f   0.0:f              
 (f1.0)  sel (8|M0)               r24.0<1>:f    acc0.0<1;1,0>:f   0.0:f              
@@ -699,7 +701,7 @@ L7328:
         mul (8|M0)               acc2.0<1>:f   r8.0<1;1,0>:f     r3.0<0;1,0>:f    {Compacted}
         mul (8|M0)               r10.0<1>:f    r20.0<1;1,0>:f    r3.0<0;1,0>:f    {Compacted}
 (W&f1.1) sel (1|M0)              r3.1<1>:f     r2.2<0;1,0>:f     0.0:f              
-        mul (8|M0)               r11.0<1>:f    r21.0<1;1,0>:f    r3.0<0;1,0>:f    {Compacted}
+        mul (8|M0)               r11.0<1>:f    r120.0<1;1,0>:f   r3.0<0;1,0>:f    {Compacted}
         mul (8|M0)               acc3.0<1>:f   acc3.0<1;1,0>:f   r3.1<0;1,0>:f    {Compacted,F@2}
         mul (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   r3.1<0;1,0>:f    {Compacted}
         rnde (8|M0)              r12.0<1>:f    acc0.0<1;1,0>:f                  {Compacted}
@@ -823,7 +825,7 @@ L9608:
         mul (8|M0)               acc2.0<1>:f   r70.0<1;1,0>:f    r43.4<0;1,0>:f   {Compacted}
         mul (8|M0)               acc3.0<1>:f   r71.0<1;1,0>:f    r43.4<0;1,0>:f   {Compacted}
         mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     r53.0<1;1,0>:f   {Compacted,$5.dst}
-        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    r54.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               r118.0<1>:f   r10.0<1;1,0>:f    r54.0<1;1,0>:f   {Compacted}
         mul (8|M0)               r3.0<1>:f     r3.0<1;1,0>:f     r55.0<1;1,0>:f   {Compacted}
         mul (8|M0)               r4.0<1>:f     r4.0<1;1,0>:f     r56.0<1;1,0>:f   {Compacted}
         math.inv (8|M0)          r6.0<1>:f     r23.0<1;1,0>:f                   {$8}
@@ -837,7 +839,7 @@ L9608:
         sync.nop                             null                             {Compacted,$2.dst}
         mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     r5.0<1;1,0>:f    {Compacted,F@7}
         sync.nop                             null                             {Compacted,$3.dst}
-        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    r11.0<1;1,0>:f   {Compacted,F@7}
+        mul (8|M0)               r10.0<1>:f    r118.0<1;1,0>:f   r11.0<1;1,0>:f   {Compacted,F@7}
         sync.nop                             null                             {Compacted,$5.dst}
         mul (8|M0)               r3.0<1>:f     r3.0<1;1,0>:f     r12.0<1;1,0>:f   {Compacted,F@7}
         sync.nop                             null                             {Compacted,$4.dst}
@@ -845,7 +847,7 @@ L9608:
         sync.nop                             null                             {Compacted,$8.dst}
         mul (8|M0)               r20.0<1>:f    r14.0<1;1,0>:f    r6.0<1;1,0>:f    {Compacted,F@7}
         sync.nop                             null                             {Compacted,$6.dst}
-        mul (8|M0)               r21.0<1>:f    r15.0<1;1,0>:f    r7.0<1;1,0>:f    {Compacted,F@7}
+        mul (8|M0)               r120.0<1>:f   r15.0<1;1,0>:f    r7.0<1;1,0>:f    {Compacted,F@7}
         sync.nop                             null                             {Compacted,$9.dst}
         mul (8|M0)               acc0.0<1>:f   r16.0<1;1,0>:f    r18.0<1;1,0>:f   {Compacted,F@7}
         sync.nop                             null                             {Compacted,$7.dst}
@@ -854,7 +856,7 @@ L9608:
 (f1.0)  sel (8|M0)               r24.0<1>:f    r10.0<1;1,0>:f    0.0:f               {F@7}
 (f1.0)  sel (8|M0)               acc2.0<1>:f   r3.0<1;1,0>:f     0.0:f               {F@7}
 (f1.0)  sel (8|M0)               acc3.0<1>:f   r4.0<1;1,0>:f     0.0:f               {F@7}
-        sel (8|M0)    (ge)f0.0   r5.0<1>:f     (abs)r20.0<1;1,0>:f  (abs)r21.0<1;1,0>:f {Compacted,F@7}
+        sel (8|M0)    (ge)f0.0   r5.0<1>:f     (abs)r20.0<1;1,0>:f  (abs)r120.0<1;1,0>:f {Compacted,F@7}
         sel (8|M0)    (ge)f0.0   r11.0<1>:f    (abs)acc0.0<1;1,0>:f  (abs)acc1.0<1;1,0>:f
         sel (8|M0)    (ge)f0.0   r13.0<1>:f    (abs)r23.0<1;1,0>:f  (abs)r24.0<1;1,0>:f {Compacted,F@5}
         sel (8|M0)    (ge)f0.0   r6.0<1>:f     (abs)acc2.0<1;1,0>:f  (abs)acc3.0<1;1,0>:f
@@ -886,7 +888,7 @@ L9608:
         mul (8|M0)               acc2.0<1>:f   acc2.0<1;1,0>:f   r6.1<0;1,0>:f    {Compacted,F@3}
         mul (8|M0)               acc3.0<1>:f   acc3.0<1;1,0>:f   r6.1<0;1,0>:f    {Compacted}
         mul (8|M0)               r10.0<1>:f    r20.0<1;1,0>:f    r6.0<0;1,0>:f    {Compacted}
-        mul (8|M0)               r11.0<1>:f    r21.0<1;1,0>:f    r6.0<0;1,0>:f    {Compacted}
+        mul (8|M0)               r11.0<1>:f    r120.0<1;1,0>:f   r6.0<0;1,0>:f    {Compacted}
         mul (8|M0)               r14.0<1>:f    r23.0<1;1,0>:f    r6.1<0;1,0>:f    {Compacted}
         mul (8|M0)               r5.0<1>:f     r24.0<1;1,0>:f    r6.1<0;1,0>:f    {Compacted}
         rnde (8|M0)              r12.0<1>:f    acc0.0<1;1,0>:f                  {Compacted}

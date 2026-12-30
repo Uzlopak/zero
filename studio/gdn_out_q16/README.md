@@ -27,3 +27,9 @@ The shipped kernel stores 32 bytes a thread, half a cache line, so the line is f
 
 Shipping it for all widths would save about 3.5 ms of a 1690 ms prompt chunk and cost about 0.07 ms of a 60-70 ms MTP round.
 At one token the outputs differ by design: `rows2` also writes the second, unused row of the tile.
+
+## Bank collisions (2026-12-30), shipped
+
+The `rsqt` result moved from `r42.3` to `r97` (it shared a bank with `r10`), and one side of three `sel`s from `r11` to `r99`
+(`variants/banks/`). No instruction added. Same bits in both test cases and four bench shapes; times level. The CPU reference of the
+studio cases reports `WRONG` for the shipped kernel as well (not looked into here; `ctest` checks this kernel on its own).

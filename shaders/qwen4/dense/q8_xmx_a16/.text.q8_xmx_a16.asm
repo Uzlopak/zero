@@ -20,6 +20,9 @@ L0:
 (W)      mul (1|M0) r3.2<1>:ud r3.2<0;1,0>:ud 32:uw {I@1}
 (W)      mul (1|M0) r3.3<1>:ud r1.6<0;1,0>:ud 512:uw
 (W)      mul (1|M0) r3.6<1>:ud r1.1<0;1,0>:ud 16:uw
+// The grid's third axis takes the tokens in passes of 512, so that a pass's activations stay in the L2.
+(W)      shl (1|M0) r2.1<1>:ud r1.7<0;1,0>:ud 9:w
+(W)      add (1|M0) r3.6<1>:ud r3.6<0;1,0>:ud r2.1<0;1,0>:ud {A@1}
 (W)      mov (1|M0) a0.0<1>:ud r3.1<0;1,0>:d
 (W)      mov (1|M0) r116.0<1>:ud 4:w
 (W)      add (1|M0) r3.4<1>:d r3.3<0;1,0>:d r3.2<0;1,0>:d {I@3}

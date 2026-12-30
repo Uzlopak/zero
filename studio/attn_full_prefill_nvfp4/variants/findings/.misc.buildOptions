@@ -1,0 +1,1 @@
+-cl-std=CL3.0 -cl-intel-256-GRF-per-thread

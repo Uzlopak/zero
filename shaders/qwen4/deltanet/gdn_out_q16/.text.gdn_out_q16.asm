@@ -121,15 +121,16 @@ L264:
         add (8|M0)               r27.0<1>:f    r27.0<1;1,0>:f    1.0:f               {Compacted,$12.dst}
         math.exp (8|M0)          r26.0<1>:f    r5.0<1;1,0>:f                    {$15}
         add (8|M0)               r25.0<1>:f    r25.0<1;1,0>:f    1.0:f               {Compacted,$13.dst}
-(W)     math.rsqt (1|M0)         r42.3<1>:f    r23.0<0;1,0>:f                   {@3,$0}
+// r97, not r42.3: r42 shares its bank with r10, which the fourth product below reads.
+(W)     math.rsqt (1|M0)         r97.0<1>:f   r23.0<0;1,0>:f                   {@3,$0}
         add (8|M0)               r11.0<1>:f    r11.0<1;1,0>:f    1.0:f               {Compacted,$14.dst}
         add (8|M0)               r26.0<1>:f    r26.0<1;1,0>:f    1.0:f               {Compacted,$15.dst}
         math.inv (8|M0)          r15.0<1>:f    r27.0<1;1,0>:f                   {@4,$1}
-        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r42.3<0;1,0>:f   {Compacted,$0.dst}
+        mul (8|M0)               acc0.0<1>:f   r7.0<1;1,0>:f     r97.0<0;1,0>:f   {Compacted,$0.dst}
         math.inv (8|M0)          r5.0<1>:f     r25.0<1;1,0>:f                   {@4,$2}
-        mul (8|M0)               acc1.0<1>:f   r8.0<1;1,0>:f     r42.3<0;1,0>:f   {Compacted}
-        mul (8|M0)               acc2.0<1>:f   r9.0<1;1,0>:f     r42.3<0;1,0>:f   {Compacted}
-        mul (8|M0)               acc3.0<1>:f   r10.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r8.0<1;1,0>:f     r97.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc2.0<1>:f   r9.0<1;1,0>:f     r97.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc3.0<1>:f   r10.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
         math.inv (8|M0)          r13.0<1>:f    r11.0<1;1,0>:f                   {@6,$3}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r19.0<1;1,0>:f   {Compacted,$11.dst}
         math.inv (8|M0)          r6.0<1>:f     r26.0<1;1,0>:f                   {@6,$4}
@@ -274,11 +275,11 @@ L3112:
         mov (8|M0)               r5.1<4>:b     r7.0<1;1,0>:d
         mov (8|M0)               r5.2<4>:b     r6.0<4;1,0>:b                    {I@4}
         mov (8|M0)               r5.3<4>:b     r11.0<4;1,0>:b                   {I@4}
-        mul (8|M0)               acc0.0<1>:f   r46.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc0.0<1>:f   r46.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
 (W)     send.ugm (1|M0)          null     r2      r5:1    a0.0        0x2200B704           {ExBSO,A@1,$8} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
-        mul (8|M0)               acc1.0<1>:f   r45.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
-        mul (8|M0)               acc2.0<1>:f   r44.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
-        mul (8|M0)               acc3.0<1>:f   r47.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r45.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc2.0<1>:f   r44.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc3.0<1>:f   r47.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r50.0<1;1,0>:f   {Compacted,$9.dst}
         mul (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   r49.0<1;1,0>:f   {Compacted}
         mul (8|M0)               acc2.0<1>:f   acc2.0<1;1,0>:f   r48.0<1;1,0>:f   {Compacted}
@@ -303,8 +304,8 @@ L3112:
 (W)     send.ugm (1|M0)          null     r13     r15:1   a0.0        0x2200B704           {ExBSO,A@2,$3} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
 (W)     sel (4|M0)    (ge)f0.0   r10.0<1>:f    r8.0<1;1,0>:f     r2.0<1;1,0>:f    {I@1}
 (W)     add (1|M0)               r43.4<1>:d    r42.4<0;1,0>:d    1:w
-(W)     mov (2|M0)               r11.0<1>:ud   r10.2<1;1,0>:ud                  {F@1}
-(W)     sel (2|M0)    (ge)f0.0   r12.0<1>:f    r10.0<1;1,0>:f    r11.0<1;1,0>:f   {I@1}
+(W)     mov (2|M0)               r99.0<1>:ud   r10.2<1;1,0>:ud                  {F@1}
+(W)     sel (2|M0)    (ge)f0.0   r12.0<1>:f    r10.0<1;1,0>:f    r99.0<1;1,0>:f   {I@1}
 (W)     sel (1|M0)    (ge)f0.0   r43.5<1>:f    r12.0<0;1,0>:f    r12.1<0;1,0>:f   {F@1}
 (W)     cmp (8|M0)    (gt)f1.0   null<1>:f     r43.5<0;1,0>:f    0.0:f               {F@1}
 (~f1.0) goto (8|M0)                          L3904                  L3904
@@ -359,11 +360,11 @@ L4080:
         mov (8|M0)               r5.1<4>:b     r7.0<1;1,0>:d
         mov (8|M0)               r5.2<4>:b     r6.0<4;1,0>:b                    {I@4}
         mov (8|M0)               r5.3<4>:b     r11.0<4;1,0>:b                   {I@4}
-        mul (8|M0)               acc0.0<1>:f   r58.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc0.0<1>:f   r58.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
 (W)     send.ugm (1|M0)          null     r2      r5:1    a0.0        0x2200B704           {ExBSO,A@1,$9} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
-        mul (8|M0)               acc1.0<1>:f   r57.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
-        mul (8|M0)               acc2.0<1>:f   r56.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
-        mul (8|M0)               acc3.0<1>:f   r59.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r57.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc2.0<1>:f   r56.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc3.0<1>:f   r59.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r62.0<1;1,0>:f   {Compacted,$8.dst}
         mul (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   r61.0<1;1,0>:f   {Compacted}
         mul (8|M0)               acc2.0<1>:f   acc2.0<1;1,0>:f   r60.0<1;1,0>:f   {Compacted}
@@ -388,8 +389,8 @@ L4080:
 (W)     send.ugm (1|M0)          null     r13     r15:1   a0.0        0x2200B704           {ExBSO,A@2,$11} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
 (W)     sel (4|M0)    (ge)f0.0   r10.0<1>:f    r8.0<1;1,0>:f     r2.0<1;1,0>:f    {I@1}
 (W)     add (1|M0)               r43.7<1>:d    r42.4<0;1,0>:d    2:w
-(W)     mov (2|M0)               r11.0<1>:ud   r10.2<1;1,0>:ud                  {F@1}
-(W)     sel (2|M0)    (ge)f0.0   r12.0<1>:f    r10.0<1;1,0>:f    r11.0<1;1,0>:f   {I@1}
+(W)     mov (2|M0)               r99.0<1>:ud   r10.2<1;1,0>:ud                  {F@1}
+(W)     sel (2|M0)    (ge)f0.0   r12.0<1>:f    r10.0<1;1,0>:f    r99.0<1;1,0>:f   {I@1}
 (W)     sel (1|M0)    (ge)f0.0   r80.1<1>:f    r12.0<0;1,0>:f    r12.1<0;1,0>:f   {F@1}
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:f     r80.1<0;1,0>:f    0.0:f               {F@1}
 (~f0.1) goto (8|M0)                          L4856                  L4856
@@ -444,11 +445,11 @@ L5032:
         mov (8|M0)               r5.1<4>:b     r7.0<1;1,0>:d
         mov (8|M0)               r5.2<4>:b     r6.0<4;1,0>:b                    {I@4}
         mov (8|M0)               r5.3<4>:b     r11.0<4;1,0>:b                   {I@4}
-        mul (8|M0)               acc0.0<1>:f   r70.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc0.0<1>:f   r70.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
 (W)     send.ugm (1|M0)          null     r2      r5:1    a0.0        0x2200B704           {ExBSO,A@1,$14} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
-        mul (8|M0)               acc1.0<1>:f   r69.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
-        mul (8|M0)               acc2.0<1>:f   r68.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
-        mul (8|M0)               acc3.0<1>:f   r71.0<1;1,0>:f    r42.3<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r69.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc2.0<1>:f   r68.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
+        mul (8|M0)               acc3.0<1>:f   r71.0<1;1,0>:f    r97.0<0;1,0>:f   {Compacted}
         mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r74.0<1;1,0>:f   {Compacted,$10.dst}
         mul (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   r73.0<1;1,0>:f   {Compacted}
         mul (8|M0)               acc2.0<1>:f   acc2.0<1;1,0>:f   r72.0<1;1,0>:f   {Compacted}
@@ -473,8 +474,8 @@ L5032:
 (W)     send.ugm (1|M0)          null     r13     r15:1   a0.0        0x2200B704           {ExBSO,A@2,$15} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
 (W)     sel (4|M0)    (ge)f0.0   r10.0<1>:f    r8.0<1;1,0>:f     r2.0<1;1,0>:f    {I@1}
 (W)     add (1|M0)               r80.3<1>:d    r42.4<0;1,0>:d    3:w
-(W)     mov (2|M0)               r11.0<1>:ud   r10.2<1;1,0>:ud                  {F@1}
-(W)     sel (2|M0)    (ge)f0.0   r12.0<1>:f    r10.0<1;1,0>:f    r11.0<1;1,0>:f   {I@1}
+(W)     mov (2|M0)               r99.0<1>:ud   r10.2<1;1,0>:ud                  {F@1}
+(W)     sel (2|M0)    (ge)f0.0   r12.0<1>:f    r10.0<1;1,0>:f    r99.0<1;1,0>:f   {I@1}
 (W)     sel (1|M0)    (ge)f0.0   r80.4<1>:f    r12.0<0;1,0>:f    r12.1<0;1,0>:f   {F@1}
 (W)     cmp (8|M0)    (gt)f0.0   null<1>:f     r80.4<0;1,0>:f    0.0:f               {F@1}
 (~f0.0) goto (8|M0)                          L5808                  L5808

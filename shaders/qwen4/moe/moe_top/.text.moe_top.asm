@@ -292,76 +292,78 @@ L1848:
         cmp (16|M0)   (ne)f0.1   null<1>:f     r20.0<1;1,0>:f    -inf:f               {I@4}
 (f0.1)  cmp (16|M0)   (eq)f0.1   null<1>:f     r20.0<1;1,0>:f    r20.0<1;1,0>:f  
 (f0.1)  cmp (16|M0)   (gt)f0.1   null<1>:d     r1.4<0;1,0>:ud    r54.0<1;1,0>:ud  {F@1}
-(f0.1)  sel (16|M0)              r72.0<1>:f    r106.0<1;1,0>:f   -inf:f               {Compacted}
-        cmp (16|M0)   (gt)f1.1   null<1>:f     r18.0<1;1,0>:f    r72.0<1;1,0>:f   {F@1}
+(f0.1)  sel (16|M0)              r116.0<1>:f   r106.0<1;1,0>:f   -inf:f               {Compacted}
+        cmp (16|M0)   (gt)f1.1   null<1>:f     r18.0<1;1,0>:f    r116.0<1;1,0>:f   {F@1}
 (f0.1)  sel (16|M0)              r22.0<1>:d    r54.0<1;1,0>:d    -1:w               {Compacted}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r52.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@1}
-(f1.1)  mov (16|M0)              r72.0<1>:f    r104.0<1;1,0>:f                  {Compacted}
-        cmp (16|M0)   (gt)f1.0   null<1>:f     r16.0<1;1,0>:f    r72.0<1;1,0>:f   {A@1}
+(f1.1)  mov (16|M0)              r116.0<1>:f   r104.0<1;1,0>:f                  {Compacted}
+        cmp (16|M0)   (gt)f1.0   null<1>:f     r16.0<1;1,0>:f    r116.0<1;1,0>:f   {A@1}
 (f1.1)  mov (16|M0)              r22.0<1>:f    r52.0<1;1,0>:f                   {Compacted,I@2}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r50.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f1.0)  mov (16|M0)              r72.0<1>:f    r102.0<1;1,0>:f                  {Compacted}
-        cmp (16|M0)   (gt)f0.0   null<1>:f     r14.0<1;1,0>:f    r72.0<1;1,0>:f   {Compacted,F@1}
+(f1.0)  mov (16|M0)              r116.0<1>:f   r102.0<1;1,0>:f                  {Compacted}
+        cmp (16|M0)   (gt)f0.0   null<1>:f     r14.0<1;1,0>:f    r116.0<1;1,0>:f   {Compacted,F@1}
 (f1.0)  mov (16|M0)              r22.0<1>:f    r50.0<1;1,0>:f                   {Compacted}
 (f0.0)  cmp (16|M0)   (lt)f0.0   null<1>:d     r48.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f0.0)  mov (16|M0)              r72.0<1>:f    r100.0<1;1,0>:f                  {Compacted}
-        cmp (16|M0)   (gt)f1.1   null<1>:f     r12.0<1;1,0>:f    r72.0<1;1,0>:f   {A@1}
+(f0.0)  mov (16|M0)              r116.0<1>:f   r100.0<1;1,0>:f                  {Compacted}
+        cmp (16|M0)   (gt)f1.1   null<1>:f     r12.0<1;1,0>:f    r116.0<1;1,0>:f   {A@1}
 (f0.0)  mov (16|M0)              r22.0<1>:f    r48.0<1;1,0>:f                   {Compacted}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r46.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f1.1)  mov (16|M0)              r72.0<1>:f    r98.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f1.0   null<1>:f     r10.0<1;1,0>:f    r72.0<1;1,0>:f   {A@1}
+(f1.1)  mov (16|M0)              r116.0<1>:f   r98.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f1.0   null<1>:f     r10.0<1;1,0>:f    r116.0<1;1,0>:f   {A@1}
 (f1.1)  mov (16|M0)              r22.0<1>:f    r46.0<1;1,0>:f                   {Compacted}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r44.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f1.0)  mov (16|M0)              r72.0<1>:f    r96.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f0.0   null<1>:f     r8.0<1;1,0>:f     r72.0<1;1,0>:f   {Compacted,A@1}
+(f1.0)  mov (16|M0)              r116.0<1>:f   r96.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f0.0   null<1>:f     r8.0<1;1,0>:f     r116.0<1;1,0>:f   {Compacted,A@1}
 (f1.0)  mov (16|M0)              r22.0<1>:f    r44.0<1;1,0>:f                   {Compacted}
 (f0.0)  cmp (16|M0)   (lt)f0.0   null<1>:d     r42.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f0.0)  mov (16|M0)              r72.0<1>:f    r94.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f1.1   null<1>:f     r6.0<1;1,0>:f     r72.0<1;1,0>:f   {A@1}
+(f0.0)  mov (16|M0)              r116.0<1>:f   r94.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f1.1   null<1>:f     r6.0<1;1,0>:f     r116.0<1;1,0>:f   {A@1}
 (f0.0)  mov (16|M0)              r22.0<1>:f    r42.0<1;1,0>:f                   {Compacted}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r40.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f1.1)  mov (16|M0)              r72.0<1>:f    r92.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f1.0   null<1>:f     r62.0<1;1,0>:f    r72.0<1;1,0>:f   {A@1}
+(f1.1)  mov (16|M0)              r116.0<1>:f   r92.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f1.0   null<1>:f     r62.0<1;1,0>:f    r116.0<1;1,0>:f   {A@1}
 (f1.1)  mov (16|M0)              r22.0<1>:f    r40.0<1;1,0>:f                   {Compacted}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r38.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f1.0)  mov (16|M0)              r72.0<1>:f    r90.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f0.0   null<1>:f     r60.0<1;1,0>:f    r72.0<1;1,0>:f   {Compacted,A@1}
+(f1.0)  mov (16|M0)              r116.0<1>:f   r90.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f0.0   null<1>:f     r60.0<1;1,0>:f    r116.0<1;1,0>:f   {Compacted,A@1}
 (f1.0)  mov (16|M0)              r22.0<1>:f    r38.0<1;1,0>:f                   {Compacted}
 (f0.0)  cmp (16|M0)   (lt)f0.0   null<1>:d     r36.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f0.0)  mov (16|M0)              r72.0<1>:f    r88.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f1.1   null<1>:f     r58.0<1;1,0>:f    r72.0<1;1,0>:f   {A@1}
+(f0.0)  mov (16|M0)              r116.0<1>:f   r88.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f1.1   null<1>:f     r58.0<1;1,0>:f    r116.0<1;1,0>:f   {A@1}
 (f0.0)  mov (16|M0)              r22.0<1>:f    r36.0<1;1,0>:f                   {Compacted}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r34.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f1.1)  mov (16|M0)              r72.0<1>:f    r86.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f1.0   null<1>:f     r56.0<1;1,0>:f    r72.0<1;1,0>:f   {A@1}
+(f1.1)  mov (16|M0)              r116.0<1>:f   r86.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f1.0   null<1>:f     r56.0<1;1,0>:f    r116.0<1;1,0>:f   {A@1}
 (f1.1)  mov (16|M0)              r22.0<1>:f    r34.0<1;1,0>:f                   {Compacted}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r32.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f1.0)  mov (16|M0)              r72.0<1>:f    r84.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f0.0   null<1>:f     r66.0<1;1,0>:f    r72.0<1;1,0>:f   {Compacted,A@1}
+(f1.0)  mov (16|M0)              r116.0<1>:f   r84.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f0.0   null<1>:f     r66.0<1;1,0>:f    r116.0<1;1,0>:f   {Compacted,A@1}
 (f1.0)  mov (16|M0)              r22.0<1>:f    r32.0<1;1,0>:f                   {Compacted}
 (f0.0)  cmp (16|M0)   (lt)f0.0   null<1>:d     r30.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f0.0)  mov (16|M0)              r72.0<1>:f    r82.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f1.1   null<1>:f     r64.0<1;1,0>:f    r72.0<1;1,0>:f   {A@1}
+(f0.0)  mov (16|M0)              r116.0<1>:f   r82.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f1.1   null<1>:f     r64.0<1;1,0>:f    r116.0<1;1,0>:f   {A@1}
 (f0.0)  mov (16|M0)              r22.0<1>:f    r30.0<1;1,0>:f                   {Compacted}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r28.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f1.1)  mov (16|M0)              r72.0<1>:f    r78.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f1.0   null<1>:f     r4.0<1;1,0>:f     r72.0<1;1,0>:f   {A@1}
+(f1.1)  mov (16|M0)              r116.0<1>:f   r78.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f1.0   null<1>:f     r4.0<1;1,0>:f     r116.0<1;1,0>:f   {A@1}
 (f1.1)  mov (16|M0)              r22.0<1>:f    r28.0<1;1,0>:f                   {Compacted}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r26.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f1.0)  mov (16|M0)              r72.0<1>:f    r76.0<1;1,0>:f                   {Compacted}
-        cmp (16|M0)   (gt)f0.0   null<1>:f     r2.0<1;1,0>:f     r72.0<1;1,0>:f   {Compacted,A@1}
+(f1.0)  mov (16|M0)              r116.0<1>:f   r76.0<1;1,0>:f                   {Compacted}
+        cmp (16|M0)   (gt)f0.0   null<1>:f     r2.0<1;1,0>:f     r116.0<1;1,0>:f   {Compacted,A@1}
 (f1.0)  mov (16|M0)              r22.0<1>:f    r26.0<1;1,0>:f                   {Compacted}
 (f0.0)  cmp (16|M0)   (lt)f0.0   null<1>:d     r24.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(f0.0)  mov (16|M0)              r72.0<1>:f    r68.0<1;1,0>:f                   {Compacted}
-        mov (16|M0)              r74.0<1>:f    r72.0<1;1,0>:f                   {Compacted,F@1}
-(W)     sel (8|M0)    (ge)f0.0   r74.0<1>:f    r74.0<1;1,0>:f    r75.0<1;1,0>:f   {F@1}
+(f0.0)  mov (16|M0)              r116.0<1>:f   r68.0<1;1,0>:f                   {Compacted}
+        mov (16|M0)              r74.0<1>:f    r116.0<1;1,0>:f                   {Compacted,F@1}
+// Banks: the running maximum and its index live in r116 and r117, as banks 10 and 11 hold no compared block.
+// Lanes 0-7 of the maximum come from r116: r74 and r75, its copy, share a bank.
+(W)     sel (8|M0)    (ge)f0.0   r74.0<1>:f    r116.0<1;1,0>:f   r75.0<1;1,0>:f   {F@1}
 (f0.0)  mov (16|M0)              r22.0<1>:f    r24.0<1;1,0>:f                   {Compacted}
 (W)     mov (4|M0)               r71.0<1>:ud   r74.4<1;1,0>:ud                  {F@2}
 (W)     sel (4|M0)    (ge)f0.0   r74.0<1>:f    r74.0<1;1,0>:f    r71.0<1;1,0>:f   {I@1}
 (W)     mov (2|M0)               r71.0<1>:ud   r74.2<1;1,0>:ud                  {F@1}
 (W)     sel (2|M0)    (ge)f0.0   r71.0<1>:f    r74.0<1;1,0>:f    r71.0<1;1,0>:f   {I@1}
 (W)     sel (1|M0)    (ge)f0.0   r127.1<1>:f   r71.0<0;1,0>:f    r71.1<0;1,0>:f   {F@1}
-        cmp (16|M0)   (eq)f1.1   null<1>:f     r72.0<1;1,0>:f    r127.1<0;1,0>:f  {F@1}
+        cmp (16|M0)   (eq)f1.1   null<1>:f     r116.0<1;1,0>:f    r127.1<0;1,0>:f  {F@1}
 (W)     mov (16|M0)              r71.0<1>:f    -qnan(0x3FFFFF):f                              
 (f1.1)  sel (16|M0)              r71.0<1>:d    r22.0<1;1,0>:d    -1:w               {Compacted,F@1}
 (W)     sel (8|M0)    (lt)f0.0   r71.0<1>:ud   r71.0<1;1,0>:ud   r72.0<1;1,0>:ud  {I@1}
@@ -404,7 +406,9 @@ L4872:
 (W)     mov (1|M0)               r71.0<1>:f    r127.1<0;1,0>:f                  {Compacted}
 // Loop over rounds 1..used-1: best logit after the previous choice, subgroup max and min index.
 L4896:
-        cmp (16|M0)   (lt)f1.1   null<1>:d     r71.1<0;1,0>:ud   r54.0<1;1,0>:ud 
+// A second copy of the round's maximum and index, in r108: r71 shares a bank with r6 and r38, compared with them.
+(W)     mov (2|M0)               r108.0<1>:ud  r71.0<1;1,0>:ud                  {A@1}
+        cmp (16|M0)   (lt)f1.1   null<1>:d     r71.1<0;1,0>:ud   r54.0<1;1,0>:ud
 (W)     mov (1|M0)               r71.6<1>:uw   0x1:uw                             
 (W)     mov (16|M0)              r80.0<1>:ud   0xFF800000:ud                             
 (f1.1)  cmp (16|M0)   (eq)f1.1   null<1>:f     r20.0<1;1,0>:f    r71.0<0;1,0>:f   {A@1}
@@ -414,7 +418,7 @@ L4896:
         and (16|M0)   (ne)f1.0   null<1>:uw    acc2.0<1;1,0>:uw  acc0.0<1;1,0>:uw
         cmp (16|M0)   (gt)f1.1   null<1>:d     r50.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r106.0<1;1,0>:f   -inf:f               {Compacted,A@2}
-(f1.0)  sel (16|M0)              r72.0<1>:d    r54.0<1;1,0>:d    -1:w               {Compacted,$3.src}
+(f1.0)  sel (16|M0)              r116.0<1>:d   r54.0<1;1,0>:d    -1:w               {Compacted,$3.src}
         cmp (16|M0)   (gt)f1.0   null<1>:d     r52.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.1)  cmp (16|M0)   (eq)f1.1   null<1>:f     r16.0<1;1,0>:f    r71.0<0;1,0>:f   {I@3}
 (f1.0)  cmp (16|M0)   (eq)f1.0   null<1>:f     r18.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
@@ -423,91 +427,91 @@ L4896:
 (f1.0)  cmp (16|M0)   (gt)f1.0   null<1>:f     r18.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r52.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@1}
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r104.0<1;1,0>:f   acc0.0<1;1,0>:f 
-(f1.0)  sel (16|M0)              r72.0<1>:d    r52.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.0)  sel (16|M0)              r116.0<1>:d   r52.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.0   null<1>:d     r48.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.1)  cmp (16|M0)   (gt)f1.1   null<1>:f     r16.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.0)  cmp (16|M0)   (eq)f1.0   null<1>:f     r14.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r50.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.0) cmp (16|M0)   (lt)f1.0   null<1>:f     r14.0<1;1,0>:f    r71.0<0;1,0>:f  
 (f1.1)  sel (16|M0)              acc0.0<1>:f   r102.0<1;1,0>:f   acc0.0<1;1,0>:f 
-(f1.1)  sel (16|M0)              r72.0<1>:d    r50.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.1)  sel (16|M0)              r116.0<1>:d   r50.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.1   null<1>:d     r46.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.0)  cmp (16|M0)   (gt)f1.0   null<1>:f     r14.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.1)  cmp (16|M0)   (eq)f1.1   null<1>:f     r12.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r48.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.1) cmp (16|M0)   (lt)f1.1   null<1>:f     r12.0<1;1,0>:f    r71.0<0;1,0>:f  
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r100.0<1;1,0>:f   acc0.0<1;1,0>:f 
-(f1.0)  sel (16|M0)              r72.0<1>:d    r48.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.0)  sel (16|M0)              r116.0<1>:d   r48.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.0   null<1>:d     r44.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.1)  cmp (16|M0)   (gt)f1.1   null<1>:f     r12.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.0)  cmp (16|M0)   (eq)f1.0   null<1>:f     r10.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r46.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.0) cmp (16|M0)   (lt)f1.0   null<1>:f     r10.0<1;1,0>:f    r71.0<0;1,0>:f  
 (f1.1)  sel (16|M0)              acc0.0<1>:f   r98.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.1)  sel (16|M0)              r72.0<1>:d    r46.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.1)  sel (16|M0)              r116.0<1>:d   r46.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.1   null<1>:d     r42.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.0)  cmp (16|M0)   (gt)f1.0   null<1>:f     r10.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.1)  cmp (16|M0)   (eq)f1.1   null<1>:f     r8.0<1;1,0>:f     r71.0<0;1,0>:f   {I@1}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r44.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.1) cmp (16|M0)   (lt)f1.1   null<1>:f     r8.0<1;1,0>:f     r71.0<0;1,0>:f  
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r96.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.0)  sel (16|M0)              r72.0<1>:d    r44.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.0)  sel (16|M0)              r116.0<1>:d   r44.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.0   null<1>:d     r40.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.1)  cmp (16|M0)   (gt)f1.1   null<1>:f     r8.0<1;1,0>:f     acc0.0<1;1,0>:f 
-(f1.0)  cmp (16|M0)   (eq)f1.0   null<1>:f     r6.0<1;1,0>:f     r71.0<0;1,0>:f   {I@1}
+(f1.0)  cmp (16|M0)   (eq)f1.0   null<1>:f     r6.0<1;1,0>:f     r108.0<0;1,0>:f  {I@1}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r42.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
-(~f1.0) cmp (16|M0)   (lt)f1.0   null<1>:f     r6.0<1;1,0>:f     r71.0<0;1,0>:f  
+(~f1.0) cmp (16|M0)   (lt)f1.0   null<1>:f     r6.0<1;1,0>:f     r108.0<0;1,0>:f
 (f1.1)  sel (16|M0)              acc0.0<1>:f   r94.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.1)  sel (16|M0)              r72.0<1>:d    r42.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
-        cmp (16|M0)   (gt)f1.1   null<1>:d     r38.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
+(f1.1)  sel (16|M0)              r116.0<1>:d   r42.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
+        cmp (16|M0)   (gt)f1.1   null<1>:d     r38.0<1;1,0>:ud   r108.1<0;1,0>:ud {F@1}
 (f1.0)  cmp (16|M0)   (gt)f1.0   null<1>:f     r6.0<1;1,0>:f     acc0.0<1;1,0>:f 
 (f1.1)  cmp (16|M0)   (eq)f1.1   null<1>:f     r62.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r40.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.1) cmp (16|M0)   (lt)f1.1   null<1>:f     r62.0<1;1,0>:f    r71.0<0;1,0>:f  
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r92.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.0)  sel (16|M0)              r72.0<1>:d    r40.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.0)  sel (16|M0)              r116.0<1>:d   r40.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.0   null<1>:d     r36.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.1)  cmp (16|M0)   (gt)f1.1   null<1>:f     r62.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.0)  cmp (16|M0)   (eq)f1.0   null<1>:f     r60.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r38.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.0) cmp (16|M0)   (lt)f1.0   null<1>:f     r60.0<1;1,0>:f    r71.0<0;1,0>:f  
 (f1.1)  sel (16|M0)              acc0.0<1>:f   r90.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.1)  sel (16|M0)              r72.0<1>:d    r38.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.1)  sel (16|M0)              r116.0<1>:d   r38.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.1   null<1>:d     r34.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.0)  cmp (16|M0)   (gt)f1.0   null<1>:f     r60.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.1)  cmp (16|M0)   (eq)f1.1   null<1>:f     r58.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r36.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.1) cmp (16|M0)   (lt)f1.1   null<1>:f     r58.0<1;1,0>:f    r71.0<0;1,0>:f  
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r88.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.0)  sel (16|M0)              r72.0<1>:d    r36.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.0)  sel (16|M0)              r116.0<1>:d   r36.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.0   null<1>:d     r32.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.1)  cmp (16|M0)   (gt)f1.1   null<1>:f     r58.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.0)  cmp (16|M0)   (eq)f1.0   null<1>:f     r56.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r34.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.0) cmp (16|M0)   (lt)f1.0   null<1>:f     r56.0<1;1,0>:f    r71.0<0;1,0>:f  
 (f1.1)  sel (16|M0)              acc0.0<1>:f   r86.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.1)  sel (16|M0)              r72.0<1>:d    r34.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.1)  sel (16|M0)              r116.0<1>:d   r34.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.1   null<1>:d     r30.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.0)  cmp (16|M0)   (gt)f1.0   null<1>:f     r56.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.1)  cmp (16|M0)   (eq)f1.1   null<1>:f     r66.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r32.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.1) cmp (16|M0)   (lt)f1.1   null<1>:f     r66.0<1;1,0>:f    r71.0<0;1,0>:f  
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r84.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.0)  sel (16|M0)              r72.0<1>:d    r32.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.0)  sel (16|M0)              r116.0<1>:d   r32.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.0   null<1>:d     r28.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.1)  cmp (16|M0)   (gt)f1.1   null<1>:f     r66.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.0)  cmp (16|M0)   (eq)f1.0   null<1>:f     r64.0<1;1,0>:f    r71.0<0;1,0>:f   {I@1}
 (f1.1)  cmp (16|M0)   (lt)f1.1   null<1>:d     r30.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.0) cmp (16|M0)   (lt)f1.0   null<1>:f     r64.0<1;1,0>:f    r71.0<0;1,0>:f  
 (f1.1)  sel (16|M0)              acc0.0<1>:f   r82.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.1)  sel (16|M0)              r72.0<1>:d    r30.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.1)  sel (16|M0)              r116.0<1>:d   r30.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.1   null<1>:d     r26.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.0)  cmp (16|M0)   (gt)f1.0   null<1>:f     r64.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.1)  cmp (16|M0)   (eq)f1.1   null<1>:f     r4.0<1;1,0>:f     r71.0<0;1,0>:f   {I@1}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r28.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@2}
 (~f1.1) cmp (16|M0)   (lt)f1.1   null<1>:f     r4.0<1;1,0>:f     r71.0<0;1,0>:f  
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r78.0<1;1,0>:f    acc0.0<1;1,0>:f 
-(f1.0)  sel (16|M0)              r72.0<1>:d    r28.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.0)  sel (16|M0)              r116.0<1>:d   r28.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
         cmp (16|M0)   (gt)f1.0   null<1>:d     r24.0<1;1,0>:ud   r71.1<0;1,0>:ud  {F@1}
 (f1.1)  cmp (16|M0)   (gt)f1.1   null<1>:f     r4.0<1;1,0>:f     acc0.0<1;1,0>:f 
 (f1.0)  cmp (16|M0)   (eq)f1.0   null<1>:f     r2.0<1;1,0>:f     r71.0<0;1,0>:f   {I@1}
@@ -515,21 +519,25 @@ L4896:
 (~f1.0) cmp (16|M0)   (lt)f1.0   null<1>:f     r2.0<1;1,0>:f     r71.0<0;1,0>:f  
 (f1.1)  sel (16|M0)              acc0.0<1>:f   r76.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.0)  cmp (16|M0)   (gt)f1.0   null<1>:f     r2.0<1;1,0>:f     acc0.0<1;1,0>:f 
-(f1.1)  sel (16|M0)              r72.0<1>:d    r26.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted}
+(f1.1)  sel (16|M0)              r116.0<1>:d   r26.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted}
 (f1.0)  cmp (16|M0)   (lt)f1.0   null<1>:d     r24.0<1;1,0>:ud   r1.4<0;1,0>:ud   {F@1}
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r68.0<1;1,0>:f    acc0.0<1;1,0>:f 
         mov (16|M0)              r80.0<1>:f    acc0.0<1;1,0>:f                  {Compacted}
-(W)     sel (8|M0)    (ge)f0.0   r81.0<1>:f    r80.0<1;1,0>:f    r81.0<1;1,0>:f   {F@1}
-(f1.0)  sel (16|M0)              r72.0<1>:d    r24.0<1;1,0>:d    r72.0<1;1,0>:d   {Compacted,I@2}
-(W)     mov (4|M0)               r80.0<1>:ud   r81.4<1;1,0>:ud                  {F@1}
-(W)     sel (4|M0)    (ge)f0.0   r81.0<1>:f    r81.0<1;1,0>:f    r80.0<1;1,0>:f   {I@1}
-(W)     mov (2|M0)               r80.0<1>:ud   r81.2<1;1,0>:ud                  {F@1}
-(W)     sel (2|M0)    (ge)f0.0   r80.0<1>:f    r81.0<1;1,0>:f    r80.0<1;1,0>:f   {I@1}
+// The reductions below take their second side from a copy in r118: the halves of a pair share a bank.
+// r80, not acc0, is the first side: it holds -inf for the lanes that are off.
+(W)     mov (8|M0)               r118.0<1>:ud  r81.0<1;1,0>:ud                  {F@1}
+(W)     sel (8|M0)    (ge)f0.0   r81.0<1>:f    r80.0<1;1,0>:f    r118.0<1;1,0>:f  {I@1}
+(f1.0)  sel (16|M0)              r116.0<1>:d   r24.0<1;1,0>:d    r116.0<1;1,0>:d  {Compacted,I@2}
+(W)     mov (4|M0)               r118.0<1>:ud  r81.4<1;1,0>:ud                  {F@1}
+(W)     sel (4|M0)    (ge)f0.0   r81.0<1>:f    r81.0<1;1,0>:f    r118.0<1;1,0>:f  {I@1}
+(W)     mov (2|M0)               r118.0<1>:ud  r81.2<1;1,0>:ud                  {F@1}
+(W)     sel (2|M0)    (ge)f0.0   r80.0<1>:f    r81.0<1;1,0>:f    r118.0<1;1,0>:f  {I@1}
 (W)     sel (1|M0)    (ge)f0.0   r71.3<1>:f    r80.0<0;1,0>:f    r80.1<0;1,0>:f   {F@1}
         cmp (16|M0)   (eq)f1.1   null<1>:f     acc0.0<1;1,0>:f   r71.3<0;1,0>:f   {F@1}
 (W)     mov (16|M0)              r74.0<1>:ud   0xFFFFFFFF:ud                             
-(f1.1)  sel (16|M0)              r74.0<1>:d    r72.0<1;1,0>:d    -1:w               {Compacted}
-(W)     sel (8|M0)    (lt)f0.0   r72.0<1>:ud   r74.0<1;1,0>:ud   r75.0<1;1,0>:ud  {I@1}
+(f1.1)  sel (16|M0)              r74.0<1>:d    r116.0<1;1,0>:d   -1:w               {Compacted}
+(W)     mov (8|M0)               r120.0<1>:ud  r75.0<1;1,0>:ud                  {I@1}
+(W)     sel (8|M0)    (lt)f0.0   r72.0<1>:ud   r74.0<1;1,0>:ud   r120.0<1;1,0>:ud {I@1}
 (W)     sel (4|M0)    (lt)f0.0   r71.4<1>:ud   r72.0<1;1,0>:ud   r72.4<1;1,0>:ud  {I@1}
 (W)     sel (2|M0)    (lt)f0.0   r71.4<1>:ud   r71.4<1;1,0>:ud   r71.6<1;1,0>:ud  {I@1}
 (W)     sel (1|M0)    (lt)f0.0   r71.1<1>:d    r71.4<0;1,0>:ud   r71.5<0;1,0>:ud  {I@1}

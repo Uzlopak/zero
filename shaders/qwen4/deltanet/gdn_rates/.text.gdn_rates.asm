@@ -24,14 +24,15 @@ L488:
         mov (8|M0)               r103.0<1>:f   0.0:f                               {Compacted}
         mov (8|M0)               r104.0<1>:f   0.0:f                               {Compacted}
         mov (8|M0)               r105.0<1>:f   0.0:f                               {Compacted}
-        mov (8|M0)               r106.0<1>:f   0.0:f                               {Compacted}
-        mov (8|M0)               r107.0<1>:f   0.0:f                               {Compacted}
-        mov (8|M0)               r108.0<1>:f   0.0:f                               {Compacted}
-        mov (8|M0)               r109.0<1>:f   0.0:f                               {Compacted}
-        mov (8|M0)               r110.0<1>:f   0.0:f                               {Compacted}
-        mov (8|M0)               r111.0<1>:f   0.0:f                               {Compacted}
-        mov (8|M0)               r112.0<1>:f   0.0:f                               {Compacted}
-        mov (8|M0)               r113.0<1>:f   0.0:f                               {Compacted}
+// The running sums are r80..r87, which share no bank with the matrix results r43..r50 added to them below.
+        mov (8|M0)               r80.0<1>:f    0.0:f                               {Compacted}
+        mov (8|M0)               r81.0<1>:f    0.0:f                               {Compacted}
+        mov (8|M0)               r82.0<1>:f    0.0:f                               {Compacted}
+        mov (8|M0)               r83.0<1>:f    0.0:f                               {Compacted}
+        mov (8|M0)               r84.0<1>:f    0.0:f                               {Compacted}
+        mov (8|M0)               r85.0<1>:f    0.0:f                               {Compacted}
+        mov (8|M0)               r86.0<1>:f    0.0:f                               {Compacted}
+        mov (8|M0)               r87.0<1>:f    0.0:f                               {Compacted}
 (W)     mov (1|M0)               r78.4<1>:d    r78.2<0;1,0>:d
 // Eight rows share a tile: 128-byte weight pieces (4 blocks) and 16-byte scale pieces (8 blocks) take turns by row.
 // r96, r97: weight bytes of rows 0..7 and 8..15. r119, r120: their scale bytes. A step is 8 blocks.
@@ -51,7 +52,7 @@ L488:
         add (8|M0)               r97.0<1>:d    r96.0<1;1,0>:d    16384:w           {I@2}
         add (8|M0)               r120.0<1>:d   r119.0<1;1,0>:d   1024:w            {I@2}
         sync.nop                             null                             {I@1}
-// Each block accumulates both eight-row tiles. r106..113 and r98..105
+// Each block accumulates both eight-row tiles. r80..87 and r98..105
 // stay in token order through the final stores, including the low products.
 L720:
 (W)     shl (1|M0)               r2.0<1>:d     r78.4<0;1,0>:d    7:w               {Compacted,I@1}
@@ -180,14 +181,14 @@ L720:
         dpas.8x8 (8|M0)          r43:f         r43:f             r63:hf            r35.0:hf         {$8}
         sync.nop                             null                             {Compacted,$8.src}
         send.ugm (8|M0)          r63      r53     null:0  a0.0        0x22100B00           {ExBSO,A@1,$12} // wr:1+0, rd:1; load.ugm.d16u32.a32.bss[a0.0]
-        mad (8|M0)               r106.0<1>:f   r106.0<1;0>:f     acc0.0<1;0>:f     r43.0<1>:f       {Compacted,$8.dst}
-        mad (8|M0)               r107.0<1>:f   r107.0<1;0>:f     acc0.0<1;0>:f     r44.0<1>:f       {Compacted}
-        mad (8|M0)               r108.0<1>:f   r108.0<1;0>:f     acc0.0<1;0>:f     r45.0<1>:f       {Compacted}
-        mad (8|M0)               r109.0<1>:f   r109.0<1;0>:f     acc0.0<1;0>:f     r46.0<1>:f       {Compacted}
-        mad (8|M0)               r110.0<1>:f   r110.0<1;0>:f     acc0.0<1;0>:f     r47.0<1>:f       {Compacted}
-        mad (8|M0)               r111.0<1>:f   r111.0<1;0>:f     acc0.0<1;0>:f     r48.0<1>:f       {Compacted}
-        mad (8|M0)               r112.0<1>:f   r112.0<1;0>:f     acc0.0<1;0>:f     r49.0<1>:f       {Compacted}
-        mad (8|M0)               r113.0<1>:f   r113.0<1;0>:f     acc0.0<1;0>:f     r50.0<1>:f       {Compacted}
+        mad (8|M0)               r80.0<1>:f    r80.0<1;0>:f      acc0.0<1;0>:f     r43.0<1>:f       {Compacted,$8.dst}
+        mad (8|M0)               r81.0<1>:f    r81.0<1;0>:f      acc0.0<1;0>:f     r44.0<1>:f       {Compacted}
+        mad (8|M0)               r82.0<1>:f    r82.0<1;0>:f      acc0.0<1;0>:f     r45.0<1>:f       {Compacted}
+        mad (8|M0)               r83.0<1>:f    r83.0<1;0>:f      acc0.0<1;0>:f     r46.0<1>:f       {Compacted}
+        mad (8|M0)               r84.0<1>:f    r84.0<1;0>:f      acc0.0<1;0>:f     r47.0<1>:f       {Compacted}
+        mad (8|M0)               r85.0<1>:f    r85.0<1;0>:f      acc0.0<1;0>:f     r48.0<1>:f       {Compacted}
+        mad (8|M0)               r86.0<1>:f    r86.0<1;0>:f      acc0.0<1;0>:f     r49.0<1>:f       {Compacted}
+        mad (8|M0)               r87.0<1>:f    r87.0<1;0>:f      acc0.0<1;0>:f     r50.0<1>:f       {Compacted}
         mov (8|M0)               r72.0<4>:ub   r55.1<4;1,0>:ub                  {$11.dst}
         mov (8|M0)               r75.0<4>:ub   r55.3<4;1,0>:ub
         mov (8|M0)               r4.0<4>:ub    r56.1<4;1,0>:ub
@@ -301,14 +302,14 @@ L720:
 (W)     or (1|M0) r32.0<1>:d r2.0<0;1,0>:d 0x10000E00:d
 (W)     or (1|M0) r34.0<1>:d r2.0<0;1,0>:d 0x10000F00:d
         sync.nop null {A@1}
-(W)     send.slm (1|M0)          null     r4      r106:1    0x0            0x0200B704           {$14} // wr:1+1, rd:0; store.slm.d64x4t.a32
-(W)     send.slm (1|M0)          null     r6      r107:1    0x0            0x0200B704           {$15} // wr:1+1, rd:0; store.slm.d64x4t.a32
-(W)     send.slm (1|M0)          null     r8      r108:1    0x0            0x0200B704           {$0} // wr:1+1, rd:0; store.slm.d64x4t.a32
-(W)     send.slm (1|M0)          null     r10     r109:1   0x0            0x0200B704           {$1} // wr:1+1, rd:0; store.slm.d64x4t.a32
-(W)     send.slm (1|M0)          null     r12     r110:1   0x0            0x0200B704           {$2} // wr:1+1, rd:0; store.slm.d64x4t.a32
-(W)     send.slm (1|M0)          null     r14     r111:1   0x0            0x0200B704           {A@7,$3} // wr:1+1, rd:0; store.slm.d64x4t.a32
-(W)     send.slm (1|M0)          null     r16     r112:1   0x0            0x0200B704           {A@7,$4} // wr:1+1, rd:0; store.slm.d64x4t.a32
-(W)     send.slm (1|M0)          null     r18     r113:1   0x0            0x0200B704           {A@7,$5} // wr:1+1, rd:0; store.slm.d64x4t.a32
+(W)     send.slm (1|M0)          null     r4      r80:1     0x0            0x0200B704           {$14} // wr:1+1, rd:0; store.slm.d64x4t.a32
+(W)     send.slm (1|M0)          null     r6      r81:1     0x0            0x0200B704           {$15} // wr:1+1, rd:0; store.slm.d64x4t.a32
+(W)     send.slm (1|M0)          null     r8      r82:1     0x0            0x0200B704           {$0} // wr:1+1, rd:0; store.slm.d64x4t.a32
+(W)     send.slm (1|M0)          null     r10     r83:1     0x0            0x0200B704           {$1} // wr:1+1, rd:0; store.slm.d64x4t.a32
+(W)     send.slm (1|M0)          null     r12     r84:1     0x0            0x0200B704           {$2} // wr:1+1, rd:0; store.slm.d64x4t.a32
+(W)     send.slm (1|M0)          null     r14     r85:1     0x0            0x0200B704           {A@7,$3} // wr:1+1, rd:0; store.slm.d64x4t.a32
+(W)     send.slm (1|M0)          null     r16     r86:1     0x0            0x0200B704           {A@7,$4} // wr:1+1, rd:0; store.slm.d64x4t.a32
+(W)     send.slm (1|M0)          null     r18     r87:1     0x0            0x0200B704           {A@7,$5} // wr:1+1, rd:0; store.slm.d64x4t.a32
 (W)     send.slm (1|M0)          null     r20     r98:1   0x0            0x0200B704           {A@7,$6} // wr:1+1, rd:0; store.slm.d64x4t.a32
 (W)     send.slm (1|M0)          null     r22     r99:1   0x0            0x0200B704           {A@7,$7} // wr:1+1, rd:0; store.slm.d64x4t.a32
 (W)     send.slm (1|M0)          null     r24     r100:1   0x0            0x0200B704           {A@6,$8} // wr:1+1, rd:0; store.slm.d64x4t.a32

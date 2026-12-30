@@ -53,3 +53,9 @@ kernel with the same weights every time, so they are cached; the engine reads ne
   shares tiles moves the same bytes. Saving loads needs groups of 32 rows (grid `{2, m/8}`): each thread then does twice the steps, and decode has half the
   threads. For prompts it would halve the activation reads from L3; not tried.
 - Not built: a one-token kernel with `dpas.8x1` (at decode the engine packs one row and this kernel computes eight): it would not reach the token time either.
+
+## `banks` (2026-12-30): shipped, `banks` findings of `asm-check --report`
+
+The eight running sums of one tile moved from `r106`-`r113` to `r80`-`r87`: 8 of the 10 collisions were their `mad`s with the matrix
+results `r43`-`r50`. `asm-check --renamed`: 0 differ. Same bits (`tests`, `m512`, `1g`), 1 GB 1.002x (0.996-1.004). Left: the two adds of
+a load's neighbouring registers after the loop (`r48`/`r49`, `r56`/`r57`); another order of the adds would change bits.

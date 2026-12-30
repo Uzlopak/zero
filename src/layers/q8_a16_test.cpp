@@ -49,10 +49,23 @@ int main(int argc,char** argv) {
     auto out=qwen4_test_upload(*context,std::vector<float>((m+1)*n,guard));
     auto batch=test_value(ZeBatch::create(*context,2));
     test_ok(batch.add("pack",pack.kernel,{qwen4_pack_groups(m,k),1,1},{128,1,1},{xb,ub,packed,step,u(m),u(k),u(flags)}));
-    test_ok(batch.add("proj",proj.kernel,{(m+15)/16,(n+511)/512,1},{128,1,1},
-        {packed,words,scales,out,step,u(m),u(k),u(n)}));
+    // As the engine records it: more than 512 tokens go in passes of 512 on the third axis.
+    const std::array<uint32_t,3> passes{(std::min<uint32_t>(m,512)+15)/16,(n+511)/512,(m+511)/512};
+    test_ok(batch.add("proj",proj.kernel,passes,{128,1,1},{packed,words,scales,out,step,u(m),u(k),u(n)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
+    // A recording made for m tokens also serves fewer: only the live tokens are written.
+    if (m>512) for (const uint32_t live:{24u,600u}) {
+      const auto fewer=qwen4_test_upload(*context,std::vector<uint32_t>{0,live,0,0});
+      auto partial=qwen4_test_upload(*context,std::vector<float>((m+1)*n,guard));
+      auto part=test_value(ZeBatch::create(*context,2));
+      test_ok(part.add("pack",pack.kernel,{qwen4_pack_groups(m,k),1,1},{128,1,1},{xb,ub,packed,step,u(m),u(k),u(flags)}));
+      test_ok(part.add("proj",proj.kernel,passes,{128,1,1},{packed,words,scales,partial,fewer,u(m),u(k),u(n)}));
+      test_ok(part.prepare());
+      test_ok(part.run());
+      test_require(!std::memcmp(partial.mapped(),out.mapped(),size_t(live)*n*4),"fewer live tokens differ");
+      for (size_t j=size_t(live)*n;j<size_t(m+1)*n;++j) test_require(partial.data<float>()[j]==guard,"live overrun");
+    }
     // Verification packs eight rows but only the live prefix may reach the output.
     for (uint32_t live=2;live<=8;++live) {
       auto partial=qwen4_test_upload(*context,std::vector<float>(9*n,guard));

@@ -67,3 +67,11 @@ Not compared: images, checkpoints and `zero serve`.
 
 - Running the engram chain (key and query norm, `ple_gate`, convolution norm) in slices of tokens that stay in the cache. It is the only way
   past the memory limit here, and could save at most about 2 ms a prompt piece, 0.1 %.
+
+## `banks` (2026-12-30): `variants/acc-sums` shipped
+
+84 findings on the 2,048-value path: the sums in `r6`-`r9` shared a bank with a value they squared, and `w` lay exactly 64
+registers above its `x`. The sums are now in `acc0`-`acc3`, `w` two registers higher, four rows take the scale from a copy,
+and the two sums of each pair of the reduction lie in two banks. No bank finding is left; `asm-check --renamed`: 0 differ
+(it now counts an FP32 accumulator as a register). Same bits in the seven tests and four bench cases; plain list, 40 rounds,
+1.000x at 8, 4, 4,096 rows and 1 GB: the kernel runs at the memory limit.

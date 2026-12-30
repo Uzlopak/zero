@@ -168,3 +168,22 @@ A thread scales its integer sums by eight row scales in `r101`-`r108`, and 48 of
 Rows 0, 2, 4 and 6 now use `r105`, `r107`, `r101` and `r103`, which no sum or converted product of any of the four token tiles shares a
 bank with. Collisions 48 to 16, clocks lost 35 to 8 a loop pass; `--renamed`: 0 differ. Same bits (`studio/q8_xmx/tests`), level on the
 plain list at the seven `studio/q8_xmx/bench/a16-*` shapes (0.997-1.003). The 16 left pair a sum with a product.
+
+## Tokens in passes of 512 (2026-12-30): `variants/token-passes` shipped
+
+The `passes` finding, and the two slices of the section above, built: a group adds 512 times its index on the grid's third
+axis to its first token, so a prompt piece of 1,024 tokens is recorded as 32 x rows x 2 groups
+(`prefill_record.cpp`). With one pass the kernel does what it did. The flexible recording still scales the first axis only,
+up to 32 groups; a second pass with no live tokens returns at once.
+
+Plain list, same bits: 4,096 x 2,048 at 1,024 tokens 1.327 to 1.271 ms (1.04x), 2,048 x 8,192 2.315 to 2.266 ms
+(1.03x). Running the two sizes apart had promised 1.16x for the first. In the model (`zero bench`, NVFP4, old and new in
+turns, 3 runs of 3 each, together with the two bank changes of the same day): pp1024 1,029.3 to 1,035.4 t/s (+0.6 %),
+pp2048 1,039.7 to 1,043.5 t/s, inside the spread.
+
+Left: `banks` (16, each a sum paired with a product), `shared` (both threads of a pair read their token scales), and two
+`pairs` warnings on jumps that take both threads of a pair.
+
+All of the day's changes against `HEAD` (this kernel with its recording, and the bank renames of
+`attn_full_prefill_nvfp4`, `gdn_conv_prefill`, `gdn_out_prefill` and `moe_router_batch`), four rounds in turns: pp1024
+1,031.2 to 1,035.9 t/s (+0.5 %), pp2048 1,041.1 to 1,042.3 (level). Single runs spread more than that difference.

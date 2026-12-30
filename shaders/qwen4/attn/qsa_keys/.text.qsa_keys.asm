@@ -204,11 +204,12 @@ L1592:
         mul (8|M0)               acc0.0<1>:f   r64.0<1;1,0>:f    4097.0:f              
 (W)     add (1|M0)               r8.0<1>:f     r24.7<0;1,0>:f    r24.5<0;1,0>:f   {F@2}
         add (8|M0)               acc1.0<1>:f   acc0.0<1;1,0>:f   -r64.0<1;1,0>:f  {Compacted}
-(W)     mul (1|M0)               r8.1<1>:f     r8.0<0;1,0>:f     4097.0:f               {F@2}
+// r47, r50, r51 and r52 here and below, and r56 for r55: operands that shared a bank now lie in two.
+(W)     mul (1|M0)               r50.1<1>:f    r8.0<0;1,0>:f     4097.0:f               {F@2}
         add (8|M0)               r85.0<1>:f    acc0.0<1;1,0>:f   -acc1.0<1;1,0>:f
-(W)     add (1|M0)               r9.0<1>:f     r8.0<0;1,0>:f     r8.1<0;1,0>:f    {Compacted,F@2}
+(W)     add (1|M0)               r9.0<1>:f     r8.0<0;1,0>:f     r50.1<0;1,0>:f   {Compacted,F@2}
         add (8|M0)               r86.0<1>:f    r64.0<1;1,0>:f    -r85.0<1;1,0>:f  {Compacted,F@2}
-(W)     add (1|M0)               r24.4<1>:f    r9.0<0;1,0>:f     -r8.1<0;1,0>:f   {F@2}
+(W)     add (1|M0)               r24.4<1>:f    r9.0<0;1,0>:f     -r50.1<0;1,0>:f  {F@2}
         mul (8|M0)               r93.0<1>:f    r85.0<1;1,0>:f    r24.4<0;1,0>:f   {Compacted,F@1}
         mov (8|M0)               r3.0<1>:f     (abs)r93.0<1;1,0>:f              {Compacted,F@1}
 (~f0.1) cmp (8|M0)    (gt)f0.1   null<1>:ud    r3.0<1;1,0>:ud    0x42819F00:ud              {F@1}
@@ -613,11 +614,11 @@ L6464:
 (W)     add (1|M0)               r6.3<1>:f     r2.0<0;1,0>:f     r2.1<0;1,0>:f    {F@1}
 (W)     add (1|M0)               r2.2<1>:f     r24.5<0;1,0>:f    -r2.1<0;1,0>:f  
 (W)     mul (1|M0)               r9.1<1>:f     r6.3<0;1,0>:f     4097.0:f               {F@2}
-(W)     add (1|M0)               r3.0<1>:f     r2.1<0;1,0>:f     -r6.3<0;1,0>:f  
+(W)     add (1|M0)               r47.0<1>:f    r2.1<0;1,0>:f     -r6.3<0;1,0>:f
 (W)     add (1|M0)               r7.0<1>:f     r9.1<0;1,0>:f     -r6.3<0;1,0>:f   {F@2}
 (W)     add (1|M0)               r6.2<1>:f     r8.1<0;1,0>:f     r2.2<0;1,0>:f   
 (W)     add (1|M0)               r11.0<1>:f    r9.1<0;1,0>:f     -r7.0<0;1,0>:f   {Compacted,F@2}
-(W)     add (1|M0)               r6.4<1>:f     r2.0<0;1,0>:f     r3.0<0;1,0>:f    {Compacted}
+(W)     add (1|M0)               r6.4<1>:f     r2.0<0;1,0>:f     r47.0<0;1,0>:f   {Compacted}
 (W)     add (1|M0)               r10.0<1>:f    r6.3<0;1,0>:f     -r11.0<0;1,0>:f  {Compacted,F@2}
         mul (8|M0)               r12.0<1>:f    r85.0<1;1,0>:f    r11.0<0;1,0>:f   {Compacted}
         mul (8|M0)               acc1.0<1>:f   r86.0<1;1,0>:f    r10.0<0;1,0>:f   {Compacted,F@2}
@@ -888,7 +889,9 @@ L10000:
         mov (8|M0)               r8.0<1>:w     0x76543210:v                              
 (W)     mov (4|M0)               r3.0<1>:ud    r2.4<1;1,0>:ud                   {F@1}
         cmp (8|M0)    (eq)f1.0   null<1>:w     r8.0<1;1,0>:w     0:w               {I@2}
-(W)     add (4|M0)               r7.0<1>:f     r2.0<1;1,0>:f     r3.0<1;1,0>:f    {I@2}
+// A second copy, in r51, is added: r3 shares r2's bank. The first stays, as the barrier message below sends r3.
+(W)     mov (4|M0)               r51.0<1>:ud   r2.4<1;1,0>:ud
+(W)     add (4|M0)               r7.0<1>:f     r2.0<1;1,0>:f     r51.0<1;1,0>:f   {I@1}
 (W)     add (1|M0)               r6.2<1>:f     r7.0<0;1,0>:f     r7.2<0;1,0>:f    {F@1}
 (W)     add (1|M0)               r6.3<1>:f     r7.1<0;1,0>:f     r7.3<0;1,0>:f   
 (W)     add (1|M0)               r6.0<1>:f     r6.2<0;1,0>:f     r6.3<0;1,0>:f    {F@1}
@@ -938,8 +941,8 @@ L10208:
 (W)     shl (1|M0)               r42.3<1>:d    r29.6<0;1,0>:d    9:w              
         sync.nop                             null                             {Compacted,$5.dst}
 (W)     add (1|M0)               r14.4<1>:f    r11.1<0;1,0>:f    r8.2<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r15.0<1>:f    r14.4<0;1,0>:f    r8.3<0;1,0>:f    {F@1}
-(W)     add (1|M0)               r6.3<1>:f     r15.0<0;1,0>:f    r14.0<0;1,0>:f   {Compacted,F@1}
+(W)     add (1|M0)               r52.0<1>:f    r14.4<0;1,0>:f    r8.3<0;1,0>:f    {F@1}
+(W)     add (1|M0)               r6.3<1>:f     r52.0<0;1,0>:f    r14.0<0;1,0>:f   {Compacted,F@1}
         sync.nop                             null                             {Compacted,$6.src}
 (W)     add (1|M0)               r7.1<1>:f     r6.3<0;1,0>:f     r14.1<0;1,0>:f   {F@1}
 (W)     add (1|M0)               r10.0<1>:f    r7.1<0;1,0>:f     r14.2<0;1,0>:f   {F@1}
@@ -952,8 +955,8 @@ L10208:
 (W)     add (1|M0)               r8.0<1>:f     r11.0<0;1,0>:f    r16.3<0;1,0>:f   {Compacted}
         sync.nop                             null                             {Compacted,$11.dst}
 (W)     add (1|M0)               r12.4<1>:f    r8.0<0;1,0>:f     r12.0<0;1,0>:f   {Compacted,F@1}
-(W)     add (1|M0)               r13.0<1>:f    r12.4<0;1,0>:f    r12.1<0;1,0>:f   {F@1}
-(W)     add (1|M0)               r15.0<1>:f    r13.0<0;1,0>:f    r12.2<0;1,0>:f   {Compacted,F@1}
+(W)     add (1|M0)               r52.0<1>:f    r12.4<0;1,0>:f    r12.1<0;1,0>:f   {F@1}
+(W)     add (1|M0)               r15.0<1>:f    r52.0<0;1,0>:f    r12.2<0;1,0>:f   {Compacted,F@1}
 (W)     add (1|M0)               r18.0<1>:f    r15.0<0;1,0>:f    r12.3<0;1,0>:f   {Compacted,F@1}
 (W)     mul (1|M0)               r7.0<1>:f     r18.0<0;1,0>:f    0.0078125:f               {Compacted,F@1}
 (W)     add (1|M0)               r10.0<1>:f    r7.0<0;1,0>:f     r42.0<0;1,0>:f   {Compacted,F@1}
@@ -1170,14 +1173,14 @@ L11432:
         add (8|M0)               r60.0<1>:d    r3.0<1;1,0>:d     r2.0<1;1,0>:d    {Compacted,I@2}
         mad (8|M0)               acc3.0<1>:f   acc3.0<1;0>:f     r17.0<1;0>:f      r42.2<0>:f       {Compacted,I@2}
         and (8|M0)    (eq)f1.0   null<1>:d     r60.0<1;1,0>:d    1:w               {I@1}
-        add (8|M0)               r55.0<1>:f    acc2.0<1;1,0>:f   acc3.0<1;1,0>:f 
-        add (8|M0)               acc2.0<1>:f   r55.0<1;1,0>:f    -acc2.0<1;1,0>:f {F@1}
-        mul (8|M0)               r54.0<1>:f    r55.0<1;1,0>:f    r55.0<1;1,0>:f   {Compacted}
+        add (8|M0)               r56.0<1>:f    acc2.0<1;1,0>:f   acc3.0<1;1,0>:f
+        add (8|M0)               acc2.0<1>:f   r56.0<1;1,0>:f    -acc2.0<1;1,0>:f {F@1}
+        mul (8|M0)               r54.0<1>:f    r56.0<1;1,0>:f    r56.0<1;1,0>:f   {Compacted}
         add (8|M0)               r59.0<1>:f    acc3.0<1;1,0>:f   -acc2.0<1;1,0>:f
 (f1.0)  goto (8|M0)                          L13760                  L13760                
 L13504:
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r54.0<1;0>:f      r4.5<0>:f        {F@2}
-        mov (8|M0)               r3.0<1>:f     (abs)r55.0<1;1,0>:f              {Compacted}
+        mov (8|M0)               r3.0<1>:f     (abs)r56.0<1;1,0>:f              {Compacted}
         mad (8|M0)               acc0.0<1>:f   r4.6<0;0>:f       acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
         add (8|M0)               r10.0<1>:d    r3.0<1;1,0>:d     -1050253722:d               {F@2}
         mad (8|M0)               acc0.0<1>:f   r4.7<0;0>:f       acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
@@ -1186,7 +1189,7 @@ L13504:
         mad (8|M0)               acc0.0<1>:f   r44.0<0;0>:f      acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
         add (8|M0)               r7.0<1>:d     r3.0<1;1,0>:d     -16777216:d              
         mad (8|M0)               acc0.0<1>:f   r44.1<0;0>:f      acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
-        mul (8|M0)               acc1.0<1>:f   r59.0<1;1,0>:f    -r55.0<1;1,0>:f  {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r59.0<1;1,0>:f    -r56.0<1;1,0>:f  {Compacted}
 (f1.1)  sel (8|M0)               r17.0<1>:f    r7.0<1;1,0>:f     0.0:f               {I@1}
         mul (8|M0)               acc0.0<1>:f   r54.0<1;1,0>:f    acc0.0<1;1,0>:f 
 (f1.0)  mov (8|M0)               r17.0<1>:ud   0x3E900000:ud                              {F@2}
@@ -1200,7 +1203,7 @@ L13760:
         join (8|M0)                          L13896                                
 L13776:
         mad (8|M0)               acc0.0<1>:f   r44.3<0;0>:f      r54.0<1;0>:f      r44.4<0>:f      
-        mul (8|M0)               acc1.0<1>:f   r55.0<1;1,0>:f    r54.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r56.0<1;1,0>:f    r54.0<1;1,0>:f   {Compacted}
         mad (8|M0)               acc0.0<1>:f   r44.5<0;0>:f      acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   r44.6<0;0>:f      acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
         mad (8|M0)               r16.0<1>:f    r44.7<0;0>:f      acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
@@ -1208,7 +1211,7 @@ L13776:
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r29.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   -r59.0<1;0>:f     acc0.0<1;0>:f     r54.0<1>:f      
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     acc1.0<1;0>:f     r45.0<0>:f      
-        add (8|M0)               r68.0<1>:f    r55.0<1;1,0>:f    -acc0.0<1;1,0>:f
+        add (8|M0)               r68.0<1>:f    r56.0<1;1,0>:f    -acc0.0<1;1,0>:f
 L13896:
         join (8|M0)                          L14872                                
 L13912:
@@ -1243,8 +1246,8 @@ L14016:
         add (8|M0)               acc1.0<1>:f   acc0.0<1;1,0>:f   -acc3.0<1;1,0>:f
         add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   -acc1.0<1;1,0>:f
         add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   -acc3.0<1;1,0>:f
-        add (8|M0)               r55.0<1>:f    acc1.0<1;1,0>:f   acc0.0<1;1,0>:f 
-        mul (8|M0)               r54.0<1>:f    r55.0<1;1,0>:f    r55.0<1;1,0>:f   {Compacted,F@1}
+        add (8|M0)               r56.0<1>:f    acc1.0<1;1,0>:f   acc0.0<1;1,0>:f
+        mul (8|M0)               r54.0<1>:f    r56.0<1;1,0>:f    r56.0<1;1,0>:f   {Compacted,F@1}
 L14368:
         join (8|M0)                          L14872                                
 L14384:
@@ -1252,7 +1255,7 @@ L14384:
 (f1.1)  goto (8|M0)                          L14560                  L14560                
 L14416:
         mad (8|M0)               acc0.0<1>:f   r44.3<0;0>:f      r54.0<1;0>:f      r44.4<0>:f       {F@1}
-        mul (8|M0)               acc1.0<1>:f   r55.0<1;1,0>:f    r54.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r56.0<1;1,0>:f    r54.0<1;1,0>:f   {Compacted}
         mad (8|M0)               acc0.0<1>:f   r44.5<0;0>:f      acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   r44.6<0;0>:f      acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
         mad (8|M0)               r16.0<1>:f    r44.7<0;0>:f      acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
@@ -1260,20 +1263,20 @@ L14416:
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r29.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   -r59.0<1;0>:f     acc0.0<1;0>:f     r54.0<1>:f      
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     acc1.0<1;0>:f     r45.0<0>:f      
-        add (8|M0)               acc0.0<1>:f   r55.0<1;1,0>:f    -acc0.0<1;1,0>:f
+        add (8|M0)               acc0.0<1>:f   r56.0<1;1,0>:f    -acc0.0<1;1,0>:f
         mov (8|M0)               r67.0<1>:f    -acc0.0<1;1,0>:f                 {Compacted}
         goto (8|M0)                          L14560                  L14816                
 L14560:
         join (8|M0)                          L14816                                
 L14576:
-        mov (8|M0)               r3.0<1>:f     (abs)r55.0<1;1,0>:f              {Compacted}
+        mov (8|M0)               r3.0<1>:f     (abs)r56.0<1;1,0>:f              {Compacted}
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r54.0<1;0>:f      r4.5<0>:f       
         add (8|M0)               r10.0<1>:d    r3.0<1;1,0>:d     -1050253722:d               {F@2}
         mad (8|M0)               acc0.0<1>:f   r4.6<0;0>:f       acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
         cmp (8|M0)    (lt)f1.1   null<1>:ud    r10.0<1;1,0>:ud   0xAE6667:ud              {I@1}
         add (8|M0)               r7.0<1>:d     r3.0<1;1,0>:d     -16777216:d              
         mad (8|M0)               acc0.0<1>:f   r4.7<0;0>:f       acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
-        mul (8|M0)               acc1.0<1>:f   r59.0<1;1,0>:f    -r55.0<1;1,0>:f  {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r59.0<1;1,0>:f    -r56.0<1;1,0>:f  {Compacted}
         mad (8|M0)               acc0.0<1>:f   r44.0<0;0>:f      acc0.0<1;0>:f     r54.0<1>:f       {Compacted}
 (f1.1)  sel (8|M0)               r17.0<1>:f    r7.0<1;1,0>:f     0.0:f               {I@1}
         cmp (8|M0)    (gt)f1.1   null<1>:ud    r3.0<1;1,0>:ud    0x3F480000:ud              {F@1}

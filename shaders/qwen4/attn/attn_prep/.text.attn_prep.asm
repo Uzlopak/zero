@@ -92,18 +92,19 @@ L664:
 (W)     mov (4|M0)               r65.4<1>:f    r35.4<1;1,0>:f                  
 (~f0.1) goto (16|M0)                         L1400                  L1400                
 L1200:
-(W)     add (1|M0)               r2.0<1>:f     r74.0<0;1,0>:f    r74.1<0;1,0>:f   {Compacted,F@4}
-(W)     add (1|M0)               r3.0<1>:f     r74.2<0;1,0>:f    r74.3<0;1,0>:f  
+// r36, r38 and r40 below: the two or three registers one instruction reads do not share a bank or a parity.
+(W)     add (1|M0)               r36.0<1>:f    r74.0<0;1,0>:f    r74.1<0;1,0>:f   {Compacted,F@4}
+(W)     add (1|M0)               r3.0<1>:f     r74.2<0;1,0>:f    r74.3<0;1,0>:f
 (W)     add (1|M0)               r7.0<1>:f     r64.4<0;1,0>:f    r64.5<0;1,0>:f   {F@5}
 (W)     add (1|M0)               r8.0<1>:f     r64.6<0;1,0>:f    r64.7<0;1,0>:f  
 (W)     add (1|M0)               r11.0<1>:f    r75.0<0;1,0>:f    r75.1<0;1,0>:f   {Compacted,F@6}
 (W)     add (1|M0)               r12.0<1>:f    r75.2<0;1,0>:f    r75.3<0;1,0>:f  
 (W)     add (1|M0)               r14.0<1>:f    r65.4<0;1,0>:f    r65.5<0;1,0>:f   {F@7}
-(W)     add (1|M0)               r15.0<1>:f    r65.6<0;1,0>:f    r65.7<0;1,0>:f  
-(W)     add (1|M0)               r6.6<1>:f     r2.0<0;1,0>:f     r3.0<0;1,0>:f    {Compacted,F@7}
+(W)     add (1|M0)               r38.0<1>:f    r65.6<0;1,0>:f    r65.7<0;1,0>:f
+(W)     add (1|M0)               r6.6<1>:f     r36.0<0;1,0>:f    r3.0<0;1,0>:f    {Compacted,F@7}
 (W)     add (1|M0)               r9.0<1>:f     r7.0<0;1,0>:f     r8.0<0;1,0>:f    {Compacted,F@6}
 (W)     add (1|M0)               r13.0<1>:f    r11.0<0;1,0>:f    r12.0<0;1,0>:f   {Compacted,F@5}
-(W)     add (1|M0)               r16.0<1>:f    r14.0<0;1,0>:f    r15.0<0;1,0>:f   {Compacted,F@4}
+(W)     add (1|M0)               r16.0<1>:f    r14.0<0;1,0>:f    r38.0<0;1,0>:f   {Compacted,F@4}
 (W)     add (1|M0)               r10.0<1>:f    r6.6<0;1,0>:f     r9.0<0;1,0>:f    {Compacted,F@3}
 (W)     add (1|M0)               r17.0<1>:f    r13.0<0;1,0>:f    r16.0<0;1,0>:f   {Compacted,F@2}
 (W)     shl (1|M0)               r19.0<1>:d    r47.8<0;1,0>:ub   2:w              
@@ -145,10 +146,10 @@ L1552:
 (W)     mach (1|M0)              r22.0<1>:d    r48.0<0;1,0>:d    r6.2<0;1,0>:d    {Compacted}
 (W)     add (1|M0)               r12.0<1>:f    r11.0<0;1,0>:f    r3.6<0;1,0>:f    {Compacted,F@1}
 (W)     math.log (1|M0)          r49.7<1>:f    r49.3<0;1,0>:f                   {$12}
-(W)     add (1|M0)               r13.0<1>:f    r12.0<0;1,0>:f    r3.7<0;1,0>:f    {Compacted,F@1}
+(W)     add (1|M0)               r40.0<1>:f    r12.0<0;1,0>:f    r3.7<0;1,0>:f    {Compacted,F@1}
 (W)     math.inv (1|M0)          r49.5<1>:f    r18.0<0;1,0>:f                   {$13}
         sync.allwr                           ($11,$12,$13)                
-(W)     mad (1|M0)               r16.0<1>:f    r49.2<0;0>:f      r15.0<0;0>:f      r13.0<0>:f       {Compacted,F@1}
+(W)     mad (1|M0)               r16.0<1>:f    r49.2<0;0>:f      r15.0<0;0>:f      r40.0<0>:f       {Compacted,F@1}
 (W)     add (1|M0)               r23.0<1>:d    r22.0<0;1,0>:d    r48.1<0;1,0>:d   {Compacted,I@1}
         sync.nop                             null                             {Compacted,F@1}
 (W)     math.rsqt (1|M0)         r49.4<1>:f    r16.0<0;1,0>:f                   {$14}

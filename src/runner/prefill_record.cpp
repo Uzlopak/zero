@@ -54,8 +54,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       return add("q8_xmx_row",{(n+group_rows-1)/group_rows,1,1},32,{tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
     if (pending)
       return add("q8_xmx_verify",{(n+31)/32,1,1},32,{tiles,words,scales,y,chunk,u(live),u(k),u(n)},wait);
-    spread({.axis=0,.per=16});
-    return add("q8_xmx_a16",{(m+15)/16,(n+511)/512,1},128,{tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
+    // Tokens go in passes of 512 on the third axis: a pass's activations stay in the L2 while the rows read them.
+    spread({.axis=0,.per=16,.rows=512});
+    return add("q8_xmx_a16",{(std::min<uint32_t>(m,512)+15)/16,(n+511)/512,(m+511)/512},128,
+        {tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
   };
 
   constexpr uint32_t high_words=0x80000000u;

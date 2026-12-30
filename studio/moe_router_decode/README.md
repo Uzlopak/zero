@@ -25,3 +25,10 @@ groups of experts and a 17th for the shared gate. `probes/gate-group.cpp` times 
 
 That ratio is the most a better layout could give, as it still includes the gate's own work. At one token, the decode case, it is
 about 1 %: not worth a new kernel.
+
+## `banks` (2026-12-30): shipped, `banks` findings of `asm-check --report`
+
+The second tile's weights went into `r64`-`r79`, 32 above its values in `r32`-`r47`, so every `mad` of it collided. They now go into
+`r80`-`r95`; the two running sums moved from `r96`/`r97` to `r101`/`r102` (one odd, so that no `mad` reads three even registers), and the
+reduction's copy of the upper half from `r13` to `r18`. 36 findings to 0, `asm-check --renamed`: 0 differ. Same bits (`tests`, `1g`),
+1 GB 1.001x (0.995-1.013).

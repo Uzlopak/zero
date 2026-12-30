@@ -143,3 +143,15 @@ reads the sums through `a0`, so they cannot leave their block. A second copy of 
 The decode copies bytes 1-3 of each dword into place before it converts them, 6 `mov`s a section. This variant converts straight from
 `r2.1<4;1,0>:b` to `:f`. It is wrong by 9.5 (shipped: 1.4e-6): the subregister offset of a packed byte source is ignored with an `:f`
 destination too, as the probes showed for `:hf`. So the copies stay.
+
+## Can `hc_up_mix_short` go? (2026-12-30): no
+
+The shipped `hc_up_mix_short` against the shipped hand-written kernel, 40 layers with their own weights, two runs, same bits. Time of
+this kernel over time of the short one (above 1: the short one is faster):
+
+| tokens | 16 | 24 | 32 | 40 | 48 | 56 | 64 | 128 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2026-12-25 | 1.38 | 0.99 | 1.07 | 1.13 | 1.12 | 0.95 | 0.92 | 0.88 |
+| 2026-12-30 | 1.30-1.32 | 1.01 | 1.04-1.05 | 1.11 | 1.09-1.10 | 0.89-0.90 | 0.88-0.90 | 0.85-0.86 |
+
+The switch at 49 tokens still holds. Its 196 `banks` findings of `asm-check --report` need a hand-written kernel of 16 tokens a group.

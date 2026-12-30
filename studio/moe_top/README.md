@@ -17,3 +17,11 @@ Cases: `tests/moe_top.yaml`, `tests/moe_top_ties.yaml`; bench: `bench/decode.yam
 
 block-load-maxima assembles and passes the static checks; it has not run on the GPU (moe_top is fused into a router
 kernel by another study).
+
+## Bank collisions (2026-12-30), shipped in `shaders/`
+
+`asm-check --report` listed eleven lines. The running maximum and its index moved from `r72` to `r116`/`r117` (banks 10 and 11 hold no
+compared block), the two round scalars are compared from a copy in `r108`, and each reduction takes its second side from another bank
+(`variants/banks/`). Two `mov`s more in the reductions of a round. Same bits in the two test cases and the 1 GB case; 1.002x
+(0.997-1.009) on the plain list. A first try read `acc0` in place of `r80` in a `(W) sel`: `--renamed` refused it, as `r80` holds `-inf`
+for the lanes that are off and `acc0` does not.

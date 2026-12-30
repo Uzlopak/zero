@@ -99,3 +99,21 @@ engine. With a full GPU half the tokens share an unpacked row, which costs 15-19
 
 Two tokens a group: not built. From the 256-token times at 1,700 (3.40 with eight, 4.03 with four) it would need about 5.3 ms there, or 0.66 for 32 tokens, where the
 sparse kernel takes 0.63.
+
+## `asm-check --report` findings (2026-12-30): `findings` shipped
+
+The six `banks` collisions are gone, with the same bits and the same time (four alternating runs of 60 rounds at 64, 128,
+256 and 1,024 tokens: equal to 0.01 ms). They sat in code that runs once a chunk or once a quarter of the gates, so no
+gain was expected.
+
+- The head loop's 64 scores moved from `r228`-`r235` to `r229`-`r236`: from an odd register the two halves of a 16-lane
+  one lie in different bank pairs. The maximum pairs (1st, 3rd) and (2nd, 4th), which keeps its first and last operand.
+- The chunk factor moved from `r14` to `r48`, off the bank pair of the running mass.
+- The block's largest value gathers in `r193`-`r194`.
+
+`asm-check --renamed` reports six differences. They come from the path "key pass, then `LValues`", which no thread takes:
+the key pass jumps past the loads (`LUnpacked`) and also does not jump to `LValues`, on two different compares of one value.
+
+Left: three `latency` notes. The peaks and factors are read by the next instruction, the value rows behind a barrier are
+waited for only after it, and the first row of a chunk is asked for when its address is first known. `indirect` (the
+scores and sums are addressed through `a0`) and `tokens` (waits that hold on every route a thread can take) stay.

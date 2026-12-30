@@ -98,3 +98,7 @@ Same words as the old pair in eight shapes (`check.cpp`, 48 runs), times overlap
 Left: `r228`/`r229` in the total's chain (a copy would cost more than it saves), `r236` with `r172`/`r173` in the first value loop, both
 shared loads and both latency findings. **`--map` and `--renamed` do not see registers read through `a0`:** moving the chunk factors to
 `r96`/`r97`, shown as free, overwrote value rows read through `a0.8` and every output word was wrong.
+
+2026-12-30: the factors now load into `r192`/`r193`, which no `a0` range reaches, so `r172`/`r173` are clear too (shipped; `factors-bank-0/`).
+Every output word equals the old pair's in eight shapes (`check.cpp`), and three timed shapes are level with the kernel before it.
+Only `r228`/`r229` is left.
