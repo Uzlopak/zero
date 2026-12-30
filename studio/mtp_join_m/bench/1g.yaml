@@ -13,6 +13,4 @@ stages:
     grid: [4, 9600, 1]
     group: [128, 1, 1]
     args: [e, h, enorm, hnorm, joined, 2048, 0.000001]
-    variants:
-      stateless: {grid: [4, 9600, 1], group: [128, 1, 1]}
 outputs: [joined]

@@ -11,14 +11,14 @@ Result<std::span<const float>> Qwen4Reference::draft(uint32_t token, std::span<c
   if (token>=c_.vocab || residual.size()!=wide || draft_position_>=c_.context)
     return failure("Qwen4: draft input out of range");
   const auto p="blk."+std::to_string(c_.layers)+".";
-  // Each stream joins the normed token embedding (shared by all streams) with its own normed residual
-  // stream; eh_proj maps the pair back to one stream.
+  // Each stream joins the normed token embedding (shared by all streams) with its own stream of the normed
+  // residual; eh_proj maps the pair back to one stream. The residual takes one RMS over all streams together.
   ZERO_ASSIGN(enorm,values(p+"nextn.enorm.weight",c_.hidden));
   ZERO_ASSIGN(hnorm,values(p+"nextn.hnorm.weight",wide));
   ZERO_ASSIGN(e,embedding(token));
   ZERO_CHECK(qwen4_stream_norm(e,enorm,1,c_.epsilon));
   Vector h(residual.begin(),residual.end());
-  ZERO_CHECK(qwen4_stream_norm(h,hnorm,c_.hc_count,c_.epsilon));
+  ZERO_CHECK(qwen4_stream_norm(h,hnorm,1,c_.epsilon));
   Vector streams, joined(2*size_t(c_.hidden));
   std::copy(e.begin(),e.end(),joined.begin());
   for (uint32_t s=0;s<c_.hc_count;++s) {

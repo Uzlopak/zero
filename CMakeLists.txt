@@ -820,7 +820,7 @@ set_tests_properties(qwen4_verify_selection PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 K-quant projections on Level Zero.
 # Comparison kernels are assembled only for tests that use them.
-foreach(name mtp_join dense_iq4xs dense_q4k moe_iq4xs_f16 f16_pack dense_q5k_f16 dense_q8_f16)
+foreach(name dense_iq4xs dense_q4k moe_iq4xs_f16 f16_pack dense_q5k_f16 dense_q8_f16)
   zero_ze_kernel(${name} NON_RUNTIME)
 endforeach()
 foreach(format q5k q6k)
@@ -1330,7 +1330,7 @@ add_test(NAME qwen4_ze_mtp_prefill COMMAND qwen4_ze_mtp_prefill_test ${CMAKE_CUR
 set_tests_properties(qwen4_ze_mtp_prefill PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_mtp_tile_test src/speculation/mtp_tile_test.cpp)
 target_link_libraries(qwen4_ze_mtp_tile_test PRIVATE qwen4_ze qwen4_reference)
-add_dependencies(qwen4_ze_mtp_tile_test ze_kernel_mtp_join ze_kernel_dense_q5k_m8 ze_kernel_dense_bf16_verify ze_kernel_mtp_join_m)
+add_dependencies(qwen4_ze_mtp_tile_test ze_kernel_dense_q5k_m8 ze_kernel_dense_bf16_verify ze_kernel_mtp_join_m)
 add_test(NAME qwen4_ze_mtp_tile COMMAND qwen4_ze_mtp_tile_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_mtp_tile PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_mtp_prefill_check src/speculation/mtp_prefill_check.cpp)

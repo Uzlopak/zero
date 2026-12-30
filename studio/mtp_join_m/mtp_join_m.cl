@@ -1,6 +1,6 @@
 // ze-options:
 // Batched MTP cache input: grid (four streams, tokens), 128 work-items per group.
-// Each group norms a full stream with mtp_join's FP32/reduction order and writes
+// Each group norms the embedding and, with one RMS over all four streams, its residual stream, and writes
 // [norm(e)*enorm, norm(h[s])*hnorm[s]] in the original row-major EH layout.
 // Width is a multiple of 256 for the MTP cache and every buffer fits A32.
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
@@ -17,8 +17,13 @@ kernel void mtp_join_m(global const float* e, global const float* h, global cons
   float4 se = 0.0f, sh = 0.0f;
   #pragma unroll 4
   for (uint i = 4 * lane; i < width; i += 512) {
-    const float4 a = vload4(0, e + i), b = vload4(0, hs + i);
+    const float4 a = vload4(0, e + i);
     se = fma(a, a, se);
+  }
+  // The residual is one vector of 4 * width to its norm, in stream order, so every group gets the same value.
+  #pragma unroll 4
+  for (uint i = 4 * lane; i < 4 * width; i += 512) {
+    const float4 b = vload4(0, h + i);
     sh = fma(b, b, sh);
   }
   // Sixteen native SIMD8 subgroups: lane zero writes word sg in each contiguous
@@ -35,7 +40,7 @@ kernel void mtp_join_m(global const float* e, global const float* h, global cons
     total_e += partial[0][g];
     total_h += partial[1][g];
   }
-  const float re = native_rsqrt(total_e / (float)width + epsilon), rh = native_rsqrt(total_h / (float)width + epsilon);
+  const float re = native_rsqrt(total_e / (float)width + epsilon), rh = native_rsqrt(total_h * 0.25f / (float)width + epsilon);
   const uint span = width / parts, first = part * span;
   #pragma unroll 4
   for (uint i = first + 4 * lane; i < first + span; i += 512) {

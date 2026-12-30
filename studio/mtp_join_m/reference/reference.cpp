@@ -1,6 +1,6 @@
 // What `mtp_join_m` computes: for each token t and stream s (four streams), joined[t][s] holds
-// [norm(e_t) * enorm, norm(h[t][s]) * hnorm[s]], where norm(x)[i] = (x[i] * r) * w[i] and
-// r = 1 / sqrt(mean(x^2) + epsilon) over the width. Layout: e [t][width], h [t][4][width], enorm [width],
+// [norm(e_t) * enorm, norm(h[t])[s] * hnorm[s]], where norm(x)[i] = x[i] * r and r = 1 / sqrt(mean(x^2) + epsilon)
+// over the width for e and over all 4 * width of a token for h. Layout: e [t][width], h [t][4][width], enorm [width],
 // hnorm [4][width], joined [t][4][2][width]. Elements of joined past the tokens stay zero.
 // The sum of squares follows the kernel's order: 128 work-items each keep four fused lane sums over
 // i = 4 * item + 512 k, combine them as ((x + y) + z) + w, each group of eight items reduces as
@@ -63,9 +63,10 @@ Result<std::vector<char>> studio_reference_mtp_join_m(const StudioCase& spec, co
   const auto store=[&](size_t at, float value) { std::memcpy(out.data()+at*4,&value,4); };
   for (size_t t=0;t<tokens;++t) {
     const float re=1.0f/std::sqrt(sum_of_squares(ev,t*w,width)/float(width)+epsilon);
+    // One norm over the token's four streams: a quarter of their sum of squares is the mean, over the width.
+    const float rh=1.0f/std::sqrt(sum_of_squares(hv,t*kStreams*w,kStreams*width)*0.25f/float(width)+epsilon);
     for (uint32_t s=0;s<kStreams;++s) {
       const size_t row=t*kStreams*w+s*w;
-      const float rh=1.0f/std::sqrt(sum_of_squares(hv,row,width)/float(width)+epsilon);
       const size_t joined=(t*kStreams+s)*2*w;
       for (size_t i=0;i<w;++i) {
         store(joined+i,ev[t*w+i]*re*en[i]);

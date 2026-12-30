@@ -9,7 +9,6 @@
 namespace {
 using namespace zero;
 void joined(ZeContext& ze,const std::string& directory,std::mt19937& rng) {
-  auto scalar=test_value(Qwen4ZeKernel::load(ze,directory,"mtp_join"));
   auto tiled=test_value(Qwen4ZeKernel::load(ze,directory,"mtp_join_m"));
   test_require(tiled.kernel.info().registers<=128 && !tiled.kernel.info().spill_bytes &&
       !tiled.kernel.info().private_bytes,"join register budget");
@@ -25,7 +24,7 @@ void joined(ZeContext& ze,const std::string& directory,std::mt19937& rng) {
     auto b=test_value(ZeBuffer::create(ze,a.size(),ZeMemory::device));
     auto batch=test_value(ZeBatch::create(ze,m+1));
     for(uint32_t t=0;t<m;++t)
-      test_ok(batch.add("scalar",scalar.kernel,{16,1,1},{128,1,1},
+      test_ok(batch.add("one token",tiled.kernel,{4,1,1},{128,1,1},
           {ZeArg(e,size_t(t)*h*4),ZeArg(residual,size_t(t)*wide*4),en,hn,ZeArg(a,size_t(t)*2*wide*4),
            ZeArg::u32(h),ZeArg::f32(1e-6f)}));
     test_ok(batch.add("tile",tiled.kernel,{4,m,1},{128,1,1},{e,residual,en,hn,b,ZeArg::u32(h),ZeArg::f32(1e-6f)}));

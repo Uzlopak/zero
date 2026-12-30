@@ -4,6 +4,8 @@
 `expert_plan_old` is the least-recently-used expert planner, replaced on 2026-12-25. Its state is one word longer than today's, so it must not run with today's engine.
 `hc_up_mix_row_old`, `hc_up_mix_gdn_decode_old`, `hc_up_mix_batch16_old` and `hc_up_mix_gdn_old` are the up mixes until 2026-12-30: `hc_up_mix_1`
 replaced the first two, `hc_up_mix_32` the other two.
+`mtp_join_old` is the one-token MTP join, a test comparison until 2026-12-30; it norms each residual stream on its own, which `mtp_join_m` did too
+until then, so it does not match today's kernel. `mtp_join_m_old` holds the `stateless` variant of the same time and norm.
 `hc_up_mix_pack16/variants/` holds seven tested variants of `hc_up_mix_gdn` that read the activations a token a row, the order used until 2026-12-23.
 `dense_q5k_gdn/variants/` (three) and `dense_q5k_prefill/variants/` (nine) hold measured variants that read the weights row by row, the order used
 until 2026-12-24. `hc_up_mix_batch16/variants/` holds seven that read the activations a token a row. Their results are in `studio/dense_q5k_gdn/README.md` and `studio/dense_q5k_prefill/README.md` and

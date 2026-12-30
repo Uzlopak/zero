@@ -38,7 +38,8 @@ int main(int argc, char** argv) {
   };
   constexpr uint32_t width=2048, streams=4;
   constexpr float epsilon=1e-6f;
-  // The residual streams at different magnitudes, so each takes its own norm.
+  // The residual streams at different magnitudes: one norm over all of them, as the block was trained, keeps
+  // their ratios, and a norm per stream would not.
   auto h=noise(size_t(streams)*width,1.f);
   for (uint32_t s=0;s<streams;++s)
     for (uint32_t i=0;i<width;++i) h[size_t(s)*width+i]*=float(1+3*s);
@@ -53,7 +54,7 @@ int main(int argc, char** argv) {
 
   std::vector<float> e_n=e, h_n=h;
   test_ok(qwen4_stream_norm(e_n,enorm,1,epsilon));
-  test_ok(qwen4_stream_norm(h_n,hnorm,streams,epsilon));
+  test_ok(qwen4_stream_norm(h_n,hnorm,1,epsilon));
   for (uint32_t s=0;s<streams;++s) {
     const float* got=joined.data<float>()+2*size_t(s)*width;
     test_require(std::memcmp(got,joined.data<float>(),width*sizeof(float))==0,
