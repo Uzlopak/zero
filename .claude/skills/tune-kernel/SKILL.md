@@ -541,7 +541,8 @@ Beyond the pitfalls in the docs:
   `or f1.0 f1.0 f1.1` read bit 0 of `f1.0` from before the first `cmp`, despite `{A@1}` (`expert_pool_plan`, 2026-12-26). It failed the
   same way every run only in the cases with that bit set before. Take minima with `sel`, or let the `cmp` write its mask into a register.
 - A predicated instruction reads one flag bit a lane: after `cmp (1|M0)`, a `(W&f0.0) mov (2|M0)` takes its second lane from a stale bit. Give the
-  `cmp` the lanes of what it guards. `asm-check` does not see this, and every result was wrong (`moe_iq4xs_joint_rows`, 2026-12-30).
+  `cmp` the lanes of what it guards. Every result was wrong (`moe_iq4xs_joint_rows`, 2026-12-30). The `flags` rule of `asm-check` warns about it
+  since; it stays silent where some way to the read never writes the flag, so it is not proof.
 - There is no integer divide: `ocloc asm` rejects `math.iqot`.
 - Degenerate arguments (0 tokens, 0 taps, width 0) must return at once: `count - 1` of 0 is a loop of 4 billion rounds.
 - A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a

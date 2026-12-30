@@ -66,6 +66,7 @@ exit 2.
 | --- | --- | --- |
 | `forms` | error | new, table below; takes over the depth check |
 | `waits` | error | `asm_waits.cpp` |
+| `flags` | warning | new: a predicate reads more flag bits than the flag's last write set, as after a 1-lane `cmp` |
 | `pointer` | error | `check_ze_pointer.sh`; `a0` becomes one more register of `waits` |
 | `carry` | error | `check_ze_carry.sh` |
 | `tokens` | error if no route to the use waits, else warning | `check_tokens.py` |

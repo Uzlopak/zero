@@ -8,6 +8,7 @@
 #include "check_chain.hpp"
 #include "check_code.hpp"
 #include "check_cold.hpp"
+#include "check_flags.hpp"
 #include "check_contention.hpp"
 #include "check_fill.hpp"
 #include "check_forms.hpp"
@@ -40,7 +41,7 @@ struct Rule {
   std::string_view name;
   Result<std::vector<Finding>> (*check)(const AsmProgram&, const AsmInfo&);
 };
-constexpr std::array<Rule,52> kRules{{{"forms",check_forms},{"waits",check_waits},{"pointer",check_pointer},
+constexpr std::array<Rule,53> kRules{{{"forms",check_forms},{"waits",check_waits},{"flags",check_flags},{"pointer",check_pointer},
     {"carry",check_carry},{"tokens",check_tokens},{"pairs",check_pairs},{"bytes",check_bytes},
     {"unset",check_unset},{"banks",check_banks},
     {"latency",check_latency},{"ahead",check_ahead},{"fusion",check_fusion},{"serial",check_serial},
