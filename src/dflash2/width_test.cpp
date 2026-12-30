@@ -10,8 +10,10 @@ namespace {
 void choose() {
   Dflash2Width width;
   test_require(width.choose(std::vector<float>{0.95f,0.95f,0.95f,0.95f,0.95f,0.95f,0.95f})==7,"confident: every row");
-  test_require(width.choose(std::vector<float>{0.2f,0.2f,0.2f})==0,"doubtful: none");
-  const uint32_t mixed=width.choose(std::vector<float>{0.95f,0.9f,0.3f,0.9f,0.9f});
+  // A row costs about a sixteenth of a step, so only a draft less likely than that cannot pay for itself.
+  test_require(width.choose(std::vector<float>{0.2f})==1,"one in five pays for a row");
+  test_require(width.choose(std::vector<float>{0.03f,0.03f,0.03f})==0,"doubtful: none");
+  const uint32_t mixed=width.choose(std::vector<float>{0.95f,0.9f,0.02f,0.9f,0.9f});
   test_require(mixed>=1 && mixed<=2,"a doubtful draft stops the chain before it pays");
   test_require(width.choose(std::vector<float>{})==0,"no drafts");
   // A confidence that is not a number counts as none at all, in choosing and in counting.
@@ -38,7 +40,7 @@ void calibrate() {
 // Later drafts count only when the ones before them stayed.
 void reached() {
   Dflash2Width width;
-  const std::vector<float> chain{0.9f,0.9f,0.9f};
+  const std::vector<float> chain{0.95f,0.5f,0.5f};
   for (int step=0;step<200;++step) width.observe(chain,3,1);  // the first stays, the second never
   test_require(width.choose(chain)==1,"the second draft is not worth its row");
 }

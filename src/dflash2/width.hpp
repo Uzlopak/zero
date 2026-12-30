@@ -19,6 +19,6 @@ class Dflash2Width {
   static constexpr int bins=10;
   [[nodiscard]] double rate(float confidence) const;
   std::array<double,bins> tried_{}, stayed_{};
-  double verify_ms_=43.0, row_ms_=10.0;     // a one-token step and one more verified row (measured, Arc 140T)
+  double verify_ms_=68.0, row_ms_=4.2;      // a step and one more verified row (measured, Arc 140T)
 };
 }
