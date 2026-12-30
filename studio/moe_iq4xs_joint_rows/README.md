@@ -100,3 +100,52 @@ Variants that lost:
 | `panels-and-headers-past-l2` | the block headers past the L2 too | within 0.4 % |
 
 Not tried: the same for `moe_q4k_f16` and `moe_iq4xs_a16`, which stream weights through the L2 as well.
+
+## Setup waits and the loop's integer compare (2026-12-30, `variants/clean`): shipped
+
+Two findings of `build/asm-check --report`, with the same bits and the same time:
+
+- The setup's address chain waited for one result after another, up to 81 clocks a thread. Its lines are reordered so
+  that independent work fills those waits. The `stall` rule lists nothing now.
+- The loop's `cmp` read r0 and r1, which share a bank. It compares with a copy of the limit in r248.1.
+
+`build/asm-check --renamed` against `panels-past-l2-up-to-64` finds the same value in every message and jump. Timed
+against it, old and new in turn: 1.03-1.05x at 1 token, level (within 0.2 %) from 64 to 2,048.
+
+All 600 tests pass. `zero bench` (all experts resident, NVFP4 KV), old and new in turn, mean of three runs each:
+
+| | pp512 | pp1024 | pp2048 | tg128 |
+|---|---:|---:|---:|---:|
+| before | 953.3 | 1,048.4 | 1,055.8 | 23.96 |
+| after | 960.1 | 1,047.6 | 1,055.1 | 23.96 |
+
+### Lookups waited for soon (`variants/split-lookup-wait`): shipped
+
+`clean` still waited for 16 codebook lookups a turn within 12 instructions. Two changes, in both unrolled copies:
+
+- The end of the scale arithmetic (r56, r52) runs after the lookups sent last, so the four sent before them have 12
+  instructions behind them.
+- The thread no longer waits for all eight before the matrix steps. It waits for the first four, starts three steps and
+  then waits for the last four, which only the fourth step reads. It first waits until their addresses have been read
+  (`sync.allrd`), as the second step writes r63..70. The token rule of `asm-check` caught that wait when it was missing.
+
+`latency` lists nothing now; `--renamed` against `clean` finds the same values. Level: 1.000-1.004x from 64 to 2,048
+tokens, same bits. All 600 tests pass, and the soak gave the old kernel's logits in all 240 rounds.
+
+| `zero bench`, mean of three | pp512 | pp1024 | pp2048 | tg128 |
+|---|---:|---:|---:|---:|
+| `clean` | 956.6 | 1,047.1 | 1,055.3 | 23.97 |
+| `split-lookup-wait` | 961.4 | 1,047.9 | 1,055.4 | 23.97 |
+
+### Eight copies of the codebook (`variants/clean-table-copies`): lost
+
+The change of `studio/moe_iq4xs_joint/variants/table-copies`: the codebook eight times in local memory, so that a
+gather's 16 lanes never put more than two requests on a bank. r249 holds the lanes' offsets.
+
+| Tokens | 64 | 256 | 512 | 1,024 | 2,048 |
+|---|---:|---:|---:|---:|---:|
+| `clean-table-copies` | 1.00 | 1.00 | 0.99 | 0.98 | 0.96 |
+| `probes/slm-8k`: `clean` with `slm_size` 8192 and one table | | 1.00 | 1.00 | 0.99 | 0.98 |
+
+The same bits. The larger local memory alone costs about half of the loss or more; this kernel waits for memory, so
+faster lookups buy nothing back.

@@ -391,77 +391,72 @@ LinputReady:
         mov (8|M0) r238.0<1>:f 0.0:f {Compacted}
         mov (8|M0) r239.0<1>:f 0.0:f {Compacted}
 LSumsReady:
+// The order of these lines fills the waits of the address chain with work that does not depend on it.
 (W)     add (1|M0)               r96.1<1>:d   r96.0<0;1,0>:d   r96.2<0;1,0>:d  {$13.dst}
-// Keep the padded entry origin after the input address replaces the starts binding.
-(W)     mov (1|M0)               r5.0<1>:ud    r96.1<0;1,0>:ud                 {I@1}
 // The down projection indexes tiles by route slot, in selection order.
 (W)     cmp (8|M0) (lt)f1.0 null<1>:d r6.6<0;1,0>:d 0:w {A@1}
-(W&f1.0) shl (1|M0) r5.0<1>:ud r2.7<0;1,0>:ud 3:w {A@1}
+// Keep the padded entry origin after the input address replaces the starts binding.
+(W)     mov (1|M0)               r5.0<1>:ud    r96.1<0;1,0>:ud
+(W)     mov (1|M0) a0.0<1>:ud r6.0<0;1,0>:ud
 (W)     shr (1|M0)               r96.0<1>:ud  r5.4<0;1,0>:ud    1:w
-(W)     mul (1|M0)               acc0.0<1>:d   r96.1<0;1,0>:d   r96.0<0;1,0>:uw {Compacted,I@1}
-(W)     mach (1|M0)              r96.0<1>:d   r96.1<0;1,0>:d   r96.0<0;1,0>:d  {Compacted}
-(W)     mul (1|M0)               acc0.0<1>:d   r3.0<0;1,0>:d     r5.10<0;1,0>:uw  {Compacted}
-(W)     mov (1|M0)               r71.0<1>:d    r96.0<0;1,0>:d                  {I@2}
+(W&f1.0) shl (1|M0) r5.0<1>:ud r2.7<0;1,0>:ud 3:w
+(W)     mul (1|M0) r53.0<1>:ud r5.4<0;1,0>:ud 64:uw
+(W)     mul (1|M0)               acc0.0<1>:d   r96.1<0;1,0>:d   r96.0<0;1,0>:uw {I@3}
+(W)     mul (1|M0) r53.1<1>:ud r5.4<0;1,0>:ud 80:uw
+(W)     mov (1|M0) a0.1<1>:ud r6.1<0;1,0>:ud
+(W)     mach (1|M0)              r96.0<1>:d   r96.1<0;1,0>:d   r96.0<0;1,0>:d
+(W)     mul (1|M0)               acc0.0<1>:d   r3.0<0;1,0>:d     r5.10<0;1,0>:uw
+(W)     mov (1|M0) a0.2<1>:ud r6.3<0;1,0>:ud
+(W)     mov (1|M0)               r71.0<1>:d    r96.0<0;1,0>:d                  {I@3}
 (W)     shr (1|M0)               r96.0<1>:ud  r5.4<0;1,0>:ud    8:w
-(W)     mul (1|M0)               r96.1<1>:d   r96.0<0;1,0>:d   1088:w               {Compacted,I@1}
-(W)     mach (1|M0)              r96.0<1>:d   r3.0<0;1,0>:d     r5.5<0;1,0>:d    {Compacted}
-(W)     shl (1|M0)               r3.0<1>:d     r5.4<0;1,0>:d     5:w               {Compacted}
-(W)     add (1|M0)               r96.0<1>:d   r96.0<0;1,0>:d   r6.7<0;1,0>:d    {Compacted,I@2}
-(W)     shr (1|M0)               r96.0<1>:ud  r96.0<0;1,0>:ud  3:w               {I@1}
-(W)     and (1|M0) r73.0<1>:ud r96.0<0;1,0>:ud 3:ud {I@1}
+// Threads 2n and 2n + 1 share each tile: the even one loads entries 0..3, the odd one 4..7, and dpasw takes the other four rows from the
+// neighbour. Both must run the same passes together, so no jump may go different ways in a pair.
+(W)     and (1|M0) r53.7<1>:ud r2.8<0;1,0>:ub 1:uw
+(W)     mov (1|M0)               r1.2<1>:ud    r71.0<0;1,0>:ud                  {I@3}
+// The expert's count, for the panel loads: with 64 entries or fewer one group reads its weights, once. Beside it a
+// copy of the loop limit r1.1, for the compare at the loop's end: r0 and r1 share a bank.
+(W)     mov (1|M0) r248.0<1>:ud r96.4<0;1,0>:ud
+(W)     mov (1|M0) r248.1<1>:ud r1.1<0;1,0>:ud
+(W)     mul (1|M0)               r96.1<1>:d   r96.0<0;1,0>:d   1088:w               {I@5}
+(W)     mach (1|M0)              r96.0<1>:d   r3.0<0;1,0>:d     r5.5<0;1,0>:d
+(W)     shl (1|M0) r53.7<1>:ud r53.7<0;1,0>:ud 7:w {I@6}
+(W)     shl (1|M0) r6.4<1>:ud r1.2<0;1,0>:ud 2:w {I@6}
+(W)     add (1|M0)               r96.0<1>:d   r96.0<0;1,0>:d   r6.7<0;1,0>:d    {I@3}
+(W)     mul (1|M0) r53.2<1>:ud r5.4<0;1,0>:ud 96:uw
+(W)     mul (1|M0) r53.3<1>:ud r5.4<0;1,0>:ud 112:uw
+(W)     shr (1|M0)               r96.0<1>:ud  r96.0<0;1,0>:ud  3:w               {I@3}
+(W)     add (1|M0) r6.4<1>:ud r6.4<0;1,0>:ud r53.7<0;1,0>:ud {I@5}
+(W)     and (1|M0) r73.0<1>:ud r96.0<0;1,0>:ud 3:ud {I@2}
 (W)     and (1|M0) r96.0<1>:ud r96.0<0;1,0>:ud 0xfffffffc:ud
-(W)     mul (1|M0)               acc0.0<1>:d   r96.0<0;1,0>:d   r96.2<0;1,0>:uw {Compacted,I@1}
-(W)     mach (1|M0)              r72.0<1>:d    r96.0<0;1,0>:d   r96.1<0;1,0>:d  {Compacted}
+(W)     shl (1|M0)               r3.0<1>:d     r5.4<0;1,0>:d     5:w
+(W)     mul (1|M0)               acc0.0<1>:d   r96.0<0;1,0>:d   r96.2<0;1,0>:uw {I@2}
 (W)     mul (1|M0) r75.0<1>:ud r73.0<0;1,0>:ud 64:uw
 (W)     mul (1|M0) r76.0<1>:ud r73.0<0;1,0>:ud 192:uw
-(W)     add (1|M0) r72.0<1>:ud r72.0<0;1,0>:ud r75.0<0;1,0>:ud {I@2}
+(W)     mach (1|M0)              r72.0<1>:d    r96.0<0;1,0>:d   r96.1<0;1,0>:d
 (W)     shr (1|M0)               r96.0<1>:ud  r4.0<0;1,0>:ud    3:w
-(W)     mul (1|M0)               r4.0<1>:d     r5.4<0;1,0>:d     48:w               {Compacted}
-(W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r96.0<0;1,0>:d   0:w               {I@2}
-(W)     add3 (1|M0)              r96.0<1>:d   r96.4<0;0>:d     -r96.2<0;0>:d    7:w
-// The expert's count, for the panel loads: with 64 entries or fewer one group reads its weights, once.
-(W)     mov (1|M0) r248.0<1>:ud r96.4<0;1,0>:ud
-        sync.nop                             null                             {A@1}
-(W)     mov (1|M0)               r53.0<1>:ud    r3.0<0;1,0>:ud                   {A@3}
-(W)     mov (1|M0)               r53.0<1>:ud    r4.0<0;1,0>:ud
-        sync.nop                             null                             {A@1}
-(W)     mov (1|M0)               r73.0<1>:uw   f0.0<0;1,0>:uw                   {Compacted}
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r96.0<0;1,0>:ud  0xF:uw              {I@2}
-        sync.nop                             null                             {A@1}
-(W)     mov (1|M0)               r1.2<1>:ud    r71.0<0;1,0>:ud                  {A@2}
-(W)     mov (1|M0)               r1.3<1>:ud    r72.0<0;1,0>:ud
+(W)     mul (1|M0)               r4.0<1>:d     r5.4<0;1,0>:d     48:w
+(W)     add (1|M0) r72.0<1>:ud r72.0<0;1,0>:ud r75.0<0;1,0>:ud {I@3}
 (W)     mov (1|M0) r1.4<1>:ud r76.0<0;1,0>:ud
-(W)     mov (1|M0)               r53.0<1>:ud    r74.0<0;1,0>:ud
-        sync.nop                             null                             {A@1}
+(W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r96.0<0;1,0>:d   0:w               {I@4}
+(W)     add3 (1|M0)              r96.0<1>:d   r96.4<0;0>:d     -r96.2<0;0>:d    7:w
+(W)     mov (1|M0)               r1.3<1>:ud    r72.0<0;1,0>:ud                  {I@4}
+(W)     mov (1|M0)               r73.0<1>:uw   f0.0<0;1,0>:uw                   {I@4}
+(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r96.0<0;1,0>:ud  0xF:uw              {I@3}
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r96.0<0;1,0>:ud  0x17:uw
 (W)     cmp (8|M0)    (gt)f0.0   null<1>:ud    r96.0<0;1,0>:ud  0x1F:uw
 (W)     mov (1|M0)               r96.0<1>:d   0:w
-        sync.nop null {A@1}
 (W)     sync.allwr null
 (W)     sync.allrd null
 // r0 keeps the K step, tile origin and count, two masks and the scale
 // shifts. r1 holds the loop limit, row offset and byte strides for tiles 1..3.
-(W)     mov (8|M0) r0.0<1>:ud r96.0<1;1,0>:ud
+(W)     mov (8|M0) r0.0<1>:ud r96.0<1;1,0>:ud {I@1}
 (W)     mov (1|M0) r0.1<1>:ud 0x0F000F00:ud {I@1}
 (W)     mov (1|M0) r0.3<1>:ud 0x00F000F0:ud
-(W)     shl (1|M0) r6.4<1>:ud r1.2<0;1,0>:ud 2:w
-// Threads 2n and 2n + 1 share each tile: the even one loads entries 0..3, the odd one 4..7, and dpasw takes the other four rows from the
-// neighbour. Both must run the same passes together, so no jump may go different ways in a pair.
-(W)     and (1|M0) r53.7<1>:ud r2.8<0;1,0>:ub 1:uw
-(W)     shl (1|M0) r53.7<1>:ud r53.7<0;1,0>:ud 7:w {I@1}
-(W)     add (1|M0) r6.4<1>:ud r6.4<0;1,0>:ud r53.7<0;1,0>:ud {I@1}
-(W)     mov (1|M0) a0.0<1>:ud r6.0<0;1,0>:ud {A@1}
-(W)     mov (1|M0) a0.1<1>:ud r6.1<0;1,0>:ud {A@1}
-(W)     mov (1|M0) a0.2<1>:ud r6.3<0;1,0>:ud {A@1}
-(W)     mul (1|M0) r53.0<1>:ud r5.4<0;1,0>:ud 64:uw
-(W)     mul (1|M0) r53.1<1>:ud r5.4<0;1,0>:ud 80:uw
-(W)     mul (1|M0) r53.2<1>:ud r5.4<0;1,0>:ud 96:uw
-(W)     mul (1|M0) r53.3<1>:ud r5.4<0;1,0>:ud 112:uw
 // Each 4352-byte K block starts with four 64-byte headers. Group h reads
 // its panel at header + 256 + 192*h + 1024*pair. Read 64 channels into
 // r32..47. Each pair uses the same header in r8..11 for four iterations.
 // r53.0..3 holds byte offsets for routed token tiles 4..7, r53.4..7 the address scalars.
-(W)     shr (1|M0) r53.4<1>:ud r0.0<0;1,0>:ud 3:w {A@1}
+(W)     shr (1|M0) r53.4<1>:ud r0.0<0;1,0>:ud 3:w
 (W)     and (1|M0) r53.5<1>:ud r0.0<0;1,0>:ud 7:w
 (W)     mul (1|M0) r53.4<1>:ud r53.4<0;1,0>:ud 4352:w {I@2}
 (W)     shl (1|M0) r53.6<1>:ud r53.5<0;1,0>:ud 9:w {I@2}
@@ -469,7 +464,7 @@ LSumsReady:
 (W)     add3 (1|M0) r58.0<1>:d r5.6<0;0>:d r1.3<0;0>:d r53.4<0>:d
 (W)     send.ugm (1|M0) r8 r57 null:0 a0.1 0x2220D500 {ExBSO,A@2,$8}
 (W)     send.ugm (1|M0) r10 r58 null:0 a0.2 0x2220D500 {ExBSO,A@1,$9}
-(W)     add (1|M0) r53.6<1>:ud r53.6<0;1,0>:ud r1.4<0;1,0>:ud {I@3}
+(W)     add (1|M0) r53.6<1>:ud r53.6<0;1,0>:ud r1.4<0;1,0>:ud {I@4}
 (W)     add3 (1|M0) r59.0<1>:d r57.0<0;0>:d r53.6<0;0>:d 256:w {I@1}
 (W)     add3 (1|M0) r60.0<1>:d r58.0<0;0>:d r53.6<0;0>:d 256:w {I@2}
 // An expert with 64 entries or fewer has one group for these weights, so its panels go past the L2 and leave it to the
@@ -613,12 +608,6 @@ LReady0_1:
         add (8|M0) r240.0<1>:d r240.0<1;1,0>:d -32:w {I@2}
         add (8|M0) r241.0<1>:d r241.0<1;1,0>:d -32:w {I@2}
         sync.nop null {A@1}
-        mov (8|M0) r56.0<1>:f r240.0<1;1,0>:d {I@2}
-        mov (8|M0) r52.0<1>:f r241.0<1;1,0>:d {I@2}
-        sync.nop null {A@1}
-        mul (8|M0) r56.0<1>:f r244.0<1;1,0>:f r56.0<1;1,0>:f {F@2}
-        mul (8|M0) r52.0<1>:f r246.0<1;1,0>:f r52.0<1;1,0>:f {F@2}
-        sync.nop null {A@1}
         sync.allwr ($0,$1,$2,$3)
         shl (8|M0) r79.0<1>:d r40.0<4;1,0>:ub 2:w {I@7}
         shl (8|M0) r80.0<1>:d r40.2<4;1,0>:ub 2:w
@@ -646,13 +635,24 @@ LReady0_1:
 (W)     send.slm (16|M0) r81 r65 null:0 0x0 0x04200500 {A@1,$5}
 (W)     send.slm (16|M0) r83 r67 null:0 0x0 0x04200500 {A@1,$6}
 (W)     send.slm (16|M0) r85 r69 null:0 0x0 0x04200500 {A@1,$7}
-        sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
+        // The end of the scale arithmetic, here so that the lookups sent before r63..70's are on their way meanwhile.
+        mov (8|M0) r56.0<1>:f r240.0<1;1,0>:d
+        mov (8|M0) r52.0<1>:f r241.0<1;1,0>:d
+        sync.nop null {A@1}
+        mul (8|M0) r56.0<1>:f r244.0<1;1,0>:f r56.0<1;1,0>:f {F@2}
+        mul (8|M0) r52.0<1>:f r246.0<1;1,0>:f r52.0<1;1,0>:f {F@2}
+        sync.nop null {A@1}
+        sync.allwr ($0,$1,$2,$3)
+        // The second product writes r63..70, the last lookups' addresses: wait until those have been read.
+        sync.allrd ($4,$5,$6,$7)
         sync.allwr ($12,$13)
         dpasw.8x8 (8|M0) r71:f null:f r103:hf r16.0:hf {$0}
         dpasw.8x8 (8|M0) r63:f null:f r87:hf r16.0:hf {$1}
         sync.nop null {$0.dst}
         dpasw.8x8 (8|M0) r71:f r71:f r95:hf r20.0:hf {$2}
         sync.nop null {$1.dst}
+        // Only the last product reads the lookups sent last (r79..86): the three before it run while those arrive.
+        sync.allwr ($4,$5,$6,$7)
         dpasw.8x8 (8|M0) r63:f r63:f r79:hf r20.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 23:ud
 (W&~f1.1) jmpi LReady0_2
@@ -1024,12 +1024,6 @@ LNoNext:
         add (8|M0) r240.0<1>:d r240.0<1;1,0>:d -32:w {I@2}
         add (8|M0) r241.0<1>:d r241.0<1;1,0>:d -32:w {I@2}
         sync.nop null {A@1}
-        mov (8|M0) r56.0<1>:f r240.0<1;1,0>:d {I@2}
-        mov (8|M0) r52.0<1>:f r241.0<1;1,0>:d {I@2}
-        sync.nop null {A@1}
-        mul (8|M0) r56.0<1>:f r244.0<1;1,0>:f r56.0<1;1,0>:f {F@2}
-        mul (8|M0) r52.0<1>:f r246.0<1;1,0>:f r52.0<1;1,0>:f {F@2}
-        sync.nop null {A@1}
         sync.allwr ($0,$1,$2,$3)
         shl (8|M0) r79.0<1>:d r75.0<4;1,0>:ub 2:w {I@7}
         shl (8|M0) r80.0<1>:d r75.2<4;1,0>:ub 2:w
@@ -1057,13 +1051,23 @@ LNoNext:
 (W)     send.slm (16|M0) r81 r65 null:0 0x0 0x04200500 {A@1,$5}
 (W)     send.slm (16|M0) r83 r67 null:0 0x0 0x04200500 {A@1,$6}
 (W)     send.slm (16|M0) r85 r69 null:0 0x0 0x04200500 {A@1,$7}
-        sync.allwr ($0,$1,$2,$3,$4,$5,$6,$7)
+        // The end of the scale arithmetic, here so that the lookups sent before r63..70's are on their way meanwhile.
+        mov (8|M0) r56.0<1>:f r240.0<1;1,0>:d
+        mov (8|M0) r52.0<1>:f r241.0<1;1,0>:d
+        sync.nop null {A@1}
+        mul (8|M0) r56.0<1>:f r244.0<1;1,0>:f r56.0<1;1,0>:f {F@2}
+        mul (8|M0) r52.0<1>:f r246.0<1;1,0>:f r52.0<1;1,0>:f {F@2}
+        sync.nop null {A@1}
+        sync.allwr ($0,$1,$2,$3)
+        // The second product writes r63..70, the last lookups' addresses: wait until those have been read.
+        sync.allrd ($4,$5,$6,$7)
         sync.allwr ($12,$13)
         dpasw.8x8 (8|M0) r71:f null:f r103:hf r16.0:hf {$0}
         dpasw.8x8 (8|M0) r63:f null:f r87:hf r16.0:hf {$1}
         sync.nop null {$0.dst}
         dpasw.8x8 (8|M0) r71:f r71:f r95:hf r20.0:hf {$2}
         sync.nop null {$1.dst}
+        sync.allwr ($4,$5,$6,$7)
         dpasw.8x8 (8|M0) r63:f r63:f r79:hf r20.0:hf {$3}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 23:ud
 (W&~f1.1) jmpi LReady1_2
@@ -1320,7 +1324,7 @@ LDone1:
         sync.nop                             null                             {Compacted,F@1}
 (W)     add (1|M0) r0.0<1>:ud r0.0<0;1,0>:ud 1:w
 (W)     add (8|M0) r245.0<1>:ud r245.0<1;1,0>:ud 64:uw
-(W)     cmp (8|M0) (lt)f1.1 null<1>:ud r0.0<0;1,0>:ud r1.1<0;1,0>:ud {I@2}
+(W)     cmp (8|M0) (lt)f1.1 null<1>:ud r0.0<0;1,0>:ud r248.1<0;1,0>:ud {I@2}
 (f1.1)  goto.b (8|M0)                        L8600                  L3912
 L8600:
         join (8|M0)                          L17032
