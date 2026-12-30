@@ -211,6 +211,18 @@ int main() {
   const auto twice=test_value(parse_asm(imm(10,1)+imm(11,2)+add(12,10,11)+store(13,12)+store(13,12)+end));
   test_require(!check_renamed(a,twice),"a message more");
 
+  // An accumulator is one more register for FP32: it holds the same 32 bits.
+  const auto sum=[](const std::string& at, const std::string& type, std::string_view between="") {
+    const std::string source=at+"<1;1,0>:"+type+" ", value="r10.0<1;1,0>:"+type;
+    return load(10,30)+"(W) mul (8|M0) "+at+"<1>:"+type+" "+value+" "+value+"\n"+std::string(between)+
+        "(W) add (8|M0) r20.0<1>:"+type+" "+source+value+"\n"+store(34,20)+end;
+  };
+  same(sum("r6.0","f"),sum("acc0.0","f"),"a product kept in an accumulator");
+  same(sum("acc1.0","f"),sum("r6.0","f"),"and taken out of one");
+  differs(sum("r6.0","d"),sum("acc0.0","d"),"an integer accumulator is wider than a register");
+  differs(sum("r6.0","f"),sum("acc0.0","f","(W) addc (8|M0) r40.0<1>:ud r41.0<1;1,0>:ud r42.0<1;1,0>:ud {AccWrEn}\n"),
+      "an accumulator written over");
+
   // What goes through a0 is not followed, and said so.
   const std::string indirect="(W) mov (8|M0) r10.0<1>:ud r[a0.0]<1,0>:ud\n"+store(13,10)+end;
   const auto through=scan(indirect,indirect);

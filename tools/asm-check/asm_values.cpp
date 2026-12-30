@@ -11,7 +11,9 @@ std::string asm_shape(const AsmInstruction& in) {
   std::string out=std::format("{}|{}|{}|{}{}{}",in.opcode,in.lanes,in.condition,in.predicate.starts_with("W"),
       in.has_tag("EOT"),in.has_tag("AccWrEn"));
   for (const AsmOperand& o:in.operands) {
-    out+=std::format("|{},{},{},{},{}",int(o.file),o.indirect,o.modifier ? o.modifier : ' ',o.type,o.region);
+    // An accumulator holds an FP32 value as a register does, so it is one for the value's sake; other types are wider there.
+    const AsmFile file=o.file==AsmFile::acc && o.type=="f" ? AsmFile::grf : o.file;
+    out+=std::format("|{},{},{},{},{}",int(file),o.indirect,o.modifier ? o.modifier : ' ',o.type,o.region);
     if (o.indirect || o.file==AsmFile::immediate || o.file==AsmFile::special || o.file==AsmFile::null) out+=o.text;
   }
   return out;

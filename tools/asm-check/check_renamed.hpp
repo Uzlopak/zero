@@ -13,6 +13,7 @@ struct RenameReport {
 // registers, changes the order of independent instructions, or computes the same another way. A value is the expression
 // that made it, so another opcode, type or region is another value, but:
 //   - a plain `mov` passes its source on;
+//   - an accumulator operand of type :f is a register like any other (it holds the same 32 bits);
 //   - a float minimum or maximum (`sel` with (lt) or (ge)) may be bracketed in any way, and one of magnitudes (abs) in
 //     any order that keeps the first and the last value;
 //   - `sel` by a predicate is a predicated write over its second source.
