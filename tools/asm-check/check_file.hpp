@@ -4,8 +4,8 @@
 #include "check_finding.hpp"
 
 namespace zero {
-// The rules to run: all, or those named. `report` also shows the findings of level report.
-struct Selection { std::vector<std::string_view> only; bool report=false; };
+// The rules to run: all, or those named.
+struct Selection { std::vector<std::string_view> only; };
 [[nodiscard]] bool asm_rule(std::string_view name);
 // The findings of one file in line order, the marks applied: a mark gives its reason to the findings of its rule on its
 // line, unless they are errors, and a mark of a rule that ran without a finding there is an error itself.

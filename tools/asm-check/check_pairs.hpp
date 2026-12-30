@@ -15,7 +15,7 @@ namespace zero {
 // value from the same address. A jump it does report has to be read: a bound the host passes may be even without the
 // kernel showing it, and data picked through a0 is not followed. The message says how the thread number reaches the jump.
 //
-// Listed by --report only: a `(W) send` in the region of such a `goto`, which the other thread of the pair may run with its
+// Listed at level report: a `(W) send` in the region of such a `goto`, which the other thread of the pair may run with its
 // lanes off. Most are harmless loads, and Intel's compiler emits them too; a store or an atomic there is worth reading.
 [[nodiscard]] Result<std::vector<Finding>> check_pairs(const AsmProgram& program, const AsmInfo& info);
 }

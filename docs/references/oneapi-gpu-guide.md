@@ -3,7 +3,7 @@
 `oneapi_optimization-guide-gpu_2025.0-771772-834474.pdf` beside this file (405 pages), read in full from 2026-12-28. It is written for
 SYCL and OpenMP and mostly for Xe-LP and Xe-HPC, so a rule here is a lead and the GPU decides. Page numbers are the printed ones.
 
-Columns: **check** names the `asm-check` rule that looks for a breach (`(report)`: listed only with `--report`, a place to
+Columns: **check** names the `asm-check` rule that looks for a breach (`(report)`: listed at level `report`, a place to
 look at; `-`: the assembly and `.ze_info` carry no trace of it, the note says why), **skill** says whether
 `.claude/skills/tune-kernel/SKILL.md` states it.
 

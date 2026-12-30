@@ -65,13 +65,14 @@ buffer of floats only that holds denormals says `as: f32`.
   an access through `a0` may reach is marked `a` and listed with the lines of those accesses, not among the free), and
   `build/asm-check --renamed BEFORE PATH` that a renamed copy gives every source the value it had (only registers, FP32
   accumulators among them, and plain `mov`s may differ; waits are not compared, and `a0` is not followed).
-- `build/asm-check PATH...` (a kernel folder or `.asm` files, the `.ze_info` beside each) checks the assembly without the GPU; the
-  `ze_asm_check` test runs it on every shipped kernel. `--view` shows the findings in the files, `--only RULE` picks rules:
+- `build/asm-check [PATH...]` (`.asm` files, the `.ze_info` beside each, or folders: every kernel in and below them; without a
+  PATH `./shaders`) checks the assembly without the GPU; the `ze_asm_check` test runs it on every shipped kernel. Every
+  finding of every level goes to stdout; `--view` shows the findings in the files, `--only RULE` picks rules:
   `forms` (instructions that hang or compute wrong values), `waits` (registers, flags and accumulators used up to 11 instructions
-  after another instruction wrote them, without a wait; with `--report` also along a taken jump), `pointer`, `carry`, `tokens` (registers of a
+  after another instruction wrote them, without a wait; at level `report` also along a taken jump), `pointer`, `carry`, `tokens` (registers of a
   `send`, `math` or `dpas` touched before its `$n` wait; a load open at a thread's end is a warning), `bytes` (a `d8u32` load read
   wider than a byte), `unset` (a read of a register that cannot hold what the line names, as after a `:uw` subregister slip),
-  `pairs` (jumps that may differ in a fused pair; with `--report` also the `(W) send` behind such a `goto`), and at level `speed`
+  `pairs` (jumps that may differ in a fused pair; at level `report` also the `(W) send` behind such a `goto`), and at level `speed`
   `banks` (float instructions that lose clocks to register banks), `latency` (a load in a loop waited for at once), `ahead` (a loop that waits every turn for its own loads, although the next
   turn's could be under way), `fusion`
   (EU fusion switched off) and `serial` (most instructions wait for all earlier work). Only

@@ -138,8 +138,8 @@ Check the shapes a review assumes against the model file: one assumed dilation 1
 
 ## Rules from the oneAPI GPU guide
 
-Run `build/asm-check --report FILE.asm` on the kernel before building variants. Every finding is a lead, not a measured loss: read the
-line, then time it. Page numbers and the reason for each rule without a check are in `docs/references/oneapi-gpu-guide.md`.
+Run `build/asm-check FILE.asm` on the kernel before building variants (a folder gives every kernel in and below it). It prints the
+findings of every level. Every finding is a lead, not a measured loss: read the line, then time it. Page numbers and the reason for each rule without a check are in `docs/references/oneapi-gpu-guide.md`.
 
 | Do | `asm-check` | Guide pages |
 |---|---|---|
@@ -218,7 +218,7 @@ Rules the assembly cannot show, to check in the host code:
 ## Rules from Intel's skills
 
 From github.com/intel/skills (commit 47ab94d, read 2026-12-28): the ESIMD skills and the performance patterns. The same
-`build/asm-check --report FILE.asm` checks them; findings are leads, errors and warnings aside.
+`build/asm-check FILE.asm` checks them; findings are leads, errors and warnings aside.
 
 | Do | `asm-check` | Skill |
 |---|---|---|
@@ -579,7 +579,7 @@ Beyond the pitfalls in the docs:
     an input of NaNs alone shows it, as noise and the case files never fill a block with them: `ctest` `qwen4_ze_pack_decode` holds such a block
     for `q16_pack`, and `NANS=1 build/q16_pack-chain` fills a whole input.
   - `build/asm-check --only banks FILE.asm` (`tools/asm-check/check_banks.cpp`) lists the float `add`, `mul`, `mad`, `sel`, `csel` and `cmp` that
-    collide, and those with three registers of one parity (not `csel`). With `--report` it also lists integer collisions of eight lanes or more in
+    collide, and those with three registers of one parity (not `csel`). At level `report` it also lists integer collisions of eight lanes or more in
     loops. It does not know integer `mad`, `rol` or `ror`, which were not timed. It counts lines, not loop rounds. Three of one parity are as slow as a collision: in `dflash2_bf16` all 128 `mad` were in that class, and permuting the sum
     registers gave the arithmetic 6-9 % (`studio/dflash2_bf16`).
   - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_prefill` 2-4 %.
@@ -661,7 +661,7 @@ Beyond the pitfalls in the docs:
     where many instructions lie in between: with the exact distance (`I@6`, `F@3`) it is practically free. Distances over 7 cannot be written;
     `@7` then waits for more than needed. An integer result of a float runs in the integer unit, and so does every jump: `join`, `goto` and
     `jmpi` take a place in the `I@n` count.
-  - It counts as Intel's compiler does: in layout order, past labels and past jumps not taken. With `--report` it also follows each taken jump
+  - It counts as Intel's compiler does: in layout order, past labels and past jumps not taken. At level `report` it also follows each taken jump
     and lists what no wait covers there, such as a counter set just before the jump back and read behind the label. In a probe the jump gave
     the time (`ze_opcodes wait_jump`, 2026-12-28): the read was right behind a taken `jmpi`, `while` or `goto` with no wait, and stale with up to 4
     instructions and no jump between. That was one kernel alone on the GPU, so still add the wait in a hand-written loop. Compiled
@@ -787,7 +787,7 @@ Beyond the pitfalls in the docs:
   - One-thread groups pair with the neighbouring group, so there a value of the group is not safe either (`vision_expert_rank`).
   - In compiled code, checking the jumps is not enough. Where only one thread of a pair takes a `goto` region, the other may run along with its lanes
     off, and then its `(W)` instructions execute. In `asr_decoder_attention` a marker set by `(W) mov` in such a region did not appear in the other
-    threads (2026-12-27), so keep sends off `(W)` there, and probe (with a control) before calling either outcome a fact. Check every `(W) send` there (`build/asm-check --report --only pairs FILE.asm` lists them), and `(W)` writes of anything that
+    threads (2026-12-27), so keep sends off `(W)` there, and probe (with a control) before calling either outcome a fact. Check every `(W) send` there (`build/asm-check --only pairs FILE.asm` lists them), and `(W)` writes of anything that
     thread needs later. In `vl_attention_packed_out` the ninth head's loop (threads with `thread % 4 == 0`) holds `(W)` key loads: the partner would
     load a tenth head, past the last key block. A one-lane load without `(W)` sends nothing there. What the partner loads is
     never used, so matching output bytes would not show it: this was found by reading, and the fault was not provoked (2026-12-26).
@@ -814,7 +814,7 @@ Beyond the pitfalls in the docs:
     build/ze_studio studio/<kernel>/tests/<case>.yaml --kernels build/ze --variants build/studio
 
 - The `shipped` column must say `same`. Run it several times: a missing wait can fail only now and then.
-- `build/asm-check` prints nothing when a file passes: read its exit status, not
+- `build/asm-check` prints findings also when a file passes: read its exit status, not
   through `| tail`. A case without `reference:` says `exact` when the output equals the shipped kernel's, so `exact` and `same` are then one
   comparison, not two.
 - Random inputs cannot see two swapped neighbouring `mad`s behind a 16-bit output: a wrong copy said `exact` and `same`. Give each output row

@@ -94,7 +94,7 @@ int main() {
   across(add+"(f1.0) goto (8|M0) Lnext Lnext\n"+use+"\nLnext:\n        nop\n",3,1,"the way past a goto");
   across(add+"(W&f1.0) jmpi Lnext\nLnext:\n"+use,4,1,"a jump to the next line");
   // The way of a taken jump. Intel's compiler puts no wait on it, and on the Arc 140T the jump gave the time in a probe
-  // (studio/_opcodes/wait_jump), alone on the GPU. Compiled kernels have thousands of these, so it is shown only when asked.
+  // (studio/_opcodes/wait_jump), alone on the GPU. Compiled kernels have thousands of these, so it is only a report.
   jumped("Ltop:\n"+use+"\n"+filler(11)+add+"(W&f1.0) jmpi Ltop\n",2,14,"a jump back");
   jumped(add+"        jmpi Lnext\nLnext:\n"+use,4,1,"a jump that always leaves");
   jumped(add+"        jmpi La\nLa:\n        jmpi Lb\nLb:\n"+use,6,1,"through a second jump");

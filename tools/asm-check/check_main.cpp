@@ -9,18 +9,18 @@
 #include <iostream>
 #include <tuple>
 
-// asm-check [--only RULE,...] [--report] [--view] PATH...   One line for each finding that nobody has marked, or with
-// --view the findings in a terminal viewer. Exit status 0 when no finding is of level error (warnings and speed findings
-// are only printed), 1 when one is, 2 when a file cannot be read or understood.
+// asm-check [--only RULE,...] [--view] [PATH...]   One line on stdout for each finding of every level that nobody has
+// marked, or with --view the findings in a terminal viewer. Exit status 0 when no finding is of level error (the other
+// levels are only printed), 1 when one is, 2 when a file cannot be read or understood.
 // --map and --renamed are no rules: they answer what is asked while registers are renamed by hand.
 namespace zero {
 namespace {
-constexpr std::string_view kUsage="usage: asm-check [--only RULE,...] [--report] [--view] PATH...\n"
+constexpr std::string_view kUsage="usage: asm-check [--only RULE,...] [--view] [PATH...]\n"
     "       asm-check --map FIRST-LAST PATH\n"
     "       asm-check --renamed BEFORE PATH\n"
-    "  PATH      a kernel folder or a .text.<name>.asm with its .ze_info beside it\n"
+    "  PATH      a .text.<name>.asm with its .ze_info beside it, or a folder: every kernel in it and below it.\n"
+    "            Without one: ./shaders\n"
     "  RULE      forms waits pointer carry tokens pairs bytes unset banks\n"
-    "  --report  also the findings of level report\n"
     "  --view    show the findings in the file; needs a terminal\n"
     "  --map     what each register holds on those lines, and which are free\n"
     "  --renamed whether every message and jump in PATH gets the values it gets in BEFORE, however they are computed\n";
@@ -31,8 +31,7 @@ Result<Options> options_of(int argc, char** argv) {
   Options options;
   for (int i=1;i<argc;++i) {
     const std::string_view word=argv[i];
-    if (word=="--report") options.selection.report=true;
-    else if (word=="--view") options.view=true;
+    if (word=="--view") options.view=true;
     else if (word=="--map" && i+1<argc) options.map=argv[++i];
     else if (word=="--renamed" && i+1<argc) options.before=argv[++i];
     else if (word=="--only" && i+1<argc) {
@@ -46,7 +45,11 @@ Result<Options> options_of(int argc, char** argv) {
     } else if (word.starts_with("-")) return failure("unknown option "+std::string(word));
     else options.paths.emplace_back(word);
   }
-  if (options.paths.empty()) return failure("no PATH");
+  // --map and --renamed take one kernel, which has to be named.
+  if (options.paths.empty()) {
+    if (!options.map.empty() || !options.before.empty()) return failure("no PATH");
+    options.paths.emplace_back("./shaders");
+  }
   return options;
 }
 

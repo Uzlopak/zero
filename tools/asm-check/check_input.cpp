@@ -25,10 +25,10 @@ Result<std::vector<std::string>> asm_paths(const std::string& path) {
     return std::vector<std::string>{path};
   }
   std::vector<std::string> found;
-  for (std::filesystem::directory_iterator at(path,error), end;!error && at!=end;at.increment(error))
+  for (std::filesystem::recursive_directory_iterator at(path,error), end;!error && at!=end;at.increment(error))
     if (kernel_file(at->path().filename().string())) found.push_back(at->path().string());
   if (error) return failure(path+": "+error.message(),ErrorCode::io);
-  if (found.empty()) return failure(path+": no .text.<name>.asm in the folder");
+  if (found.empty()) return failure(path+": no .text.<name>.asm in the folder or below it");
   std::ranges::sort(found);
   return found;
 }

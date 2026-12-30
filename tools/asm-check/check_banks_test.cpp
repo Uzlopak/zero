@@ -30,7 +30,7 @@ std::vector<Finding> found(const std::string& text) {
 
 int main() {
   // Integer instructions lose about a third of what floats do, and address arithmetic is full of them: they are listed
-  // only with --report, only in loops, and only from eight lanes on.
+  // at level report, only in loops, and only from eight lanes on.
   const std::string integer="        mad (8|M0) r20.0<1>:d r4.0<1;0>:d r68.0<1;0>:d r9.0<1>:d\n";
   const auto loop_of=[&](const std::string& line) { return found("L1:\n"+line+"(W&f0.0) jmpi L1\n"); };
   for (const std::string_view name:{"mad","add","mul","and","shl","sel","cmp"}) {

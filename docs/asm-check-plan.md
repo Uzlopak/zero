@@ -32,16 +32,17 @@ So the last three cannot become pass/fail tests as they are. The plan needs leve
 
 ## Behaviour
 
-    build/asm-check [--only RULE,...] [--report] PATH...
+    build/asm-check [--only RULE,...] [PATH...]
 
-- `PATH` is a kernel folder (reads `.text.<name>.asm` and `.ze_info`) or an `.asm` file.
+- `PATH` is an `.asm` file or a folder, which gives every `.text.<name>.asm` (with its `.ze_info`) in it and in the folders
+  below it. Without a `PATH` it is `./shaders` (both since 2026-12-30).
 - A kernel's `.ze_info` always lies beside its `.text.<name>.asm`. The checker reads it for every file and every rule; a missing
   one counts as a file that cannot be read (exit 2). The instruction lists in `studio/_opcodes/forms/` are not kernels and are
   not input.
 - One line per finding: `file:line: rule: message`.
 - Levels: **error** (a proven mistake, fails), **warning** (may be right, has to be read; printed, does not fail), **speed**
-  (costs clocks, not results; printed, does not fail), **report** (what a rule could not check or notes on the side, shown
-  with `--report`).
+  (costs clocks, not results; printed, does not fail), **report** (what a rule could not check or notes on the side; printed,
+  does not fail). All go to stdout (until 2026-12-30 `report` only with `--report`).
 - A comment `// check-ok(rule): why` on a finding's line hides it. Comments never change the bytes. A mark of a rule that ran,
   without a matching finding, is an error, so that stale marks do not stay. The kernels carry none.
 - Exit status: 0 no unmarked error, 1 an unmarked error, 2 a file cannot be read or understood.
@@ -224,8 +225,8 @@ Differences from the text above:
   findings.
 - A load open at the end of a thread was a `report` note of `tokens` and is a warning since 2026-12-28.
 - The viewer also scrolls with `j` and `k`.
-- `asm-check` reads the files of the folder it is given, not of the folders below: for all kernels pass
-  `$(find shaders -name '.text.*.asm')`.
+- `asm-check` read the files of the folder it is given, not of the folders below. Since 2026-12-30 it reads both:
+  `build/asm-check shaders` checks all kernels.
 - `check_ze_asm.sh` keeps its depth check beside the byte comparison.
 
 ### Added after the plan
@@ -265,7 +266,7 @@ only whether it depends on the thread number (`check_pairs_values.cpp`). It take
 multiple of 16 and loops over constant register addresses are now proven. What is still reported rests on a size the host
 passes, on data picked through `a0` or SLM, or on per-thread data that happens to be equal.
 
-`pairs` also lists, with `--report` only, every `(W) send` in the region of a `goto` that may split a pair: 4,845 lines in 112
+`pairs` also lists, at level `report`, every `(W) send` in the region of a `goto` that may split a pair: 4,845 lines in 112
 kernels, 1,490 of them stores or atomics. The fault behind it has not been provoked, Intel's compiler emits the same, and they are
 not read.
 

@@ -79,7 +79,6 @@ Result<std::vector<Finding>> check_asm(const AsmProgram& program, const AsmInfo&
     if (!met) stale.push_back({mark.line,"mark",AsmLevel::error,"check-ok("+std::string(mark.rule)+") marks no finding",0,{}});
   }
   std::ranges::move(stale,std::back_inserter(findings));
-  std::erase_if(findings,[&](const Finding& f) { return f.level==AsmLevel::report && !selection.report; });
   std::ranges::stable_sort(findings,{},&Finding::line);
   return findings;
 }

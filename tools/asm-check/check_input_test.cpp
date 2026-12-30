@@ -37,5 +37,15 @@ int main(int argc, char** argv) {
   test_require(!asm_paths((work/"none").string()),"a path that is not there");
   std::filesystem::create_directories(work/"empty",error);
   test_require(!asm_paths((work/"empty").string()),"a folder without a kernel file");
+
+  const std::filesystem::path tree=work/"tree";
+  std::filesystem::create_directories(tree/"b"/"deep",error);
+  std::filesystem::create_directories(tree/"a",error);
+  write(tree/"b"/"deep"/".text.j.asm","nop\n");
+  write(tree/"a"/".text.k.asm","nop\n");
+  write(tree/"a"/"notes.asm","x\n");
+  const auto below=test_value(asm_paths(tree.string()));
+  test_require(below.size()==2 && below[0]==(tree/"a"/".text.k.asm").string() && below[1]==(tree/"b"/"deep"/".text.j.asm").string(),
+      "every kernel file below the folder, sorted");
   return 0;
 }

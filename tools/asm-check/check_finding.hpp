@@ -5,7 +5,7 @@
 
 namespace zero {
 // An error is a proven mistake and fails, a warning may be right and is only printed, as is a speed finding, which costs
-// clocks and no results. A report is shown only when asked for. Worst first: the view colours a line by its worst.
+// clocks and no results. A report is a lead that may well be right code. Worst first: the view colours a line by its worst.
 enum class AsmLevel { error, warning, speed, report };
 struct Finding {
   size_t line=0;
