@@ -52,7 +52,11 @@ gives an EU twice as many FP16 lanes a clock as FP32 lanes): 256 adds became 128
 
 Same bits in the test cases. Against the old kernel: 2, 3, 4 and 8 tokens at 8,192 and 12,288 rows 1.002-1.009x (three rounds of 30 runs). Not soaked in the model.
 
-## Loads sent earlier (2026-12-27): `panels-as-freed-dpasw-acts`, not shipped yet
+## Loads sent earlier (2026-12-27): `panels-as-freed-dpasw-acts` shipped
+
+Shipped in `8e555d6c`: the kernel in `shaders/` is this variant with two comments corrected. In this section `shipped` means the kernel before it. In the
+model (`zero bench --generate`, MTP) the gain is within the noise: 46.03 and 46.01 t/s (code) and 25.97 and 25.93 (prose), against 45.89 and 25.92
+with the old kernel. Not soaked in the model when it was committed, although the load order changed.
 
 The engine does not call 12,288 rows: in the MTP check `src/runner/prefill_record.cpp` records two dispatches a layer, 8,192 rows (Q, K, V) and 4,096
 rows (the gate, weights 8,192 rows on). Time them with `timing/engine.cpp` (`engine ROUNDS DIR...`, the first DIR is the bit reference; env `TOKENS`,
@@ -70,7 +74,7 @@ The winner is the shipped kernel with three changes:
 
 Same `.ze_info`, arguments and host grid. Bits: exact and `same` in the four test cases (5 repeats), across the 4 GiB boundary, and against the
 shipped kernel with fresh weights at 1-8 tokens (32, 64, 4,096 rows, both engine dispatches, one 12,288). `check_ze_waits`, `_pointer`, `_carry`,
-`pair_jumps.py` (with `--jmpi`) pass; the tokens were checked by hand. Not soaked in the model, and the load order changed: soak before shipping.
+`pair_jumps.py` (with `--jmpi`) pass; the tokens were checked by hand.
 
 us a layer, 20 rounds, two runs, 2, 3, 4 and 8 tokens:
 
@@ -109,9 +113,9 @@ All same bits. Speed against the shipped kernel at the engine's two dispatches u
 `next-acts-mid-chunk` is the winner with chunk 0's activations of the next block sent in chunk 7, right after its sum `dpasw` (behind their
 own jump), not after the header loads; it also has two corrected comments. Same bits (test cases 10 times, 4 GiB boundary, 1-8 tokens). Three runs,
 2, 3, 4 and 8 tokens, against the winner: 0.99x at 8,192 rows, 0.985-0.99x at 4,096 and 0.99x for both dispatches. It is faster where the engine
-does not dispatch or the weights are cached: 1.02-1.05x at 32 and 1,024 rows, 1.00-1.02x in the cached probes. Not the one to ship. The winner's
-comments at the two places are stale: the activations of a tile half take four registers, not eight, and the panels are no longer loaded before
-chunk 6.
+does not dispatch or the weights are cached: 1.02-1.05x at 32 and 1,024 rows, 1.00-1.02x in the cached probes. Not the one to ship. The two comments
+are stale in the winner's variant folder and corrected in the shipped kernel: the activations of a tile half take four registers, not eight, and the
+panels are no longer loaded before chunk 6.
 
 So more requests in flight do not help, earlier ones into free registers do. Why the panel order matters at the memory limit is not known.
 

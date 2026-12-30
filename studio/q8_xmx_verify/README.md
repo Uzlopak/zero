@@ -6,9 +6,13 @@ and `q8_xmx_drafts.yaml`. Not compared with `dense_proj_q8_m8`, which takes FP32
 Bench cases at the engine's shapes (k x rows, about 100, 40, 40 and 10 dispatches a round): `bench/k2048-n512.yaml`,
 `k512-n2048.yaml`, `k4096-n2048.yaml`, `k2048-n8192.yaml`.
 
-## 64-bit pointers (2026-12-27): `a64-inline` and `a64-running-pointers`, not shipped yet
+## 64-bit pointers (2026-12-27): `a64-running-pointers` shipped
 
-Same loop as shipped. The four buffers are stateless 64-bit pointers: weights, words, scales, k and n come in the 32-byte inline payload, y, step and live
+Shipped in `2dc795f6`: the kernel in `shaders/` is `a64-running-pointers`. In this section `shipped` means the kernel before it. In the model, measured
+together with that day's `dense_q5k_verify` change, `zero bench --generate` MTP decode went from 46.04 to 46.37 t/s (code) and from 25.95 to 26.16
+(prose), about 0.7 %.
+
+Same loop as before. The four buffers are stateless 64-bit pointers: weights, words, scales, k and n come in the 32-byte inline payload, y, step and live
 in the cross-thread data, which one message loads in the background and the kernel waits for before its first `dpas`. No surfaces. Same bits: the four
 `q8_xmx` studio tests, the four bench shapes, every live count from 2 to 8 at 256 x 8 to 4,096 x 2,048, and the boundary check below.
 The host does not change: the arguments and their order are the same, only `.ze_info` and the `.asm` differ.
@@ -37,13 +41,12 @@ against the variant in one run. An unchanged copy measures 0.999-1.001x.
 gives 0.92-0.96x at 2,048 x 512 and 512 x 2,048 (33-37 us against 19 us back to back), 1.02x at 4,096 x 2,048, 0.99x at 2,048 x 8,192. The loop builds its
 address payloads each step (about 24 instructions more than shipped), which probably shows at the low clock. The clock was not measured.
 
-### `a64-running-pointers`: the variant to ship
+### `a64-running-pointers`: the shipped variant
 
 `a64-inline` with the address payloads moved on in place (carry by compare) after the first step; only the weight-scale address is still built anew. About
 half of the extra instructions gone. Same bits, its carries included (boundary check above). Back to back it equals `a64-inline` (1.058x, 1.053x,
 1.034x, 0.998x at the four shapes above); alone from idle 0.951x at 2,048 x 512 and 0.972x at 512 x 2,048, against 0.930x and 0.957x for `a64-inline` in
-the same run. Measure in the model before shipping: the engine records about 190 such dispatches a round back to back, which is the first measurement,
-not the second.
+the same run. The engine records about 190 such dispatches a round back to back, which is the first measurement, not the second.
 
 ### `a64-running-scales`: the weight-scale address moves on too, not faster
 
