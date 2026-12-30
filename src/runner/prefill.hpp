@@ -190,6 +190,7 @@ class Qwen4ZePrefill {
   std::vector<ZeBatch> batches_;
   uint32_t midpoint_=0;
   bool holds_=false;
+  bool fuse_mix_=false;  // hc_up_mix_32 writes the delta net's FP16 planes itself, instead of `mixed`
   std::vector<ZeBuffer> layer_counts_;  // Preserve every layer's counts when profiling a single submission.
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   // full: attn_full_prefill_nvfp4, which takes the place of attn_g8 and the merge; merge: attn_merge_q16_compact, for the paths

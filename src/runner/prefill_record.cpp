@@ -138,9 +138,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
   const uint32_t lows=rank+streams;
   // Only recurrent attention can consume both FP16 planes without a separate
   // FP32 reader. Verification can borrow this graph for a different row count.
-  const bool fuse_pack=!pending && c_.recurrent[i] && kernels_.contains("hc_up_mix_gdn");
+  const bool fuse_pack=!pending && c_.recurrent[i] && fuse_mix_;
   // At one token the up-mix before the delta net packs row 0 of x16 and x16lo itself, the only row the block reads.
-  const bool pack_in_mix=live==1 && !pending && c_.recurrent[i] && hidden==2048 && kernels_.contains("hc_up_mix_gdn_decode");
+  const bool pack_in_mix=live==1 && !pending && c_.recurrent[i] && hidden==2048;
   // The verifier and single-row path need logical IDs and weights, even when
   // the grouped projections later rewrite their histograms in cache-slot order.
   const bool capture_routes=(pending || live==1) && w_.captures_experts();
@@ -160,36 +160,31 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     if (live==1) {
       ZERO_CHECK(add("hc_down_decode",{qwen4_ze_hc_down_groups(lows,8),1,1},64,{buffer("residual"),*norm,*down.words,
           *down.scales,buffer("low"),buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon)}));
-      if (pack_in_mix && attention_block)
-        ZERO_CHECK(add("hc_up_mix_gdn_decode",{1,hidden/16,1},64,
-            {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(live),u(hidden),u(lows),
-             buffer("x16"),buffer("x16lo")}));
-      else
-        ZERO_CHECK(add("hc_up_mix_row",{1,hidden/16,1},64,
-            {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(live),u(hidden),u(lows)}));
+      // Packed, the mix also writes row 0 of x16 and x16lo.
+      ZERO_CHECK(add("hc_up_mix_1",{1,hidden/16,1},64,
+          {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(live),u(hidden),u(lows),
+           buffer("x16"),buffer("x16lo"),u(pack_in_mix && attention_block)}));
     } else ZERO_CHECK(hc.down(*norm,down,prepared,ranks));
-    // Each SIMD8 lane mixes one channel for up to 32 tokens, two streams at a time. Below 49 tokens
-    // hc_up_mix_short, 16 tokens a group, computes fewer padded rows and is faster, with the same bits.
-    constexpr uint32_t short_mix_below=49;
-    const auto mix=[&](const char* kernel, uint32_t tokens, uint32_t channels, uint32_t group) {
-      return add(kernel,{(m+tokens-1)/tokens,hidden/channels,1},group,
-          {*ranks,*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(rank)});
+    // A prompt piece takes 32 tokens a group. `packed` writes the two FP16 planes; else `out` is `mixed` and `lo`
+    // is not written. The last argument is the live token count in the step header: a reused recording's `m` says
+    // 1,024, and the kernel skips the sums of a short last group by the count. `from` rows and up: spread's rule.
+    const auto mix=[&](const ZeBuffer& out, const ZeBuffer& lo, bool packed, uint32_t from=0) {
+      spread({.axis=0,.per=32,.from=from});
+      return add("hc_up_mix_32",{(m+31)/32,hidden/64,1},64,
+          {*ranks,*up,buffer("residual"),*norm,buffer("norms"),out,lo,u(m),u(hidden),u(rank),u(packed),ZeArg(step,4)});
     };
-    if (fused) {
-      spread({.axis=0,.per=32});
-      ZERO_CHECK(add("hc_up_mix_gdn",{m/32,hidden/64,1},64,
-          {buffer("mixed"),*up,buffer("residual"),*norm,buffer("norms"),buffer("x16"),buffer("x16lo"),
-           u(m),u(hidden),u(rank)}));
-    } else if (ranks) {
+    // Unpacked pieces below 49 tokens take hc_up_mix_16, 16 tokens a group: four times the threads, each a
+    // quarter of the work, with the same bits.
+    constexpr uint32_t short_mix_below=49;
+    if (fused) ZERO_CHECK(mix(buffer("x16"),buffer("x16lo"),true));
+    else if (ranks) {
       if (live<short_mix_below || batch.follows_rows()) {
         spread({.axis=0,.per=16,.below=short_mix_below});
-        ZERO_CHECK(mix("hc_up_mix_short",16,32,128));
+        ZERO_CHECK(add("hc_up_mix_16",{(m+15)/16,hidden/32,1},128,
+            {*ranks,*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(rank)}));
       }
-      if (live>=short_mix_below) {
-        spread({.axis=0,.per=32,.from=short_mix_below});
-        ZERO_CHECK(mix("hc_up_mix_batch16",32,64,64));
-      }
-    } else if (live>1) ZERO_CHECK(add("hc_up_mix_batch",{1,hidden/32,1},128,
+      if (live>=short_mix_below) ZERO_CHECK(mix(buffer("mixed"),buffer("mixed"),false,short_mix_below));
+    } else if (live>1) ZERO_CHECK(add("hc_up_mix_8",{1,hidden/32,1},128,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(lows)}));
     if (attention_block) {
       if (joint) ZERO_CHECK(pending->joint_taps(batch,i));

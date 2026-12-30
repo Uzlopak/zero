@@ -460,7 +460,7 @@ Messages, fences and barriers (`studio/_opcodes/README.md`):
 
 The `.cl` in the studio is a reference implementation and nothing more (the user, 2026-12-27): do not time it as a variant.
 Time variants down to small token counts, as a kernel that takes more tokens a group pads more: a `hc_up_mix_batch16` with
-16 tokens a group beat the one with 32 by 1.38x at 16 tokens, and is now `hc_up_mix_short` (2026-12-25).
+16 tokens a group beat the one with 32 by 1.38x at 16 tokens, and is now `hc_up_mix_16` (2026-12-25).
 
 Beyond the pitfalls in the docs:
 

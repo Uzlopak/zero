@@ -260,7 +260,7 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/hc | hc_mix | 8 | 128 | 96 | 0 | 7 | 0 | 4 |
 | qwen4/hc | hc_pack | 8 | 128 | 10 | 0 | 18 | 0 | 2 |
 | qwen4/hc | hc_up_mix_batch16 | 8 | 256 | 2915 | 0 | 49 | 0 | 2 |
-| qwen4/hc | hc_up_mix_batch | 8 | 128 | 772 | 0 | 75 | 0 | 2 |
+| qwen4/hc | hc_up_mix_8 | 8 | 128 | 772 | 0 | 75 | 0 | 2 |
 | qwen4/hc | hc_up_mix_gdn | 8 | 256 | 2920 | 0 | 50 | 0 | 2 |
 | qwen4/hc | hc_up_mix_row | 8 | 128 | 756 | 0 | 31 | 0 | 2 |
 | qwen4/hc | hc_up_q6k | 8 | 128 | 571 | 0 | 38 | 0 | 1 |

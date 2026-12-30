@@ -41,7 +41,7 @@ experts, no drafting and one sequence, as recorded by
 
 | # | Kernel | Purpose |
 |---:|---|---|
-| 3 | `hc_up_mix_gdn` | Up projection and stream mix, packed as FP16 value and error |
+| 3 | `hc_up_mix_32` | Up projection and stream mix, packed as FP16 value and error |
 | 4 | `dense_q5k_prefill` ×2 | QKV projection, 512 tokens each |
 | 5 | `dense_q5k_prefill` ×2 | Gate projection, 512 tokens each |
 | 6 | `gdn_rates` | Alpha and beta |
@@ -54,7 +54,7 @@ experts, no drafting and one sequence, as recorded by
 
 | # | Kernel | Purpose |
 |---:|---|---|
-| 3 | `hc_up_mix_batch16` | Up projection and stream mix |
+| 3 | `hc_up_mix_32` | Up projection and stream mix |
 | 4 | `q16_pack` | Pack the input as INT16 |
 | 5 | `q8_xmx_a16` ×3 | Q (with the output gate), K and V projections |
 | 6 | `dense_bf16_prefill` ×2 | Index keys, 512 tokens each |
@@ -75,7 +75,7 @@ token.
 |---:|---|---|
 | 1 | `hc_pack` | Add the attention output to the residual, RMS norms |
 | 2 | `hc_down_prefill`, from 128 tokens `hc_down_prefill_long` | Hyper-connection down projection. Both read the residual and the norm weights themselves |
-| 3 | `hc_up_mix_batch16` | Up projection and stream mix |
+| 3 | `hc_up_mix_32` | Up projection and stream mix |
 | 4 | `dense_bf16_prefill` (below 16 tokens `moe_router_batch`), then `moe_router_batch` | Router logits, then the shared expert's gate |
 | 5 | `moe_top` | Pick 8 of 256 experts per token |
 | 6 | `moe_group` | List the tokens of each expert |

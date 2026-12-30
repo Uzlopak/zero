@@ -72,7 +72,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     }
   }
   if (width==1) {
-    for (const char* name:{"hc_down_decode","hc_up_mix_row","hc_up_mix_gdn_decode","q8_xmx_row","dense_q5k_row",
+    for (const char* name:{"hc_down_decode","hc_up_mix_1","q8_xmx_row","dense_q5k_row",
          "moe_route_decode","moe_router_block","f16_pack","moe_iq4xs_row","moe_q4k_row","pack_decode","qsa_select_decode"}) {
       ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
       p->kernels_.emplace(name,std::move(kernel));
@@ -85,10 +85,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       ZERO_ASSIGN(one,Qwen4ZeKernel::load(context,directory,"gdn_rates_decode"));
       p->kernels_.emplace("gdn_rates_decode",std::move(one));
     }
-    if (width%32==0 && !pair.peer && !taps && !vision) {
-      ZERO_ASSIGN(pack,Qwen4ZeKernel::load(context,directory,"hc_up_mix_gdn"));
-      p->kernels_.emplace("hc_up_mix_gdn",std::move(pack));
-    }
+    p->fuse_mix_=width%32==0 && !pair.peer && !taps && !vision;
   }
   if (config.key_heads==16 && config.value_heads==32) {
     const auto name=gdn_dispatch(adjacent?adjacent_chunk:width).kernel;
@@ -99,7 +96,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       p->kernels_.emplace("gdn_conv_prefill",std::move(convolved));
     }
   }
-  for (const char* name:{"embed_q5k","hc_pack","hc_down_prefill","hc_down_prefill_long","hc_up_mix_batch","hc_up_mix_batch16","hc_up_mix_short","hc_combine","dense_q5k_prefill",
+  for (const char* name:{"embed_q5k","hc_pack","hc_down_prefill","hc_down_prefill_long","hc_up_mix_8","hc_up_mix_32","hc_up_mix_16","hc_combine","dense_q5k_prefill",
        "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","gdn_out_prefill","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
        "moe_router_decode","moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_iq4xs_joint_rows","f16_pack","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
        "f16_pack_tiled","moe_sum","moe_combine_decode",p->ple_decoder_,"dense_bf16_prefill","ple_gate","ple_gate_prefill",

@@ -2,10 +2,12 @@
 
 `gdn_accept`, `ple_bf16_batch` and `ple_gate_old` are whole studio kernels, tested and measured, that stopped shipping on 2026-12-23; see their READMEs.
 `expert_plan_old` is the least-recently-used expert planner, replaced on 2026-12-25. Its state is one word longer than today's, so it must not run with today's engine.
-`hc_up_mix_pack16/variants/` holds seven tested variants of today's `hc_up_mix_gdn` that read the activations a token a row, the order used until 2026-12-23.
+`hc_up_mix_row_old`, `hc_up_mix_gdn_decode_old`, `hc_up_mix_batch16_old` and `hc_up_mix_gdn_old` are the up mixes until 2026-12-30: `hc_up_mix_1`
+replaced the first two, `hc_up_mix_32` the other two.
+`hc_up_mix_pack16/variants/` holds seven tested variants of `hc_up_mix_gdn` that read the activations a token a row, the order used until 2026-12-23.
 `dense_q5k_gdn/variants/` (three) and `dense_q5k_prefill/variants/` (nine) hold measured variants that read the weights row by row, the order used
 until 2026-12-24. `hc_up_mix_batch16/variants/` holds seven that read the activations a token a row. Their results are in `studio/dense_q5k_gdn/README.md` and `studio/dense_q5k_prefill/README.md` and
-`studio/hc_up_mix_batch16/README.md`.
+`studio/_archive/hc_up_mix_batch16_old/README.md`.
 `variants/` of `dense_proj_q8`, `dense_proj_q8_m8`, `gdn_proj` (three), `gdn_rates` and `q8_xmx_a16` read Q8_0 weights row by row, also the order until
 2026-12-24. 
 `dit_gemm`, `dit_pack`, `dit_qkv`, `text_gemm`, `vae_conv` and `vae_prep` are the image kernels until 2026-12-25, with other arguments and layouts than today's.

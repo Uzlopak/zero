@@ -861,26 +861,25 @@ add_dependencies(qwen4_ze_hc_test ze_kernel_hc_norm ze_kernel_hc_down_decode ze_
 add_test(NAME qwen4_ze_hc COMMAND qwen4_ze_hc_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
 # Batched hyper-connection up projection and mix.
-foreach(name hc_up_mix_batch hc_up_mix_batch16 hc_up_mix_gdn hc_up_mix_row hc_up_mix_short)
+foreach(name hc_up_mix_8 hc_up_mix_32 hc_up_mix_16)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_hc_batch_test src/layers/hc_batch_test.cpp)
 target_link_libraries(qwen4_ze_hc_batch_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_pack ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_row
-  ze_kernel_hc_up_mix_short)
+add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_pack ze_kernel_hc_up_mix_8 ze_kernel_hc_up_mix_32
+  ze_kernel_hc_up_mix_1 ze_kernel_hc_up_mix_16)
 add_test(NAME qwen4_ze_hc_batch COMMAND qwen4_ze_hc_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc_batch PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_hc_pack_test src/layers/hc_pack_test.cpp)
 target_link_libraries(qwen4_ze_hc_pack_test PRIVATE zero_ze)
-add_dependencies(qwen4_ze_hc_pack_test ze_kernel_hc_pack ze_kernel_hc_up_mix_batch16
-  ze_kernel_hc_up_mix_gdn ze_kernel_f16_pack_tiled)
+add_dependencies(qwen4_ze_hc_pack_test ze_kernel_hc_pack ze_kernel_hc_up_mix_32 ze_kernel_f16_pack_tiled)
 add_test(NAME qwen4_ze_hc_pack COMMAND qwen4_ze_hc_pack_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc_pack PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_hc_layout_test src/layers/hc_layout_test.cpp)
 target_link_libraries(qwen4_ze_hc_layout_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_hc_layout_test ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16)
+add_dependencies(qwen4_ze_hc_layout_test ze_kernel_hc_up_mix_8 ze_kernel_hc_up_mix_32)
 add_test(NAME qwen4_ze_hc_layout COMMAND qwen4_ze_hc_layout_test
-  ${CMAKE_CURRENT_BINARY_DIR}/ze ${CMAKE_CURRENT_BINARY_DIR}/ze 32 64 hc_up_mix_batch16)
+  ${CMAKE_CURRENT_BINARY_DIR}/ze ${CMAKE_CURRENT_BINARY_DIR}/ze 32 64 hc_up_mix_32)
 set_tests_properties(qwen4_ze_hc_layout PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_hc_tiled_test src/layers/hc_tiled_test.cpp)
 target_link_libraries(qwen4_ze_hc_tiled_test PRIVATE qwen4_reference zero_ze)
@@ -989,7 +988,7 @@ add_dependencies(qwen4_ze_moe_router_decode_test ze_kernel_moe_router_block ze_k
 add_test(NAME qwen4_ze_moe_router_decode COMMAND qwen4_ze_moe_router_decode_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_moe_router_decode PROPERTIES RUN_SERIAL TRUE)
 # One-token decode kernels that each replace two, checked bit for bit against the pair.
-foreach(name moe_combine_decode moe_route_decode hc_up_mix_gdn_decode pack_decode)
+foreach(name moe_combine_decode moe_route_decode hc_up_mix_1 pack_decode)
   zero_ze_kernel(${name})
   add_executable(qwen4_ze_${name}_test src/layers/${name}_test.cpp)
   target_link_libraries(qwen4_ze_${name}_test PRIVATE zero_ze)
@@ -999,7 +998,7 @@ foreach(name moe_combine_decode moe_route_decode hc_up_mix_gdn_decode pack_decod
 endforeach()
 add_dependencies(qwen4_ze_moe_combine_decode_test ze_kernel_moe_sum ze_kernel_hc_combine)
 add_dependencies(qwen4_ze_moe_route_decode_test ze_kernel_moe_router_decode ze_kernel_moe_top)
-add_dependencies(qwen4_ze_hc_up_mix_gdn_decode_test ze_kernel_hc_up_mix_row ze_kernel_f16_pack_tiled)
+add_dependencies(qwen4_ze_hc_up_mix_1_test ze_kernel_f16_pack_tiled)
 add_dependencies(qwen4_ze_pack_decode_test ze_kernel_q16_pack ze_kernel_f16_pack)
 # The MTP block on Level Zero.
 add_executable(qwen4_ze_draft_test src/speculation/draft_test.cpp)
@@ -1277,7 +1276,7 @@ add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_d
   ze_kernel_hc_down_prefill ze_kernel_hc_down_prefill_long ze_kernel_hc_pack ze_kernel_moe_hc_pack
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m8 ze_kernel_screen ze_kernel_screen_pair ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m8 ze_kernel_moe_q4k_m8
-  ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_up_mix_gdn ze_kernel_hc_up_mix_row
+  ze_kernel_hc_up_mix_8 ze_kernel_hc_up_mix_32 ze_kernel_hc_up_mix_1 ze_kernel_hc_up_mix_16
   ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_score_e4m3_pair ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_dense_bf16_verify ze_kernel_ngram_draft)
 add_executable(qwen4_ze_prefill_exact_check src/runner/prefill_exact_check.cpp)
 target_link_libraries(qwen4_ze_prefill_exact_check PRIVATE qwen4_ze)

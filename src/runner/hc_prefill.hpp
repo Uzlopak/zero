@@ -27,7 +27,7 @@ struct HcPrefill {
     return prepared(layer+1)?"blk."+std::to_string(layer+1)+".hc_attn":"";
   }
 
-  // With `tiles`, the rank rows go to that buffer in tiles of eight tokens, for hc_up_mix_batch16 and hc_up_mix_gdn.
+  // With `tiles`, the rank rows go to that buffer in tiles of eight tokens, for hc_up_mix_32 and hc_up_mix_16.
   // `low` always gets the gates, and without `tiles` the rank rows too. With `tiles` its rank rows are left undefined.
   [[nodiscard]] Status down(const ZeBuffer& weight,const Qwen4ZeQ8& q8,bool packed,const ZeBuffer* tiles) const {
     if (!packed) ZERO_CHECK(pack(weight,false));

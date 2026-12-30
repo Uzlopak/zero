@@ -213,7 +213,7 @@ both the busy experts and the many short tails.
   in its upper lanes and writes only the four valid outputs. Each lane
   is an output row. A weight and its activation never share a register
   bank.
-* **[HC up and mix](../shaders/qwen4/hc/hc_up_mix_batch16/.text.hc_up_mix_batch16.asm)**
+* **[HC up and mix](../studio/_archive/hc_up_mix_batch16_old/variants/shipped/.text.hc_up_mix_batch16.asm)**
   changes the group from 16 tokens × 128 channels to 32 × 64. Each lane owns
   one channel. Gather across tokens, transpose once, then broadcast each
   activation across eight channels and reuse it for two streams. Fetch the

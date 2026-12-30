@@ -18,8 +18,8 @@ int main(int argc, char** argv) {
   const uint32_t tokens=number(argv[3]),channels=number(argv[4]);
   test_require(tokens<=32 && (channels==16 || channels==32 || channels==64 || channels==128),"unsupported layout");
   auto context=test_value(ZeContext::create());
-  auto baseline=test_value(Qwen4ZeKernel::load(*context,argv[1],"hc_up_mix_batch"));
-  auto candidate=test_value(Qwen4ZeKernel::load(*context,argv[2],argc==6?argv[5]:"hc_up_mix_batch"));
+  auto baseline=test_value(Qwen4ZeKernel::load(*context,argv[1],"hc_up_mix_8"));
+  auto candidate=test_value(Qwen4ZeKernel::load(*context,argv[2],argc==6?argv[5]:"hc_up_mix_8"));
   test_require(candidate.kernel.info().spill_bytes==0,"candidate spills");
   test_require(candidate.kernel.info().private_bytes==0,"candidate uses private scratch");
   test_require(candidate.kernel.info().subgroup_size==8 || candidate.kernel.info().subgroup_size==16,
@@ -73,8 +73,17 @@ int main(int argc, char** argv) {
       test_ok(batch.add("retained mix",baseline.kernel,{(m+7)/8,width/32,1},{128,1,1},
           {x,up,residual,weight,norms,want,u(m),u(width),u(stride)}));
       const uint32_t threads=registers?channels:4*channels;
-      test_ok(batch.add("candidate mix",candidate.kernel,{(m+tokens-1)/tokens,width/channels,1},{threads,1,1},
-          {tiles,up,residual,weight,norms,got,u(m),u(width),u(stride)}));
+      const std::array<uint32_t,3> grid{(m+tokens-1)/tokens,width/channels,1};
+      // hc_up_mix_32 takes its FP16 plane, `packed` and the live count too; unpacked it writes `mixed` alone.
+      auto count=test_value(ZeBuffer::create(*context,16));
+      const uint32_t header[4]{0,m,0,0};
+      std::memcpy(count.mapped(),header,sizeof header);
+      if (candidate.kernel.info().argument_count==12)
+        test_ok(batch.add("candidate mix",candidate.kernel,grid,{threads,1,1},
+            {tiles,up,residual,weight,norms,got,got,u(m),u(width),u(stride),u(0),ZeArg(count,4)}));
+      else
+        test_ok(batch.add("candidate mix",candidate.kernel,grid,{threads,1,1},
+            {tiles,up,residual,weight,norms,got,u(m),u(width),u(stride)}));
       test_ok(batch.prepare());test_ok(batch.run());
       test_ok(context->copy(expected.mapped(),want.mapped(),want.size()));
       test_ok(context->copy(observed.mapped(),got.mapped(),got.size()));
