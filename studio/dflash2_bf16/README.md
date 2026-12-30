@@ -213,7 +213,11 @@ cases. Against the kernel before (20-25 repeats, up to three rounds): `fc-32` 1.
 bench shapes level (0.985-1.013x). In the engine rows above 8 with 2,048 or more columns go to `dflash2_bf16_prefill`.
 Left: `slots` (report), as a group with a barrier now has 8 threads.
 
-`probes/two-blocks` answers the `slots` lead: a group of 256 (16 threads, two blocks of 16 columns) with the same exact
-bits, but `fc-32`/`fc-64` 1.09-1.10x against 1.10-1.14x for `whole-lines`, the other shapes level. It also needs a column
-count that is a multiple of 32 (not 16) and adds a `stall` report. Not shipped. It is in `probes/`, not `variants/`,
-because with the shipped grid it writes past the end of the output.
+## `two-blocks-ordered` (2026-12-30, shipped): the `slots` lead
+
+A group of 256 (16 threads, two blocks of 16 columns), so the host dispatches `n / 32` groups across and a projection's
+column count must be a multiple of 32, as every released size is. `probes/two-blocks` is the first form, with a `stall`
+report; `two-blocks-ordered` makes the output stage's indices between the float folds, which removes it. Same exact bits
+on every case. Against the kernel before the asm-check work (three rounds): `fc-32` 1.08x, `fc-64` 1.09x, the other 15
+shapes 0.996-1.011x. `whole-lines` alone was 1.10x and 1.11x on those two shapes, which the engine gives to
+`dflash2_bf16_prefill`. The cases list every older variant with its grid of `n / 16` groups.

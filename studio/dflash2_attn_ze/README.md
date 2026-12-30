@@ -169,3 +169,15 @@ local memory, and after a new barrier the even thread of a pair stores the whole
 all nine bench cases, and no asm-check finding more. Speed against the shipped kernel, three rounds: `pos-2500`
 1.02-1.03x, `pos-1024` 1.01-1.02x, most others level, but `tail-5` 0.94-0.97x and `tail-27` 0.98-0.99x (the barrier costs
 where a group has little to do). Not shipped.
+
+## The local-memory latency report (2026-12-30): `exp-ahead-scores-first` shipped
+
+Two loads from local memory were used within a few instructions: a turn's slots in the softmax loop, and a turn's own
+scores in the block's own-key loop. All variants below give the same bits as before (context test, 8,385 positions with
+blocks of up to 32 rows, both 4 GiB splits).
+
+- `exp-ahead`: each turn loads the next turn's slots into `r44` as soon as it has read its own; no wait at the end, as the
+  `sync.allwr` below covers it. With the load in `r3` and a wait at the loop's end, `tail-27` was 0.988x.
+- `slm-ahead`: also loads the own scores a turn ahead. `tail-13` 0.985x and `tail-27` 0.982x, five rounds. Not shipped.
+- `exp-ahead-scores-first` (shipped): `exp-ahead`, and the own scores are asked for first in their turn, ahead of the
+  value addresses. Nine shapes level (0.993-1.018x of the kernel before); the report is gone.

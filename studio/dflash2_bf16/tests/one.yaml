@@ -1,20 +1,25 @@
 # One row, one group, one step; a guard behind y.
 name: dflash2_bf16-one
 reference: dense_bf16_prefill
-elements: 16
+elements: 32
 buffers:
   x: {bytes: 256, fill: noise}
-  w: {bytes: 2048, fill: bf16}
-  y: {bytes: 320}
+  w: {bytes: 4096, fill: bf16}
+  y: {bytes: 384}
 stages:
   - kernel: dflash2_bf16
     grid: [1, 1, 1]
-    group: [128, 1, 1]
-    args: [x, w, y, 1, 64, 16]
+    group: [256, 1, 1]
+    args: [x, w, y, 1, 64, 32]
     variants:
-      shipped-rows-first: {grid: [1, 1, 1], group: [128, 1, 1]}
-      tiles-first: {grid: [1, 1, 1], group: [128, 1, 1]}
-      prefetch-acts-d1-streaming-converted: {grid: [1, 1, 1], group: [128, 1, 1]}
-      prefetch-acts-d1-narrow-weights-converted: {grid: [1, 1, 1], group: [128, 1, 1]}
-      four-rows-weights-streaming-converted: {grid: [1, 1, 1], group: [64, 1, 1]}
+      interleaved-setup: {grid: [1, 2, 1], group: [128, 1, 1]}
+      loads-ca-l1: {grid: [1, 2, 1], group: [128, 1, 1]}
+      mixed-banks: {grid: [1, 2, 1], group: [128, 1, 1]}
+      no-bank-collisions: {grid: [1, 2, 1], group: [128, 1, 1]}
+      whole-lines: {grid: [1, 2, 1], group: [128, 1, 1]}
+      shipped-rows-first: {grid: [2, 1, 1], group: [128, 1, 1]}
+      tiles-first: {grid: [1, 2, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-streaming-converted: {grid: [1, 2, 1], group: [128, 1, 1]}
+      prefetch-acts-d1-narrow-weights-converted: {grid: [1, 2, 1], group: [128, 1, 1]}
+      four-rows-weights-streaming-converted: {grid: [1, 2, 1], group: [64, 1, 1]}
 outputs: [y]

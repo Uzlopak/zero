@@ -14,8 +14,10 @@ struct Ops {
     // 1.45x there, slower with narrow outputs.
     const bool many=rows>8 && n>=2048;
     const char* name=many ? "dflash2_bf16_prefill" : "dflash2_bf16";
-    // Token tiles go fastest, so that neighbouring groups share the weights in the cache.
-    return batch.add(name,kernels.at(name).kernel,{(rows+7)/8,n/16,1},{many ? 64u : 128u,1,1},{x,w,y,u(rows),u(k),u(n)});
+    // Token tiles go fastest, so that neighbouring groups share the weights in the cache. A group of either kernel writes
+    // two blocks of 16 columns.
+    if (n%32) return failure("DFlash2 GPU: a projection writes a multiple of 32 columns",ErrorCode::unsupported);
+    return batch.add(name,kernels.at(name).kernel,{(rows+7)/8,n/32,1},{many ? 128u : 256u,1,1},{x,w,y,u(rows),u(k),u(n)});
   }
   Status norm(const ZeBuffer& x, const ZeBuffer& w, const ZeBuffer& y, uint32_t width) {
     return batch.add("hc_norm",kernels.at("hc_norm").kernel,{rows,1,1},{32,1,1},

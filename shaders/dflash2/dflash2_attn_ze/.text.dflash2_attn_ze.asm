@@ -702,14 +702,20 @@ L7784:
 (W)     and (1|M0)               r99.7<1>:ud   r120.0<0;1,0>:ud  0xFFF0:uw          {A@1}
 (W)     cmp (1|M0)    (ge)f1.0   null<1>:ud    r99.7<0;1,0>:ud   r99.1<0;1,0>:ud    {I@1}
 (W&f1.0) jmpi                                LExpDone
+// A turn's slots are loaded in the turn before (r8 their address), as soon as r44 has been read: no lane reads a slot
+// that another turn writes. The last turn's load is of slots past the keys, still inside local memory, and unused;
+// nothing touches r44 before the sync.allwr below.
+        shl (8|M0)               r8.0<1>:d     r120.0<1;1,0>:d   2:w               {A@1}
+        send.slm (8|M0)          r44      r8      null:0  0x0            0x02100500           {A@1,$3} // load.slm.d32.a32
 L8128:
         cmp (8|M0)    (lt)f0.0   null<1>:ud    r120.0<1;1,0>:ud  r99.1<0;1,0>:ud   {A@1}
         sync.nop                             null                             {Compacted,$2.src}
         shl (8|M0)               r2.0<1>:d     r120.0<1;1,0>:d   2:w               {Compacted,F@1}
         add (8|M0)               r120.0<1>:d   r120.0<1;1,0>:d   128:w               {Compacted}
-        send.slm (8|M0)          r3       r2      null:0  0x0            0x02100500           {A@2,$3} // wr:1+0, rd:1; load.slm.d32.a32
-        add (8|M0)               acc0.0<1>:f   r3.0<1;1,0>:f     -r4.2<0;1,0>:f   {Compacted,$3.dst}
-        mul (8|M0)               acc1.0<1>:f   acc0.0<1;1,0>:f   1.442695e+00:f              
+        add (8|M0)               acc0.0<1>:f   r44.0<1;1,0>:f    -r4.2<0;1,0>:f   {Compacted,$3.dst}
+        shl (8|M0)               r8.0<1>:d     r120.0<1;1,0>:d   2:w               {I@1}
+        send.slm (8|M0)          r44      r8      null:0  0x0            0x02100500           {A@1,$3} // load.slm.d32.a32
+        mul (8|M0)               acc1.0<1>:f   acc0.0<1;1,0>:f   1.442695e+00:f
         cmp (8|M0)    (lt)f1.0   null<1>:f     acc0.0<1;1,0>:f   -105.0:f              
         rndz (8|M0)              r12.0<1>:f    acc1.0<1;1,0>:f                  {Compacted}
         cmp (8|M0)    (gt)f1.1   null<1>:f     acc0.0<1;1,0>:f   105.0:f              
@@ -1155,11 +1161,12 @@ L10776:
 (W)     mov (1|M0)               r4.5<1>:d     r4.3<0;1,0>:d
 (W)     shl (1|M0)               r59.2<1>:d    r99.0<0;1,0>:d    2:w
 L10824:
+// The turn's eight own scores first, so that the values' addresses are made while they are under way.
+(W)     shl (1|M0)               r50.0<1>:d    r4.5<0;1,0>:d     2:w               {A@1}
+(W)     send.slm (1|M0)          r48      r50     null:0  0x0            0x0210C500           {A@1,$14} // load.slm.d32x8t.a32
 (W)     add (1|M0)               r59.1<1>:d    r99.4<0;1,0>:d    -r4.2<0;1,0>:d    {A@1}
         add (8|M0)               r55.0<1>:d    r4.2<0;1,0>:d     r115.0<1;1,0>:w  {A@1}
         mul (8|M0)               r55.0<1>:d    r55.0<1;1,0>:d    r59.4<0;1,0>:uw  {I@1}
-(W)     shl (1|M0)               r50.0<1>:d    r4.5<0;1,0>:d     2:w               {A@1}
-(W)     send.slm (1|M0)          r48      r50     null:0  0x0            0x0210C500           {A@1,$14} // load.slm.d32x8t.a32
         addc (8|M0)              r56.0<1>:ud   r25.0<1;1,0>:ud   r55.0<0;1,0>:ud  {AccWrEn,A@1}
         mov (8|M0)               r54.0<1>:ud   acc0.0<1;1,0>:ud                   {I@1}
         mov (8|M0)               r60.0<2>:d    r56.0<1;1,0>:d                     {I@2}

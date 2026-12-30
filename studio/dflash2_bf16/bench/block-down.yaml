@@ -8,10 +8,15 @@ buffers:
   y: {bytes: 65536}
 stages:
   - kernel: dflash2_bf16
-    grid: [1, 128, 1]
-    group: [128, 1, 1]
+    grid: [1, 64, 1]
+    group: [256, 1, 1]
     args: [x, w, y, 8, 6144, 2048]
     variants:
+      interleaved-setup: {grid: [1, 128, 1], group: [128, 1, 1]}
+      loads-ca-l1: {grid: [1, 128, 1], group: [128, 1, 1]}
+      mixed-banks: {grid: [1, 128, 1], group: [128, 1, 1]}
+      no-bank-collisions: {grid: [1, 128, 1], group: [128, 1, 1]}
+      whole-lines: {grid: [1, 128, 1], group: [128, 1, 1]}
       shipped-rows-first: {grid: [128, 1, 1], group: [128, 1, 1]}
       tiles-first: {grid: [1, 128, 1], group: [128, 1, 1]}
       prefetch-acts-d1-streaming-converted: {grid: [1, 128, 1], group: [128, 1, 1]}

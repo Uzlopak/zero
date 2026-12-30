@@ -26,11 +26,12 @@ int main(int argc, char** argv) {
       const ZeArg input(x,m==7?k*sizeof(float):0);
       const auto expected=qwen4_test_upload(*context,std::vector<float>((m+8)*n,1.f));
       // The kernel for more than eight rows of a prompt takes four output rows a thread; it must take any row count too.
-      for (const auto& [kernel,group]:{std::pair{&projection,128u},std::pair{&prefill,64u}}) {
+      // A group of either writes 32 columns, two blocks of 16.
+      for (const auto& [kernel,group]:{std::pair{&projection,256u},std::pair{&prefill,128u}}) {
         const auto actual=qwen4_test_upload(*context,std::vector<float>((m+8)*n,-1.f));
         auto batch=test_value(ZeBatch::create(*context,2));
         test_ok(batch.add("original",original.kernel,{(m+3)/4,n/64,1},{64,1,1},{input,w,expected,u(m),u(k),u(n)}));
-        test_ok(batch.add("projection",kernel->kernel,{(m+7)/8,n/16,1},{group,1,1},{input,w,actual,u(m),u(k),u(n)}));
+        test_ok(batch.add("projection",kernel->kernel,{(m+7)/8,n/32,1},{group,1,1},{input,w,actual,u(m),u(k),u(n)}));
         test_ok(batch.prepare());
         test_ok(batch.run());
         test_require(std::memcmp(expected.mapped(),actual.mapped(),m*n*sizeof(float))==0,"identical projection bits");

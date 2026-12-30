@@ -8,7 +8,12 @@ buffers:
   y: {bytes: 262144}
 stages:
   - kernel: dflash2_bf16_prefill
-    grid: [4, 128, 1]
-    group: [64, 1, 1]
+    grid: [4, 64, 1]
+    group: [128, 1, 1]
     args: [x, w, y, 32, 10240, 2048]
+    variants:
+      interleaved-setup: {grid: [4, 128, 1], group: [64, 1, 1]}
+      loads-ca-l1: {grid: [4, 128, 1], group: [64, 1, 1]}
+      no-bank-collisions: {grid: [4, 128, 1], group: [64, 1, 1]}
+      whole-lines: {grid: [4, 128, 1], group: [64, 1, 1]}
 outputs: [y]

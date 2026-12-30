@@ -22,11 +22,11 @@ L0:
 //   a line together, thread s asks for the 256 bytes of tokens 2s and 2s + 1 of the next round's columns into the L1 cache:
 //   two gathers nothing reads. r98 and r99 hold their terms until then.
 (W)     shl (1|M0)               r2.6<1>:d     r3.1<0;1,0>:d     3:w               {I@3}
-(W)     shl (1|M0)               r102.3<1>:d   r3.6<0;1,0>:d     4:w
+(W)     shl (1|M0)               r102.3<1>:d   r3.6<0;1,0>:d     5:w
 (W)     shl (1|M0)               r102.2<1>:d   r3.8<0;1,0>:ub    2:w
 (W)     mov (8|M0) r100.0<1>:w 0x76543210:v
 (W)     add (1|M0) r101.0<1>:d r1.6<0;1,0>:d -1:w
-(W)     mov (1|M0) r99.0<1>:d r3.8<0;1,0>:ub
+(W)     and (1|M0) r99.0<1>:d r3.8<0;1,0>:ub 3:w
 (W)     add (1|M0)               r2.7<1>:d     r1.6<0;1,0>:d     -r2.6<0;1,0>:d   {I@6}
 (W)     add (1|M0)               r102.1<1>:d   r102.3<0;1,0>:d   r102.2<0;1,0>:d  {I@5}
 (W)     add (8|M0) r100.0<1>:uw r100.0<1;1,0>:uw r2.12<0;1,0>:uw {I@5}
@@ -653,12 +653,16 @@ L2888:
 (W)     add (1|M0) r255.1<1>:f r33.0<0;1,0>:f r33.1<0;1,0>:f
 (W)     add (1|M0) r255.2<1>:f r34.0<0;1,0>:f r34.1<0;1,0>:f
 (W)     add (1|M0) r255.3<1>:f r35.0<0;1,0>:f r35.1<0;1,0>:f
-// Each thread writes whole 64-byte lines: thread s (r16) the 16 columns of tokens s and s + 4. The group's four threads
-// hold four of them each for each token, so each puts its four of token t at 64t + 16s of local memory, and after the
-// barrier reads those two tokens' 64 bytes. A row's output offset is token 0's (r40, less this thread's 16s) plus the
-// rows before it. A token past the tile's is not stored.
-(W)     mov (1|M0) r16.0<1>:uw r3.8<0;1,0>:ub {A@1}
-(W)     shl (1|M0) r4.0<1>:ud r3.8<0;1,0>:ub 4:w
+// Each thread writes whole 64-byte lines. The group has two blocks of 16 columns, b = thread / 4, each held by four
+// threads with four columns each, m = thread & 3: thread (b, m) writes block b of tokens m and m + 4. It puts its four
+// of token t at 512b + 64t + 16m of local memory, and after the barrier reads the 64 bytes at 512b + 64m and 256 further.
+// A row's output offset is its own token 0's (r40, less 16m) plus the rows before it. A token past the tile's is not
+// stored.
+(W)     and (1|M0) r16.0<1>:uw r3.8<0;1,0>:ub 3:uw {A@1}
+(W)     shr (1|M0) r21.0<1>:ud r3.8<0;1,0>:ub 2:w
+(W)     shl (1|M0) r21.0<1>:ud r21.0<0;1,0>:ud 9:w {I@1}
+(W)     shl (1|M0) r24.0<1>:ud r16.0<0;1,0>:uw 4:w {I@3}
+(W)     add (1|M0) r4.0<1>:ud r21.0<0;1,0>:ud r24.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r5.0<1>:ud r4.0<0;1,0>:ud 0x40:uw {I@1}
 (W)     add (1|M0) r6.0<1>:ud r4.0<0;1,0>:ud 0x80:uw {I@2}
 (W)     add (1|M0) r7.0<1>:ud r4.0<0;1,0>:ud 0xC0:uw {I@3}
@@ -677,13 +681,14 @@ L2888:
 (W)     send.slm (1|M0) r19 r3 null:0 0x0 0x0210001F {$9}
 (W)     mov (1|M0) r20.2<1>:f 0.0:f
 (W)     mov (2|M0) r20.10<1>:ub r3.11<0;1,0>:ub {F@1}
-(W)     shl (1|M0) r21.0<1>:ud r4.0<0;1,0>:ud 2:w
+(W)     shl (1|M0) r22.0<1>:ud r16.0<0;1,0>:uw 6:w
+(W)     add (1|M0) r21.0<1>:ud r21.0<0;1,0>:ud r22.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r22.0<1>:ud r21.0<0;1,0>:ud 0x100:uw {I@1}
 (W)     mul (1|M0) r17.0<1>:ud r100.1<0;1,0>:ud r16.0<0;1,0>:uw
 (W)     mov (8|M0) null<1>:ud r19.0<1;1,0>:ud {$9.dst}
 (W)     send.gtwy (1|M0) null r20 null:0 0x0 0x02000004 {A@2,$10}
-(W)     add (1|M0) r17.0<1>:ud r17.0<0;1,0>:ud r40.0<0;1,0>:ud
-(W)     add (1|M0) r17.0<1>:ud r17.0<0;1,0>:ud -r4.0<0;1,0>:d {I@1}
+(W)     add (1|M0) r17.0<1>:ud r17.0<0;1,0>:ud r40.0<0;1,0>:ud {A@1}
+(W)     add (1|M0) r17.0<1>:ud r17.0<0;1,0>:ud -r24.0<0;1,0>:d {I@1}
 (W)     shl (1|M0) r18.0<1>:ud r100.1<0;1,0>:ud 2:w
 (W)     add (1|M0) r18.0<1>:ud r18.0<0;1,0>:ud r17.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r23.0<1>:d r16.0<0;1,0>:uw 4:w

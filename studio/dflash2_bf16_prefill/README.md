@@ -23,5 +23,9 @@ The same change as in `studio/dflash2_bf16`: each of the four threads stores the
 after the threads swap their four columns through local memory (512 B) behind one barrier. Same bytes in all ten test
 cases. Level at all four bench shapes (0.984-1.015x against the kernel before, five rounds).
 
-Left: `slots` (report), as a group with a barrier now has 4 threads. `probes/two-blocks` (a group of 128, 8 threads)
-has no such report and is as fast (0.995-1.007x), but needs a column count that is a multiple of 32. Not shipped.
+## `two-blocks` (2026-12-30, shipped): the `slots` report
+
+With 4 threads a group `whole-lines` raised `slots`. The shipped kernel is `probes/two-blocks`: a group of 128, 8 threads,
+two blocks of 16 columns, with the same exact bits and as fast (0.995-1.007x of the kernel before, all four bench shapes).
+The host dispatches `n / 32` groups across, so a column count must be a multiple of 32, as every released size is. The
+cases list every older variant with its grid of `n / 16` groups.

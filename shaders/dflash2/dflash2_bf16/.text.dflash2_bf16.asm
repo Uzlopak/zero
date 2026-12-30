@@ -22,11 +22,11 @@ L0:
 //   the L1 cache, both 64-byte lines of each of its two rows in one gather (nothing reads r126). Wide outputs are bound by
 //   traffic and skip it.
 (W)     shl (1|M0)               r2.6<1>:d     r3.1<0;1,0>:d     3:w               {I@3}
-(W)     shl (1|M0)               r102.3<1>:d   r3.6<0;1,0>:d     4:w
+(W)     shl (1|M0)               r102.3<1>:d   r3.6<0;1,0>:d     5:w
 (W)     shl (1|M0)               r102.2<1>:d   r3.8<0;1,0>:ub    1:w
 (W)     mov (8|M0) r100.0<1>:w 0x76543210:v
 (W)     add (1|M0) r101.0<1>:d r1.6<0;1,0>:d -1:w
-(W)     mov (1|M0) r99.0<1>:d r3.8<0;1,0>:ub
+(W)     and (1|M0) r99.0<1>:d r3.8<0;1,0>:ub 7:w
 (W)     add (1|M0)               r2.7<1>:d     r1.6<0;1,0>:d     -r2.6<0;1,0>:d   {I@6}
 (W)     add (1|M0)               r102.1<1>:d   r102.3<0;1,0>:d   r102.2<0;1,0>:d  {I@5}
 (W)     add (8|M0) r100.0<1>:uw r100.0<1;1,0>:uw r2.12<0;1,0>:uw {I@5}
@@ -311,16 +311,23 @@ L2888:
 (W)     add (8|M0) r19.0<1>:f r91.0<1;1,0>:f r88.0<1;1,0>:f {Compacted}
 (W)     add (1|M0) r46.0<1>:ud r45.0<0;1,0>:ud r100.1<0;1,0>:ud {I@1}
 (W)     add (1|M0) r47.0<1>:ud r46.0<0;1,0>:ud r100.1<0;1,0>:ud {I@1}
+// The output stage's indices (r64..67, r22, r32..39, f0.0) are made between the folds; see the store below.
 (W)     mov (4|M0) r48.0<1>:ud r4.4<1;1,0>:ud
+(W)     and (1|M0) r64.0<1>:uw r3.8<0;1,0>:ub 7:uw
 (W)     mov (4|M0) r49.0<1>:ud r5.4<1;1,0>:ud
+(W)     shr (1|M0) r65.0<1>:ud r3.8<0;1,0>:ub 3:w
 (W)     mov (4|M0) r50.0<1>:ud r6.4<1;1,0>:ud
 (W)     mov (4|M0) r51.0<1>:ud r7.4<1;1,0>:ud
 (W)     mov (4|M0) r52.0<1>:ud r8.4<1;1,0>:ud
 (W)     mov (4|M0) r53.0<1>:ud r9.4<1;1,0>:ud
 (W)     mov (4|M0) r54.0<1>:ud r10.4<1;1,0>:ud
+(W)     shl (1|M0) r65.0<1>:ud r65.0<0;1,0>:ud 9:w {I@6}
 (W)     mov (4|M0) r55.0<1>:ud r11.4<1;1,0>:ud
+(W)     shl (1|M0) r66.0<1>:ud r64.0<0;1,0>:uw 3:w {I@7}
 (W)     mov (4|M0) r56.0<1>:ud r12.4<1;1,0>:ud
+(W)     shl (1|M0) r67.0<1>:ud r64.0<0;1,0>:uw 6:w
 (W)     mov (4|M0) r57.0<1>:ud r13.4<1;1,0>:ud {F@7}
+(W)     mul (1|M0) r22.0<1>:ud r100.1<0;1,0>:ud r64.0<0;1,0>:uw
 (W)     mov (4|M0) r58.0<1>:ud r14.4<1;1,0>:ud {F@6}
 (W)     mov (4|M0) r59.0<1>:ud r15.4<1;1,0>:ud {F@5}
 (W)     mov (4|M0) r60.0<1>:ud r16.4<1;1,0>:ud {F@4}
@@ -329,12 +336,15 @@ L2888:
 (W)     mov (4|M0) r63.0<1>:ud r19.4<1;1,0>:ud {F@1}
 (W)     add (4|M0) r4.0<1>:f r4.0<1;1,0>:f r48.0<1;1,0>:f
 (W)     add (4|M0) r5.0<1>:f r5.0<1;1,0>:f r49.0<1;1,0>:f
+(W)     add (1|M0) r32.0<1>:ud r65.0<0;1,0>:ud r66.0<0;1,0>:ud {I@5}
 (W)     add (4|M0) r6.0<1>:f r6.0<1;1,0>:f r50.0<1;1,0>:f
 (W)     add (4|M0) r7.0<1>:f r7.0<1;1,0>:f r51.0<1;1,0>:f
 (W)     add (4|M0) r8.0<1>:f r8.0<1;1,0>:f r52.0<1;1,0>:f
 (W)     add (4|M0) r9.0<1>:f r9.0<1;1,0>:f r53.0<1;1,0>:f
 (W)     add (4|M0) r10.0<1>:f r10.0<1;1,0>:f r54.0<1;1,0>:f
 (W)     add (4|M0) r11.0<1>:f r11.0<1;1,0>:f r55.0<1;1,0>:f
+(W)     add (1|M0) r33.0<1>:ud r32.0<0;1,0>:ud 0x40:uw {I@1}
+(W)     cmp (1|M0) (gt)f0.0 null<1>:d r2.7<0;1,0>:d r64.0<0;1,0>:uw
 (W)     add (4|M0) r12.0<1>:f r12.0<1;1,0>:f r56.0<1;1,0>:f
 (W)     add (4|M0) r13.0<1>:f r13.0<1;1,0>:f r57.0<1;1,0>:f {I@7}
 (W)     add (4|M0) r14.0<1>:f r14.0<1;1,0>:f r58.0<1;1,0>:f {I@6}
@@ -345,25 +355,34 @@ L2888:
 (W)     add (4|M0) r19.0<1>:f r19.0<1;1,0>:f r63.0<1;1,0>:f {I@1}
 (W)     add (1|M0) r4.0<1>:f r4.0<0;1,0>:f r4.2<0;1,0>:f
 (W)     add (1|M0) r4.1<1>:f r4.1<0;1,0>:f r4.3<0;1,0>:f
+(W)     add (1|M0) r22.0<1>:ud r22.0<0;1,0>:ud r40.0<0;1,0>:ud {I@3}
 (W)     add (1|M0) r5.0<1>:f r5.0<0;1,0>:f r5.2<0;1,0>:f
+(W)     add (1|M0) r65.0<1>:ud r65.0<0;1,0>:ud r67.0<0;1,0>:ud
 (W)     add (1|M0) r5.1<1>:f r5.1<0;1,0>:f r5.3<0;1,0>:f
 (W)     add (1|M0) r6.0<1>:f r6.0<0;1,0>:f r6.2<0;1,0>:f
 (W)     add (1|M0) r6.1<1>:f r6.1<0;1,0>:f r6.3<0;1,0>:f
+(W)     add (1|M0) r34.0<1>:ud r32.0<0;1,0>:ud 0x80:uw {I@5}
 (W)     add (1|M0) r7.0<1>:f r7.0<0;1,0>:f r7.2<0;1,0>:f
 (W)     add (1|M0) r7.1<1>:f r7.1<0;1,0>:f r7.3<0;1,0>:f
 (W)     add (1|M0) r8.0<1>:f r8.0<0;1,0>:f r8.2<0;1,0>:f
 (W)     add (1|M0) r8.1<1>:f r8.1<0;1,0>:f r8.3<0;1,0>:f
+(W)     add (1|M0) r22.0<1>:ud r22.0<0;1,0>:ud -r66.0<0;1,0>:d {I@3}
 (W)     add (1|M0) r9.0<1>:f r9.0<0;1,0>:f r9.2<0;1,0>:f
+(W)     add (1|M0) r35.0<1>:ud r32.0<0;1,0>:ud 0xC0:uw
 (W)     add (1|M0) r9.1<1>:f r9.1<0;1,0>:f r9.3<0;1,0>:f
 (W)     add (1|M0) r10.0<1>:f r10.0<0;1,0>:f r10.2<0;1,0>:f
+(W)     add (1|M0) r36.0<1>:ud r32.0<0;1,0>:ud 0x100:uw
 (W)     add (1|M0) r10.1<1>:f r10.1<0;1,0>:f r10.3<0;1,0>:f
 (W)     add (1|M0) r11.0<1>:f r11.0<0;1,0>:f r11.2<0;1,0>:f
 (W)     add (1|M0) r11.1<1>:f r11.1<0;1,0>:f r11.3<0;1,0>:f
+(W)     add (1|M0) r37.0<1>:ud r32.0<0;1,0>:ud 0x140:uw
 (W)     add (1|M0) r12.0<1>:f r12.0<0;1,0>:f r12.2<0;1,0>:f
 (W)     add (1|M0) r12.1<1>:f r12.1<0;1,0>:f r12.3<0;1,0>:f
 (W)     add (1|M0) r13.0<1>:f r13.0<0;1,0>:f r13.2<0;1,0>:f
+(W)     add (1|M0) r38.0<1>:ud r32.0<0;1,0>:ud 0x180:uw
 (W)     add (1|M0) r13.1<1>:f r13.1<0;1,0>:f r13.3<0;1,0>:f
 (W)     add (1|M0) r14.0<1>:f r14.0<0;1,0>:f r14.2<0;1,0>:f
+(W)     add (1|M0) r39.0<1>:ud r32.0<0;1,0>:ud 0x1C0:uw
 (W)     add (1|M0) r14.1<1>:f r14.1<0;1,0>:f r14.3<0;1,0>:f
 (W)     add (1|M0) r15.0<1>:f r15.0<0;1,0>:f r15.2<0;1,0>:f
 (W)     add (1|M0) r15.1<1>:f r15.1<0;1,0>:f r15.3<0;1,0>:f
@@ -391,19 +410,11 @@ L2888:
 (W)     add (1|M0) r30.1<1>:f r17.0<0;1,0>:f r17.1<0;1,0>:f
 (W)     add (1|M0) r31.0<1>:f r18.0<0;1,0>:f r18.1<0;1,0>:f
 (W)     add (1|M0) r31.1<1>:f r19.0<0;1,0>:f r19.1<0;1,0>:f
-// Each thread writes whole 64-byte lines: thread s (r17) the 16 columns of token s. The group's eight threads hold two of
-// them each for each token, so each puts its pair of token t at 64t + 8s of local memory, and after the barrier thread s
-// reads token s's 64 bytes. Its output offset is token 0's (r40, less this thread's 8s) plus s rows. A thread past the
-// tile's tokens stores nothing.
-(W)     mov (1|M0) r17.0<1>:uw r3.8<0;1,0>:ub {A@1}
-(W)     shl (1|M0) r32.0<1>:ud r3.8<0;1,0>:ub 3:w
-(W)     add (1|M0) r33.0<1>:ud r32.0<0;1,0>:ud 0x40:uw {I@1}
-(W)     add (1|M0) r34.0<1>:ud r32.0<0;1,0>:ud 0x80:uw {I@2}
-(W)     add (1|M0) r35.0<1>:ud r32.0<0;1,0>:ud 0xC0:uw {I@3}
-(W)     add (1|M0) r36.0<1>:ud r32.0<0;1,0>:ud 0x100:uw {I@4}
-(W)     add (1|M0) r37.0<1>:ud r32.0<0;1,0>:ud 0x140:uw {I@5}
-(W)     add (1|M0) r38.0<1>:ud r32.0<0;1,0>:ud 0x180:uw {I@6}
-(W)     add (1|M0) r39.0<1>:ud r32.0<0;1,0>:ud 0x1C0:uw {I@7}
+// Each thread writes whole 64-byte lines. The group has two blocks of 16 columns, b = thread / 8, each held by eight
+// threads with two columns each, m = thread & 7 (r64): thread (b, m) writes block b of token m. It puts its pair of
+// token t at 512b + 64t + 8m of local memory (r32..39), and after the barrier reads the 64 bytes at 512b + 64m (r65).
+// Their output offset (r22) is its own token 0's (r40, less 8m) plus m rows. A thread whose m is past the tile's tokens
+// (f0.0 off) stores nothing.
 (W)     send.slm (1|M0) null r32 r24:1 0x0 0x02009504 {A@1,$1}
 (W)     send.slm (1|M0) null r33 r25:1 0x0 0x02009504 {A@1,$2}
 (W)     send.slm (1|M0) null r34 r26:1 0x0 0x02009504 {A@1,$3}
@@ -415,15 +426,10 @@ L2888:
 (W)     send.slm (1|M0) r20 r3 null:0 0x0 0x0210001F {$14}
 (W)     mov (1|M0) r21.2<1>:f 0.0:f
 (W)     mov (2|M0) r21.10<1>:ub r3.11<0;1,0>:ub {F@1}
-(W)     shl (1|M0) r23.0<1>:ud r32.0<0;1,0>:ud 3:w
-(W)     mul (1|M0) r22.0<1>:ud r100.1<0;1,0>:ud r17.0<0;1,0>:uw
 (W)     mov (8|M0) null<1>:ud r20.0<1;1,0>:ud {$14.dst}
 (W)     send.gtwy (1|M0) null r21 null:0 0x0 0x02000004 {A@2,$15}
-(W)     add (1|M0) r22.0<1>:ud r22.0<0;1,0>:ud r40.0<0;1,0>:ud
-(W)     add (1|M0) r22.0<1>:ud r22.0<0;1,0>:ud -r32.0<0;1,0>:d {I@1}
-(W)     cmp (1|M0) (gt)f0.0 null<1>:d r2.7<0;1,0>:d r17.0<0;1,0>:uw
 (W)     sync.bar null
-(W)     send.slm (1|M0) r18 r23 null:0 0x0 0x0220D500 {A@1,$13}
+(W)     send.slm (1|M0) r18 r65 null:0 0x0 0x0220D500 {A@1,$13}
         sync.nop null {$13.dst}
 (W&f0.0) send.ugm (1|M0) null r22 r18:2 a0.0 0x2200D504 {ExBSO,A@1,$1}
 (W)     mov (8|M0)               r112.0<1>:f   r3.0<1;1,0>:f                    {Compacted}
