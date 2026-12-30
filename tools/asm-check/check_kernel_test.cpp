@@ -68,8 +68,14 @@ int main() {
 
   AsmInfo one;
   one.group={8,1,1};
-  const auto alone=run(check_slots,kLow,one);
-  test_require(alone.size()==1 && alone[0].level==AsmLevel::report,"a group of one thread");
+  // A group of one thread shares a fused pair with another group: that matters only if something can differ there.
+  const std::string end="(W) send.gtwy (1|M0) null r127 null:0 0x0 0x02000010 {EOT}\n";
+  test_require(run(check_slots,kLow+end,one).empty(),"one thread, nothing that could split the pair");
+  const auto alone=run(check_slots,"(W) cmp (1|M0) (lt)f0.0 null<1>:ud r0.1<0;1,0>:ud 4:uw\n(W&f0.0) jmpi LEnd\n"+kLow+
+      "LEnd:\n"+end,one);
+  test_require(alone.size()==1 && alone[0].level==AsmLevel::report,"one thread and a jump on the group id");
+  const auto matrix=run(check_slots,"dpasw.8x8 (8|M0) r16:f null:f r32:hf r40.0:hf\n"+end,one);
+  test_require(matrix.size()==1 && matrix[0].level==AsmLevel::report,"one thread and dpasw: the other group's rows");
   one.group={64,1,1};
   one.barriers=1;
   const auto few=run(check_slots,kLow,one);

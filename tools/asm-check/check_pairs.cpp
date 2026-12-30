@@ -2,6 +2,7 @@
 #include "check_pairs_entry.hpp"
 #include "asm_cfg.hpp"
 #include "asm_flow.hpp"
+#include "asm_message.hpp"
 #include "check_pairs_why.hpp"
 #include <algorithm>
 #include <map>
@@ -32,7 +33,13 @@ Result<std::vector<Finding>> check_pairs(const AsmProgram& program, const AsmInf
     return !flag.empty() && analysis.before.at(at)[asm_flag_unit(uint32_t(flag[1]-'0'),uint32_t(flag[3]-'0'))];
   };
   const auto dpasw=[&](size_t i) { return program.code[i].base=="dpasw"; };
-  const auto nomask_send=[&](size_t i) { return program.code[i].base.starts_with("send") && program.code[i].predicate=="W"; };
+  // A load of local memory is left out: run for nothing it cannot fault, and no other thread sees it.
+  const auto nomask_send=[&](size_t i) {
+    const auto& in=program.code[i];
+    if (!in.base.starts_with("send") || in.predicate!="W") return false;
+    const auto message=asm_message(in);
+    return !message || message->memory!=AsmMemory::slm || !message->load();
+  };
   const bool split_goto=std::ranges::any_of(reached,[&](size_t i) { return program.code[i].base=="goto" && splits(i); });
   std::map<size_t,std::set<size_t>> depends;
   if (std::ranges::any_of(reached,dpasw) || (split_goto && std::ranges::any_of(reached,nomask_send)))

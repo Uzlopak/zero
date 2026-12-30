@@ -26,7 +26,8 @@ struct Ops {
         {x,dynamic,base,y,u(2048),u(2),u(16),u(side)});
   }
   Status heads(const ZeBuffer& x, const ZeBuffer& weight, const ZeBuffer& position, uint32_t count, float epsilon, float theta) {
-    return batch.add("dflash2_heads_ze",kernels.at("dflash2_heads_ze").kernel,{count,rows,1},{128,1,1},
+    // Two heads a group, 16 elements a thread: the count is even (16 q heads, 2 k and v heads).
+    return batch.add("dflash2_heads_ze",kernels.at("dflash2_heads_ze").kernel,{count/2,rows,1},{256,1,1},
         {x,weight,position,u(count),ZeArg::f32(epsilon),ZeArg::f32(theta)});
   }
   Status add(const ZeBuffer& a, const ZeBuffer& b, const ZeBuffer& c, uint32_t count) {

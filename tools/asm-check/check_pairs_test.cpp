@@ -42,6 +42,12 @@ int main() {
   test_require(sent.size()==1 && sent[0].line==4 && sent[0].other==3 && sent[0].level==AsmLevel::report && says(sent[0],"(W)"),
       "a (W) message behind a split goto");
   test_require(scan(region("")).empty() && scan(region("(W&f0.1) ")).empty(),"a message the lanes guard");
+  // Sent by (W) as well: local memory read for nothing cannot fault and changes nothing another thread sees.
+  const auto local=[&](std::string_view message) {
+    return scan(head+"(~f0.0) goto (8|M0) L1 L1\n"+std::string(message)+"\nL1:\njoin (8|M0) L2\nL2:\n"+end);
+  };
+  test_require(local("(W) send.slm (1|M0) r80 r127 null:0 0x0 0x0210C500").empty(),"a (W) load of local memory");
+  test_require(local("(W) send.slm (1|M0) null r127 r80:1 0x0 0x0200E504").size()==1,"a (W) store to local memory");
   test_require(scan("(W) cmp (1|M0) (lt)f0.0 null<1>:ud r0.1<0;1,0>:ud 4:uw\n(~f0.0) goto (8|M0) L1 L1\n"
       "(W) send.ugm (8|M0) r80 r127 null:0 0x0 0x02100500\nL1:\njoin (8|M0) L2\nL2:\n"+end).empty(),"a goto the pair takes together");
   one("(W) shl (1|M0) r6.0<1>:ud r0.2<0;1,0>:ud 7:uw\n(W) send.ugm (1|M0) r7 r6 null:0 0x0 0x02100500\n"

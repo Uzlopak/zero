@@ -11,6 +11,6 @@ namespace zero {
 // Spilled registers and private memory.
 [[nodiscard]] Result<std::vector<Finding>> check_spills(const AsmProgram& program, const AsmInfo& info);
 // How the group fits an Xe core: too much SLM or too many threads (error), threads that do not divide its slots, and
-// (report) groups of one or few threads.
+// (report) groups of few threads, and of one thread where something in the pair it shares with another group can differ.
 [[nodiscard]] Result<std::vector<Finding>> check_slots(const AsmProgram& program, const AsmInfo& info);
 }

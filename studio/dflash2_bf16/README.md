@@ -170,3 +170,50 @@ stay on `dflash2_bf16`. An ingest call of 64 rows saves about 0.6 ms. `dflash2_z
 `emulator/emu.py` runs a variant without the GPU on concrete addresses and symbolic floats: every address is bounds checked and every output is
 an expression tree, so the order of each sum is compared with the shipped kernel for all `m`, `k`, `n`. `python3 -I emulator/run4.py` covers
 `prefetch-acts-d1-narrow-weights-converted`; `run.py` two earlier variants. It knows only the instructions these kernels use.
+
+## `no-bank-collisions` (2026-12-30, shipped)
+
+`mixed-banks` still left 8 collisions in the loop (an activation in the converted weight's bank group, third and fourth quarter
+of a round) and 16 in the fold (half A's and half B's sum of a row in one group). The sums now sit so that no fold `add` reads
+one group twice, and the third and fourth quarter convert the weights into raw-weight registers already consumed
+(`r108,109,114,115` and `r112,113,104,105`). Registers only: `asm-check --renamed` 0 differ, all 10 `tests/` give the
+reference's bits. Plain list, 25 rounds, the 13 `bench/` shapes from kv 1 to fc 64: 0.999-1.006x (unchanged copy 0.997-1.002x).
+
+## `asm-check` findings left (2026-12-30), `dflash2_bf16` and `dflash2_bf16_prefill`
+
+- `shared` (report): both threads of a pair read the same 256 bytes of activations. The shipped kernel asks for them ahead,
+  one token a thread (`prefetch-acts`), so the loads the rule sees hit the L1. `dpasw` takes BF16 or HF activations only:
+  these are FP32, so it would change the numbers.
+- `latency`: a round's loads are waited for right away. A round ahead in registers was tried (`ahead`): slower.
+- `lines`: the output's rows share 64-byte lines between threads; whole lines need another split of the work.
+
+The `stall` and `cache` findings were fixed the same day (below).
+
+## `interleaved-setup` (2026-12-30, shipped): the `stall` finding
+
+The same work in another order, once a thread at its start and at the final fold (about 100 clocks): the start-up's chains take
+turns, the prefetch address now built in r98 and r99, and each output address of the fold is made between two float sums.
+`asm-check --renamed`: 0 of 60 sources differ. All 17 bench cases exact and same, 0.995-1.012x. The stale `.spv` went with it.
+
+`dflash2_bf16_prefill` got the same change (`studio/dflash2_bf16_prefill/variants/interleaved-setup`): 0 of 64 sources differ,
+the four cases exact and same, 0.998-1.006x.
+
+## `loads-ca-l1` (2026-12-30, shipped): the `cache` finding
+
+The global loads that took the default setting now ask for L1 and L3 cached (`ca.ca`, descriptor bit 0x80000); nothing else
+changes. Exact, same output and level with shipped in every bench case (0.98-1.01x, 1.0 inside each range).
+`dflash2_bf16_prefill` shipped the same (`variants/loads-ca-l1` of its own folder).
+
+## `whole-lines` (2026-12-30, shipped): the `lines` finding
+
+A thread stores the 16 columns of one token, one whole line, not 2 columns of each of 8 tokens. The eight threads swap
+their pairs through local memory (512 B) behind one barrier: thread `s` puts its pair of token `t` at `64 t + 8 s`, then
+reads and stores line `s`. The goto chain that stopped at the last token is now one predicate. Same bytes in all ten test
+cases. Against the kernel before (20-25 repeats, up to three rounds): `fc-32` 1.10-1.11x, `fc-64` 1.11-1.12x, the other 15
+bench shapes level (0.985-1.013x). In the engine rows above 8 with 2,048 or more columns go to `dflash2_bf16_prefill`.
+Left: `slots` (report), as a group with a barrier now has 8 threads.
+
+`probes/two-blocks` answers the `slots` lead: a group of 256 (16 threads, two blocks of 16 columns) with the same exact
+bits, but `fc-32`/`fc-64` 1.09-1.10x against 1.10-1.14x for `whole-lines`, the other shapes level. It also needs a column
+count that is a multiple of 32 (not 16) and adds a `stall` report. Not shipped. It is in `probes/`, not `variants/`,
+because with the shipped grid it writes past the end of the output.

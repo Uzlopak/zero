@@ -26,5 +26,22 @@ int main() {
   const std::string word="(W) send.ugm (1|M0) r20 r10 null:0 0x0 0x0210C580 {$1}\n";
   const auto small=run("(W) mov (1|M0) r10.0<1>:ud r2.0<0;1,0>:ud\nL1:\n"+word+"(W&f1.0) jmpi L1\n");
   test_require(small.size()==1 && small[0].level==AsmLevel::report,"less than a cache line");
+  // A gather of the same surface that nothing reads, split between the threads, loads the lines ahead.
+  const std::string setup="(W) mov (1|M0) r10.0<1>:ud r2.0<0;1,0>:ud\n(W) mov (8|M0) r12.0<1>:ud r0.2<0;1,0>:ud\n";
+  const auto with=[&](const std::string& ahead, const std::string& after="") {
+    const auto found=run(setup+"L1:\n"+ahead+"(W) send.ugm (1|M0) r20 r10 null:0 a0.2 0x2280F500 {$1}\n"+after+
+        "(W&f1.0) jmpi L1\n");
+    test_require(found.size()==1 && found[0].rule=="shared","one finding with a gather ahead");
+    return found[0].level;
+  };
+  const std::string gather="(W) send.ugm (8|M0) r30 r12 null:0 a0.2 0x22100500 {$2}\n";
+  test_require(with("")==AsmLevel::speed,"nothing ahead");
+  test_require(with(gather)==AsmLevel::report,"the lines loaded ahead");
+  test_require(with(gather,"add (8|M0) r40.0<1>:ud r30.0<1;1,0>:ud 1:uw\n")==AsmLevel::speed,"a gather that is read");
+  test_require(with("(W) send.ugm (8|M0) r30 r12 null:0 a0.0 0x22100500 {$2}\n")==AsmLevel::speed,"another surface");
+  // A gather the pair shares is a finding of its own, and loads nothing ahead for the other load.
+  const auto both=run(setup+"L1:\n(W) send.ugm (8|M0) r30 r10 null:0 a0.2 0x22100500 {$2}\n"
+      "(W) send.ugm (1|M0) r20 r10 null:0 a0.2 0x2280F500 {$1}\n(W&f1.0) jmpi L1\n");
+  test_require(both.size()==2 && both[1].level==AsmLevel::speed,"a gather the pair shares");
   return 0;
 }

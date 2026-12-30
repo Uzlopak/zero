@@ -43,12 +43,16 @@ int main(int argc,char** argv) {
   const std::vector<Shape> shapes{
       {16,2,2048,2048,1,8,1,4300,false}, {16,2,2048,2048,0,8,7,4300,true}, {16,2,2048,2048,1,1,5,4300,true},
       {16,2,2048,2048,1,3,11,4300,false}, {8,1,2048,2048,1,8,13,4300,true}, {4,4,512,512,1,8,3,1100,true},
-      {16,2,128,64,1,8,1,400,true}, {16,2,128,128,0,8,1,400,false}, {16,2,135,131,1,8,1,600,true}};
+      {16,2,128,64,1,8,1,400,true}, {16,2,128,128,0,8,1,400,false}, {16,2,135,131,1,8,1,600,true},
+      // Blocks of more than 8 rows: the own keys take more than one turn.
+      {16,2,2048,2048,0,9,17,600,true}, {16,2,2048,2048,0,17,19,600,true}, {16,2,512,512,1,16,23,600,false},
+      {8,1,2048,2048,0,32,29,600,true}};
   size_t compared=0, wrong=0;
   for (const Shape& s:shapes) {
     const size_t q_n=size_t(s.rows)*s.heads*128, kv=size_t(s.kv_heads)*128, out_bytes=q_n*4;
-    const auto q=qwen4_test_upload(c,values(rng,q_n,false)), bk=qwen4_test_upload(c,values(rng,8*kv,false));
-    const auto bv=qwen4_test_upload(c,values(rng,8*kv,s.odd_values));
+    const size_t own=std::max<size_t>(s.rows,8);
+    const auto q=qwen4_test_upload(c,values(rng,q_n,false)), bk=qwen4_test_upload(c,values(rng,own*kv,false));
+    const auto bv=qwen4_test_upload(c,values(rng,own*kv,s.odd_values));
     const auto ck=qwen4_test_upload(c,values(rng,size_t(s.ring)*kv,false));
     const auto cv=qwen4_test_upload(c,values(rng,size_t(s.ring)*kv,s.odd_values));
     auto a=test_value(ZeBuffer::create(c,out_bytes+kGuard)), b=test_value(ZeBuffer::create(c,out_bytes+kGuard));
@@ -106,6 +110,32 @@ int main(int argc,char** argv) {
       return 1;
     }
   }
-  std::printf("%zu compared, all equal; %zu splits of ring_v across 4 GiB, all equal\n",compared,splits);
+  // The same for block_v, over 17 own rows (two turns and a single key).
+  const uint32_t block=17;
+  const size_t bq_n=size_t(block)*s.heads*128, bout_bytes=bq_n*4, bv_bytes=size_t(block)*kv*4;
+  const auto bq=qwen4_test_upload(c,values(rng,bq_n,false)), bbk=qwen4_test_upload(c,values(rng,block*kv,false));
+  const auto bcontent=values(rng,block*kv,false);
+  const auto cv=qwen4_test_upload(c,values(rng,size_t(s.ring)*kv,false));
+  auto ba=test_value(ZeBuffer::create(c,bout_bytes)), bb=test_value(ZeBuffer::create(c,bout_bytes));
+  size_t block_splits=0;
+  for (size_t below=256;below<bv_bytes;below+=256) {
+    auto memory=test_value(ZeBoundaryMemory::create(c,bv_bytes,below));
+    test_ok(c.copy(memory->buffer().mapped(),bcontent.data(),bv_bytes));
+    for (const auto* k:{&shipped,&variant}) {
+      auto batch=test_value(ZeBatch::create(c,1));
+      test_ok(batch.add("dflash2_attn_ze",k->kernel,{s.heads,block,1},{128,1,1},
+          {bq,bbk,memory->buffer(),ck,cv,k==&shipped ? ba : bb,position,u(s.heads),u(s.kv_heads),u(s.window),u(s.ring),
+           u(0),u(block)}));
+      test_ok(batch.prepare());
+      test_ok(batch.run());
+    }
+    ++block_splits;
+    if (std::memcmp(ba.mapped(),bb.mapped(),bout_bytes)!=0) {
+      std::printf("differs across the boundary of block_v, %zu bytes below it\n",below);
+      return 1;
+    }
+  }
+  std::printf("%zu compared, all equal; %zu splits of ring_v and %zu of block_v across 4 GiB, all equal\n",compared,splits,
+              block_splits);
   return 0;
 }

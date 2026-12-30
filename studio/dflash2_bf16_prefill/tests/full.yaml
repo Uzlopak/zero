@@ -1,0 +1,14 @@
+# 64 rows, the most an ingest call takes.
+name: dflash2_bf16_prefill-full
+reference: dense_bf16_prefill
+elements: 4096
+buffers:
+  x: {bytes: 163840, fill: noise}
+  w: {bytes: 81920, fill: bf16}
+  y: {bytes: 17408}
+stages:
+  - kernel: dflash2_bf16_prefill
+    grid: [8, 4, 1]
+    group: [64, 1, 1]
+    args: [x, w, y, 64, 640, 64]
+outputs: [y]

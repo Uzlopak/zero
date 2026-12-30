@@ -1,5 +1,6 @@
 #include "check_kernel.hpp"
 #include "asm_message.hpp"
+#include "check_pairs.hpp"
 #include <algorithm>
 #include <charconv>
 #include <format>
@@ -101,7 +102,13 @@ Result<std::vector<Finding>> check_slots(const AsmProgram& program, const AsmInf
   if (items%info.simd)
     found(AsmLevel::speed,std::format("{} items a group on SIMD{} leave {} lanes of the last thread idle",items,info.simd,
         info.simd-items%info.simd));
-  if (threads==1 && !info.eufusion_off)found(AsmLevel::report,"a group of one thread runs beside another group's in a pair");
+  // The other group of the pair matters only where something can differ: a jump the pairs rule names, or dpasw, which
+  // would read the other group's rows.
+  if (threads==1 && !info.eufusion_off) {
+    ZERO_ASSIGN(pairs,check_pairs(program,info));
+    if (!pairs.empty() || std::ranges::any_of(program.code,[](const AsmInstruction& in) { return in.base=="dpasw"; }))
+      found(AsmLevel::report,"a group of one thread runs beside another group's in a pair");
+  }
   // A group with a barrier or SLM sits on one Xe core, all of it at once.
   if (!threads || (!info.barriers && !info.slm)) return findings;
   if (threads>slots)

@@ -23,4 +23,6 @@ struct AsmUse {
 // lies between a goto and its target, or the rounds of a loop after a lane left it.
 struct AsmSkip { size_t branch=0, arrival=0, first=0, last=0; };
 [[nodiscard]] std::vector<AsmSkip> asm_skips(const AsmProgram& program);
+// Whether anything reads what the instruction at `at` writes to registers before it is all written again.
+[[nodiscard]] bool asm_result_read(const AsmProgram& program, const std::vector<AsmUse>& uses, size_t at);
 }

@@ -206,6 +206,25 @@ int main() {
   // Where the kernel writes the register first, that line is the finding.
   const auto written=registers(sends("r127")+"(W) mov (8|M0) r127.0<1>:ud 0x0:ud\n"+end+allwr);
   test_require(written.size()==1 && written[0].line==2,"one finding, at the write");
+  // A `math` without a token cannot be waited for, and no distance wait reaches its unit: whatever touches its result
+  // is wrong, with any wait in between.
+  const std::string inv="(W) math.inv (1|M0) r40.7<1>:f r41.0<0;1,0>:f {A@1}\n";
+  const std::string take="(W) mov (1|M0) r30.0<1>:f r40.7<0;1,0>:f {@1}\n";
+  const auto early=scan(inv+"sync.allwr\n"+take+end);
+  test_require(early.size()==1 && early[0].rule=="tokens" && early[0].level==AsmLevel::error && early[0].line==3 &&
+      early[0].other==1 && early[0].message=="reads r40, result of the math without a token (line 1)","a math without a token");
+  test_require(level(inv+"(W) mov (1|M0) r40.7<1>:f 0.0:f\n"+end)==AsmLevel::error,"its result rewritten");
+  test_require(level(inv+"(W&f0.0) jmpi LNext\nLNext:\n"+take+end)==AsmLevel::error,"read behind a jump");
+  // The next register, a result nobody touches, and a source that is read after a full rewrite of another register.
+  clean(inv+"(W) mov (1|M0) r30.0<1>:f r41.0<0;1,0>:f\n"+end,"beside the math result");
+  test_require(scan(inv+end).empty(),"a result nobody touches");
+  clean("(W) math.inv (1|M0) r40.7<1>:f r41.0<0;1,0>:f {@1,$10}\nsync.nop null {$10.dst}\n"+take+end,"with a token");
+  // In a macro the last instruction's token covers the ones without.
+  const std::string part="math.invm (8|M0) (eo)f0.0 r50.mme0<1>:f r16.nomme<8;8,1>:f r17.nomme<8;8,1>:f {Atomic}\n";
+  const std::string last="math.invm (8|M0) (eo)f0.0 r51.mme1<1>:f r16.nomme<8;8,1>:f r17.nomme<8;8,1>:f {$0}\n";
+  const std::string use="mov (8|M0) r30.0<1>:f r50.0<1;1,0>:f\n";
+  clean(part+last+"sync.nop null {$0.dst}\n"+use+end,"a macro waited by its last token");
+  found(part+last+use+"sync.allwr\n"+end,"a macro read before its wait");
   // What cannot be checked is reported.
   const auto indirect=scan("mov (8|M0) r1.0<1>:f r[a0.0]<1;1,0>:f\n"+end);
   test_require(indirect.size()==1 && indirect[0].level==AsmLevel::report,"an indirect operand is not checked");

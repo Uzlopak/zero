@@ -84,6 +84,8 @@ int main() {
       "dp4a");
   row("mad (8|M0) r40.0<1>:d r16.0<8;0>:d r17.0<8;0>:w r18.0<1>:w","mad (8|M0) r40.0<1>:d r16.0<8;0>:d r17.0<8;0>:w r18.0<2>:w",
       "third source");
+  row("add3 (8|M0) r40.0<1>:d r16.0<0;0>:d r17.0<1;0>:uw r18.0<1>:uw","add3 (8|M0) r40.0<1>:d r16.0<0;0>:d r17.0<1;0>:uw r18.0<0>:d",
+      "third source");
   row("mov (8|M0) r20.0<1>:f r[a0.0]<1,0>:f","mov (8|M0) r20.0<1>:ud r[a0.0]<1,0>:ud","pointer");
   test_require(scan("mov (1|M0) r14.1<1>:f r[a0.12]<0;1,0>:f").empty(),"one pointer");
   row("send.slm (8|M0) r62 r105 r22:1 0x0 0x02100513","send.slm (8|M0) r62 r105 r22:1 0x0 0x02100516","fadd");
@@ -105,6 +107,31 @@ int main() {
   // A flag read as a register: the shape that once read a stale bit.
   row("(W) or (1|M0) f1.0<1>:uw f1.0<0;1,0>:uw f1.1<0;1,0>:uw","(W) and (1|M0) f0.0<1>:uw f0.0<0;1,0>:uw r14.2<0;1,0>:uw",
       "stale");
+
+  // A compressed instruction runs lanes 0-7 and then 8-15: the second half must not read what the first one wrote.
+  const auto overlap=[](std::string_view bad, std::string_view good) { row(bad,good,"second half",AsmLevel::warning); };
+  overlap("(W) math.exp (16|M0) r80.0<1>:f r79.0<1;1,0>:f","(W) math.exp (16|M0) r80.0<1>:f r80.0<1;1,0>:f");
+  // A source one register above the destination is read before anything writes it.
+  overlap("(W) add (16|M0) r40.0<1>:f r20.0<1;1,0>:f r39.0<1;1,0>:f","(W) add (16|M0) r40.0<1>:f r20.0<1;1,0>:f r41.0<1;1,0>:f");
+  overlap("(W) add (16|M0) r40.0<1>:f r40.3<0;1,0>:f r20.0<1;1,0>:f","(W) add (16|M0) r40.0<1>:f r41.3<0;1,0>:f r20.0<1;1,0>:f");
+  // Widening: lanes 8-15 of the source are the upper half of one register.
+  overlap("(W) mov (16|M0) r40.0<1>:f r40.0<1;1,0>:hf","(W) mov (16|M0) r40.0<1>:f r41.0<1;1,0>:hf");
+  // Narrowing: the destination is one register, but the instruction still runs in two halves.
+  overlap("(W) mov (16|M0) r41.0<1>:uw r40.0<1;1,0>:ud","(W) mov (16|M0) r40.0<1>:uw r40.0<1;1,0>:ud");
+  overlap("(W) mov (8|M0) r40.0<2>:f r40.0<1;1,0>:f","(W) mov (8|M0) r40.0<2>:f r41.0<1;1,0>:f");
+  overlap("(W) add (32|M0) r40.0<1>:uw r39.0<1;1,0>:uw 1:uw","(W) add (32|M0) r40.0<1>:uw r40.0<1;1,0>:uw 1:uw");
+  for (const std::string_view fine:{
+      "(W) add (16|M0) r40.0<1>:f r40.0<1;1,0>:f r42.0<1;1,0>:f",                       // in place
+      "(W) mad (16|M0) r40.0<1>:f r40.0<1;0>:f r42.0<1;0>:f r44.0<1>:f",
+      "(W) add (16|M0) r40.0<1>:uw r40.0<0;1,0>:uw 1:uw",                               // words: one native instruction
+      "(W) add (16|M0) r40.0<1>:uw r40.1<1;1,0>:uw 1:uw",
+      "add (8|M0) r40.0<1>:f r40.3<0;1,0>:f r39.0<1;1,0>:f",                            // 8 lanes: one register
+      "(W) add (16|M0) r40.0<1>:f r[a0.0]<1;1,0>:f r20.0<1;1,0>:f",                     // no register number to compare
+      "(W) add (16|M0) r[a0.0]<1>:f r40.0<1;1,0>:f r20.0<1;1,0>:f",
+      "(W) cmp (16|M0) (lt)f0.0 null<1>:f r40.0<0;1,0>:f r20.0<1;1,0>:f",
+      "dpas.8x8 (8|M0) r40:f r40:f r48:hf r56.0:hf",
+      "(W) send.ugm (16|M0) r40 r39 null:0 0x0 0x04200580"})
+    test_require(scan(fine).empty(),fine);
 
   // A macro: the first dpas has {Atomic} and no token, the next one of the same kind follows.
   const std::string_view pair="dpas.8x8 (8|M0) r16:f r16:f r32:hf r40.0:hf {Atomic}\n";

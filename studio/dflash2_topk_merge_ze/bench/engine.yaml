@@ -1,0 +1,22 @@
+# The draft head's two-stage top 16 at the engine's shapes: 7 rows of the released vocabulary, 32 groups. The split
+# stage is the shipped dflash2_topk_ze, so the merge reads real sorted lists.
+name: dflash2_topk_merge_ze-engine
+elements: 1738240
+buffers:
+  logits: {bytes: 6952960, fill: noise}
+  cand_ids: {bytes: 14336}
+  cand_scores: {bytes: 14336}
+  ids: {bytes: 448}
+  scores: {bytes: 448}
+stages:
+  - kernel: dflash2_topk_ze
+    grid: [32, 7, 1]
+    group: [128, 1, 1]
+    args: [logits, cand_ids, cand_scores, 248320, 32]
+  - kernel: dflash2_topk_merge_ze
+    grid: [7, 1, 1]
+    group: [128, 1, 1]
+    args: [cand_ids, cand_scores, ids, scores, 32]
+    variants:
+      one-thread: {grid: [7, 1, 1], group: [8, 1, 1]}
+outputs: [ids, scores]

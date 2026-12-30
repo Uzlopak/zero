@@ -1,0 +1,14 @@
+# Ingest, fc: 32 tap rows of 10240 to 2048.
+name: dflash2_bf16_prefill-fc-32
+reference: dense_bf16_prefill
+elements: 65536
+buffers:
+  x: {bytes: 1310720, fill: noise}
+  w: {bytes: 41943040, fill: bf16}
+  y: {bytes: 262144}
+stages:
+  - kernel: dflash2_bf16_prefill
+    grid: [4, 128, 1]
+    group: [64, 1, 1]
+    args: [x, w, y, 32, 10240, 2048]
+outputs: [y]

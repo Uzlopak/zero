@@ -68,12 +68,42 @@ Result<std::vector<Step>> steps_of(const AsmProgram& program, TokenNotes& notes)
         step.sends=true;
         step.holds=in.token.has_value();
         carried={};
-        if (!in.token && !step.ends) notes.insert({in.line,std::format("{} without a token, not checked",in.base)});
+        // For a `math` it is an error where its result is used (`untracked`), not something left unchecked.
+        if (!in.token && !step.ends && in.base!="math") notes.insert({in.line,std::format("{} without a token, not checked",in.base)});
       }
     }
     steps.push_back(std::move(step));
   }
   return steps;
+}
+
+// A `math` without a token runs out of order with nothing that could wait for it: `I@n` and `A@n` do not reach its unit.
+// So the first read or write of its result, on any way, is wrong whatever stands between.
+void untracked(const AsmProgram& program, const std::vector<Step>& steps, std::vector<Finding>& findings) {
+  for (size_t math=0;math<steps.size();++math) {
+    if (program.code[math].base!="math" || !steps[math].sends || steps[math].holds) continue;
+    const auto& result=steps[math].sent.written;
+    const auto touched=[&](const std::vector<uint32_t>& units) {
+      return std::ranges::find_if(units,[&](uint32_t u) { return has(result,u); });
+    };
+    std::vector<bool> seen(program.code.size());
+    std::vector<size_t> work{math};
+    while (!work.empty()) {
+      const size_t from=work.back();
+      work.pop_back();
+      for (const size_t at:asm_successors(program,from)) {
+        if (at>=program.code.size() || seen[at]) continue;
+        seen[at]=true;
+        const auto& access=steps[at].access;
+        const auto read=touched(access.read), written=touched(access.written);
+        if (read==access.read.end() && written==access.written.end()) { work.push_back(at); continue; }
+        const bool reads=read!=access.read.end();
+        findings.push_back({program.code[at].line,"tokens",AsmLevel::error,std::format(
+            "{} r{}, result of the math without a token (line {})",reads ? "reads" : "writes",(reads ? *read : *written)/8,
+            program.code[math].line),program.code[math].line,{}});
+      }
+    }
+  }
 }
 
 // Whether a route from the message to the use waits for the open register: what ends it in the analysis below, but with
@@ -222,6 +252,7 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
     findings.push_back({line,"tokens",AsmLevel::warning,"ends the thread with a load open: "+list,0,{}});
   }
   for (const auto& [line,message]:notes) findings.push_back({line,"tokens",AsmLevel::report,message,0,{}});
+  untracked(program,steps,findings);
   std::ranges::stable_sort(findings,{},&Finding::line);
   return findings;
 }

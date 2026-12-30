@@ -18,6 +18,7 @@ struct AsmInfo {
   bool slm_argument=false;                         // local memory sized by the host at launch
   uint32_t spill=0, private_size=0;                // spill_size, private_size
   bool printf=false;                               // a printf_buffer argument
+  uint32_t inline_pointers=0;                      // a bit for each byte of the inline data (r1) in a 64-bit pointer
 };
 // The entry of `kernel` under `kernels:`.
 [[nodiscard]] Result<AsmInfo> parse_ze_info(std::string_view yaml, std::string_view kernel);

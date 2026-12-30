@@ -12,10 +12,11 @@ int main(int argc, char** argv) {
   test_require(argc==2,"usage: dflash2_ze_select_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const auto select=test_value(Qwen4ZeKernel::load(*context,argv[1],"dflash2_select_ze"));
-  constexpr uint32_t rows=7, top=16, rank=256, vocab=2000;
+  constexpr uint32_t top=16, rank=256, vocab=2000;
   std::mt19937 rng(55);
   const auto grid=[&](int scale) { return float(int(rng()%9)-4)/float(scale); };
   for (int trial=0;trial<20;++trial) {
+    const uint32_t rows=1+uint32_t(trial/2)%8;   // every row count, greedy and sampled; one row has its own path
     std::vector<uint16_t> pred(size_t(vocab)*rank), succ(size_t(vocab)*rank);
     for (auto& v:pred) v=uint16_t(std::bit_cast<uint32_t>(grid(4))>>16);
     for (auto& v:succ) v=uint16_t(std::bit_cast<uint32_t>(grid(4))>>16);
@@ -41,7 +42,7 @@ int main(int argc, char** argv) {
     anchor_b.data<uint32_t>()[0]=anchor;
     auto out_ids=test_value(ZeBuffer::create(*context,rows*4)), out_conf=test_value(ZeBuffer::create(*context,rows*4));
     auto batch=test_value(ZeBatch::create(*context,1));
-    test_ok(batch.add("dflash2_select_ze",select.kernel,{1,1,1},{128,1,1},
+    test_ok(batch.add("dflash2_select_ze",select.kernel,{1,1,1},{256,1,1},
         {ids_b,scores_b,gates_b,pred_b,succ_b,anchor_b,out_ids,out_conf,ZeArg::u32(rows),draws_b}));
     test_ok(batch.prepare());
     test_ok(batch.run());

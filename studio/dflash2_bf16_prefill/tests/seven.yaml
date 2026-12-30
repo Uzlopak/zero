@@ -1,0 +1,14 @@
+# Seven rows, the selector gates' count; a guard behind y.
+name: dflash2_bf16_prefill-seven
+reference: dense_bf16_prefill
+elements: 336
+buffers:
+  x: {bytes: 57344, fill: noise}
+  w: {bytes: 196608, fill: bf16}
+  y: {bytes: 2112}
+stages:
+  - kernel: dflash2_bf16_prefill
+    grid: [1, 3, 1]
+    group: [64, 1, 1]
+    args: [x, w, y, 7, 2048, 48]
+outputs: [y]

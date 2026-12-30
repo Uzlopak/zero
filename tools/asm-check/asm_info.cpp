@@ -20,6 +20,10 @@ Result<AsmInfo> parse_ze_info(std::string_view yaml, std::string_view kernel) {
   // The keys of the current entry of an argument list: one that comes twice means an entry lost its `- arg_type:` line.
   bool arguments=false;
   std::vector<std::string_view> keys;
+  // The entry's own type, offset and size, for the pointers that arrive in the inline data.
+  std::string_view type;
+  std::optional<uint32_t> offset, length;
+  bool inline_data=false;
   while (!yaml.empty()) {
     const size_t end=std::min(yaml.find('\n'),yaml.size());
     const auto line=yaml.substr(0,end);
@@ -50,6 +54,14 @@ Result<AsmInfo> parse_ze_info(std::string_view yaml, std::string_view kernel) {
       arguments=text=="payload_arguments:" || text=="per_thread_payload_arguments:";
       keys.clear();
     }
+    if (arguments && key=="- arg_type") { type=value; offset.reset(); length.reset(); }
+    else if (arguments && type=="arg_bypointer" && (key=="offset" || key=="size")) {
+      ZERO_ASSIGN(number,parse_number<uint32_t>(value,"an argument's offset or size"));
+      (key=="offset" ? offset : length)=number;
+      // A 64-bit pointer. Of 4 bytes it is a surface offset or the size of local memory.
+      if (offset && length==8u && *offset<=32-8) info.inline_pointers|=0xFFu<<*offset;
+    }
+    if (key=="inline_data_payload_size") inline_data=value!="0";
     if (key=="simd_size") { ZERO_ASSIGN(number,parse_number<uint32_t>(value,"simd_size")); simd=number; }
     else if (key=="require_disable_eufusion") info.eufusion_off=value=="true";
     else if (key=="barrier_count") { ZERO_ASSIGN(number,parse_number<uint32_t>(value,"barrier_count")); info.barriers=number; }
@@ -74,6 +86,7 @@ Result<AsmInfo> parse_ze_info(std::string_view yaml, std::string_view kernel) {
   if (!found) return failure(".ze_info has no kernel "+name);
   if (!simd || !*simd) return failure(".ze_info has no simd_size for "+name);
   info.simd=*simd;
+  if (!inline_data) info.inline_pointers=0;
   if (!group.empty()) {
     if (group.size()!=3) return failure(".ze_info: reqd_work_group_size of "+name+" has not three sizes");
     info.group={group[0],group[1],group[2]};

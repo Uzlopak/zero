@@ -1,6 +1,7 @@
 #include "asm_uses.hpp"
 #include "asm_access.hpp"
 #include "asm_cfg.hpp"
+#include "asm_flow.hpp"
 #include "asm_message.hpp"
 #include "check_tokens_access.hpp"
 #include <algorithm>
@@ -132,5 +133,27 @@ std::vector<AsmSkip> asm_skips(const AsmProgram& program) {
     else if (target<=at && at+1<program.code.size()) skips.push_back({at,at+1,target,at});
   }
   return skips;
+}
+
+bool asm_result_read(const AsmProgram& program, const std::vector<AsmUse>& uses, size_t at) {
+  AsmList brought;
+  for (const uint32_t slot:uses[at].writes)
+    if (slot<kSlotFlag) brought.push_back(slot);
+  if (brought.empty() || at+1>=program.code.size()) return false;
+  bool read=false;
+  std::unordered_map<uint64_t,AsmList> states;
+  asm_flow(states,at+1,brought,[&](uint64_t node, const AsmList& incoming, const auto& emit) {
+    const auto held=[&](uint32_t slot) { return std::ranges::binary_search(incoming,slot); };
+    const auto& in=program.code[node];
+    // An indirect source may name any register.
+    for (size_t i=1;i<in.operands.size();++i) read=read || in.operands[i].indirect;
+    for (const auto& source:uses[node].reads) read=read || std::ranges::any_of(source.slots,held);
+    AsmList left;
+    for (const uint64_t slot:incoming)
+      if (uses[node].predicated || !std::ranges::binary_search(uses[node].writes,uint32_t(slot))) left.push_back(slot);
+    if (left.empty()) return;
+    for (const size_t next:asm_successors(program,node)) emit(next,left);
+  });
+  return read;
 }
 }

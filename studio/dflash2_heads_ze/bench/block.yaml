@@ -1,0 +1,16 @@
+# The draft's q heads: 16 heads of 8 rows, 128 groups.
+name: dflash2_heads_ze-block
+elements: 16384
+buffers:
+  q: {bytes: 65536, fill: noise}
+  weight: {bytes: 512, fill: noise}
+  at: {bytes: 16, words: [1000, 1000, 1000, 1000]}
+stages:
+  - kernel: dflash2_heads_ze
+    grid: [8, 8, 1]
+    group: [256, 1, 1]
+    args: [q, weight, at, 16, 1.0e-6, 10000000.0]
+    variants:
+      predicated: {grid: [16, 8, 1], group: [128, 1, 1]}
+      whole-lines: {grid: [16, 8, 1], group: [128, 1, 1]}
+outputs: [q]

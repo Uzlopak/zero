@@ -82,10 +82,10 @@ exit 2.
 | `jumps`, `bfn`, `widen` | speed | guide: a jump over three instructions, two logic instructions that are one `bfn`, narrow instructions on neighbours (two of 8 lanes too, on 16-bit data of one kind) |
 | `math` | speed | guide: `math` in a loop on values the loop does not change |
 | `lanes`, `slmbank`, `merge`, `reload`, `prefetch` | speed | guide: messages (lane order, SLM banks, neighbouring pieces, reading back a store, late prefetches) |
-| `atomics`, `shared` | speed; report for any other global atomic in a loop | guide: one address for all lanes of an atomic; both threads of a pair loading the same global bytes |
+| `atomics`, `shared` | speed; report for any other global atomic in a loop, and for a shared load whose surface the loop also asks ahead for, split between the pair, with nothing reading the result | guide: one address for all lanes of an atomic; both threads of a pair loading the same global bytes |
 | `registers`, `spills` | speed | guide: 256 registers unused; spills, private memory, `printf` |
 | `slots` | error above the limits or where SLM or a barrier is not declared, else speed or report | guide: how the group fits an Xe core, and whether it fills its sub-groups; intel/skills `esimd-lsc-slm`: declare what the kernel uses |
-| `indirect`, `unroll`, `edges`, `diverge`, `stride`, `cache`, `exactmath`, `matrix`, `fence`, `tiny`, `fill`, `skip`, `pitch`, `passes` | report | guide: places to look at |
+| `indirect`, `unroll`, `edges`, `diverge`, `stride`, `cache`, `exactmath`, `matrix`, `fence`, `tiny`, `fill`, `skip`, `pitch`, `passes` | report | guide: places to look at. `diverge` also names a `goto` that takes lanes out of a loop early |
 | `barrier` | warning, report | intel/skills `esimd-lsc-slm`: a barrier only part of the group reaches (warning). Report: guide, a barrier every round; intel/skills `xe2-nbarrier-pipelining`, a global load sent only after the wait |
 | `chain` | report | intel/skills `performance-patterns` (parallel accumulator): `dpas` sums one after the other that could take turns |
 | `stall` | report | the same for all other arithmetic, timed (`studio/_opcodes/timing.md`): clocks a straight stretch waits although independent instructions could fill them; reordering keeps the bits |
@@ -124,8 +124,18 @@ exit 2.
 | `dpasw` with EU fusion off or an odd number of threads a group | wrong or undefined |
 | `barrier_count` above 1 | the driver aborts |
 | `:v` or `:uv` immediate beside a dword | warning: lane `i` takes nibble `2i` |
+| in a compressed instruction, a source of the second half in what the first half writes (`math.exp (16\|M0) r80:f r79:f`) | warning: the second half may read the result; the PRM forbids it |
 
 Each row gets one test that fails and one close form that passes (`mul :d <- :d * :w` is fine).
+
+The compressed case (2026-12-30, after `(W) math.exp (16|M0) r80.0<1>:f r79.0<1;1,0>:f` got no finding): an instruction with a
+destination of two registers, or 16 lanes of which an operand holds dwords, runs as two halves. The PRM (vol. 9, register
+region restrictions) forbids a second-half source in the register of the first-half destination, and Intel's compiler copies
+such a source out of the way (`checkSrcDstOverlap`). It is a warning, as no probe has run it on the chip. Bytes are compared,
+lane by lane: the same place for every lane passes (`add (16) r10 r10 r12`), and so does a source that starts above the
+destination; a source one register below it, a scalar inside its first half, and a narrower source or destination that shares
+a register (`mov (16) r10:f r10:hf`, `mov (16) r11:uw r10:ud`) are reported. The PRM's rule is one for ALU
+instructions: `send` and `dpas` are not looked at, and an indirect operand names no register. None of the 2,013 files in `shaders/` and `studio/` has one.
 
 A load still open at the end of a thread is a warning of `tokens`, one for each end message. It is no error: most are loads
 ahead that the last round never needs, the shipped kernels have 91 such ends (64 with a load issued outside any loop), Intel's
@@ -138,11 +148,26 @@ a new line from it. `moe_iq4xs_m8` warns at the write before its end message abo
 a false alarm: each load and the `goto` that skips its wait hang on the same unchanged flag, so the jump is taken only when
 the load was not sent.
 
+A `math` without a `$n` token is a `tokens` **error** where its result is read or written, on any way and past any wait: the
+unit runs out of order, so `I@n` and `A@n` do not reach it, and nothing else names the instruction. `math.inv ... {A@1}` in
+`dflash2_topk_ze` was read before it had finished and gave wrong output (2026-12-30); the fix was `{@1,$n}` and
+`sync.nop {$n.dst}` before the first reader. The instructions of a macro without a token are covered by its last one's.
+None of the 32,190 `math` instructions in `shaders/` and `studio/` lacks a token. A write of its **source** behind it is
+not looked at.
+
 `unset` reports what a slip in a register name leaves behind:
 
 - a one-lane instruction that reads an element no byte of which is written on any way there (`r7.2:uw` for a word of `r7.2`:
   it is a word of `r7.1`);
-- a `rN.S:uw` read beside a `rN.S:ud` that is written and never read;
+- a `rN.S:uw` read beside a `rN.S:ud` that is written and never read, or read only to update it in place (the round bit of
+  `dflash2_topk_merge_ze`, 2026-12-30: `rol r7.3 r7.3`, then `r7.3:uw` for `r7.6:uw`, and the kernel wrote nothing). The same
+  holds for any narrower type, as `:hf` beside a dword or `:ub` beside a word. An update that sets a flag or the carry counts as
+  a read. It does not see the slip where the dword is also read for something else;
+- a single value narrower than a dword that is part of a pointer argument on every way there (`dflash2_topk_ze`, 2026-12-30:
+  `r4.7:uw` for the group count `r4.7:ud` is word 7, in the `cand_ids` pointer; the output was wrong). The pointers are those
+  of `.ze_info` that lie in the 32 bytes of inline data, followed from `r1` through `mov` copies. Error; the low 16 bits of a
+  pointer only warn, as an alignment check reads them. Not seen: a pointer behind the inline data, which a message loads, and
+  a slip that lands in an argument that is no pointer;
 - a read of a thread or group id (`r0.1`, `.2`, `.6`, `.7`) that is the header's on one way there and overwritten on another.
 
 It stays narrow on purpose. Over all lanes, "reads a register nothing wrote" is reported in 85 shipped kernels (unused lanes,

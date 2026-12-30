@@ -194,6 +194,8 @@ Where our measurements differ from the guide, the measurements hold:
   0.996x at 512 in `moe_iq4xs_joint_rows` (2026-12-30), for all the `slots` report.
 - Prefetch (90-93, 272-278): prefetch messages gained nothing here; a gather whose result is not used did (`dit_attn_pack`).
 - Overlap (102-107): independent dispatches did not run side by side here.
+- Cache settings (126, the `cache` report): loads left out of the L1 (`uc.ca`) lost 6-35 % in `dflash2_attn_ze`'s keys and values and in
+  `dflash2_conv_ze`; `ca.ca` was level with the default (2026-12-30).
 - Clearing report findings does not by itself make a kernel faster. In `moe_iq4xs_joint_rows`, which waits for memory, removing a setup stall of
   81 clocks, 16 local loads waited for soon and an integer bank collision gave nothing from 64 tokens on (1.000-1.004x, 2026-12-30). Clear them
   when asked, under the no-regression rule, and do not promise speed.
@@ -356,6 +358,7 @@ and a read through it, `dp4a`, `math.rsqtm`, `madm`, and the list above from `bf
 - `dp4a` takes `:d` or `:ud` operands, which say how the four bytes are signed. With `:b` regions it assembles and computes something else.
 - Integer `mad` with `:w` sources: packed (`<1;0>`) is right as the second source and wrong as the third (`<1>`), like `:bf`. Unpacked
   (`<4;2>` and `<2>`) is right.
+- `add3` with a packed `:uw` as third source (`<1>`) gave wrong values too (`dflash2_conv_ze` `simd8-two-channels`, 2026-12-30).
 - Integer `mad` with a `:ub` source gave wrong values, second (`<4;0>`) and third (`<4>`) alike; `shl` then `add` was right
   (`moe_iq4xs_joint`, 2026-12-28).
 - SLM gathers with random indices lose to bank conflicts, which `asm-check` cannot see (it checks strided lanes only). Test by giving lane `l` the
@@ -467,6 +470,9 @@ Beyond the pitfalls in the docs:
 - Write the assembly by hand, in a variant folder under `studio/`. No scripts that generate kernels: they left a `sync.nop {A@1}` after every address
   line of `q8_xmx_a16`. That includes the repeated blocks of an unrolled loop. Small programs in `build/` are only for checking bits and timing.
 - A register written by an in-order instruction needs its wait (`I@n`, `F@n`, `A@1`) even 3 or 4 instructions later.
+- A compressed instruction runs as two halves: a destination of two registers must not start where its second half still
+  has to read (`math.exp (16|M0) r80 r79`). Use the same register as the source or one clear of it; `asm-check` warns
+  (`forms`).
 - A transposed load writes the whole register: wait for its `$n.dst` before writing another part of it.
 - Check that setup code has not overwritten a payload register before reading it. `build/asm-check` cannot: kernels reuse argument
   registers and `r0` as scratch on purpose, so it reports only a thread or group id that is the header's on one way and
@@ -519,8 +525,13 @@ Beyond the pitfalls in the docs:
     answer means the earlier messages to that memory are done.
 - A load moved above a jump that sends some threads to the end message leaves them ending with a load open. Issue it after the split.
 - `:uw` subregisters count words: `r7.2:uw` is the second word of `r7.1`, not of `r7.2`. The `waits`, `pointer` and `carry` rules pass such a slip.
-  The `unset` rule of `build/asm-check` finds it where nothing writes `r7.1`, or where the value of a `r7.2:ud` write is never read, no line
-  reads `r7.2` as a dword and none writes it as a word; not where both dwords are in use.
+  The `unset` rule of `build/asm-check` finds it where nothing writes `r7.1`; where a `r7.2:ud` value is never read or only updated in place
+  (and nothing else uses that name; a `rol` of a round's bit, `dflash2_topk_merge_ze`, 2026-12-30); and where the word is part of a pointer
+  argument in the inline data (`r4.7:uw` for the group count `r4.7:ud`, `dflash2_topk_ze`, 2026-12-30; the low 16 bits only warn). Nothing
+  sees it elsewhere, such as with both dwords in use.
+- Give every `math` a token (`{@1,$n}`) and put `sync.nop {$n.dst}` before the first reader: its unit is out of order, and no `I@n` or
+  `A@n` reaches it (`math.inv ... {A@1}` in `dflash2_topk_ze` was read unfinished, 2026-12-30). The `tokens` rule makes it an error where
+  the result is used; a source overwritten behind such a `math` is not checked.
 - A wrong stride hides behind an offset of zero: with one token (or row, or expert) every size gives the right address. Check the bits at two or
   more: `moe_iq4xs_joint_rows` took its row size from the wrong register, passed at 1 token and failed at 2.
 - `mov (8|M0) r20.0<1>:f r[a0.0]<1,0>:f` (indirect per lane, float type) returned wrong values without an error; with `:ud` on both sides it was
@@ -545,6 +556,9 @@ Beyond the pitfalls in the docs:
 - A predicated instruction reads one flag bit a lane: after `cmp (1|M0)`, a `(W&f0.0) mov (2|M0)` takes its second lane from a stale bit. Give the
   `cmp` the lanes of what it guards. Every result was wrong (`moe_iq4xs_joint_rows`, 2026-12-30). The `flags` rule of `asm-check` warns about it
   since; it stays silent where some way to the read never writes the flag, so it is not proof.
+- Where lanes are made to leave a loop together (the `diverge` report), give a lane with nothing left an address that is cheap to read, such
+  as the block's first element, not one of its own: `dflash2_attn_ze` reading each dead lane's own ring rows ran at 0.48-0.59x. Let threads with
+  nothing skip the loop.
 - There is no integer divide: `ocloc asm` rejects `math.iqot`.
 - Degenerate arguments (0 tokens, 0 taps, width 0) must return at once: `count - 1` of 0 is a loop of 4 billion rounds.
 - A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a
@@ -986,6 +1000,8 @@ Beyond the pitfalls in the docs:
   cost of the reads.
 - Two dispatches without a wait between them still ran one after the other here. Do not count on overlap.
 - A studio gain may not show in the model. Claim a speedup for the engine only from `zero bench`, for pp and tg, and MTP if touched.
+- Old against new in the model: before the first change copy `build/zero` and the folder `build/ze`. `ZERO_KERNELS=<copy>` then runs the old
+  kernels, so no second build of the old sources is needed. Run old, new, new, old, and compare the token ids and acceptance counts too.
 - The model runs with all experts resident. Free memory is `MemAvailable` + `GPUReclaim`.
 - In your own programs that time the model, drop the first run of each prompt. It was 30-160 ms slower at 40-1,016 tokens, at least partly because the
   engram rows come from disk.

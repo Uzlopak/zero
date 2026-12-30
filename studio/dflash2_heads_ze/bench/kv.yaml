@@ -1,0 +1,16 @@
+# The k and v heads of a block: 2 heads of 8 rows.
+name: dflash2_heads_ze-kv
+elements: 16384
+buffers:
+  q: {bytes: 65536, fill: noise}
+  weight: {bytes: 512, fill: noise}
+  at: {bytes: 16, words: [1000, 1000, 1000, 1000]}
+stages:
+  - kernel: dflash2_heads_ze
+    grid: [1, 8, 1]
+    group: [256, 1, 1]
+    args: [q, weight, at, 2, 1.0e-6, 10000000.0]
+    variants:
+      predicated: {grid: [2, 8, 1], group: [128, 1, 1]}
+      whole-lines: {grid: [2, 8, 1], group: [128, 1, 1]}
+outputs: [q]

@@ -68,7 +68,8 @@ buffer of floats only that holds denormals says `as: f32`.
 - `build/asm-check [PATH...]` (`.asm` files, the `.ze_info` beside each, or folders: every kernel in and below them; without a
   PATH `./shaders`) checks the assembly without the GPU; the `ze_asm_check` test runs it on every shipped kernel. Every
   finding of every level goes to stdout; `--view` shows the findings in the files, `--only RULE` picks rules:
-  `forms` (instructions that hang or compute wrong values), `waits` (registers, flags and accumulators used up to 11 instructions
+  `forms` (instructions that hang or compute wrong values; a warning where the second half of a compressed instruction reads
+  what the first half wrote, as `math.exp (16|M0) r80:f r79:f`), `waits` (registers, flags and accumulators used up to 11 instructions
   after another instruction wrote them, without a wait; at level `report` also along a taken jump), `pointer`, `carry`, `tokens` (registers of a
   `send`, `math` or `dpas` touched before its `$n` wait; a load open at a thread's end is a warning), `bytes` (a `d8u32` load read
   wider than a byte), `unset` (a read of a register that cannot hold what the line names, as after a `:uw` subregister slip),

@@ -12,6 +12,7 @@ namespace zero {
 // error when no route from the instruction to the use waits for it: the use is then wrong on whatever way the program
 // gets there. It is a warning when some route does wait, as then it depends on which way the jumps go
 // (check_tokens_route.hpp). The same holds for a source still open in the end message's register when the thread ends.
-// An end of the thread with a load open is a warning. Report level: what cannot be checked.
+// An end of the thread with a load open is a warning. A `math` without a token is an error where its result is used, as
+// nothing can wait for it. Report level: what cannot be checked.
 [[nodiscard]] Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmInfo& info);
 }

@@ -1,0 +1,36 @@
+# The q (16 heads) and k/v (2 heads) norm and rotation over 8 rows, at position 0 and far into a text, on noise and on
+# zeros, huge and tiny values. In place: rows 8..11 of each buffer are a guard that must keep its bytes. exact and same
+# compare bytes with build/ze.
+name: dflash2_heads_ze-test
+elements: 16384
+buffers:
+  q: {bytes: 98304, fill: noise}
+  kv: {bytes: 12288, fill: noise}
+  e: {bytes: 98304, fill: edges}
+  weight: {bytes: 512, fill: noise}
+  w2: {bytes: 512, fill: edges}
+  at0: {bytes: 16, words: [0, 0, 0, 0]}
+  far: {bytes: 16, words: [250000, 250000, 250000, 250000]}
+stages:
+  - kernel: dflash2_heads_ze
+    grid: [8, 8, 1]
+    group: [256, 1, 1]
+    args: [q, weight, at0, 16, 1.0e-6, 10000000.0]
+    variants:
+      predicated: {grid: [16, 8, 1], group: [128, 1, 1]}
+      whole-lines: {grid: [16, 8, 1], group: [128, 1, 1]}
+  - kernel: dflash2_heads_ze
+    grid: [1, 8, 1]
+    group: [256, 1, 1]
+    args: [kv, weight, far, 2, 1.0e-6, 10000000.0]
+    variants:
+      predicated: {grid: [2, 8, 1], group: [128, 1, 1]}
+      whole-lines: {grid: [2, 8, 1], group: [128, 1, 1]}
+  - kernel: dflash2_heads_ze
+    grid: [8, 8, 1]
+    group: [256, 1, 1]
+    args: [e, w2, far, 16, 1.0e-6, 1000000.0]
+    variants:
+      predicated: {grid: [16, 8, 1], group: [128, 1, 1]}
+      whole-lines: {grid: [16, 8, 1], group: [128, 1, 1]}
+outputs: [q, kv, e]

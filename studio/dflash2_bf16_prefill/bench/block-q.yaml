@@ -1,0 +1,14 @@
+# Block pass, q or o: 8 rows of 2048 to 2048.
+name: dflash2_bf16_prefill-block-q
+reference: dense_bf16_prefill
+elements: 16384
+buffers:
+  x: {bytes: 65536, fill: noise}
+  w: {bytes: 8388608, fill: bf16}
+  y: {bytes: 65536}
+stages:
+  - kernel: dflash2_bf16_prefill
+    grid: [1, 128, 1]
+    group: [64, 1, 1]
+    args: [x, w, y, 8, 2048, 2048]
+outputs: [y]

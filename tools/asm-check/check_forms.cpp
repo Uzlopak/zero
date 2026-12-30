@@ -86,6 +86,9 @@ std::string_view wrong(const AsmInstruction& in) {
     const auto source=[&](std::string_view type) { return ops[1].type==type || ops[2].type==type || ops[3].type==type; };
     if (source("hf") && source("bf")) return "a mad with an :hf and a :bf source is wrong";
   }
+  // Seen with a :d second source and :uw ones: wrong values, no error (dflash2_conv_ze, 2026-12-30).
+  if (base=="add3" && ops.size()==4 && word(ops[3].type) && !word(ops[1].type) && packed(ops[3],in.lanes))
+    return "a packed word as the third source of add3 is not read";
   if (base=="mov" && ops.size()==2) {
     if (const auto reason=conversion(in);!reason.empty()) return reason;
     if (ops[1].type=="bf" && ops[1].region=="2;1,0") return "a mov from :bf<2;1,0> copies the whole dword";
@@ -105,6 +108,40 @@ bool nibbles_beside_dword(const AsmInstruction& in) {
 bool combines_flags(const AsmInstruction& in) {
   if (in.base!="or" && in.base!="and" && in.base!="xor") return false;
   return in.operands.size()==3 && in.operands[1].file==AsmFile::flag && in.operands[2].file==AsmFile::flag;
+}
+
+// The bytes that lanes `from` to `from+count` of a direct register operand touch.
+Result<std::vector<uint32_t>> lane_bytes(const AsmOperand& operand, uint32_t lanes, bool destination, uint32_t from, uint32_t count) {
+  const uint32_t size=asm_type_bytes(operand.type);
+  ZERO_ASSIGN(elements,asm_region_elements(operand.region,lanes,destination));
+  std::vector<uint32_t> bytes;
+  for (uint32_t lane=from;lane<from+count;++lane)
+    for (uint32_t b=0;b<size;++b) bytes.push_back(operand.reg*kRegisterBytes+(operand.sub+elements[lane])*size+b);
+  return bytes;
+}
+
+// A compressed instruction (a destination of two registers, or 16 lanes of which an operand holds dwords) runs as two
+// halves, and the second reads its sources after the first has written. The PRM (vol. 9, register region restrictions)
+// forbids a source of the second half in the register the first half writes; IGC copies such a source out of the way.
+// Compared by byte, so that words worked on in place pass. Indirect operands name no register and are not looked at.
+Result<bool> reads_first_half(const AsmInstruction& in) {
+  const auto& ops=in.operands;
+  if (in.lanes<2 || ops.size()<2 || in.base.starts_with("send") || in.base.starts_with("dpas")) return false;
+  if (ops[0].file!=AsmFile::grf || ops[0].indirect) return false;
+  uint32_t widest=0;
+  for (const auto& operand:ops)
+    if (operand.file==AsmFile::grf) widest=std::max(widest,asm_type_bytes(operand.type));
+  ZERO_ASSIGN(result,asm_operand_bytes(ops[0],in.lanes,true));
+  const bool two_registers=result.front()/kRegisterBytes!=result.back()/kRegisterBytes;
+  if (!two_registers && in.lanes*widest<=kRegisterBytes) return false;
+  const uint32_t half=in.lanes/2;
+  ZERO_ASSIGN(written,lane_bytes(ops[0],in.lanes,true,0,half));
+  for (size_t i=1;i<ops.size();++i) {
+    if (ops[i].file!=AsmFile::grf || ops[i].indirect) continue;
+    ZERO_ASSIGN(read,lane_bytes(ops[i],in.lanes,false,half,half));
+    if (std::ranges::any_of(read,[&](uint32_t byte) { return std::ranges::contains(written,byte); })) return true;
+  }
+  return false;
 }
 
 bool lane_mask(std::string_view base) {
@@ -132,7 +169,11 @@ Result<std::vector<Finding>> check_forms(const AsmProgram& program, const AsmInf
       reason="two flags read as registers can be stale: take a minimum with sel, or let the cmp write its mask to a register";
     if (reason.empty() && info.simd==8 && in.lanes>=16 && !in.predicate.starts_with('W') && !lane_mask(in.base))
       reason="16 lanes without (W) in a SIMD8 kernel: lanes 8-15 stay off and keep their old values";
+    ZERO_ASSIGN(overlapped,reads_first_half(in));
     if (!reason.empty()) say(AsmLevel::error,reason);
+    // The PRM forbids it, but no probe has seen it go wrong, so a warning.
+    else if (overlapped)
+      say(AsmLevel::warning,"the second half reads what the first half wrote: the PRM forbids this in a compressed instruction");
     // Right only when written for it (asr_decoder_head), so a warning.
     else if (nibbles_beside_dword(in))
       say(AsmLevel::warning,"beside a dword lane i takes nibble 2i of a :v or :uv immediate");

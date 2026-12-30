@@ -65,6 +65,59 @@ int main() {
       "(W) mov (1|M0) r41.0<1>:ud r7.2<0;1,0>:ud\n");
   none(both+"(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n(W) send.ugm (1|M0) null r7 null:0 0x0 0x02000504 {$1}\n");
 
+  // A dword that only its own update reads is never read either: the round bit of dflash2_topk_merge_ze, taken as
+  // r7.3:uw (the upper half of r7.1) where r7.6:uw is its low half.
+  const std::string bit="(W) mov (1|M0) r7.1<1>:ud 0x1:ud\n(W) mov (1|M0) r7.3<1>:ud 0x80000000:ud\nL1:\n"
+      "(W) rol (1|M0) r7.3<1>:ud r7.3<0;1,0>:ud 1:uw\n";
+  const std::string again="(W&f0.0) jmpi L1\n";
+  one(bit+"(W) mov (1|M0) f0.1<1>:uw r7.3<0;1,0>:uw\n"+again,5,"counts words");
+  none(bit+"(W) mov (1|M0) f0.1<1>:uw r7.6<0;1,0>:uw\n"+again);
+  none(bit+"(W) mov (1|M0) f0.1<1>:uw r7.3<0;1,0>:uw\n(W) mov (8|M0) r40.0<1>:ud r7.3<0;1,0>:ud\n"+again);
+  // An update that also sets a flag or the carry uses the value.
+  const std::string word="(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:uw\n";
+  none(both+word+"(W) add (1|M0) (ne)f0.0 r7.2<1>:ud r7.2<0;1,0>:ud -1:w\n");
+  none(both+word+"(W) addc (1|M0) r7.2<1>:ud r7.2<0;1,0>:ud 0x1:ud {AccWrEn}\n");
+  // What the update made is read through other bytes: the tile indices of vae_attn_scores, as low words.
+  none(both+word+"(W) add (1|M0) r7.2<1>:ud r7.2<0;1,0>:ud 1:w\n(W) mov (1|M0) r41.0<1>:ud r7.4<0;1,0>:uw\n");
+  // The same slip with a half float, and with a byte of a word.
+  one(both+"(W) mov (1|M0) r40.0<1>:hf r7.2<0;1,0>:hf\n",3,"counts words");
+  one("(W) mov (1|M0) r7.1<1>:uw 0x1:uw\n(W) mov (1|M0) r7.2<1>:uw 0x2:uw\n(W) mov (1|M0) r40.0<1>:ud r7.2<0;1,0>:ub\n",3,
+      "counts bytes");
+
+  // A 16-bit part of a pointer argument: the group count r4.7:ud of dflash2_topk_ze read as r4.7:uw, which is word 7,
+  // in the second pointer. Three pointers at 0, 8 and 16 of the inline data, which the kernel copies to r4.
+  const auto pointers=[](const std::string& text) {
+    const auto program=test_value(parse_asm(text));
+    AsmInfo info;
+    info.inline_pointers=0x00FFFFFF;
+    return test_value(check_unset(program,info));
+  };
+  const std::string copy="(W) mov (8|M0) r4.0<1>:ud r1.0<1;1,0>:ud\n";
+  const auto take=[](std::string_view from) { return "(W) mul (1|M0) r40.0<1>:ud r0.1<0;1,0>:ud "+std::string(from)+"\n"; };
+  const auto part=[&](const std::string& text, size_t line, AsmLevel level) {
+    const auto hits=pointers(text);
+    test_require(hits.size()==1 && hits[0].line==line && hits[0].rule=="unset" && hits[0].level==level &&
+        hits[0].message.find("pointer argument")!=std::string::npos,text);
+  };
+  const auto clean=[&](const std::string& text) { test_require(pointers(text).empty(),text); };
+  part(copy+take("r4.7<0;1,0>:uw"),2,AsmLevel::error);
+  part(copy+take("r4.6<0;1,0>:uw"),2,AsmLevel::error);
+  clean(copy+take("r4.14<0;1,0>:uw"));
+  clean(copy+take("r4.7<0;1,0>:ud"));
+  // The low 16 bits of a pointer are how one looks at its alignment.
+  part(copy+take("r4.4<0;1,0>:uw"),2,AsmLevel::warning);
+  part(copy+take("r4.8<0;1,0>:ub"),2,AsmLevel::warning);
+  part(copy+take("r4.10<0;1,0>:ub"),2,AsmLevel::error);
+  // A copy of the copy is still the pointer; what is computed from it, or loaded or written over it on some way, is not.
+  part(copy+"(W) mov (2|M0) r6.0<1>:ud r4.2<1;1,0>:ud\n"+take("r6.3<0;1,0>:uw"),3,AsmLevel::error);
+  clean(copy+"(W) add (1|M0) r6.1<1>:ud r4.3<0;1,0>:ud 0x1:ud\n"+take("r6.3<0;1,0>:uw"));
+  clean(copy+"(W) mov (1|M0) r4.3<1>:ud 0x1:ud\n"+take("r4.7<0;1,0>:uw"));
+  clean(copy+"(W&f0.0) mov (1|M0) r4.3<1>:ud 0x1:ud\n"+take("r4.7<0;1,0>:uw"));
+  clean(copy+"(W&f0.0) jmpi L1\n(W) mov (1|M0) r4.3<1>:ud 0x1:ud\nL1:\n"+take("r4.7<0;1,0>:uw"));
+  clean(copy+"(W) send.ugm (1|M0) r4 r127 null:0 0x0 0x02100500 {$1}\n"+take("r4.7<0;1,0>:uw"));
+  // Lanes that take neighbouring words mean the words.
+  clean(copy+"(W) mov (8|M0) r40.0<1>:ud r4.0<1;1,0>:uw\n");
+
   // A thread or group id of the header that is the thread's on one way here and overwritten on another. Kernels
   // take r0 as scratch on purpose (moe_q4k_f16), so an id replaced on every way is not a finding.
   const std::string id="(W) mov (1|M0) r40.0<1>:ud r0.2<0;1,0>:ud\n";

@@ -1,0 +1,14 @@
+# One row in the second tile.
+name: dflash2_bf16_prefill-nine
+reference: dense_bf16_prefill
+elements: 288
+buffers:
+  x: {bytes: 4608, fill: noise}
+  w: {bytes: 8192, fill: bf16}
+  y: {bytes: 1408}
+stages:
+  - kernel: dflash2_bf16_prefill
+    grid: [2, 2, 1]
+    group: [64, 1, 1]
+    args: [x, w, y, 9, 128, 32]
+outputs: [y]

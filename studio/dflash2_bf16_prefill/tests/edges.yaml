@@ -1,0 +1,14 @@
+# Zeros, signed zeros, huge and tiny activations.
+name: dflash2_bf16_prefill-edges
+reference: dense_bf16_prefill
+elements: 352
+buffers:
+  x: {bytes: 11264, fill: edges}
+  w: {bytes: 16384, fill: bf16}
+  y: {bytes: 1920}
+stages:
+  - kernel: dflash2_bf16_prefill
+    grid: [2, 2, 1]
+    group: [64, 1, 1]
+    args: [x, w, y, 11, 256, 32]
+outputs: [y]

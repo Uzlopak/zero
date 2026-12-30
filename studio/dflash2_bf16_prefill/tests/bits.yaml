@@ -1,0 +1,13 @@
+# Random weight words (NaN, infinity, denormals): the shipped bits.
+name: dflash2_bf16_prefill-bits
+elements: 352
+buffers:
+  x: {bytes: 11264, fill: noise}
+  w: {bytes: 16384, fill: bits}
+  y: {bytes: 1920}
+stages:
+  - kernel: dflash2_bf16_prefill
+    grid: [2, 2, 1]
+    group: [64, 1, 1]
+    args: [x, w, y, 11, 256, 32]
+outputs: [y]

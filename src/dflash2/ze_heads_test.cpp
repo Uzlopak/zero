@@ -22,7 +22,8 @@ int main(int argc, char** argv) {
     auto data=qwen4_test_upload(*context,x);
     const auto weight_b=qwen4_test_upload(*context,weight);
     auto batch=test_value(ZeBatch::create(*context,1));
-    test_ok(batch.add("dflash2_heads_ze",heads_kernel.kernel,{heads,rows,1},{128,1,1},
+    // The kernel takes two heads a group.
+    test_ok(batch.add("dflash2_heads_ze",heads_kernel.kernel,{heads/2,rows,1},{256,1,1},
         {data,weight_b,position,ZeArg::u32(heads),ZeArg::f32(epsilon),ZeArg::f32(theta)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
@@ -34,7 +35,7 @@ int main(int argc, char** argv) {
     position.data<uint32_t>()[0]=90;
     auto again=qwen4_test_upload(*context,x);
     auto second=test_value(ZeBatch::create(*context,1));
-    test_ok(second.add("dflash2_heads_ze",heads_kernel.kernel,{heads,rows,1},{128,1,1},
+    test_ok(second.add("dflash2_heads_ze",heads_kernel.kernel,{heads/2,rows,1},{256,1,1},
         {again,weight_b,position,ZeArg::u32(heads),ZeArg::f32(epsilon),ZeArg::f32(theta)}));
     test_ok(second.prepare());
     test_ok(second.run());

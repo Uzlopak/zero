@@ -1,0 +1,21 @@
+# One row, as a prompt's first draft asks for.
+name: dflash2_topk_merge_ze-one-row
+elements: 248320
+buffers:
+  logits: {bytes: 993280, fill: noise}
+  cand_ids: {bytes: 2048}
+  cand_scores: {bytes: 2048}
+  ids: {bytes: 64}
+  scores: {bytes: 64}
+stages:
+  - kernel: dflash2_topk_ze
+    grid: [32, 1, 1]
+    group: [128, 1, 1]
+    args: [logits, cand_ids, cand_scores, 248320, 32]
+  - kernel: dflash2_topk_merge_ze
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [cand_ids, cand_scores, ids, scores, 32]
+    variants:
+      one-thread: {grid: [1, 1, 1], group: [8, 1, 1]}
+outputs: [ids, scores]

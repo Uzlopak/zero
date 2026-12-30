@@ -57,6 +57,68 @@ Not measured: the DFlash 2 draft as a whole in `zero bench`.
 
 So the banks do not set the pace here: 19 clocks a turn of the score loop could not be measured.
 
+## `block-scores` (2026-12-30, shipped)
+
+The 16 scores of a turn came in two gathers of eight neighbouring floats (`lanes`). Now one `load.slm.d32x16t` from the
+first one's address brings them; the address is only dword aligned. One load and three address instructions fewer a turn.
+
+Bits: `check.cpp` against `values-ahead-clear`, 8,269 positions and 511 splits, all equal; `tests/context.yaml` exact and
+the same bytes. Time, two runs each at 300, 1024 and 2500 positions: 1.00-1.01x (unchanged copy 1.00x).
+
+## `sel-address` (2026-12-30, shipped): no jumps for the ring or in the exp loop
+
+Three changes on `block-scores`, towards `asm-check`'s findings (52 to 11, with two rules corrected: `pairs` no longer lists
+a `(W)` load of local memory, `diverge` no longer lists a jump around a loop):
+
+- The partial sums are stored without the two jumps on the lane number (`no-lane-jumps`).
+- The exp loop takes the same turns in both threads of a pair and jumps for no lane; a lane past the last key stores into a
+  spare dword at byte 8800 (`slm_size` 8864) (`exp-turns`).
+- A ring key or a block key is picked by `sel` (row and base), not by a `goto` around two copies of the address
+  arithmetic.
+
+Bits: `check.cpp` against `block-scores`, 8,269 positions and 511 splits, all equal. Time against it at 0, 9, 15, 29, 100,
+300, 1024 and 2500 positions, 100 repeats: 1.00-1.02x; an unchanged copy is within 1 %.
+
+Tried and not shipped:
+
+| Variant | What | Result |
+|---|---|---|
+| `uniform-loops` | the score loop too without jumps for lanes: turns of a pair of threads together | 10 findings, same bits, 0.97-0.99x up to 100 keys |
+| its first form | without the pair's common turn count: dead lanes read their own ring rows | 0.48-0.59x up to 29 keys |
+| `loads-first` | the 16 loads of local memory before the lanes' `goto`, so that no `(W)` send is inside it | 0.98-0.99x up to 29 keys: threads with no key then load for nothing |
+
+The score loop's two cases (probes `score-only`, `exp-only` in `probes/`): the whole loss of `uniform-loops` is the score
+loop's, the exp loop's change alone is level.
+
+## `tail-loops` (2026-12-30, shipped): the 14-key loop tested at its end
+
+The pair loop was a block the 14-key loop jumped over (`cold`). Now the 14-key loop is tested before and after, the pair
+loop stands behind it and repeats by itself, the shift for a row's bytes is made once, and the scalar bookkeeping sits
+between the multiply-adds (`stall`). 10 findings. Same bits (8,269 positions, 511 splits); time against `sel-address`
+1.00-1.01x at the eight positions.
+
+## Tried: cache settings and the ceiling of loading ahead (2026-12-30)
+
+Time against the shipped setting (`0x04403580` keys, `0x04100580` values: the default, L1 and L3 cached), same bits:
+
+| Variant | Setting | Result |
+|---|---|---|
+| `keys-uc-l1` | keys past the L1 | 0.65-0.76x |
+| `values-uc-l1` | values past the L1 | 0.87-0.94x |
+| `keys-ca-l1`, `values-ca-l1` | L1 and L3 cached, spelled out | 1.00x |
+
+Probes that change only addresses (wrong results), against the shipped kernel:
+
+| Probe | Every load of | 100 | 300 | 1024 | 2500 |
+|---|---|---|---|---|---|
+| `score-one-address` | the score loop from one address | 1.56x | 1.84x | 1.84x | 2.01x |
+| `values-one-address` | the 14-key loop from one address | 1.05x | 1.19x | 1.20x | 1.23x |
+
+So the score loop's pace is its keys, not its arithmetic. The keys fit the L2 and are read 64 times a dispatch (8 query
+heads by 8 rows for each KV head), about 670 GB/s at 2,500 keys by the sizes; 2,048 threads fill the GPU already. The loop
+sends its 32 loads in two waves and holds them in registers, so a turn cannot ask for the next turn's keys without
+rescheduling the whole turn. Sharing one read of a key between rows or heads would be a new kernel. Neither is built.
+
 ## Proofs
 
 - `check.cpp`: 8,269 positions from 0 to past two ring lengths, six ring and window shapes, rows 1, 3, 8, heads 16/2, 8/1
@@ -69,5 +131,41 @@ So the banks do not set the pace here: 19 clocks a turn of the score loop could 
 
 ## Open
 
-- `asm-check --report`: the loads of the score loop and of the pair and block loops are waited for soon after they are sent
-  (the score loop's 11 instructions after). Not tried.
+- `asm-check`: the loads of the score loop and of the pair and block loops are waited for soon after they are sent (the score
+  loop's 11 instructions after); the score loop's ceiling is 2x (probes above).
+- The other findings: `cache` (tried, the default is best), `matrix` (FP32: the matrix unit takes no FP32 without changing
+  the numbers), `diverge` (the score loop's back edge: tried as `uniform-loops`, slower), SLM `latency` in the exp loop,
+  `lines`.
+
+## `loads-ca-l1` (2026-12-30, shipped): the `cache` finding
+
+The global loads that took the default setting now ask for L1 and L3 cached (`ca.ca`, descriptor bit 0x80000); nothing else
+changes. Exact, same output and level with shipped in every bench case (0.98-1.01x, 1.0 inside each range).
+
+## `one-pass-tail` (2026-12-30, shipped): the last keys without per-pair turns
+
+The pair loop (the context keys left after the 14-key loop) is one pass now: all their loads, then the multiply-adds in the
+same order, leaving at the last whole pair. The block's own keys likewise, up to 8 a turn, another turn only past 8 rows.
+The own rows' base address moved to r24/r25 (bank findings). Same bits: `check.cpp`, 8,385 positions and shapes (now with
+9, 16, 17 and 32 rows), 511 splits of `ring_v` and 67 of `block_v` across 4 GiB. Time, rows 8, against the shipped kernel:
+
+| position | 5 | 13 | 27 | 111 | 300 | 307 | 1024 | 1035 | 2500 |
+|---|---|---|---|---|---|---|---|---|---|
+| x shipped | 1.03 | 1.13 | 1.11 | 1.06 | 1.01 | 1.02 | 1.01 | 1.00 | 1.00 |
+
+Findings gone: both `ahead`, the two `latency` of the pair and block loops. New: one `latency` in the own-key turn, on the
+path with 2 keys, where nothing lies between the send and the wait.
+
+## `early-key-send`, `early-key-send-f5` (2026-12-30, not shipped): the score loop's `latency` finding
+
+The next turn's first key load sent as soon as r30..33 are free, about 20 instructions earlier (`{A@4}`, then `{A@5}`: a send
+with a token takes no `F@`). The finding goes and the bits stay (`--renamed`: 0 of 153 differ), but 13 keys lose time in all
+six rounds (0.962-0.991x) and 300 keys with `{A@4}` too (0.974-0.984x); the other positions are level. Cause not known.
+
+## `whole-lines` (2026-12-30, not shipped): the `lines` finding
+
+A thread stores 8 floats, so a pair of threads shares each output line. The variant has every thread put its 8 floats in
+local memory, and after a new barrier the even thread of a pair stores the whole line. Same bytes in the context test and
+all nine bench cases, and no asm-check finding more. Speed against the shipped kernel, three rounds: `pos-2500`
+1.02-1.03x, `pos-1024` 1.01-1.02x, most others level, but `tail-5` 0.94-0.97x and `tail-27` 0.98-0.99x (the barrier costs
+where a group has little to do). Not shipped.

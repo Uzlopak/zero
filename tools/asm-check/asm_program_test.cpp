@@ -84,6 +84,17 @@ void info() {
   // Local memory the host sizes when it launches: there is no slm_size to declare.
   const auto passed=test_value(parse_ze_info(head+first+"        addrmode:        slm\n","a"));
   test_require(passed.slm_argument && !test_value(parse_ze_info(head+first,"a")).slm_argument,"a local argument");
+  // The bytes of the inline data that hold a 64-bit pointer: not a value, a pointer as a surface offset, or one behind it.
+  const std::string inlined="kernels:\n  - name: a\n    execution_env:\n      simd_size: 8\n      inline_data_payload_size: 32\n"
+      "    payload_arguments:\n";
+  const auto argument=[](std::string_view type, int offset, int size) {
+    return "      - arg_type:        "+std::string(type)+"\n        offset:          "+std::to_string(offset)+
+        "\n        size:            "+std::to_string(size)+"\n";
+  };
+  const std::string arguments=argument("arg_bypointer",8,8)+argument("arg_byvalue",16,8)+argument("arg_bypointer",28,4)+
+      argument("arg_bypointer",32,8);
+  test_require(test_value(parse_ze_info(inlined+arguments,"a")).inline_pointers==0x0000FF00,"a pointer in the inline data");
+  test_require(!test_value(parse_ze_info(head+arguments,"a")).inline_pointers,"no inline data");
 }
 // Every kernel file under the folders given parses, with the .ze_info beside it.
 void files(int argc, char** argv) {
