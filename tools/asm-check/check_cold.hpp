@@ -6,6 +6,6 @@
 
 namespace zero {
 // Conditional jumps in loops over 64 instructions or more, one finding a file: a rare piece there lies in the hot path
-// (report).
+// (report). A jump whose piece holds another jump to the same label is left out, as an early exit of an unrolled loop.
 [[nodiscard]] Result<std::vector<Finding>> check_cold(const AsmProgram& program, const AsmInfo& info);
 }

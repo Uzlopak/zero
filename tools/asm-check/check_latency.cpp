@@ -93,7 +93,8 @@ Result<std::vector<Finding>> check_latency(const AsmProgram& program, const AsmI
   }
   if (near)
     findings.push_back({first,"latency",AsmLevel::report,std::format("loads from local memory in loops waited for "
-        "within {} instructions: {}, the first here (the guide gives one about 30 clocks)",kLocal,near),asked,{}});
+        "within {} instructions: {}, the first here and waited for at line {} (the guide gives one about 30 clocks)",
+        kLocal,near,asked),asked,{}});
   ZERO_ASSIGN(order,check_load_order(program));
   findings.insert(findings.end(),order.begin(),order.end());
   std::ranges::sort(findings,{},&Finding::line);

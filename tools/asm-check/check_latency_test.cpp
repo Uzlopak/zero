@@ -43,8 +43,8 @@ int main() {
   // Local memory answers in about 30 clocks, which twelve instructions cover: a place to look at.
   const auto near=scan(loop(local+"sync.nop null {$3.dst}\n"+work(20)));
   test_require(near.size()==1 && near[0].level==AsmLevel::report && near[0].line==2 && near[0].message==
-      "loads from local memory in loops waited for within 12 instructions: 1, the first here (the guide gives one about "
-      "30 clocks)","local memory waited for at once");
+      "loads from local memory in loops waited for within 12 instructions: 1, the first here and waited for at line 3 "
+      "(the guide gives one about 30 clocks)","local memory waited for at once, and the line that waits");
   const std::string other="send.slm (8|M0) r52 r53 null:0 0x0 0x02100500 {$4}\n";
   const auto both=scan(loop(local+"sync.nop null {$3.dst}\n"+other+"sync.nop null {$4.dst}\n"+work(20)));
   test_require(both.size()==1 && both[0].line==2 && both[0].message.find(": 2,")!=std::string::npos,"one line a kernel");

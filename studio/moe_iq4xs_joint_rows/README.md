@@ -137,6 +137,32 @@ tokens, same bits. All 600 tests pass, and the soak gave the old kernel's logits
 | `clean` | 956.6 | 1,047.1 | 1,055.3 | 23.97 |
 | `split-lookup-wait` | 961.4 | 1,047.9 | 1,055.4 | 23.97 |
 
+### The other report findings (`variants/no-gotos-explicit-cache`): shipped
+
+- `diverge`: every lane agrees at the three `goto`s (they test scalars), so they are `jmpi` and the `join`s are gone.
+- `cache`: the row loads and block headers ask for L1C/L3C (`0x24480700`, `0x2228D500`) instead of the default.
+- `tokens`: the thread took its codebook words through a0, which the rule cannot check. Predicated moves do it now.
+  Their first version had 1-lane compares before 2-lane moves: the second lane read a stale flag bit and every result
+  was wrong. The bit compare caught it, `asm-check` did not.
+- `cold`: the rule was wrong here. The ten jumps are the early exits of the unrolled loop, so what they skip is the
+  loop's own work. `asm-check` now leaves out a jump whose piece holds another jump to the same label.
+
+Level with `split-lookup-wait` from 1 to 2,048 tokens (0.997-1.002x from 64 on), the same bits. ctest 600/600.
+`zero bench` (NVFP4 KV, three runs of five each, old and new in turn, all experts resident), t/s:
+
+| Kernel | pp512 | pp1024 | pp2048 | tg (pp1024) |
+|---|---:|---:|---:|---:|
+| `split-lookup-wait` | 955.4 | 1,042.2 | 1,054.3 | 23.96 |
+| `no-gotos-explicit-cache` | 960.7 | 1,041.3 | 1,054.2 | 23.95 |
+
+80 rounds each at 300, 1,024 and 2,413 tokens gave the hashes of the kernel before, with no GPU reset.
+
+### Groups of eight threads (`variants/eight-thread-groups`): lost
+
+For the `slots` report: 64 lanes and 64 output channels a group (`WIDE=1` of the timing program; threads 4..7 skip the
+codebook build). The host would dispatch `w/64` groups. The same bits, level from 4 to 1,024 tokens except 0.996x at 512,
+1.005x at 2,048, and 0.93-0.95x at 1 token in most repeats. Not shipped, so `slots` still lists this kernel.
+
 ### Eight copies of the codebook (`variants/clean-table-copies`): lost
 
 The change of `studio/moe_iq4xs_joint/variants/table-copies`: the codebook eight times in local memory, so that a

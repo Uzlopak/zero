@@ -1,6 +1,7 @@
 // joint_rows ROUNDS OLD_DIR NEW_DIR, run from the repository root: GPU time a layer of moe_iq4xs_joint_rows with the expert
 // counts of real prompts, old, new, old, new, and a bit compare. TOKENS="64 1024" picks the sizes; EMPTY=1 zeroes every
-// count, which leaves only what starting the grid costs; GX=N overrides the grid's first dimension.
+// count, which leaves only what starting the grid costs; GX=N overrides the grid's first dimension; WIDE=1 gives NEW_DIR's
+// kernel groups of 64 lanes.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/arena.hpp"
@@ -70,9 +71,11 @@ int main(int argc,char** argv) {
     auto x=noise(size_t(T)*(hidden*2+256)), y=noise(size_t(top)*width*2+4096);
     std::vector<ZeBatch> batches;
     for (auto& q:k) {
+      // WIDE=1: the second folder's kernel takes groups of 64 output channels (eight threads), not 32.
+      const uint32_t lanes=getenv("WIDE") && batches.size()%2 ? 64 : 32;
       batches.push_back(test_value(ZeBatch::create(c,L)));
       for (uint32_t l=0;l<L;++l)
-        test_ok(batches.back().add("k",q.kernel,{gx,width/32,N},{32,1,1},{x,ZeArg(g,l*wb),ZeArg(cb,l*N*4),ZeArg(w,l*wb),ZeArg(sb,l*N*4),y,
+        test_ok(batches.back().add("k",q.kernel,{gx,width/lanes,N},{lanes,1,1},{x,ZeArg(g,l*wb),ZeArg(cb,l*N*4),ZeArg(w,l*wb),ZeArg(sb,l*N*4),y,
             ZeArg::u32(hidden),ZeArg::u32(width),ZeArg::u32(T),ZeArg(ob,size_t(l)*N*T*4)},true));
       test_ok(batches.back().prepare());
     }

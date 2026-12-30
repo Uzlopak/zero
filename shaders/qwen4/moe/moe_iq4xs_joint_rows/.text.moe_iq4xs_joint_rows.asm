@@ -40,7 +40,8 @@ LLean:
 (W)     asr (1|M0)               r120.0<1>:d   r96.4<0;1,0>:d    16:w              {I@1}
 (W)     and (1|M0)               r96.4<1>:ud   r96.4<0;1,0>:ud   0xFFFF:ud         {I@2}
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r96.2<0;1,0>:ud  r96.4<0;1,0>:ud {I@1}
-(~f0.0) goto (8|M0)                          L17032                  L17032
+// Every lane agrees at each jump here (the compares are of scalars), so the jumps are jmpi and no join follows.
+(W&~f0.0) jmpi                                L17032
 // r8 holds the exact FP16 IQ4_XS codebook in nibble order. Each SIMD8 subgroup
 // fills four consecutive 16-word rows. The high nibble selects the row, and
 // lanes 0..7 supply low nibbles 0..7 and 8..15 in two consecutive registers.
@@ -54,9 +55,15 @@ LLean:
 (W)     mov (1|M0) r8.7<1>:ud 0x57105590:ud
 (W)     shl (1|M0) r9.0<1>:ud r2.8<0;1,0>:ub 3:w
 (W)     shl (1|M0) r10.0<1>:ud r2.8<0;1,0>:ub 8:w
-(W)     add (1|M0) a0.0<1>:uw r9.0<0;1,0>:uw 256:uw {I@2}
-        sync.nop null {A@1}
-(W)     mov (4|M0) r11.0<1>:uw r[a0.0]<1;1,0>:uw {A@1}
+// Thread t takes its two words of the codebook, r8.(2t) and r8.(2t + 1), by the thread's number. The compares take
+// two lanes, as the moves do: each lane of a predicated move reads its own flag bit.
+(W)     mov (2|M0) r11.0<1>:ud r8.0<1;1,0>:ud {A@1}
+(W)     cmp (2|M0) (eq)f0.0 null<1>:ud r2.8<0;1,0>:ub 1:uw
+(W&f0.0) mov (2|M0) r11.0<1>:ud r8.2<1;1,0>:ud {A@1}
+(W)     cmp (2|M0) (eq)f0.0 null<1>:ud r2.8<0;1,0>:ub 2:uw {A@1}
+(W&f0.0) mov (2|M0) r11.0<1>:ud r8.4<1;1,0>:ud {A@1}
+(W)     cmp (2|M0) (eq)f0.0 null<1>:ud r2.8<0;1,0>:ub 3:uw {A@1}
+(W&f0.0) mov (2|M0) r11.0<1>:ud r8.6<1;1,0>:ud {A@1}
         mov (8|M0) r12.0<1>:ud r8.0<1;1,0>:uw
         mov (8|M0) r13.0<1>:ud r8.8<1;1,0>:uw
 (W)     shl (1|M0) r14.0<1>:ud r11.0<0;1,0>:uw 16:w {I@3}
@@ -90,7 +97,7 @@ LLean:
 (W)     mov (1|M0)               r1.1<1>:ud    r9.0<0;1,0>:ud
 (W)     add (1|M0)               r96.3<1>:d   r96.4<0;1,0>:d   -r96.2<0;1,0>:d
 (W)     add (1|M0)               r6.7<1>:d     r96.0<0;1,0>:d   r6.2<0;1,0>:d    {I@2}
-(~f0.0) goto (8|M0)                          L2824                  L2824
+(W&~f0.0) jmpi                                L2824
 L1784:
         mov (8|M0) r176.0<1>:ud 0:ud
         mov (8|M0) r177.0<1>:ud 0:ud
@@ -223,7 +230,6 @@ L1784:
         // Width 0 has no output rows: end here. The epilogue reads r0, which only the loop's start sets.
 (W)     jmpi                                 L17032
 L2824:
-        join (8|M0)                          L8600
 L2840:
         sync.nop                             null                             {A@1}
 (W)     and (1|M0) r3.0<1>:ud r6.6<0;1,0>:ud 0x7FFFFFFF:ud
@@ -462,8 +468,8 @@ LSumsReady:
 (W)     shl (1|M0) r53.6<1>:ud r53.5<0;1,0>:ud 9:w {I@2}
 (W)     add3 (1|M0) r57.0<1>:d r5.7<0;0>:d r1.3<0;0>:d r53.4<0>:d {I@2}
 (W)     add3 (1|M0) r58.0<1>:d r5.6<0;0>:d r1.3<0;0>:d r53.4<0>:d
-(W)     send.ugm (1|M0) r8 r57 null:0 a0.1 0x2220D500 {ExBSO,A@2,$8}
-(W)     send.ugm (1|M0) r10 r58 null:0 a0.2 0x2220D500 {ExBSO,A@1,$9}
+(W)     send.ugm (1|M0) r8 r57 null:0 a0.1 0x2228D500 {ExBSO,A@2,$8}
+(W)     send.ugm (1|M0) r10 r58 null:0 a0.2 0x2228D500 {ExBSO,A@1,$9}
 (W)     add (1|M0) r53.6<1>:ud r53.6<0;1,0>:ud r1.4<0;1,0>:ud {I@4}
 (W)     add3 (1|M0) r59.0<1>:d r57.0<0;0>:d r53.6<0;0>:d 256:w {I@1}
 (W)     add3 (1|M0) r60.0<1>:d r58.0<0;0>:d r53.6<0;0>:d 256:w {I@2}
@@ -534,16 +540,16 @@ L3912:
 (W)     add (8|M0) r13.0<1>:ud r245.0<1;1,0>:ud r3.2<1;4,0>:ud
 (W)     add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r15.0<1>:ud r13.0<1;1,0>:ud 32:uw {A@2}
-(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24400700 {ExBSO,A@2,$12}
-(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24400700 {ExBSO,A@1,$13}
+(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24480700 {ExBSO,A@2,$12}
+(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24480700 {ExBSO,A@1,$13}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 15:ud
 (W&~f1.1) jmpi LReady0_1
 (W)     add (8|M0) r54.0<1>:ud r245.0<1;1,0>:ud r3.4<1;4,0>:ud {A@1}
 (W)     add (8|M0) r55.0<1>:ud r245.0<1;1,0>:ud r3.6<1;4,0>:ud
 (W)     add (8|M0) r61.0<1>:ud r54.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r62.0<1>:ud r55.0<1;1,0>:ud 32:uw {A@2}
-(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24400700 {ExBSO,A@2,$14}
-(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24400700 {ExBSO,A@1,$15}
+(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24480700 {ExBSO,A@2,$14}
+(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24480700 {ExBSO,A@1,$15}
 LReady0_1:
 (W)     and (1|M0) r84.0<1>:ud r0.0<0;1,0>:ud 7:w
         sync.nop null {I@1}
@@ -661,8 +667,8 @@ LReady0_1:
 (W)     add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r15.0<1>:ud r13.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24400700 {ExBSO,A@2,$12}
-(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24400700 {ExBSO,A@1,$13}
+(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24480700 {ExBSO,A@2,$12}
+(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24480700 {ExBSO,A@1,$13}
 LReady0_2:
         mad (8|M0) r112.0<1>:f r112.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r113.0<1>:f r113.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -696,8 +702,8 @@ LReady0_2:
 (W)     add (8|M0) r61.0<1>:ud r54.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r62.0<1>:ud r55.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24400700 {ExBSO,A@2,$14}
-(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24400700 {ExBSO,A@1,$15}
+(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24480700 {ExBSO,A@2,$14}
+(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24480700 {ExBSO,A@1,$15}
 LReady0_3:
         mad (8|M0) r128.0<1>:f r128.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r129.0<1>:f r129.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -731,8 +737,8 @@ LReady0_3:
 (W)     add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r15.0<1>:ud r13.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24400700 {ExBSO,A@2,$12}
-(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24400700 {ExBSO,A@1,$13}
+(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24480700 {ExBSO,A@2,$12}
+(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24480700 {ExBSO,A@1,$13}
 LReady0_4:
         mad (8|M0) r144.0<1>:f r144.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r145.0<1>:f r145.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -766,8 +772,8 @@ LReady0_4:
 (W)     add (8|M0) r61.0<1>:ud r54.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r62.0<1>:ud r55.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24400700 {ExBSO,A@2,$14}
-(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24400700 {ExBSO,A@1,$15}
+(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24480700 {ExBSO,A@2,$14}
+(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24480700 {ExBSO,A@1,$15}
 LReady0_5:
         mad (8|M0) r160.0<1>:f r160.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r161.0<1>:f r161.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -801,8 +807,8 @@ LReady0_5:
 (W)     add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r15.0<1>:ud r13.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24400700 {ExBSO,A@2,$12}
-(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24400700 {ExBSO,A@1,$13}
+(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24480700 {ExBSO,A@2,$12}
+(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24480700 {ExBSO,A@1,$13}
 LReady0_6:
         mad (8|M0) r176.0<1>:f r176.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r177.0<1>:f r177.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -836,8 +842,8 @@ LReady0_6:
 (W)     add (8|M0) r61.0<1>:ud r54.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r62.0<1>:ud r55.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24400700 {ExBSO,A@2,$14}
-(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24400700 {ExBSO,A@1,$15}
+(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24480700 {ExBSO,A@2,$14}
+(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24480700 {ExBSO,A@1,$15}
 LReady0_7:
         mad (8|M0) r192.0<1>:f r192.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r193.0<1>:f r193.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -913,16 +919,16 @@ LDone0:
 (W)     add (8|M0) r13.0<1>:ud r245.0<1;1,0>:ud r3.2<1;4,0>:ud
 (W)     add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r15.0<1>:ud r13.0<1;1,0>:ud 32:uw {A@2}
-(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24400700 {ExBSO,A@2,$12}
-(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24400700 {ExBSO,A@1,$13}
+(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24480700 {ExBSO,A@2,$12}
+(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24480700 {ExBSO,A@1,$13}
 (W)     cmp (1|M0) (gt)f1.1 null<1>:ud r1.0<0;1,0>:ud 15:ud
 (W&~f1.1) jmpi LReady1_1
 (W)     add (8|M0) r54.0<1>:ud r245.0<1;1,0>:ud r3.4<1;4,0>:ud {A@1}
 (W)     add (8|M0) r55.0<1>:ud r245.0<1;1,0>:ud r3.6<1;4,0>:ud
 (W)     add (8|M0) r61.0<1>:ud r54.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r62.0<1>:ud r55.0<1;1,0>:ud 32:uw {A@2}
-(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24400700 {ExBSO,A@2,$14}
-(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24400700 {ExBSO,A@1,$15}
+(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24480700 {ExBSO,A@2,$14}
+(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24480700 {ExBSO,A@1,$15}
 LReady1_1:
 // Consume the second panel before fetching the next pair. Skip the
 // final prefetch and refresh scales only at the next 4352-byte block.
@@ -956,8 +962,8 @@ LReady1_1:
 (W)     add3 (1|M0) r58.0<1>:d r5.6<0;0>:d r1.3<0;0>:d r53.4<0>:d
 (W)     cmp (1|M0) (eq)f1.1 null<1>:ud r53.5<0;1,0>:ud 0:ud
 (W&~f1.1) jmpi LHeaderReady
-(W)     send.ugm (1|M0) r8 r57 null:0 a0.1 0x2220D500 {ExBSO,A@2,$8}
-(W)     send.ugm (1|M0) r10 r58 null:0 a0.2 0x2220D500 {ExBSO,A@1,$9}
+(W)     send.ugm (1|M0) r8 r57 null:0 a0.1 0x2228D500 {ExBSO,A@2,$8}
+(W)     send.ugm (1|M0) r10 r58 null:0 a0.2 0x2228D500 {ExBSO,A@1,$9}
 LHeaderReady:
 (W)     add (1|M0) r53.6<1>:ud r53.6<0;1,0>:ud r1.4<0;1,0>:ud {I@3}
 (W)     add3 (1|M0) r59.0<1>:d r57.0<0;0>:d r53.6<0;0>:d 256:w {I@1}
@@ -1076,8 +1082,8 @@ LNoNext:
 (W)     add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r15.0<1>:ud r13.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24400700 {ExBSO,A@2,$12}
-(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24400700 {ExBSO,A@1,$13}
+(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24480700 {ExBSO,A@2,$12}
+(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24480700 {ExBSO,A@1,$13}
 LReady1_2:
         mad (8|M0) r112.0<1>:f r112.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r113.0<1>:f r113.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1111,8 +1117,8 @@ LReady1_2:
 (W)     add (8|M0) r61.0<1>:ud r54.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r62.0<1>:ud r55.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24400700 {ExBSO,A@2,$14}
-(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24400700 {ExBSO,A@1,$15}
+(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24480700 {ExBSO,A@2,$14}
+(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24480700 {ExBSO,A@1,$15}
 LReady1_3:
         mad (8|M0) r128.0<1>:f r128.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r129.0<1>:f r129.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1146,8 +1152,8 @@ LReady1_3:
 (W)     add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r15.0<1>:ud r13.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24400700 {ExBSO,A@2,$12}
-(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24400700 {ExBSO,A@1,$13}
+(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24480700 {ExBSO,A@2,$12}
+(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24480700 {ExBSO,A@1,$13}
 LReady1_4:
         mad (8|M0) r144.0<1>:f r144.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r145.0<1>:f r145.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1181,8 +1187,8 @@ LReady1_4:
 (W)     add (8|M0) r61.0<1>:ud r54.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r62.0<1>:ud r55.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24400700 {ExBSO,A@2,$14}
-(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24400700 {ExBSO,A@1,$15}
+(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24480700 {ExBSO,A@2,$14}
+(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24480700 {ExBSO,A@1,$15}
 LReady1_5:
         mad (8|M0) r160.0<1>:f r160.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r161.0<1>:f r161.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1216,8 +1222,8 @@ LReady1_5:
 (W)     add (8|M0) r14.0<1>:ud r12.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r15.0<1>:ud r13.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24400700 {ExBSO,A@2,$12}
-(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24400700 {ExBSO,A@1,$13}
+(W)     send.ugm (16|M0) r16 r12 null:0 a0.0 0x24480700 {ExBSO,A@2,$12}
+(W)     send.ugm (16|M0) r20 r14 null:0 a0.0 0x24480700 {ExBSO,A@1,$13}
 LReady1_6:
         mad (8|M0) r176.0<1>:f r176.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r177.0<1>:f r177.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1251,8 +1257,8 @@ LReady1_6:
 (W)     add (8|M0) r61.0<1>:ud r54.0<1;1,0>:ud 32:uw {A@2}
 (W)     add (8|M0) r62.0<1>:ud r55.0<1;1,0>:ud 32:uw {A@2}
         sync.allrd ($2,$3)
-(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24400700 {ExBSO,A@2,$14}
-(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24400700 {ExBSO,A@1,$15}
+(W)     send.ugm (16|M0) r24 r54 null:0 a0.0 0x24480700 {ExBSO,A@2,$14}
+(W)     send.ugm (16|M0) r28 r61 null:0 a0.0 0x24480700 {ExBSO,A@1,$15}
 LReady1_7:
         mad (8|M0) r192.0<1>:f r192.0<1;0>:f r56.0<1;0>:f r71.0<1>:f {Compacted,$2.dst}
         mad (8|M0) r193.0<1>:f r193.0<1;0>:f r56.0<1;0>:f r72.0<1>:f {Compacted}
@@ -1325,9 +1331,7 @@ LDone1:
 (W)     add (1|M0) r0.0<1>:ud r0.0<0;1,0>:ud 1:w
 (W)     add (8|M0) r245.0<1>:ud r245.0<1;1,0>:ud 64:uw
 (W)     cmp (8|M0) (lt)f1.1 null<1>:ud r0.0<0;1,0>:ud r248.1<0;1,0>:ud {I@2}
-(f1.1)  goto.b (8|M0)                        L8600                  L3912
-L8600:
-        join (8|M0)                          L17032
+(W&f1.1) jmpi                                 L3912
 L8616:
 // The two retained CT accumulators now hold gate and up of the same eight channels.
 // The matrix loop and its per-projection FMA order are unchanged. Retire its sends
@@ -2005,8 +2009,6 @@ LJointTile7:
 (W)     send.ugm (1|M0) null r111 r43:1 a0.0 0x2200B504 {ExBSO,$7}
 (W)     sync.allrd null
 L17032:
-        join (8|M0)                          L17048
-L17048:
 (W)     mov (8|M0)               r240.0<1>:f   r2.0<1;1,0>:f                    {Compacted}
 (W)     send.gtwy (1|M0)         null     r240    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L17072:

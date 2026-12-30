@@ -23,5 +23,10 @@ int main() {
   test_require(found(around+body(20)+"L2:\n(W&f0.1) jmpi L1\n").empty(),"a short one");
   test_require(found("(W&f0.0) jmpi L2\n"+body(64)+"L2:\n(W) nop\n").empty(),"not in a loop");
   test_require(found("L1:\njmpi L2\n"+body(64)+"L2:\n(W&f0.1) jmpi L1\n").empty(),"always jumped");
+  // An unrolled loop's exits to one label: what the earlier ones skip is the later steps, the loop's own work.
+  const std::string exit="(W&f0.0) jmpi L2\n";
+  test_require(found("L1:\n"+exit+body(40)+exit+body(40)+exit+body(20)+"L2:\n(W&f0.1) jmpi L1\n").empty(),"early exits");
+  const auto last=found("L1:\n"+exit+body(20)+exit+body(64)+"L2:\n(W&f0.1) jmpi L1\n");
+  test_require(last.size()==1 && last[0].line==23 && last[0].message.starts_with("1 jumps"),"the last exit skips a long piece");
   return 0;
 }

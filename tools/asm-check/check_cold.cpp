@@ -5,6 +5,18 @@
 namespace zero {
 namespace {
 constexpr size_t kLongPiece=64;
+
+// Whether the piece between jump `from` and its label holds another conditional jump there. `from` is then an early exit
+// of a chain, as of an unrolled loop, and what it skips is the later steps: the loop's own work, not a rare piece.
+bool chained(const AsmProgram& program, size_t from, size_t target) {
+  const auto& label=program.code[from].operands[0].text;
+  for (size_t i=from+1;i<target;++i) {
+    const auto& in=program.code[i];
+    if ((in.base=="jmpi" || in.base=="goto") && !in.predicate_flag.empty() && !in.operands.empty() &&
+        in.operands[0].text==label) return true;
+  }
+  return false;
+}
 }
 
 Result<std::vector<Finding>> check_cold(const AsmProgram& program, const AsmInfo&) {
@@ -14,7 +26,8 @@ Result<std::vector<Finding>> check_cold(const AsmProgram& program, const AsmInfo
     const auto& in=program.code[i];
     if (!looped[i] || (in.base!="jmpi" && in.base!="goto") || in.predicate_flag.empty() || in.operands.empty()) continue;
     const auto target=program.labels.find(in.operands[0].text);
-    if (target==program.labels.end() || target->second<=i || target->second-i-1<kLongPiece) continue;
+    if (target==program.labels.end() || target->second<=i || target->second-i-1<kLongPiece ||
+        chained(program,i,target->second)) continue;
     ++jumps;
     longest=std::max(longest,target->second-i-1);
     if (!first) first=in.line;

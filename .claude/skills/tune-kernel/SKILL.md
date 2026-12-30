@@ -190,9 +190,13 @@ the loop. It stays silent where a round reads the result of the one before, or w
 Where our measurements differ from the guide, the measurements hold:
 
 - Group size (86-88): the largest group does not always win. 512 rows sharing one load of the activations were 5-10 % slower than 256, and one
-  group for all rows of an expert was up to 20 % slower.
+  group for all rows of an expert was up to 20 % slower. Eight threads and 64 channels in place of four and 32 were 0.93-0.95x at 1 token and
+  0.996x at 512 in `moe_iq4xs_joint_rows` (2026-12-30), for all the `slots` report.
 - Prefetch (90-93, 272-278): prefetch messages gained nothing here; a gather whose result is not used did (`dit_attn_pack`).
 - Overlap (102-107): independent dispatches did not run side by side here.
+- Clearing report findings does not by itself make a kernel faster. In `moe_iq4xs_joint_rows`, which waits for memory, removing a setup stall of
+  81 clocks, 16 local loads waited for soon and an integer bank collision gave nothing from 64 tokens on (1.000-1.004x, 2026-12-30). Clear them
+  when asked, under the no-regression rule, and do not promise speed.
 
 Rules the assembly cannot show, to check in the host code:
 
@@ -356,7 +360,8 @@ and a read through it, `dp4a`, `math.rsqtm`, `madm`, and the list above from `bf
   (`moe_iq4xs_joint`, 2026-12-28).
 - SLM gathers with random indices lose to bank conflicts, which `asm-check` cannot see (it checks strided lanes only). Test by giving lane `l` the
   address `4l`. Copies of the table, one per lane or two, cure them (`moe_iq4xs_joint` arithmetic 1.16x); check what the larger `slm_size` costs:
-  8 KB cost 0.3-0.9 % with memory, 16 KB halved the threads of a 4-thread group (`studio/moe_iq4xs_joint`).
+  8 KB cost 0.3-0.9 % with memory, 16 KB halved the threads of a 4-thread group (`studio/moe_iq4xs_joint`). Where memory sets the pace the copies
+  lose: `moe_iq4xs_joint_rows` got 0.96x at 2,048 tokens, 0.98x of it from `slm_size` 8192 alone, and at 1 token 8 KB cost about 10 %.
 - The undocumented conversions fail while the same conversion through `:f`, in the same kernel, is right.
 
 ALU (`ze_opcodes alu cmpn csel mac avg`), all right: `mov`, `sel.l` and `sel.ge` (`:d`, `:f`), `csel`, `cmp`, `cmpn`, `and`, `or`, `xor`, `not`,
@@ -433,6 +438,9 @@ Messages, fences and barriers (`studio/_opcodes/README.md`):
   the layers (`gdn_decode` 1.47x at N = 4). First show with copies without loads and without stores that each half is worth removing.
 - More output rows a thread halves the traffic of shared activations from L1 (`dflash2_bf16`); small shapes can lose.
 - The host's group count and grid (section 1): look at them before and after the kernel.
+- Weights that one group reads once go past the L2 (`0x2282F500`, L1 and L3 uncached, where cached is `0x2284F500`), so that data read again by
+  later groups stays there. In `moe_iq4xs_joint_rows` the 192 MB of weights a layer pushed the tokens' rows out of the 8 MB L2, about 25 MB of them
+  read again. For experts of at most one group, the others staying cached, it gave up to 1.05x; for every expert it lost 4-9 % (2026-12-30).
 
 ### Then
 
@@ -480,6 +488,8 @@ Beyond the pitfalls in the docs:
     Messages and jumps must be the same ones in the same order, else it refuses. It follows each lane through `goto`, and `(W)` writes that run
     while a lane waits. It does not follow registers named through `a0`, or `(W)` reads of lanes that are off.
   - Then run `build/asm-check PATH`: it compares no waits, and new names need new ones.
+  - No rule checks a flag read as a register (`mov r73.0:uw f0.0`): `waits` leaves it out on purpose, as Intel's compiler tracks only general
+    registers there. After reordering by hand, find each such read and keep it behind its `cmp` with a wait that reaches that `cmp`.
 - Carry from `acc0.0` arrives only in the same lane (`.0`), and only if the `addc` wrote its sum to `.0` too: `addc (1|M0) r4.2` loses it. The address is
   then wrong only when the buffer crosses a 4 GiB boundary, so tests and most runs stay right. Run `build/asm-check` on every variant and
   `build/ze_studio CASE --kernels DIR --boundary 1` on the winner. Neither proves much alone:
@@ -530,6 +540,8 @@ Beyond the pitfalls in the docs:
 - A flag read as a register can be stale: after `cmp (lt)f1.0`, `cmp (eq)f1.1` and `(f1.1) cmp (lt)f1.1`, the instruction
   `or f1.0 f1.0 f1.1` read bit 0 of `f1.0` from before the first `cmp`, despite `{A@1}` (`expert_pool_plan`, 2026-12-26). It failed the
   same way every run only in the cases with that bit set before. Take minima with `sel`, or let the `cmp` write its mask into a register.
+- A predicated instruction reads one flag bit a lane: after `cmp (1|M0)`, a `(W&f0.0) mov (2|M0)` takes its second lane from a stale bit. Give the
+  `cmp` the lanes of what it guards. `asm-check` does not see this, and every result was wrong (`moe_iq4xs_joint_rows`, 2026-12-30).
 - There is no integer divide: `ocloc asm` rejects `math.iqot`.
 - Degenerate arguments (0 tokens, 0 taps, width 0) must return at once: `count - 1` of 0 is a loop of 4 billion rounds.
 - A compiler-made start loads each thread's local ids from memory. Working them out from the thread number (`r0.2 & 0xFF`) saved `ple_accept` 0.4 us a
