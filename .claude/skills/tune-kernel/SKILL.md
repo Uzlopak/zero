@@ -187,6 +187,8 @@ Not from the guide: `baling` (report) lists a `mov` that only negates or takes t
 itself (the C-for-Metal paper, arXiv 2101.11049). Lane rearrangements are not listed, as this chip reads some regions another way.
 `hoist` (report, from intel/skills `esimd-base`) lists, one line a loop, arithmetic that gives the same value every round: do it before
 the loop. It stays silent where a round reads the result of the one before, or where a jump can skip the instruction.
+`twice` (report, ours) lists arithmetic whose value a register still holds: drop the line, or read the other register. It looks only between
+two labels or jumps. A dropped line may have carried a wait that its reader now needs.
 
 Where our measurements differ from the guide, the measurements hold:
 
