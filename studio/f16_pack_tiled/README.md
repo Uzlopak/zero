@@ -31,3 +31,8 @@ removes that. Two ways would, neither built:
 - `dense_q5k_row` and a one-token `gdn_rates` read `mixed` and convert it themselves. Two kernel rewrites.
 
 2026-12-25: the first way is built and bit-checked, see `../hc_up_mix_row_x16/README.md`.
+
+## `bank-free` (2026-12-31): shipped, level
+
+The one bank finding of `asm-check` (three registers of one parity in a `mad` of the start) is gone: the thread count as a
+float is in `r19` in place of `r22`. Same bits, level in all four bench cases.

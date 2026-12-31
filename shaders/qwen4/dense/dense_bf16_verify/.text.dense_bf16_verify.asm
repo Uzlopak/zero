@@ -63,7 +63,8 @@ L0:
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r4.4<0;1,0>:ud    r2.0<0;1,0>:ud
 (W)     mov (1|M0)               r4.5<1>:ud    0x0:ud
 (W&f0.0) mov (1|M0)              r4.5<1>:ud    r4.0<0;1,0>:ud
-// r12..r27: the sums, r(12 + 2t + row).
+// r12..r27: the sums, r(12 + 2t + row), except that r12 and r17 have traded places. With that and the x values of block 0 in r29 and of block 1
+// in r28, no first mad of a sum reads two sources from one bank or all three from registers of one parity.
 (W)     mov (8|M0)               r12.0<1>:f    0.0:f
 (W)     mov (8|M0)               r13.0<1>:f    0.0:f
 (W)     mov (8|M0)               r14.0<1>:f    0.0:f
@@ -83,63 +84,63 @@ L0:
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:ud    r4.0<0;1,0>:ud    0x0:ud              {A@1}
 (W&f0.0) jmpi                                LEpilogue
 // Step 0: the weights of both rows ($8, $9) and x of each token (r(36 + 8t), 256 bytes, $t).
-(W)     send.ugm (1|M0)          r100     r10     null:0  0x0            0x0240E580           {A@1,$8} // load.ugm.d32x32t.a64
-(W)     send.ugm (1|M0)          r104     r11     null:0  0x0            0x0240E580           {A@1,$9} // load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0)          r100     r10     null:0  0x0            0x0248E580           {A@1,$8} // load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0)          r104     r11     null:0  0x0            0x0248E580           {A@1,$9} // load.ugm.d32x32t.a64
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     0:w
 (W&f0.0) jmpi                                LFirst
 (W)     mov (1|M0)               r116.0<1>:ud  r8.0<0;1,0>:ud                        {A@1}
 (W)     mov (1|M0)               r116.1<1>:ud  r9.0<0;1,0>:ud
-(W)     send.ugm (1|M0)          r36      r116    null:0  0x0            0x0280F580           {A@1,$0} // load.ugm.d32x64t.a64
+(W)     send.ugm (1|M0)          r36      r116    null:0  0x0            0x0288F580           {A@1,$0} // load.ugm.d32x64t.a64
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     1:w
 (W&f0.0) jmpi                                LFirst
 (W)     mov (1|M0)               r117.0<1>:ud  r8.1<0;1,0>:ud                        {A@1}
 (W)     mov (1|M0)               r117.1<1>:ud  r9.1<0;1,0>:ud
-(W)     send.ugm (1|M0)          r44      r117    null:0  0x0            0x0280F580           {A@1,$1} // load.ugm.d32x64t.a64
+(W)     send.ugm (1|M0)          r44      r117    null:0  0x0            0x0288F580           {A@1,$1} // load.ugm.d32x64t.a64
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     2:w
 (W&f0.0) jmpi                                LFirst
 (W)     mov (1|M0)               r118.0<1>:ud  r8.2<0;1,0>:ud                        {A@1}
 (W)     mov (1|M0)               r118.1<1>:ud  r9.2<0;1,0>:ud
-(W)     send.ugm (1|M0)          r52      r118    null:0  0x0            0x0280F580           {A@1,$2} // load.ugm.d32x64t.a64
+(W)     send.ugm (1|M0)          r52      r118    null:0  0x0            0x0288F580           {A@1,$2} // load.ugm.d32x64t.a64
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     3:w
 (W&f0.0) jmpi                                LFirst
 (W)     mov (1|M0)               r119.0<1>:ud  r8.3<0;1,0>:ud                        {A@1}
 (W)     mov (1|M0)               r119.1<1>:ud  r9.3<0;1,0>:ud
-(W)     send.ugm (1|M0)          r60      r119    null:0  0x0            0x0280F580           {A@1,$3} // load.ugm.d32x64t.a64
+(W)     send.ugm (1|M0)          r60      r119    null:0  0x0            0x0288F580           {A@1,$3} // load.ugm.d32x64t.a64
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     4:w
 (W&f0.0) jmpi                                LFirst
 (W)     mov (1|M0)               r120.0<1>:ud  r8.4<0;1,0>:ud                        {A@1}
 (W)     mov (1|M0)               r120.1<1>:ud  r9.4<0;1,0>:ud
-(W)     send.ugm (1|M0)          r68      r120    null:0  0x0            0x0280F580           {A@1,$4} // load.ugm.d32x64t.a64
+(W)     send.ugm (1|M0)          r68      r120    null:0  0x0            0x0288F580           {A@1,$4} // load.ugm.d32x64t.a64
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     5:w
 (W&f0.0) jmpi                                LFirst
 (W)     mov (1|M0)               r121.0<1>:ud  r8.5<0;1,0>:ud                        {A@1}
 (W)     mov (1|M0)               r121.1<1>:ud  r9.5<0;1,0>:ud
-(W)     send.ugm (1|M0)          r76      r121    null:0  0x0            0x0280F580           {A@1,$5} // load.ugm.d32x64t.a64
+(W)     send.ugm (1|M0)          r76      r121    null:0  0x0            0x0288F580           {A@1,$5} // load.ugm.d32x64t.a64
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     6:w
 (W&f0.0) jmpi                                LFirst
 (W)     mov (1|M0)               r122.0<1>:ud  r8.6<0;1,0>:ud                        {A@1}
 (W)     mov (1|M0)               r122.1<1>:ud  r9.6<0;1,0>:ud
-(W)     send.ugm (1|M0)          r84      r122    null:0  0x0            0x0280F580           {A@1,$6} // load.ugm.d32x64t.a64
+(W)     send.ugm (1|M0)          r84      r122    null:0  0x0            0x0288F580           {A@1,$6} // load.ugm.d32x64t.a64
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     7:w
 (W&f0.0) jmpi                                LFirst
 (W)     mov (1|M0)               r123.0<1>:ud  r8.7<0;1,0>:ud                        {A@1}
 (W)     mov (1|M0)               r123.1<1>:ud  r9.7<0;1,0>:ud
-(W)     send.ugm (1|M0)          r92      r123    null:0  0x0            0x0280F580           {A@1,$7} // load.ugm.d32x64t.a64
+(W)     send.ugm (1|M0)          r92      r123    null:0  0x0            0x0288F580           {A@1,$7} // load.ugm.d32x64t.a64
 LFirst:
         sync.nop                             null                             {A@1}
 // One step: 64 values of both rows against every token. Weights and x of the next step load while this one is summed.
 LTrip:
         sync.nop                             null                             {A@1}
-(W)     add (1|M0)               r4.2<1>:d     r4.1<0;1,0>:d     1:w
-(W)     cmp (8|M0)    (lt)f1.0   null<1>:d     r4.2<0;1,0>:d     r4.0<0;1,0>:d       {I@1}
-(W)     add (1|M0)               r4.3<1>:d     r4.1<0;1,0>:d     2:w
-(W)     cmp (8|M0)    (lt)f1.1   null<1>:d     r4.3<0;1,0>:d     r4.5<0;1,0>:d       {I@1}
-        sync.nop                             null                             {$12.dst}
 (W)     addc (1|M0)              r5.0<1>:ud    r7.0<0;1,0>:ud    0x100:ud            {AccWrEn}
-(W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud
-(W)     mov (1|M0)               r7.0<1>:ud    r5.0<0;1,0>:ud                        {I@2}
-(W)     add (1|M0)               r7.1<1>:ud    r7.1<0;1,0>:ud    r6.0<0;1,0>:ud      {I@2}
-(W&f1.1) send.ugm (1|M0)         r124     r7      null:0  0x0            0x0240E580           {A@1,$12} // load.ugm.d32x32t.a64
+(W)     add (1|M0)               r4.2<1>:d     r4.1<0;1,0>:d     1:w
+(W)     add (1|M0)               r4.3<1>:d     r4.1<0;1,0>:d     2:w
+(W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud                      {I@3}
+(W)     cmp (8|M0)    (lt)f1.0   null<1>:d     r4.2<0;1,0>:d     r4.0<0;1,0>:d       {I@3}
+(W)     cmp (8|M0)    (lt)f1.1   null<1>:d     r4.3<0;1,0>:d     r4.5<0;1,0>:d       {I@3}
+        sync.nop                             null                             {$12.dst}
+(W)     mov (1|M0)               r7.0<1>:ud    r5.0<0;1,0>:ud                        {I@6}
+(W)     add (1|M0)               r7.1<1>:ud    r7.1<0;1,0>:ud    r6.0<0;1,0>:ud      {I@4}
+(W&f1.1) send.ugm (1|M0)         r124     r7      null:0  0x0            0x0248E580           {A@1,$12} // load.ugm.d32x32t.a64
         sync.nop                             null                             {$8.dst}
         sync.nop                             null                             {$9.dst}
 // BF16 words to lo halves in .0 and hi halves in .8, block i of 16 values in r(108 + 4 * row + i).
@@ -159,17 +160,17 @@ LTrip:
 (W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud
 (W)     mov (1|M0)               r11.0<1>:ud   r5.0<0;1,0>:ud                        {I@2}
 (W)     add (1|M0)               r11.1<1>:ud   r11.1<0;1,0>:ud   r6.0<0;1,0>:ud      {I@2}
-(W&f1.0) send.ugm (1|M0)         r100     r10     null:0  0x0            0x0240E580           {A@1,$8} // load.ugm.d32x32t.a64
-(W&f1.0) send.ugm (1|M0)         r104     r11     null:0  0x0            0x0240E580           {A@1,$9} // load.ugm.d32x32t.a64
+(W&f1.0) send.ugm (1|M0)         r100     r10     null:0  0x0            0x0248E580           {A@1,$8} // load.ugm.d32x32t.a64
+(W&f1.0) send.ugm (1|M0)         r104     r11     null:0  0x0            0x0248E580           {A@1,$9} // load.ugm.d32x32t.a64
 (W)     addc (8|M0)              r8.0<1>:ud    r8.0<1;1,0>:ud    0x100:ud            {AccWrEn,I@1}
 (W)     add (8|M0)               r9.0<1>:ud    acc0.0<1;1,0>:ud  r9.0<1;1,0>:ud      {I@1}
 // token 0
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     0:w
 (W&f0.0) jmpi                                LTripEnd
         sync.nop                             null                             {$0.dst}
-(W)     mov (8|M0)               r28.0<1>:ud   r36.0<2;1,0>:ud                       {A@1}
+(W)     mov (8|M0)               r29.0<1>:ud   r36.0<2;1,0>:ud                       {A@1}
 (W)     mov (8|M0)               r32.0<1>:ud   r36.1<2;1,0>:ud
-(W)     mov (8|M0)               r29.0<1>:ud   r38.0<2;1,0>:ud
+(W)     mov (8|M0)               r28.0<1>:ud   r38.0<2;1,0>:ud
 (W)     mov (8|M0)               r33.0<1>:ud   r38.1<2;1,0>:ud
 (W)     mov (8|M0)               r30.0<1>:ud   r40.0<2;1,0>:ud
 (W)     mov (8|M0)               r34.0<1>:ud   r40.1<2;1,0>:ud
@@ -177,13 +178,13 @@ LTrip:
 (W)     mov (8|M0)               r35.0<1>:ud   r42.1<2;1,0>:ud
 (W)     mov (1|M0)               r116.0<1>:ud  r8.0<0;1,0>:ud
 (W)     mov (1|M0)               r116.1<1>:ud  r9.0<0;1,0>:ud
-(W&f1.0) send.ugm (1|M0)         r36      r116    null:0  0x0            0x0280F580           {A@1,$0} // load.ugm.d32x64t.a64
-(W)     mad (8|M0)               acc0.0<1>:f   r12.0<1;0>:f      r108.0<1;0>:bf    r28.0<1>:f          {I@1}
-(W)     mad (8|M0)               acc1.0<1>:f   r13.0<1;0>:f      r112.0<1;0>:bf    r28.0<1>:f
+(W&f1.0) send.ugm (1|M0)         r36      r116    null:0  0x0            0x0288F580           {A@1,$0} // load.ugm.d32x64t.a64
+(W)     mad (8|M0)               acc0.0<1>:f   r17.0<1;0>:f      r108.0<1;0>:bf    r29.0<1>:f          {I@1}
+(W)     mad (8|M0)               acc1.0<1>:f   r13.0<1;0>:f      r112.0<1;0>:bf    r29.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r108.8<1;0>:bf    r32.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r112.8<1;0>:bf    r32.0<1>:f
-(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r29.0<1>:f
-(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r29.0<1>:f
+(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r28.0<1>:f
+(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r28.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r110.0<1;0>:bf    r30.0<1>:f
@@ -192,15 +193,15 @@ LTrip:
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r114.8<1;0>:bf    r34.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r111.0<1;0>:bf    r31.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r115.0<1;0>:bf    r31.0<1>:f
-(W)     mad (8|M0)               r12.0<1>:f    acc0.0<1;0>:f     r111.8<1;0>:bf    r35.0<1>:f
+(W)     mad (8|M0)               r17.0<1>:f    acc0.0<1;0>:f     r111.8<1;0>:bf    r35.0<1>:f
 (W)     mad (8|M0)               r13.0<1>:f    acc1.0<1;0>:f     r115.8<1;0>:bf    r35.0<1>:f
 // token 1
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     1:w
 (W&f0.0) jmpi                                LTripEnd
         sync.nop                             null                             {$1.dst}
-(W)     mov (8|M0)               r28.0<1>:ud   r44.0<2;1,0>:ud                       {A@1}
+(W)     mov (8|M0)               r29.0<1>:ud   r44.0<2;1,0>:ud                       {A@1}
 (W)     mov (8|M0)               r32.0<1>:ud   r44.1<2;1,0>:ud
-(W)     mov (8|M0)               r29.0<1>:ud   r46.0<2;1,0>:ud
+(W)     mov (8|M0)               r28.0<1>:ud   r46.0<2;1,0>:ud
 (W)     mov (8|M0)               r33.0<1>:ud   r46.1<2;1,0>:ud
 (W)     mov (8|M0)               r30.0<1>:ud   r48.0<2;1,0>:ud
 (W)     mov (8|M0)               r34.0<1>:ud   r48.1<2;1,0>:ud
@@ -208,13 +209,13 @@ LTrip:
 (W)     mov (8|M0)               r35.0<1>:ud   r50.1<2;1,0>:ud
 (W)     mov (1|M0)               r117.0<1>:ud  r8.1<0;1,0>:ud
 (W)     mov (1|M0)               r117.1<1>:ud  r9.1<0;1,0>:ud
-(W&f1.0) send.ugm (1|M0)         r44      r117    null:0  0x0            0x0280F580           {A@1,$1} // load.ugm.d32x64t.a64
-(W)     mad (8|M0)               acc0.0<1>:f   r14.0<1;0>:f      r108.0<1;0>:bf    r28.0<1>:f          {I@1}
-(W)     mad (8|M0)               acc1.0<1>:f   r15.0<1;0>:f      r112.0<1;0>:bf    r28.0<1>:f
+(W&f1.0) send.ugm (1|M0)         r44      r117    null:0  0x0            0x0288F580           {A@1,$1} // load.ugm.d32x64t.a64
+(W)     mad (8|M0)               acc0.0<1>:f   r14.0<1;0>:f      r108.0<1;0>:bf    r29.0<1>:f          {I@1}
+(W)     mad (8|M0)               acc1.0<1>:f   r15.0<1;0>:f      r112.0<1;0>:bf    r29.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r108.8<1;0>:bf    r32.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r112.8<1;0>:bf    r32.0<1>:f
-(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r29.0<1>:f
-(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r29.0<1>:f
+(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r28.0<1>:f
+(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r28.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r110.0<1;0>:bf    r30.0<1>:f
@@ -229,9 +230,9 @@ LTrip:
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     2:w
 (W&f0.0) jmpi                                LTripEnd
         sync.nop                             null                             {$2.dst}
-(W)     mov (8|M0)               r28.0<1>:ud   r52.0<2;1,0>:ud                       {A@1}
+(W)     mov (8|M0)               r29.0<1>:ud   r52.0<2;1,0>:ud                       {A@1}
 (W)     mov (8|M0)               r32.0<1>:ud   r52.1<2;1,0>:ud
-(W)     mov (8|M0)               r29.0<1>:ud   r54.0<2;1,0>:ud
+(W)     mov (8|M0)               r28.0<1>:ud   r54.0<2;1,0>:ud
 (W)     mov (8|M0)               r33.0<1>:ud   r54.1<2;1,0>:ud
 (W)     mov (8|M0)               r30.0<1>:ud   r56.0<2;1,0>:ud
 (W)     mov (8|M0)               r34.0<1>:ud   r56.1<2;1,0>:ud
@@ -239,13 +240,13 @@ LTrip:
 (W)     mov (8|M0)               r35.0<1>:ud   r58.1<2;1,0>:ud
 (W)     mov (1|M0)               r118.0<1>:ud  r8.2<0;1,0>:ud
 (W)     mov (1|M0)               r118.1<1>:ud  r9.2<0;1,0>:ud
-(W&f1.0) send.ugm (1|M0)         r52      r118    null:0  0x0            0x0280F580           {A@1,$2} // load.ugm.d32x64t.a64
-(W)     mad (8|M0)               acc0.0<1>:f   r16.0<1;0>:f      r108.0<1;0>:bf    r28.0<1>:f          {I@1}
-(W)     mad (8|M0)               acc1.0<1>:f   r17.0<1;0>:f      r112.0<1;0>:bf    r28.0<1>:f
+(W&f1.0) send.ugm (1|M0)         r52      r118    null:0  0x0            0x0288F580           {A@1,$2} // load.ugm.d32x64t.a64
+(W)     mad (8|M0)               acc0.0<1>:f   r16.0<1;0>:f      r108.0<1;0>:bf    r29.0<1>:f          {I@1}
+(W)     mad (8|M0)               acc1.0<1>:f   r12.0<1;0>:f      r112.0<1;0>:bf    r29.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r108.8<1;0>:bf    r32.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r112.8<1;0>:bf    r32.0<1>:f
-(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r29.0<1>:f
-(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r29.0<1>:f
+(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r28.0<1>:f
+(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r28.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r110.0<1;0>:bf    r30.0<1>:f
@@ -255,14 +256,14 @@ LTrip:
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r111.0<1;0>:bf    r31.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r115.0<1;0>:bf    r31.0<1>:f
 (W)     mad (8|M0)               r16.0<1>:f    acc0.0<1;0>:f     r111.8<1;0>:bf    r35.0<1>:f
-(W)     mad (8|M0)               r17.0<1>:f    acc1.0<1;0>:f     r115.8<1;0>:bf    r35.0<1>:f
+(W)     mad (8|M0)               r12.0<1>:f    acc1.0<1;0>:f     r115.8<1;0>:bf    r35.0<1>:f
 // token 3
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     3:w
 (W&f0.0) jmpi                                LTripEnd
         sync.nop                             null                             {$3.dst}
-(W)     mov (8|M0)               r28.0<1>:ud   r60.0<2;1,0>:ud                       {A@1}
+(W)     mov (8|M0)               r29.0<1>:ud   r60.0<2;1,0>:ud                       {A@1}
 (W)     mov (8|M0)               r32.0<1>:ud   r60.1<2;1,0>:ud
-(W)     mov (8|M0)               r29.0<1>:ud   r62.0<2;1,0>:ud
+(W)     mov (8|M0)               r28.0<1>:ud   r62.0<2;1,0>:ud
 (W)     mov (8|M0)               r33.0<1>:ud   r62.1<2;1,0>:ud
 (W)     mov (8|M0)               r30.0<1>:ud   r64.0<2;1,0>:ud
 (W)     mov (8|M0)               r34.0<1>:ud   r64.1<2;1,0>:ud
@@ -270,13 +271,13 @@ LTrip:
 (W)     mov (8|M0)               r35.0<1>:ud   r66.1<2;1,0>:ud
 (W)     mov (1|M0)               r119.0<1>:ud  r8.3<0;1,0>:ud
 (W)     mov (1|M0)               r119.1<1>:ud  r9.3<0;1,0>:ud
-(W&f1.0) send.ugm (1|M0)         r60      r119    null:0  0x0            0x0280F580           {A@1,$3} // load.ugm.d32x64t.a64
-(W)     mad (8|M0)               acc0.0<1>:f   r18.0<1;0>:f      r108.0<1;0>:bf    r28.0<1>:f          {I@1}
-(W)     mad (8|M0)               acc1.0<1>:f   r19.0<1;0>:f      r112.0<1;0>:bf    r28.0<1>:f
+(W&f1.0) send.ugm (1|M0)         r60      r119    null:0  0x0            0x0288F580           {A@1,$3} // load.ugm.d32x64t.a64
+(W)     mad (8|M0)               acc0.0<1>:f   r18.0<1;0>:f      r108.0<1;0>:bf    r29.0<1>:f          {I@1}
+(W)     mad (8|M0)               acc1.0<1>:f   r19.0<1;0>:f      r112.0<1;0>:bf    r29.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r108.8<1;0>:bf    r32.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r112.8<1;0>:bf    r32.0<1>:f
-(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r29.0<1>:f
-(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r29.0<1>:f
+(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r28.0<1>:f
+(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r28.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r110.0<1;0>:bf    r30.0<1>:f
@@ -291,9 +292,9 @@ LTrip:
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     4:w
 (W&f0.0) jmpi                                LTripEnd
         sync.nop                             null                             {$4.dst}
-(W)     mov (8|M0)               r28.0<1>:ud   r68.0<2;1,0>:ud                       {A@1}
+(W)     mov (8|M0)               r29.0<1>:ud   r68.0<2;1,0>:ud                       {A@1}
 (W)     mov (8|M0)               r32.0<1>:ud   r68.1<2;1,0>:ud
-(W)     mov (8|M0)               r29.0<1>:ud   r70.0<2;1,0>:ud
+(W)     mov (8|M0)               r28.0<1>:ud   r70.0<2;1,0>:ud
 (W)     mov (8|M0)               r33.0<1>:ud   r70.1<2;1,0>:ud
 (W)     mov (8|M0)               r30.0<1>:ud   r72.0<2;1,0>:ud
 (W)     mov (8|M0)               r34.0<1>:ud   r72.1<2;1,0>:ud
@@ -301,13 +302,13 @@ LTrip:
 (W)     mov (8|M0)               r35.0<1>:ud   r74.1<2;1,0>:ud
 (W)     mov (1|M0)               r120.0<1>:ud  r8.4<0;1,0>:ud
 (W)     mov (1|M0)               r120.1<1>:ud  r9.4<0;1,0>:ud
-(W&f1.0) send.ugm (1|M0)         r68      r120    null:0  0x0            0x0280F580           {A@1,$4} // load.ugm.d32x64t.a64
-(W)     mad (8|M0)               acc0.0<1>:f   r20.0<1;0>:f      r108.0<1;0>:bf    r28.0<1>:f          {I@1}
-(W)     mad (8|M0)               acc1.0<1>:f   r21.0<1;0>:f      r112.0<1;0>:bf    r28.0<1>:f
+(W&f1.0) send.ugm (1|M0)         r68      r120    null:0  0x0            0x0288F580           {A@1,$4} // load.ugm.d32x64t.a64
+(W)     mad (8|M0)               acc0.0<1>:f   r20.0<1;0>:f      r108.0<1;0>:bf    r29.0<1>:f          {I@1}
+(W)     mad (8|M0)               acc1.0<1>:f   r21.0<1;0>:f      r112.0<1;0>:bf    r29.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r108.8<1;0>:bf    r32.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r112.8<1;0>:bf    r32.0<1>:f
-(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r29.0<1>:f
-(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r29.0<1>:f
+(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r28.0<1>:f
+(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r28.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r110.0<1;0>:bf    r30.0<1>:f
@@ -322,9 +323,9 @@ LTrip:
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     5:w
 (W&f0.0) jmpi                                LTripEnd
         sync.nop                             null                             {$5.dst}
-(W)     mov (8|M0)               r28.0<1>:ud   r76.0<2;1,0>:ud                       {A@1}
+(W)     mov (8|M0)               r29.0<1>:ud   r76.0<2;1,0>:ud                       {A@1}
 (W)     mov (8|M0)               r32.0<1>:ud   r76.1<2;1,0>:ud
-(W)     mov (8|M0)               r29.0<1>:ud   r78.0<2;1,0>:ud
+(W)     mov (8|M0)               r28.0<1>:ud   r78.0<2;1,0>:ud
 (W)     mov (8|M0)               r33.0<1>:ud   r78.1<2;1,0>:ud
 (W)     mov (8|M0)               r30.0<1>:ud   r80.0<2;1,0>:ud
 (W)     mov (8|M0)               r34.0<1>:ud   r80.1<2;1,0>:ud
@@ -332,13 +333,13 @@ LTrip:
 (W)     mov (8|M0)               r35.0<1>:ud   r82.1<2;1,0>:ud
 (W)     mov (1|M0)               r121.0<1>:ud  r8.5<0;1,0>:ud
 (W)     mov (1|M0)               r121.1<1>:ud  r9.5<0;1,0>:ud
-(W&f1.0) send.ugm (1|M0)         r76      r121    null:0  0x0            0x0280F580           {A@1,$5} // load.ugm.d32x64t.a64
-(W)     mad (8|M0)               acc0.0<1>:f   r22.0<1;0>:f      r108.0<1;0>:bf    r28.0<1>:f          {I@1}
-(W)     mad (8|M0)               acc1.0<1>:f   r23.0<1;0>:f      r112.0<1;0>:bf    r28.0<1>:f
+(W&f1.0) send.ugm (1|M0)         r76      r121    null:0  0x0            0x0288F580           {A@1,$5} // load.ugm.d32x64t.a64
+(W)     mad (8|M0)               acc0.0<1>:f   r22.0<1;0>:f      r108.0<1;0>:bf    r29.0<1>:f          {I@1}
+(W)     mad (8|M0)               acc1.0<1>:f   r23.0<1;0>:f      r112.0<1;0>:bf    r29.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r108.8<1;0>:bf    r32.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r112.8<1;0>:bf    r32.0<1>:f
-(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r29.0<1>:f
-(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r29.0<1>:f
+(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r28.0<1>:f
+(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r28.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r110.0<1;0>:bf    r30.0<1>:f
@@ -353,9 +354,9 @@ LTrip:
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     6:w
 (W&f0.0) jmpi                                LTripEnd
         sync.nop                             null                             {$6.dst}
-(W)     mov (8|M0)               r28.0<1>:ud   r84.0<2;1,0>:ud                       {A@1}
+(W)     mov (8|M0)               r29.0<1>:ud   r84.0<2;1,0>:ud                       {A@1}
 (W)     mov (8|M0)               r32.0<1>:ud   r84.1<2;1,0>:ud
-(W)     mov (8|M0)               r29.0<1>:ud   r86.0<2;1,0>:ud
+(W)     mov (8|M0)               r28.0<1>:ud   r86.0<2;1,0>:ud
 (W)     mov (8|M0)               r33.0<1>:ud   r86.1<2;1,0>:ud
 (W)     mov (8|M0)               r30.0<1>:ud   r88.0<2;1,0>:ud
 (W)     mov (8|M0)               r34.0<1>:ud   r88.1<2;1,0>:ud
@@ -363,13 +364,13 @@ LTrip:
 (W)     mov (8|M0)               r35.0<1>:ud   r90.1<2;1,0>:ud
 (W)     mov (1|M0)               r122.0<1>:ud  r8.6<0;1,0>:ud
 (W)     mov (1|M0)               r122.1<1>:ud  r9.6<0;1,0>:ud
-(W&f1.0) send.ugm (1|M0)         r84      r122    null:0  0x0            0x0280F580           {A@1,$6} // load.ugm.d32x64t.a64
-(W)     mad (8|M0)               acc0.0<1>:f   r24.0<1;0>:f      r108.0<1;0>:bf    r28.0<1>:f          {I@1}
-(W)     mad (8|M0)               acc1.0<1>:f   r25.0<1;0>:f      r112.0<1;0>:bf    r28.0<1>:f
+(W&f1.0) send.ugm (1|M0)         r84      r122    null:0  0x0            0x0288F580           {A@1,$6} // load.ugm.d32x64t.a64
+(W)     mad (8|M0)               acc0.0<1>:f   r24.0<1;0>:f      r108.0<1;0>:bf    r29.0<1>:f          {I@1}
+(W)     mad (8|M0)               acc1.0<1>:f   r25.0<1;0>:f      r112.0<1;0>:bf    r29.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r108.8<1;0>:bf    r32.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r112.8<1;0>:bf    r32.0<1>:f
-(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r29.0<1>:f
-(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r29.0<1>:f
+(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r28.0<1>:f
+(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r28.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r110.0<1;0>:bf    r30.0<1>:f
@@ -384,9 +385,9 @@ LTrip:
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     7:w
 (W&f0.0) jmpi                                LTripEnd
         sync.nop                             null                             {$7.dst}
-(W)     mov (8|M0)               r28.0<1>:ud   r92.0<2;1,0>:ud                       {A@1}
+(W)     mov (8|M0)               r29.0<1>:ud   r92.0<2;1,0>:ud                       {A@1}
 (W)     mov (8|M0)               r32.0<1>:ud   r92.1<2;1,0>:ud
-(W)     mov (8|M0)               r29.0<1>:ud   r94.0<2;1,0>:ud
+(W)     mov (8|M0)               r28.0<1>:ud   r94.0<2;1,0>:ud
 (W)     mov (8|M0)               r33.0<1>:ud   r94.1<2;1,0>:ud
 (W)     mov (8|M0)               r30.0<1>:ud   r96.0<2;1,0>:ud
 (W)     mov (8|M0)               r34.0<1>:ud   r96.1<2;1,0>:ud
@@ -394,13 +395,13 @@ LTrip:
 (W)     mov (8|M0)               r35.0<1>:ud   r98.1<2;1,0>:ud
 (W)     mov (1|M0)               r123.0<1>:ud  r8.7<0;1,0>:ud
 (W)     mov (1|M0)               r123.1<1>:ud  r9.7<0;1,0>:ud
-(W&f1.0) send.ugm (1|M0)         r92      r123    null:0  0x0            0x0280F580           {A@1,$7} // load.ugm.d32x64t.a64
-(W)     mad (8|M0)               acc0.0<1>:f   r26.0<1;0>:f      r108.0<1;0>:bf    r28.0<1>:f          {I@1}
-(W)     mad (8|M0)               acc1.0<1>:f   r27.0<1;0>:f      r112.0<1;0>:bf    r28.0<1>:f
+(W&f1.0) send.ugm (1|M0)         r92      r123    null:0  0x0            0x0288F580           {A@1,$7} // load.ugm.d32x64t.a64
+(W)     mad (8|M0)               acc0.0<1>:f   r26.0<1;0>:f      r108.0<1;0>:bf    r29.0<1>:f          {I@1}
+(W)     mad (8|M0)               acc1.0<1>:f   r27.0<1;0>:f      r112.0<1;0>:bf    r29.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r108.8<1;0>:bf    r32.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r112.8<1;0>:bf    r32.0<1>:f
-(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r29.0<1>:f
-(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r29.0<1>:f
+(W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.0<1;0>:bf    r28.0<1>:f
+(W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.0<1;0>:bf    r28.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r109.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r113.8<1;0>:bf    r33.0<1>:f
 (W)     mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r110.0<1;0>:bf    r30.0<1>:f
@@ -420,6 +421,17 @@ LTripEnd:
 LEpilogue:
         sync.nop                             null                             {A@1}
         sync.nop                             null                             {$12.dst}
+// The loads of a next step were not sent after the last one, so these pass at once: they say that r36-r107 are free.
+        sync.nop                             null                             {$8.dst}
+        sync.nop                             null                             {$9.dst}
+        sync.nop                             null                             {$0.dst}
+        sync.nop                             null                             {$1.dst}
+        sync.nop                             null                             {$2.dst}
+        sync.nop                             null                             {$3.dst}
+        sync.nop                             null                             {$4.dst}
+        sync.nop                             null                             {$5.dst}
+        sync.nop                             null                             {$6.dst}
+        sync.nop                             null                             {$7.dst}
 (W)     shl (1|M0)               r3.4<1>:d     r3.0<0;1,0>:d     2:w
 (W)     addc (1|M0)              r5.0<1>:ud    r1.4<0;1,0>:ud    r3.4<0;1,0>:ud      {AccWrEn,I@1}
 (W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud
@@ -432,9 +444,9 @@ LEpilogue:
 // token 0
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     0:w
 (W&f0.0) jmpi                                LDone
-(W)     mov (4|M0)               r28.0<1>:ud   r12.4<1;1,0>:ud
+(W)     mov (4|M0)               r28.0<1>:ud   r17.4<1;1,0>:ud
 (W)     mov (4|M0)               r29.0<1>:ud   r13.4<1;1,0>:ud
-(W)     add (4|M0)               r28.0<1>:f    r28.0<1;1,0>:f    r12.0<1;1,0>:f      {I@1}
+(W)     add (4|M0)               r28.0<1>:f    r28.0<1;1,0>:f    r17.0<1;1,0>:f      {I@1}
 (W)     add (4|M0)               r29.0<1>:f    r29.0<1;1,0>:f    r13.0<1;1,0>:f      {I@1}
 (W)     add (1|M0)               r28.4<1>:f    r28.0<0;1,0>:f    r28.2<0;1,0>:f      {F@2}
 (W)     add (1|M0)               r28.5<1>:f    r28.1<0;1,0>:f    r28.3<0;1,0>:f
@@ -473,9 +485,9 @@ LEpilogue:
 (W)     cmp (8|M0)    (le)f0.0   null<1>:d     r2.0<0;1,0>:d     2:w
 (W&f0.0) jmpi                                LDone
 (W)     mov (4|M0)               r28.0<1>:ud   r16.4<1;1,0>:ud
-(W)     mov (4|M0)               r29.0<1>:ud   r17.4<1;1,0>:ud
+(W)     mov (4|M0)               r29.0<1>:ud   r12.4<1;1,0>:ud
 (W)     add (4|M0)               r28.0<1>:f    r28.0<1;1,0>:f    r16.0<1;1,0>:f      {I@1}
-(W)     add (4|M0)               r29.0<1>:f    r29.0<1;1,0>:f    r17.0<1;1,0>:f      {I@1}
+(W)     add (4|M0)               r29.0<1>:f    r29.0<1;1,0>:f    r12.0<1;1,0>:f      {I@1}
 (W)     add (1|M0)               r28.4<1>:f    r28.0<0;1,0>:f    r28.2<0;1,0>:f      {F@2}
 (W)     add (1|M0)               r28.5<1>:f    r28.1<0;1,0>:f    r28.3<0;1,0>:f
 (W)     add (1|M0)               r29.4<1>:f    r29.0<0;1,0>:f    r29.2<0;1,0>:f      {F@3}

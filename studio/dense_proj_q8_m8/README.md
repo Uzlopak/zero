@@ -63,3 +63,13 @@ as 0.73x. `check.cpp`, 40 layers with their own weights, same bits:
 | tokens | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | speed | 1.00 | 1.02 | 1.07 | 1.08 | 1.14 | 1.11 | 1.13 | 1.16 |
+
+## `bank-free` (2026-12-31): shipped, level
+
+The 23 bank findings of `asm-check` are gone, same bits:
+
+- The last token's two `x` loads land in `r108`-`r123` instead of `r18` and `r10`, 32 registers below their weights.
+- One source of one `sel` and one of each pair in the tokens' final sums moved to a register of another bank.
+
+Exact at every count from 1 to 8 tokens. Level in 16 cases (2,048x512, 512x2,048, 4,096x2,048, 2,048x8,192 at 1, 2, 4, 8
+tokens: 0.99-1.01x), so memory sets the pace. Left: `shared`, and report lines.

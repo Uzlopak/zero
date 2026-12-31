@@ -1,5 +1,14 @@
 # dense_bf16_verify
 
+**2026-12-31, the `asm-check` findings, all level at the engine's shapes** (`--repeat 30`, control copy 0.997-1.007x; every variant exact on the
+tests and across a 4 GiB boundary; both shipped, one after the other):
+
+- `bank-free` (0.998-1.005x): `r12` with `r17` and `r28` with `r29` trade places, so that no first `mad` of a sum collides (9 findings to 0).
+- `waits-cached` (0.997-1.015x): the loop's address lines reordered (21 clocks a turn), `.ca.ca` on the 21 loads, and ten waits after the loop
+  for loads of a next step that were never sent (42 `tokens` warnings to 0; each passes at once).
+
+Left: `edges` 10 (the predicates that stop the loads ahead), `shared` 8, one `stall` of 125 clocks once a thread in the start: not tried.
+
 **Shipped 2026-12-27** (`x64-shared`); the old kernel is `variants/shipped-waited-loads`. zero bench with NVFP4: level (commit 4940b9c9); soaked in the model with the old hashes and tokens. Where the text below says
 "not shipped" or compares with "shipped", it speaks of the old kernel.
 

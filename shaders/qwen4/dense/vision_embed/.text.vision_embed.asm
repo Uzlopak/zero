@@ -54,12 +54,14 @@ L664:
 (W)     mov (1|M0)               r3.7<1>:d     r4.5<0;1,0>:d
 (W)     mov (1|M0)               r4.3<1>:d     0:w
 (W)     mach (1|M0)              r20.0<1>:d    r2.6<0;1,0>:d     r5.5<0;1,0>:d
+// The loop's bound is compared from r27: r5.5 lies in r4.3's bank.
+(W)     mov (1|M0)               r27.0<1>:ud   r5.5<0;1,0>:ud
 L792:
 (W)     add (1|M0)               r5.6<1>:d     r20.0<0;1,0>:d    r4.3<0;1,0>:d    {I@1}
 (W)     add (1|M0)               r4.3<1>:d     r4.3<0;1,0>:d     1:w               {Compacted}
 (W)     mul (1|M0)               acc0.0<1>:d   r5.6<0;1,0>:d     r5.8<0;1,0>:uw   {I@2}
 (W)     mach (1|M0)              r21.0<1>:d    r5.6<0;1,0>:d     r5.4<0;1,0>:d
-(W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r4.3<0;1,0>:ud    r5.5<0;1,0>:ud   {I@3}
+(W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r4.3<0;1,0>:ud    r27.0<0;1,0>:ud  {I@3}
         add3 (8|M0)              r24.0<1>:d    r21.0<0;0>:d      r11.0<1;0>:d      r4.0<0>:d        {I@2}
         shl (8|M0)               r22.0<1>:d    r24.0<1;1,0>:d    2:w               {Compacted,I@1}
         shr (8|M0)               r24.0<1>:ud   r24.0<1;1,0>:ud   30:w

@@ -127,3 +127,21 @@ block loop, rows split so that 4,096 rows fill more than one round of threads (s
 
 Outside the kernel: both dispatches together take 280-285 us a layer with the winner, one dispatch of 12,288 rows 263-268 us. Recording one
 dispatch (the gate rows follow Q, K, V in the matrix, but its output is another buffer) is a host and argument change, not made.
+
+## `bank-free` (2026-12-31): shipped, level
+
+The bank findings of `asm-check` are gone, same bits:
+
+- The eight token sums moved from `r160..167` to `r193..200`: they take the `dpasw` sums with the same parity, so whatever register held the scales,
+  three were of one parity. The scales and minima are in `r184` and `r186`, out of the sums' banks.
+- The integer ones as in `dense_q5k_row` `bank-free`: decode constants in `r84`, a copy of the nibble mask in `r76` for the block that reads `r34`,
+  the last block's masked bits two registers up, and `bfn` for the fields of groups 4-7.
+
+Level at 2-8 tokens and 32-12,288 rows (0.999-1.001x; 1.01x at 2 tokens, 32 rows). Left: `cache` (tried above), `chain` (`dpas-alternated`, no
+difference), `stall` (not tried), `lines`, and 8 `tokens` warnings the shipped kernel had too.
+
+## `exit-wait` (2026-12-31): shipped, level
+
+The 8 `tokens` warnings of `asm-check` are gone. They were false: the last pass of the loop asks for no panel, so none is under
+way behind it. One `sync.allwr ($2,$3,$4)` at the loop's exit, once per thread, says so. Same bits (15 cases), level in five
+bench cases.

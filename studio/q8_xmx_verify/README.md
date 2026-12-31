@@ -184,3 +184,13 @@ at 64, 128 and 256 threads, whatever the group size (2 to 16 threads). Copies wi
 
 `back-to-back/check.cpp` (bits, 4 GiB boundaries, times back to back and mixed) and `back-to-back/bench.cpp` (cached weights, live counts) are the
 checks behind the numbers above that `ze_studio` cannot give. Build commands are at their tops.
+
+## `value-registers-cached` (2026-12-31): shipped, `asm-check` findings
+
+`value-registers` (kept, without the cache change): the FP32 values converted from the two `dpas` results go to `r193`-`r200` and
+`r201`-`r208`. In `r72`-`r87` they had the parity of their sum and product (16 findings) or its bank (16). `value-registers-cached` adds
+`.ca.ca` to the global loads and `.wt.wb` to the stores (`cache`). Both are exact on `studio/q8_xmx/tests` (verify and drafts) and level at
+the four bench shapes on the plain list (0.993-1.005x, control copy 0.999-1.003); the shipped one also passes across a 4 GiB boundary.
+
+Left: `fusion` (off on purpose, see `dpasw-pairs` and `paired-threads` above), `lanes` 4 (each lane reads its own scale line: the packed layout),
+and two `stall` reports (176 clocks once a thread, 196 a loop turn: a reorder not tried).

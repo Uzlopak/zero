@@ -37,3 +37,15 @@ Stress test at 8 tokens beside two `dense_proj_q8_m8` dispatches without a barri
 
 The wait before the `bfn` of the fifth bits is the one that counts: alone it gave 0 of 119,970, each of the five others alone 15 to 17.
 Time with the six waits: 0.999-1.000x at 1, 2, 4 and 8 tokens. Older variants in this folder may still have the gap.
+
+## `bank-free` (2026-12-31): shipped, level
+
+The 50 bank findings of `asm-check` are gone, same bits:
+
+- The values the loop's `mad`s on `x` add moved from `r114` and `r103` to `r5` and `r9`.
+- The 32 `mad`s that add the minima read them from a second copy in `r7`; two of them keep `r25`, and those and three more read a
+  copy of the scales in `r8`. Two `mov`s a pass, as in `dense_q5k_m8`.
+- One source of each of the two end reductions moved to another bank.
+
+Exact at every count from 1 to 8 tokens. Level at 2,048x12,288 and 1, 2, 3, 4, 5 and 8 tokens (1.00x). Left: `shared`, one
+`latency` line, report lines.

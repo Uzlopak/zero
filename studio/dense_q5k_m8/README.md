@@ -52,3 +52,15 @@ Stress test at 8 tokens beside two `dense_proj_q8_m8` dispatches without a barri
 | Six waits (shipped) | 0 of 149,970 |
 
 Time with the six waits: 0.999-1.000x at 1, 2, 4 and 8 tokens. Older variants in this folder may still have the gap.
+
+## `bank-free` (2026-12-31): shipped, level
+
+The 41 bank collisions of `asm-check` are gone, same bits. They cost 27 clocks a pass on paper.
+
+- The row value the eight `mad`s on `x` add moved from `r114` to `r4`.
+- The 32 `mad`s that add the minima read them from a second copy in `r7`, another bank than the scales. Where the sum lies in
+  `r7`'s bank they keep `r25`, and where it lies in the scales' bank they read a copy of the scales in `r8`. Two `mov`s a pass.
+- One source of the end reduction moved to another bank.
+
+Exact at every count from 1 to 8 tokens. Level in eight cases (4,096x2,048 at 1, 2, 4, 8 tokens and 2,048x12,288: 0.99-1.01x),
+so the collisions were not what sets the pace. Left: `shared`, one `latency` line (a load waited for 9 instructions on), report lines.

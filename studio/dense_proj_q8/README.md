@@ -32,3 +32,14 @@ before, it was 32.
 
 The jump out for a row that does not exist stays `goto`/`join`: threads run in pairs and a `jmpi` takes one way for both. Here a thread takes two
 rows and the matrices have whole tiles of eight, so a pair never splits today.
+
+## `bank-free` (2026-12-31): shipped, `asm-check` findings
+
+- The sources of the two FP16 `sel`s move to `r109`/`r111` and `r121`/`r123`, and two terms of the last reduction to `r114` and `r122` (6 `banks`).
+- Four scalar `mov`s of the start are one `(4|M0)` (`widen`); the loads in the loop say `.ca.ca` (`cache`).
+- The loop's first address lines wait with `A@1` for the last turn's `mad`s, not only by the jump (3 `waits` reports).
+- The store of `y[first]` is predicated on `first < n` (`pairs`): a pair takes the `goto` at the top as one thread. On this GPU the old kernel did not
+  write past `n` either (42 and 40 rows, `y` filled with noise), so this removes a dependence, not a seen fault.
+
+Exact on `tests/`, the 42-row case and across a 4 GiB boundary; level at 4,096 x 2,048, 2,048 x 8,192, 2,048 x 512, 512 x 2,048 and `1g`
+(plain list, 0.994-1.001x, control copy 0.998-1.001). Left: `shared` 4, both threads of a pair load the same activations.

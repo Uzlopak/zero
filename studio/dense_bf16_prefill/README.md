@@ -81,6 +81,34 @@ places (k 0-7 of a step now in the even register), and the adds of the reduction
 Three of one parity 104 to 0, collisions 48 to 46, clocks lost 81 to 26 a pass. `--renamed`: no difference. Same bits, 1.000-1.003x at the four
 engine shapes: arithmetic does not set the pace of this kernel.
 
+## `bank-free` (2026-12-31): shipped, 1.030-1.042x
+
+`partials-crossed` left 46 bank collisions, 26 clocks a pass. Renaming the registers removes all of them: weights of rows 0-3 in r32-r47 and of
+rows 4-7 in r64-r79, values of token t in r48 + 4 t, sums in r16-r31 and r80-r127, each `mad`'s sum in another bank than its two sources and the
+three not all of one parity. `--renamed`: no difference; exact and `same` on the three tests, and across a 4 GiB boundary.
+
+| `--plain 16`, 40 rounds | index keys | index queries | engram value | engram key |
+| --- | --- | --- | --- | --- |
+| `bank-free` | 1.032 | 1.030 | 1.042 | 1.041 |
+| the shipped kernel again (control) | 1.000 | 1.005 | 1.006 | 0.999 |
+
+So arithmetic does set part of this kernel's pace, which `partials-crossed`, level, had not shown.
+
+## `pointers-between-sums` (2026-12-31): 0.987-0.992x, not shipped
+
+The `stall` report said the loop waited 192 clocks a turn and that the address updates could fill them. Moving the updates between the first sums
+(0 differ, waits clean) was 0.987-0.992x at the engram shapes in six runs, the control 0.999-1.003x. The updates ran while the weights were still
+on their way, so they cost nothing where they stood. `asm-check` no longer counts work between a global load and the wait for its data.
+
+## `cached-loads` (2026-12-31): level, shipped
+
+`.ca.ca` written on all 20 loads instead of the default setting: 0.999-1.002x, same bits. It clears the `cache` report.
+
+## What `asm-check` still reports (2026-12-31)
+
+`shared` 8 (below), `edges` 4 (the predicates that stop the loads ahead at the last step) and one `stall` of 406 clocks in the final reductions,
+once a thread against about 20,000 clocks of work: not tried.
+
 ## The `shared` findings of `asm-check --report` (2026-12-29): no gain to take
 
 The eight threads of four tokens load the same value lines in every step. `probes/values-still/` (wrong output) keeps every message and lets

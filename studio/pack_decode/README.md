@@ -68,3 +68,10 @@ assembles and writes elsewhere.
 
 `variants/row0` is `shaders/qwen4/dense/pack_decode`, used in the one-token expert path for both projections. `ctest` covers it:
 `src/layers/pack_decode_test.cpp`. The model gives the old logits bit for bit (`build/decode-tune/ab/soak.cpp`).
+
+## `bank-free` (2026-12-31): shipped, level
+
+The five bank collisions of the reduction are gone, same bits: the first `sel` pairs `r10` with `r12` and `r11` with `r13` (the last value taken stays
+`r13`'s), and three temporaries take registers of other banks. `check` gives the same 9 cases and 0.047 ms for 30 layers, old and new.
+
+Left: `lanes` (the gather of the block's values, once a thread).

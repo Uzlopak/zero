@@ -1,0 +1,17 @@
+# shared_down_verify at the model's shape with 8 drafts, timed.
+name: shared_down_verify-bench-m8
+reference: dense_proj_q8_m8
+elements: 16384
+buffers:
+  x: {bytes: 16384, fill: noise}
+  words: {bytes: 1048576, fill: bits}
+  scales: {bytes: 65536, fill: fp16}
+  y: {bytes: 65536}
+stages:
+  - kernel: shared_down_verify
+    grid: [64, 1, 1]
+    group: [64, 1, 1]
+    args: [x, words, scales, y, 512, 2048, 8]
+    variants:
+      bank-free: {grid: [64, 1, 1], group: [64, 1, 1]}
+outputs: [y]

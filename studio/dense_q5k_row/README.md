@@ -79,3 +79,19 @@ lane's dword (`studio/_opcodes`, "Integer to FP16"). `variants/byte-to-hf*` and 
 0; a setup block of four instructions puts the offsets in `r88`, as `bfe` takes its offset from a register. Net 14 instructions and 6 `sync.nop` fewer.
 `bfe`'s scalar offset is written `r88.2<0;0>:ud`; `<0>` does not assemble. Same bits in the test case. Three rounds of 30 runs, 32 to
 49,152 rows: 0.995-1.005x.
+
+## `bank-free` (2026-12-31): shipped, 1.007-1.01x below 8,192 rows, level above
+
+For the `asm-check` findings, same bits:
+
+- The 24 float bank collisions go: the raw scale sits in `r19`, the raw minimum in `r18` and `r17`, so no `mul` or `mad` reads two registers of one
+  bank. The integer ones go too: the decode constants are in `r88` (`r3` is in `r98`'s bank), the block that reads `r34` has its own copy of the
+  nibble mask in `r72`, and the last block keeps its masked bits two registers up.
+- `bfn` in place of `and` + `or` for the fields of groups 4-7 (`bfn` report).
+- The activation rows of each turn's first block are asked for at the end of the turn before (one copy before the loop), not four lines before
+  they are read (`latency` report).
+
+Against the shipped kernel, two runs: 1.001-1.013x at 64 rows, 1.007-1.008x at 4,096, 0.999-1.001x from 8,192 rows on (memory limit).
+
+Left: `cache` (cache settings tried above), `chain` (`dpas-alternated`, no difference), `stall` (45 clocks once a thread, 22 a turn; not tried),
+`matrix` (256 registers, not tried), `lines` (a row a lane, so two threads share a line), `shared` (threads in pairs read the same activations).

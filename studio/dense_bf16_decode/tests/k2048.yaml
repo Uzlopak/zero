@@ -1,0 +1,17 @@
+# 32 turns a row, 130 rows: the last group of 32 rows is partly filled, and the rows of y past 130 stay zero.
+name: dense_bf16_decode-k2048
+reference: dense_bf16_decode
+elements: 130
+buffers:
+  x: {bytes: 8192, fill: noise}
+  w: {bytes: 532480, fill: bf16}
+  y: {bytes: 648}
+stages:
+  - kernel: dense_bf16_decode
+    grid: [5, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 2048, 130]
+    variants:
+      rows4: {grid: [3, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [5, 1, 1], group: [128, 1, 1]}
+outputs: [y]

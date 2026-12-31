@@ -60,13 +60,14 @@ L0:
 (W)     mov (8|M0)               r28.1<2>:uw   r26.0<1;1,0>:uw                        {A@1}
 (W)     send.ugm (8|M0)          null     r17     r27:2   0x0            0x04001584           {A@1,$1}
 // The largest magnitude, reduced in q16_pack's order: per lane, then lanes 4 apart, 2 apart, 1 apart.
-(W)     sel (8|M0)  (ge)f0.0     r30.0<1>:f    (abs)r10.0<1;1,0>:f  (abs)r11.0<1;1,0>:f
-(W)     sel (8|M0)  (ge)f0.0     r31.0<1>:f    (abs)r12.0<1;1,0>:f  (abs)r13.0<1;1,0>:f
-(W)     sel (8|M0)  (ge)f0.0     r32.0<1>:f    r30.0<1;1,0>:f    r31.0<1;1,0>:f       {A@1}
-(W)     mov (4|M0)               r33.0<1>:ud   r32.4<1;1,0>:ud                        {A@1}
-(W)     sel (4|M0)  (ge)f0.0     r34.0<1>:f    r32.0<1;1,0>:f    r33.0<1;1,0>:f       {A@1}
-(W)     mov (2|M0)               r35.0<1>:ud   r34.2<1;1,0>:ud                        {A@1}
-(W)     sel (2|M0)  (ge)f0.0     r36.0<1>:f    r34.0<1;1,0>:f    r35.0<1;1,0>:f       {A@1}
+// r10 and r11 are in one bank, as are r12 and r13: pair them across. The last value taken stays r13's.
+(W)     sel (8|M0)  (ge)f0.0     r30.0<1>:f    (abs)r10.0<1;1,0>:f  (abs)r12.0<1;1,0>:f
+(W)     sel (8|M0)  (ge)f0.0     r29.0<1>:f    (abs)r11.0<1;1,0>:f  (abs)r13.0<1;1,0>:f
+(W)     sel (8|M0)  (ge)f0.0     r32.0<1>:f    r30.0<1;1,0>:f    r29.0<1;1,0>:f       {A@1}
+(W)     mov (4|M0)               r31.0<1>:ud   r32.4<1;1,0>:ud                        {A@1}
+(W)     sel (4|M0)  (ge)f0.0     r34.0<1>:f    r32.0<1;1,0>:f    r31.0<1;1,0>:f       {A@1}
+(W)     mov (2|M0)               r33.0<1>:ud   r34.2<1;1,0>:ud                        {A@1}
+(W)     sel (2|M0)  (ge)f0.0     r36.0<1>:f    r34.0<1;1,0>:f    r33.0<1;1,0>:f       {A@1}
 (W)     sel (1|M0)  (ge)f0.0     r37.0<1>:f    r36.0<0;1,0>:f    r36.1<0;1,0>:f       {A@1}
         sync.nop                             null                            {A@1}
 (W)     math.inv (1|M0)          r38.0<1>:f    r37.0<0;1,0>:f                         {$2}

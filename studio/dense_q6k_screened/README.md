@@ -79,3 +79,15 @@ Times with 3 / 519 kept rows.
 (`cluster64`: the first 64). `tests/*.yaml` are small: a row count that is no multiple of 8, few rows kept, all rows
 kept, and no pick. The reference writes `y` and the raised best, both exact. `best` also holds the screen's key at
 dword 3 for `rows8` and `rows8-fused`.
+
+## `bank-free` (2026-12-31): shipped, level
+
+The bank, wait, `bfn` and `hoist` findings of `asm-check` are gone, same bits:
+
+- One value of each colliding pair in the sum tree moved to a register that is free across the tree; each has one reader.
+- Two `and` of the pick mask are one `bfn`. The row stride and `lsz` words are computed before the loop over picked rows,
+  as nothing in it writes what they read.
+- The head of the block loop and the join behind it wait `A@1`, where only the jump gave the time.
+
+Level in all six bench cases (0.99-1.01x, the shipped copy moving as much). Left: `shared`, `lanes`, `pairs`, `atomics`,
+`cache`, and integer bank collisions.

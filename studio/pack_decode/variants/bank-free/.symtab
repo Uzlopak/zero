@@ -1,0 +1,4 @@
+Id, Name, Section, Value, Type, Visibility, Binding
+0, UNDEF, UNDEF, 0, 0, 0, 0
+1, _entry, .text.pack_decode, 0, 0, 0, 0
+2, pack_decode, .text.pack_decode, 0, 2, 0, 0

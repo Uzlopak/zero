@@ -1,0 +1,17 @@
+# 2 turns a row, 98 rows: the last group of 32 rows is partly filled, and the rows of y past 98 stay zero.
+name: dense_bf16_decode-k128
+reference: dense_bf16_decode
+elements: 98
+buffers:
+  x: {bytes: 512, fill: noise}
+  w: {bytes: 25088, fill: bf16}
+  y: {bytes: 520}
+stages:
+  - kernel: dense_bf16_decode
+    grid: [4, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 128, 98]
+    variants:
+      rows4: {grid: [2, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [4, 1, 1], group: [128, 1, 1]}
+outputs: [y]

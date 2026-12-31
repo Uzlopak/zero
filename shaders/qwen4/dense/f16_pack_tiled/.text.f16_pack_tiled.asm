@@ -48,9 +48,9 @@ L440:
         mov (8|M0)               r18.0<1>:ud   r15.0<1;1,0>:f                   {F@1}
 (W)     mov (1|M0)               r4.5<1>:f     r3.4<0;1,0>:ud                   {I@3}
         mov (8|M0)               r17.0<1>:f    r16.0<1;1,0>:ud                  {Compacted,I@2}
-        mov (8|M0)               r22.0<1>:f    r18.0<1;1,0>:ud                  {Compacted,I@1}
-        mad (8|M0)               acc0.0<1>:f   r14.0<1;0>:f      r22.0<1;0>:f      -r4.3<0>:f       {Compacted,F@1}
-        mad (8|M0)               acc1.0<1>:f   r17.0<1;0>:f      r22.0<1;0>:f      -r4.5<0>:f       {Compacted}
+        mov (8|M0)               r19.0<1>:f    r18.0<1;1,0>:ud                  {Compacted,I@1}
+        mad (8|M0)               acc0.0<1>:f   r14.0<1;0>:f      r19.0<1;0>:f      -r4.3<0>:f       {Compacted,F@1}
+        mad (8|M0)               acc1.0<1>:f   r17.0<1;0>:f      r19.0<1;0>:f      -r4.5<0>:f       {Compacted}
         add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   acc1.0<1;1,0>:f 
         mul (8|M0)               r23.0<1>:f    r3.5<0;1,0>:f     acc0.0<1;1,0>:f 
 (W)     xor (1|M0)               cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x30:uw              {A@1}

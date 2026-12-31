@@ -52,10 +52,7 @@ L0:
 (W)     mul (1|M0)               acc0.0<1>:d   r5.0<0;1,0>:d     r101.2<0;1,0>:uw {Compacted,I@3}
 (W)     mov (1|M0)               r101.2<1>:d   r1.0<0;1,0>:d                   
 (W)     mov (1|M0)               r107.1<1>:f   r1.1<0;1,0>:f                    {Compacted}
-(W)     mov (1|M0)               r101.3<1>:d   r1.2<0;1,0>:d                   
-(W)     mov (1|M0)               r101.4<1>:d   r1.3<0;1,0>:d                   
-(W)     mov (1|M0)               r101.5<1>:d   r1.4<0;1,0>:d                   
-(W)     mov (1|M0)               r101.6<1>:d   r1.5<0;1,0>:d                   
+(W)     mov (4|M0)               r101.3<1>:ud  r1.2<1;1,0>:ud
 (W)     mach (1|M0)              r108.0<1>:d   r5.0<0;1,0>:d     r101.1<0;1,0>:d  {Compacted}
 (W)     shl (1|M0)               r120.4<1>:ud  r120.0<0;1,0>:ud  4:w
 (W)     shl (1|M0)               r120.5<1>:ud  r120.1<0;1,0>:ud  4:w
@@ -76,9 +73,9 @@ L0:
 // Byte offsets and 64-bit addresses of this trip's eight loads (x4[q * 4 + 0..3], weight row 0 and row 1 panel q, the two scale dwords).
 L552:
         shl (16|M0)              r4.0<1>:d     r103.0<1;1,0>:d   2:w               {Compacted}
-        shl (16|M0)              r6.0<1>:d     r4.0<1;1,0>:d     4:w               {Compacted,I@1}
-        shr (16|M0)              r4.0<1>:ud    r4.0<1;1,0>:ud    28:w              
-        addc (8|M0)              r8.0<1>:ud    r6.0<1;1,0>:ud    r101.2<0;1,0>:ud {AccWrEn,Compacted,I@2}
+        shl (16|M0)              r6.0<1>:d     r4.0<1;1,0>:d     4:w               {Compacted,A@1}
+        shr (16|M0)              r4.0<1>:ud    r4.0<1;1,0>:ud    28:w
+        addc (8|M0)              r8.0<1>:ud    r6.0<1;1,0>:ud    r101.2<0;1,0>:ud {AccWrEn,Compacted,A@1}
         add (16|M0)              r19.0<1>:d    r107.0<0;1,0>:d   r116.0<1;1,0>:d
         add3 (8|M0)              r10.0<1>:ud   acc0.0<1;0>:ud    r4.0<1;0>:ud      r107.1<0>:ud     {A@1}
         addc (8|M8)              r9.0<1>:ud    r7.0<1;1,0>:ud    r101.2<0;1,0>:ud {AccWrEn}
@@ -113,9 +110,9 @@ L552:
         mov (8|M8)               r61.0<2>:d    r29.0<1;1,0>:d                  
         addc (8|M0)              r36.0<1>:ud   r101.5<0;1,0>:ud  r31.0<1;1,0>:ud  {AccWrEn,Compacted}
 // weights row 0: panel q, 16 bytes per lane (one uint4), contiguous across the 16 lanes
-        send.ugm (16|M0)         r67      r59     null:0  0x0            0x08803580           {A@2,$1} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r67      r59     null:0  0x0            0x08883580           {A@2,$1} // wr:4+0, rd:8; load.ugm.d32x4.a64
 // x4[q * 4 + 1] (activation float4 of word 1, same for both rows)
-        send.ugm (16|M0)         r90      r83     null:0  0x0            0x08803580           {$2} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r90      r83     null:0  0x0            0x08883580           {$2} // wr:4+0, rd:8; load.ugm.d32x4.a64
         shl (16|M0)              r38.0<1>:d    r33.0<1;1,0>:d    4:w               {Compacted}
         mov (8|M0)               r40.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
         addc (8|M8)              r37.0<1>:ud   r101.5<0;1,0>:ud  r32.0<1;1,0>:ud  {AccWrEn}
@@ -134,15 +131,15 @@ L552:
         mov (8|M0)               r63.0<2>:d    r42.0<1;1,0>:d                  
         mov (8|M8)               r65.0<2>:d    r43.0<1;1,0>:d                  
 // x4[q * 4 + 0]
-        send.ugm (16|M0)         r42      r3      null:0  0x0            0x08803580           {A@1,$3} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r42      r3      null:0  0x0            0x08883580           {A@1,$3} // wr:4+0, rd:8; load.ugm.d32x4.a64
         add (8|M0)               r50.1<2>:ud   r18.0<1;1,0>:ud   r10.0<1;1,0>:ud  {Compacted}
         add (8|M8)               r52.1<2>:ud   r21.0<1;1,0>:ud   r11.0<1;1,0>:ud  {Compacted}
         mov (8|M0)               r50.0<2>:d    r16.0<1;1,0>:d                  
         mov (8|M8)               r52.0<2>:d    r17.0<1;1,0>:d                  
 // weights row 1: panel q
-        send.ugm (16|M0)         r75      r63     null:0  0x0            0x08803580           {$4} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r75      r63     null:0  0x0            0x08883580           {$4} // wr:4+0, rd:8; load.ugm.d32x4.a64
 // x4[q * 4 + 2]
-        send.ugm (16|M0)         r54      r50     null:0  0x0            0x08803580           {A@1,$5} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r54      r50     null:0  0x0            0x08883580           {A@1,$5} // wr:4+0, rd:8; load.ugm.d32x4.a64
         sync.nop                             null                             {Compacted,$4.src}
         add (16|M0)              r62.0<1>:d    r120.3<0;1,0>:d   r118.0<1;1,0>:d  {$1.src}
         add (8|M0)               r83.1<2>:ud   r26.0<1;1,0>:ud   r10.0<1;1,0>:ud  {Compacted,$2.src}
@@ -152,7 +149,7 @@ L552:
         mov (8|M8)               r85.0<2>:d    r23.0<1;1,0>:d                  
         mov (8|M0)               r66.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
 // x4[q * 4 + 3]
-        send.ugm (16|M0)         r6       r83     null:0  0x0            0x08803580           {A@2,$6} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r6       r83     null:0  0x0            0x08883580           {A@2,$6} // wr:4+0, rd:8; load.ugm.d32x4.a64
         addc (8|M8)              r65.0<1>:ud   r101.5<0;1,0>:ud  r63.0<1;1,0>:ud  {AccWrEn}
         add (8|M0)               r14.1<2>:ud   r40.0<1;1,0>:ud   r101.6<0;1,0>:ud
         add (8|M8)               r16.1<2>:ud   r41.0<1;1,0>:ud   r101.6<0;1,0>:ud
@@ -161,13 +158,13 @@ L552:
         mov (8|M8)               r16.0<2>:d    r37.0<1;1,0>:d                  
         add (8|M0)               r21.1<2>:ud   r66.0<1;1,0>:ud   r101.6<0;1,0>:ud {I@7}
 // scale dword of row 0: the half pair of blocks (panel / 2) / 2
-        send.ugm (16|M0)         r25      r14     null:0  0x0            0x08200580           {A@2,$7} // wr:4+0, rd:2; load.ugm.d32.a64
+        send.ugm (16|M0)         r25      r14     null:0  0x0            0x08280580           {A@2,$7} // wr:4+0, rd:2; load.ugm.d32.a64
         add (8|M8)               r23.1<2>:ud   r87.0<1;1,0>:ud   r101.6<0;1,0>:ud
         mov (8|M0)               r21.0<2>:d    r64.0<1;1,0>:d                  
         mov (8|M8)               r23.0<2>:d    r65.0<1;1,0>:d                  
         asr (16|M0)              r29.0<1>:d    r69.0<1;1,0>:d    24:w               {Compacted,$1.dst}
 // scale dword of row 1
-        send.ugm (16|M0)         r27      r21     null:0  0x0            0x08200580           {A@2,$8} // wr:4+0, rd:2; load.ugm.d32.a64
+        send.ugm (16|M0)         r27      r21     null:0  0x0            0x08280580           {A@2,$8} // wr:4+0, rd:2; load.ugm.d32.a64
         shl (16|M0)              r31.0<1>:d    r69.0<1;1,0>:d    8:w               {Compacted}
         shl (16|M0)              r35.0<1>:d    r69.0<1;1,0>:d    16:w               {Compacted}
         mov (16|M0)              r37.0<1>:f    r29.0<1;1,0>:d                   {Compacted,I@3}
@@ -222,14 +219,14 @@ L552:
         mad (16|M0)              acc0.0<1>:f   acc0.0<1;0>:f     r10.0<1;0>:f      r36.0<1>:f       {F@2}
         shl (16|M0)              r18.0<1>:d    r77.0<1;1,0>:d    8:w               {Compacted,$4.dst}
         asr (16|M0)              r16.0<1>:d    r77.0<1;1,0>:d    24:w               {Compacted}
-        mov (16|M0)              r38.0<1>:uw   r25.0<2;1,0>:uw                  {$7.dst}
-        mov (16|M0)              r39.0<1>:uw   r25.1<2;1,0>:uw                 
+        mov (16|M0)              r109.0<1>:uw  r25.0<2;1,0>:uw                  {$7.dst}
+        mov (16|M0)              r111.0<1>:uw  r25.1<2;1,0>:uw
         shl (16|M0)              r20.0<1>:d    r77.0<1;1,0>:d    16:w               {Compacted}
         asr (16|M0)              r18.0<1>:d    r18.0<1;1,0>:d    24:w               {Compacted,I@5}
         mov (16|M0)              r24.0<1>:f    r16.0<1;1,0>:d                   {Compacted,A@3}
         and (16|M0)   (eq)f1.1   null<1>:d     r33.0<1;1,0>:d    2:w              
-        mov (16|M0)              r40.0<1>:uw   r27.0<2;1,0>:uw                  {$8.dst}
-        mov (16|M0)              r41.0<1>:uw   r27.1<2;1,0>:uw                 
+        mov (16|M0)              r121.0<1>:uw  r27.0<2;1,0>:uw                  {$8.dst}
+        mov (16|M0)              r123.0<1>:uw  r27.1<2;1,0>:uw
         shl (16|M0)              r98.0<1>:d    r73.0<1;1,0>:d    16:w               {Compacted}
         asr (16|M0)              r20.0<1>:d    r20.0<1;1,0>:d    24:w               {Compacted,I@6}
         mul (16|M0)              acc2.0<1>:f   r96.0<1;1,0>:f    r24.0<1;1,0>:f   {Compacted,F@1}
@@ -239,8 +236,8 @@ L552:
         mad (16|M0)              acc2.0<1>:f   acc2.0<1;0>:f     r94.0<1;0>:f      r28.0<1>:f       {F@2}
         mov (16|M0)              r52.0<1>:f    r77.0<4;1,0>:b                  
         shl (16|M0)              r36.0<1>:d    r75.0<1;1,0>:d    8:w               {Compacted}
-(f0.0)  sel (16|M0)              r64.0<1>:hf   r38.0<1;1,0>:hf   r39.0<1;1,0>:hf 
-(f1.1)  sel (16|M0)              r65.0<1>:hf   r40.0<1;1,0>:hf   r41.0<1;1,0>:hf 
+(f0.0)  sel (16|M0)              r64.0<1>:hf   r109.0<1;1,0>:hf  r111.0<1;1,0>:hf
+(f1.1)  sel (16|M0)              r65.0<1>:hf   r121.0<1;1,0>:hf  r123.0<1;1,0>:hf
         mov (16|M0)              r62.0<1>:f    r98.0<1;1,0>:d                   {Compacted,I@2}
         asr (16|M0)              r38.0<1>:d    r75.0<1;1,0>:d    24:w               {Compacted,F@3}
         mad (16|M0)              acc2.0<1>:f   acc2.0<1;0>:f     r92.0<1;0>:f      r34.0<1>:f      
@@ -302,18 +299,18 @@ L552:
 // After the loop: reduce each row's sum over the 16 lanes in Vulkan's subgroupAdd order ((a0+a1)+(a2+a3))+((a4+a5)+(a6+a7)) plus the same for lanes 8..15; lane 0 stores.
         sync.nop                             null                             {A@1}
 (W)     add (1|M0)               r2.2<1>:f     r112.0<0;1,0>:f   r112.1<0;1,0>:f
-(W)     add (1|M0)               r3.0<1>:f     r112.2<0;1,0>:f   r112.3<0;1,0>:f 
+(W)     add (1|M0)               r114.0<1>:f   r112.2<0;1,0>:f   r112.3<0;1,0>:f
 (W)     add (1|M0)               r5.0<1>:f     r112.4<0;1,0>:f   r112.5<0;1,0>:f
 (W)     add (1|M0)               r6.0<1>:f     r112.6<0;1,0>:f   r112.7<0;1,0>:f 
 (W)     add (1|M0)               r9.0<1>:f     r113.0<0;1,0>:f   r113.1<0;1,0>:f   {Compacted}
 (W)     add (1|M0)               r10.0<1>:f    r113.2<0;1,0>:f   r113.3<0;1,0>:f 
 (W)     add (1|M0)               r12.0<1>:f    r113.4<0;1,0>:f   r113.5<0;1,0>:f
-(W)     add (1|M0)               r13.0<1>:f    r113.6<0;1,0>:f   r113.7<0;1,0>:f 
+(W)     add (1|M0)               r122.0<1>:f   r113.6<0;1,0>:f   r113.7<0;1,0>:f
 (W)     shl (1|M0)               r17.0<1>:d    r101.0<0;1,0>:d   2:w               {Compacted}
-(W)     add (1|M0)               r4.0<1>:f     r2.2<0;1,0>:f     r3.0<0;1,0>:f    {Compacted,F@7}
+(W)     add (1|M0)               r4.0<1>:f     r2.2<0;1,0>:f     r114.0<0;1,0>:f  {Compacted,F@7}
 (W)     add (1|M0)               r7.0<1>:f     r5.0<0;1,0>:f     r6.0<0;1,0>:f    {Compacted,F@6}
 (W)     add (1|M0)               r11.0<1>:f    r9.0<0;1,0>:f     r10.0<0;1,0>:f   {Compacted,F@5}
-(W)     add (1|M0)               r14.0<1>:f    r12.0<0;1,0>:f    r13.0<0;1,0>:f   {Compacted,F@4}
+(W)     add (1|M0)               r14.0<1>:f    r12.0<0;1,0>:f    r122.0<0;1,0>:f  {Compacted,F@4}
 (W)     addc (1|M0)              r21.0<1>:ud   r17.0<0;1,0>:ud   r1.6<0;1,0>:ud   {AccWrEn,I@1}
 (W)     shr (1|M0)               r20.0<1>:ud   r101.0<0;1,0>:ud  30:w              
 (W)     add (1|M0)               r8.0<1>:f     r4.0<0;1,0>:f     r7.0<0;1,0>:f    {Compacted,F@3}
@@ -322,23 +319,24 @@ L552:
 (W)     mov (1|M0)               r24.0<2>:d    r21.0<0;1,0>:d                   {I@3}
 (W)     add (1|M0)               r16.0<1>:f    r8.0<0;1,0>:f     r15.0<0;1,0>:f   {Compacted,F@1}
 (W)     add3 (1|M0)              r24.1<2>:ud   r22.0<0;0>:ud     r20.0<0;0>:ud     r1.7<0>:ud       {I@2}
-// Store y[first].
-(W)     send.ugm (1|M0)          null     r24     r16:1   0x0            0x02008584           {A@1,$9} // wr:1+1, rd:0; store.ugm.d32x1t.a64
+// Store y[first] if first < n: a pair takes the goto at the top as one thread, so the store needs its own predicate.
+(W)     cmp (1|M0)    (lt)f0.1   null<1>:ud    r101.0<0;1,0>:ud  r2.1<0;1,0>:ud   {A@1}
+(W&f0.1) send.ugm (1|M0)         null     r24     r16:1   0x0            0x02008584           {A@1,$9} // wr:1+1, rd:0; store.ugm.d32x1t.a64
 (W)     or (1|M0)                r101.7<1>:d   r101.0<0;1,0>:d   1:w               {Compacted}
 (W)     cmp (1|M0)    (lt)f0.1   null<1>:ud    r101.7<0;1,0>:ud  r2.1<0;1,0>:ud   {I@1}
 (W)     add (1|M0)               r2.2<1>:f     r105.0<0;1,0>:f   r105.1<0;1,0>:f
-(W)     add (1|M0)               r3.0<1>:f     r105.2<0;1,0>:f   r105.3<0;1,0>:f 
+(W)     add (1|M0)               r114.0<1>:f   r105.2<0;1,0>:f   r105.3<0;1,0>:f
 (W)     add (1|M0)               r5.0<1>:f     r105.4<0;1,0>:f   r105.5<0;1,0>:f
 (W)     add (1|M0)               r6.0<1>:f     r105.6<0;1,0>:f   r105.7<0;1,0>:f 
 (W)     add (1|M0)               r9.0<1>:f     r106.0<0;1,0>:f   r106.1<0;1,0>:f   {Compacted}
 (W)     add (1|M0)               r10.0<1>:f    r106.2<0;1,0>:f   r106.3<0;1,0>:f 
 (W)     add (1|M0)               r12.0<1>:f    r106.4<0;1,0>:f   r106.5<0;1,0>:f
-(W)     add (1|M0)               r13.0<1>:f    r106.6<0;1,0>:f   r106.7<0;1,0>:f 
+(W)     add (1|M0)               r122.0<1>:f   r106.6<0;1,0>:f   r106.7<0;1,0>:f
 (W)     shl (1|M0)               r17.0<1>:d    r101.7<0;1,0>:d   2:w               {Compacted}
-(W)     add (1|M0)               r4.0<1>:f     r2.2<0;1,0>:f     r3.0<0;1,0>:f    {Compacted,F@7}
+(W)     add (1|M0)               r4.0<1>:f     r2.2<0;1,0>:f     r114.0<0;1,0>:f  {Compacted,F@7}
 (W)     add (1|M0)               r7.0<1>:f     r5.0<0;1,0>:f     r6.0<0;1,0>:f    {Compacted,F@6}
 (W)     add (1|M0)               r11.0<1>:f    r9.0<0;1,0>:f     r10.0<0;1,0>:f   {Compacted,F@5}
-(W)     add (1|M0)               r14.0<1>:f    r12.0<0;1,0>:f    r13.0<0;1,0>:f   {Compacted,F@4}
+(W)     add (1|M0)               r14.0<1>:f    r12.0<0;1,0>:f    r122.0<0;1,0>:f  {Compacted,F@4}
 (W)     addc (1|M0)              r21.0<1>:ud   r17.0<0;1,0>:ud   r1.6<0;1,0>:ud   {AccWrEn,I@1}
 (W)     shr (1|M0)               r20.0<1>:ud   r101.7<0;1,0>:ud  30:w              
 (W)     add (1|M0)               r8.0<1>:f     r4.0<0;1,0>:f     r7.0<0;1,0>:f    {Compacted,F@3}

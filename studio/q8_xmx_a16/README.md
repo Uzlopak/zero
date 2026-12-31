@@ -187,3 +187,15 @@ Left: `banks` (16, each a sum paired with a product), `shared` (both threads of 
 All of the day's changes against `HEAD` (this kernel with its recording, and the bank renames of
 `attn_full_prefill_nvfp4`, `gdn_conv_prefill`, `gdn_out_prefill` and `moe_router_batch`), four rounds in turns: pp1024
 1,031.2 to 1,035.9 t/s (+0.5 %), pp2048 1,041.1 to 1,042.3 (level). Single runs spread more than that difference.
+
+## `value-registers` and `cached` (2026-12-31): both shipped, `asm-check` findings
+
+Both exact on `studio/q8_xmx/tests/q8_xmx_a16*` and level on the plain list at the `a16-*` shapes, control copy alike.
+
+- `value-registers` (0.996-1.002x): the last of the four values of `r68`-`r75` and of `r92`-`r99` is converted into `r220` and `r221`.
+  In `r68` and `r99` it collided with its sum: the 16 `banks` findings of `scale-banks`, to 0. `--renamed`: 0 differ.
+- `cached` (0.996-1.003x): `.ca.ca` on the global loads and `.wt.wb` on the stores (`cache`, 1 to 0), and the loop's bound compared from
+  `r222`, out of `r2.1`'s bank (`banks` report, 1 to 0).
+
+Left: `shared` 8, two `pairs` warnings (the jumps take both threads of a pair), and two `stall` reports (93 clocks once a thread, 76 a loop
+turn: moving next-tile conversions between the `mad`s, not tried).

@@ -49,3 +49,12 @@ cd build && g++ -O2 -std=gnu++23 -fno-exceptions -march=native -ffp-contract=off
   libjinja_template_json_writer.a libsimdjson.a librapidyaml.a -ldl -lze_loader
 ./studio/q5_check ze ze [VARIANT_DIR ...]
 ```
+
+## `bank-free` (2026-12-31): shipped, level
+
+The bank collisions `asm-check` finds are gone, same bits: the scales and minima of the 12,288 rows are in `r176` and `r19` (they were in `r24` and `r25`,
+one bank; `r19` is odd, so no `mad` reads three even registers), the last row sums in `r79` and `r120`, two converted bytes in `r121` and `r122`,
+and the reduction's last term in `r29`. 1.000x on `m1`, as expected at the memory limit.
+
+Left: `shared` (both threads of a pair read all of x), `cache` (tried above), `lanes`, `latency` (the rate loop, which one group of 193 runs) and
+`stall` (not tried).

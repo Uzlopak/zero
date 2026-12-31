@@ -1,0 +1,17 @@
+# The engine's width (2048) with 4096 rows: the indexer projections of a decode step take 128 and 512.
+name: dense_bf16_decode-e4096
+reference: dense_bf16_decode
+elements: 4096
+buffers:
+  x: {bytes: 8192, fill: noise}
+  w: {bytes: 16777216, fill: bf16}
+  y: {bytes: 16384}
+stages:
+  - kernel: dense_bf16_decode
+    grid: [128, 1, 1]
+    group: [128, 1, 1]
+    args: [x, w, y, 2048, 4096]
+    variants:
+      rows4: {grid: [64, 1, 1], group: [128, 1, 1]}
+      grf256: {grid: [128, 1, 1], group: [128, 1, 1]}
+outputs: [y]
