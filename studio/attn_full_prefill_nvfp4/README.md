@@ -117,3 +117,10 @@ the key pass jumps past the loads (`LUnpacked`) and also does not jump to `LValu
 Left: three `latency` notes. The peaks and factors are read by the next instruction, the value rows behind a barrier are
 waited for only after it, and the first row of a chunk is asked for when its address is first known. `indirect` (the
 scores and sums are addressed through `a0`) and `tokens` (waits that hold on every route a thread can take) stay.
+
+## `one-scale-multiply` (2026-12-31): level, shipped for the arithmetic
+
+The unpacking's two FP16 multiplies (2^14, then the scale) made one, with the query and the weights times 2^8, as shipped in
+`attn_qsa_prefill_nvfp4` (1.02x there). Same words as the old pair (`check.cpp`: 0-255, 1,000-1,063, 1,900-2,027, 0-7, 512-1,535,
+300-347). Three rounds in turns with the shipped kernel and an unchanged copy, 30 times each: level from 8 to 1,024 tokens.
+Shipped: it runs 112 fewer instructions for every chunk of 64 keys a thread handles (about 0.4 %), too few to show in time. ctest 599/599.

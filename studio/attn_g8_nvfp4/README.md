@@ -84,3 +84,15 @@ an integer `mov` first, as the compiler does.
 
 It is 1.83x at 8 tokens, 2.0x at 16 and 1.66x at 24. In the engine `attn_qsa_prefill_nvfp4` takes pieces of 8 and 16 tokens
 and `attn_full_prefill_nvfp4` those from 32 on, so only a piece of 24 tokens early in a prompt would reach it.
+
+## `one-scale-multiply` (2026-12-31): shipped
+
+Every code was multiplied by 2^126 and then by its scale. Now the scales carry 2^100 (a changed constant, no instruction), the query
+2^26 (four multiplies a chunk of query rows, once a thread) and the value weights 2^26 (the four `mov`s that load them are the
+multiplies), so each FP32 product is the same and one multiply a code is left out: 30 of the 32 in the key loop (two keep a `mov`, as
+their target is the scale accumulator) and all 16 in the value loop. Nine waits were shortened by hand to their new distances
+(`asm-check`: no errors) and the merged multiplies lost their `{Compacted}` tags.
+
+Same bits as the shipped kernel on `tests/uneven`, `tests/token` and `bench/token-256`, `token8-1263`, `token-2048`, `first`,
+`chunk2`. Time against it, two rounds: 1.000-1.007x at one token (256 and 2,048 keys), 1.012-1.014x eight tokens at 1,263 keys,
+1.009-1.021x at 256 tokens. ctest 599/599. Not run: `zero bench`.

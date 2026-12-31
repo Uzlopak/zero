@@ -211,3 +211,16 @@ More than 8 tokens were not timed here, and `attn_merge` was not either; fewer r
 
 A prompt's tokens go to the kernel in slices of up to 256, so its gain there is about 2 %, not the 4-5 % of one token.
 The single rounds spread widely from 64 queries on, and there the bench mostly calls the two indistinguishable.
+
+## `one-scale-multiply` (2026-12-31): shipped
+
+As in `studio/attn_qsa_nvfp4`, the scales now carry 2^100, the query 2^26 and the value weights 2^26, so each FP32 product is
+the same and one multiply a code is left out: all 32 of the key loop, all 48 of the four value loops and the four of the two
+tails. The value loops load their weights straight from local memory, so there is no `mov` to turn into the multiply. It is
+done where the weights are made instead: one `mul` after `math.exp`, after the weight sum has taken the unscaled value. The
+query takes eight `(W) mul (16|M0)` for its four pieces. Waits were shortened by hand (`asm-check`: no errors, 111 warnings,
+as many as the shipped kernel).
+
+Same bits as the shipped kernel on all three `tests/` cases and both `bench/` cases. Time against it, two rounds: 1 query
+1.000-1.001x, 8 queries 1.011-1.014x (an unchanged copy: 1.000x). Not run: `zero bench`, which does not reach this kernel,
+and `qwen4_split_kv_bench`.

@@ -114,6 +114,12 @@ L1360:
         shl (8|M0)               r3.0<1>:d     acc0.0<1;1,0>:d   4:w
         mov (8|M0)               r11.0<1>:ud   r4.0<1;1,0>:uw                   {I@4}
         send.ugm (8|M0)          r7       r3      null:0  a0.0        0x22403500           {ExBSO,A@2,$6} // wr:1+0, rd:4; load.ugm.d32x4.a32.bss[a0.0]
+        sync.nop                             null                             {Compacted,$6.dst}
+// The stored query carries 2^26 and the key scales 2^100: scale * query needs no separate multiply by 2^126.
+        mul (8|M0)               r7.0<1>:f     r7.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r8.0<1>:f     r8.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    0x4C800000:f
         send.slm (8|M0)          null     r11     r7:4    0x0            0x02003504           {A@1,$6} // wr:1+4, rd:0; store.slm.d32x4.a32
 (~f0.1) goto (8|M0)                          L1904                  L1904
 L1520:
@@ -125,6 +131,11 @@ L1520:
         shl (8|M0)               r2.0<1>:d     acc0.0<1;1,0>:d   4:w
         sync.nop                             null                             {Compacted,$6.src}
         send.ugm (8|M0)          r7       r3      null:0  a0.0        0x22403500           {ExBSO,A@2,$7} // wr:1+0, rd:4; load.ugm.d32x4.a32.bss[a0.0]
+        sync.nop                             null                             {Compacted,$7.dst}
+        mul (8|M0)               r7.0<1>:f     r7.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r8.0<1>:f     r8.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    0x4C800000:f
         send.slm (8|M0)          null     r2      r7:4    0x0            0x02003504           {A@1,$7} // wr:1+4, rd:0; store.slm.d32x4.a32
 (~f0.0) goto (8|M0)                          L1904                  L1904
 L1664:
@@ -135,6 +146,11 @@ L1664:
         shl (8|M0)               r3.0<1>:d     acc2.0<1;1,0>:d   4:w
         shl (8|M0)               r2.0<1>:d     acc0.0<1;1,0>:d   4:w               {$7.src}
         send.ugm (8|M0)          r7       r3      null:0  a0.0        0x22403500           {ExBSO,A@2,$8} // wr:1+0, rd:4; load.ugm.d32x4.a32.bss[a0.0]
+        sync.nop                             null                             {Compacted,$8.dst}
+        mul (8|M0)               r7.0<1>:f     r7.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r8.0<1>:f     r8.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    0x4C800000:f
         send.slm (8|M0)          null     r2      r7:4    0x0            0x02003504           {A@1,$8} // wr:1+4, rd:0; store.slm.d32x4.a32
 (~f1.1) goto (8|M0)                          L1904                  L1904
 L1800:
@@ -144,7 +160,12 @@ L1800:
         shl (8|M0)               r2.0<1>:d     acc0.0<1;1,0>:d   4:w               {$8.src}
         shl (8|M0)               r3.0<1>:d     acc2.0<1;1,0>:d   4:w
         send.ugm (8|M0)          r7       r3      null:0  a0.0        0x22403500           {ExBSO,A@1,$9} // wr:1+0, rd:4; load.ugm.d32x4.a32.bss[a0.0]
-        send.slm (8|M0)          null     r2      r7:4    0x0            0x02003504           {$9} // wr:1+4, rd:0; store.slm.d32x4.a32
+        sync.nop                             null                             {Compacted,$9.dst}
+        mul (8|M0)               r7.0<1>:f     r7.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r8.0<1>:f     r8.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     0x4C800000:f
+        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    0x4C800000:f
+        send.slm (8|M0)          null     r2      r7:4    0x0            0x02003504           {A@1,$9} // wr:1+4, rd:0; store.slm.d32x4.a32
 L1904:
         join (8|M0)                          L2160
 L1920:
@@ -289,19 +310,19 @@ L2904:
         shr (8|M0)               r8.0<1>:ud    r10.0<1;1,0>:ud   r109.0<1;1,0>:d  {$7.src}
         and (8|M0)               acc2.0<1>:d   r17.0<1;1,0>:d    15:w               {Compacted,I@5}
         mov (8|M0)               r15.0<1>:d    r12.0<4;1,0>:ub                  {$7.dst}
-        add (8|M0)               r13.0<1>:d    r13.0<1;1,0>:d    1006632960:d               {I@6}
+        add (8|M0)               r13.0<1>:d    r13.0<1;1,0>:d    1845493760:d               {I@6}
         shr (8|M0)               r20.0<1>:ud   r3.0<1;1,0>:ud    r107.0<1;1,0>:d  {$8.dst}
         shl (8|M0)               r7.0<1>:d     acc0.0<1;1,0>:d   22:w
         shl (8|M0)               r16.0<1>:d    acc0.0<1;1,0>:d   28:w
         shr (8|M0)               r28.0<1>:ud   r10.0<1;1,0>:ud   r110.0<1;1,0>:d
         cmp (8|M0)    (gt)f1.1   null<1>:uw    r12.0<4;1,0>:ub   0x7:uw
         shr (8|M0)               r21.0<1>:ud   r3.0<1;1,0>:ud    r108.0<1;1,0>:d
-        mul (8|M0)               r14.0<1>:f    r14.0<1;1,0>:f    1.953125e-03:f               {Compacted,F@1}
+        mul (8|M0)               r14.0<1>:f    r14.0<1;1,0>:f    0x6D000000:f                 {F@1}
         and (8|M0)               r8.0<1>:d     r8.0<1;1,0>:d     15:w               {Compacted,I@7}
         shl (8|M0)               r30.0<1>:d    acc2.0<1;1,0>:d   22:w
         shl (8|M0)               r15.0<1>:d    r15.0<1;1,0>:d    20:w               {Compacted,I@7}
         and (8|M0)               acc0.0<1>:d   r20.0<1;1,0>:d    15:w               {Compacted,I@7}
-        bfn.0xE0 (8|M0)          r29.0<1>:ud   r7.0<1;0>:ud      r16.0<1;0>:ud     r76.5<0>:ud      {I@7} // (s0|s1)&s2
+        bfn.0xE0 (8|M0)          r29.0<1>:ud   r7.0<1;0>:ud      r16.0<1;0>:ud   r76.5<0>:ud      {I@7} // (s0|s1)&s2
 (f1.0)  mov (8|M0)               r14.0<1>:f    r13.0<1;1,0>:f
         shl (8|M0)               r17.0<1>:d    acc2.0<1;1,0>:d   28:w
         add3 (8|M0)              r10.0<1>:d    r111.0<1;0>:d     r5.0<0;0>:d       1024:w
@@ -312,42 +333,38 @@ L2904:
         and (8|M0)               r21.0<1>:d    r21.0<1;1,0>:d    15:w               {Compacted,I@7}
         sync.nop                             null                             {Compacted,$9.src}
         shl (8|M0)               r18.0<1>:d    r8.0<1;1,0>:d     22:w               {Compacted,I@7}
-        add (8|M0)               r15.0<1>:d    r15.0<1;1,0>:d    1006632960:d               {I@7}
+        add (8|M0)               r15.0<1>:d    r15.0<1;1,0>:d    1845493760:d               {I@7}
         shl (8|M0)               r11.0<1>:d    acc0.0<1;1,0>:d   22:w
         cmp (8|M0)    (eq)f1.0   null<1>:w     r12.0<4;1,0>:b    127:w               {F@2}
         sync.nop                             null                             {Compacted,$10.src}
-        mul (8|M0)               r19.0<1>:f    r29.0<1;1,0>:f    8.507059e+37:f               {Compacted,I@7}
 (~f0.1) sel (8|M0)               r13.0<1>:f    r14.0<1;1,0>:f    qnan(0x3FFFFF):f
-        bfn.0xE0 (8|M0)          r16.0<1>:ud   r30.0<1;0>:ud     r17.0<1;0>:ud     r76.5<0>:ud      {I@7} // (s0|s1)&s2
+        bfn.0xE0 (8|M0)          r16.0<1>:ud   r30.0<1;0>:ud     r17.0<1;0>:ud   r76.5<0>:ud      {I@7} // (s0|s1)&s2
         shl (8|M0)               r8.0<1>:d     r8.0<1;1,0>:d     28:w               {Compacted}
         shl (8|M0)               r20.0<1>:d    acc0.0<1;1,0>:d   28:w
         send.slm (8|M0)          r70      r10     null:0  0x0            0x02403500           {$3} // wr:1+0, rd:4; load.slm.d32x4.a32
         send.slm (8|M0)          r66      r7      null:0  0x0            0x02403500           {A@7,$4} // wr:1+0, rd:4; load.slm.d32x4.a32
         shr (8|M0)               r24.0<1>:ud   r3.0<1;1,0>:ud    r110.0<1;1,0>:d  {$0.src}
-        mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     1.953125e-03:f               {Compacted,F@3}
+        mul (8|M0)               r9.0<1>:f     r9.0<1;1,0>:f     0x6D000000:f                 {F@3}
         and (8|M0)               r4.0<1>:d     r4.0<1;1,0>:d     15:w               {Compacted,I@7}
         sync.nop                             null                             {Compacted,$5.src}
         shl (8|M0)               r26.0<1>:d    r21.0<1;1,0>:d    22:w               {Compacted,I@7}
         shl (8|M0)               r14.0<1>:d    r28.0<1;1,0>:d    22:w               {Compacted,F@2}
         sync.nop                             null                             {Compacted,$13.src}
-        mul (8|M0)               r22.0<1>:f    r16.0<1;1,0>:f    8.507059e+37:f               {Compacted,I@7}
         bfn.0xE0 (8|M0)          r17.0<1>:ud   r18.0<1;0>:ud     r8.0<1;0>:ud      r76.5<0>:ud      {I@6} // (s0|s1)&s2
-        bfn.0xE0 (8|M0)          r12.0<1>:ud   r11.0<1;0>:ud     r20.0<1;0>:ud     r76.5<0>:ud      {I@6} // (s0|s1)&s2
+        bfn.0xE0 (8|M0)          r20.0<1>:ud   r11.0<1;0>:ud     r20.0<1;0>:ud    r76.5<0>:ud      {I@6} // (s0|s1)&s2
 (f1.1)  mov (8|M0)               r9.0<1>:f     r15.0<1;1,0>:f
         shl (8|M0)               r21.0<1>:d    r21.0<1;1,0>:d    28:w               {Compacted}
         shl (8|M0)               r28.0<1>:d    r28.0<1;1,0>:d    28:w               {Compacted}
-        mul (8|M0)               acc3.0<1>:f   r19.0<1;1,0>:f    r13.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               acc3.0<1>:f   r29.0<1;1,0>:f    r13.0<1;1,0>:f   {Compacted}
         and (8|M0)               r24.0<1>:d    r24.0<1;1,0>:d    15:w               {Compacted,I@7}
         sync.nop                             null                             {Compacted,$15.src}
         shl (8|M0)               r23.0<1>:d    r4.0<1;1,0>:d     22:w               {Compacted,I@7}
-        mul (8|M0)               acc0.0<1>:f   r22.0<1;1,0>:f    r13.0<1;1,0>:f   {Compacted,F@3}
+        mul (8|M0)               acc0.0<1>:f   r16.0<1;1,0>:f    r13.0<1;1,0>:f   {Compacted,F@3}
         sync.nop                             null                             {Compacted,$3.src}
-        mul (8|M0)               r10.0<1>:f    r17.0<1;1,0>:f    8.507059e+37:f               {Compacted,I@6}
-        mul (8|M0)               r20.0<1>:f    r12.0<1;1,0>:f    8.507059e+37:f               {Compacted,I@5}
-(~f1.0) sel (8|M0)               r3.0<1>:f     r9.0<1;1,0>:f     qnan(0x3FFFFF):f               {F@5}
-        bfn.0xE0 (8|M0)          r11.0<1>:ud   r26.0<1;0>:ud     r21.0<1;0>:ud     r76.5<0>:ud      {I@4} // (s0|s1)&s2
+(~f1.0) sel (8|M0)               r3.0<1>:f     r9.0<1;1,0>:f     qnan(0x3FFFFF):f               {F@3}
+        bfn.0xE0 (8|M0)          r11.0<1>:ud   r26.0<1;0>:ud     r21.0<1;0>:ud   r76.5<0>:ud      {I@4} // (s0|s1)&s2
         sync.nop                             null                             {Compacted,$4.src}
-        bfn.0xE0 (8|M0)          r7.0<1>:ud    r14.0<1;0>:ud     r28.0<1;0>:ud     r76.5<0>:ud      {I@4} // (s0|s1)&s2
+        bfn.0xE0 (8|M0)          r22.0<1>:ud   r14.0<1;0>:ud     r28.0<1;0>:ud    r76.5<0>:ud      {I@4} // (s0|s1)&s2
         mul (8|M0)               acc1.0<1>:f   acc3.0<1;1,0>:f   r37.0<1;1,0>:f   {Compacted,$9.dst}
         mul (8|M0)               r16.0<1>:f    acc3.0<1;1,0>:f   r41.0<1;1,0>:f   {Compacted,$10.dst}
         mul (8|M0)               r18.0<1>:f    acc3.0<1;1,0>:f   r45.0<1;1,0>:f   {Compacted,$13.dst}
@@ -361,10 +378,8 @@ L2904:
         mul (8|M0)               r21.0<1>:f    acc3.0<1;1,0>:f   r65.0<1;1,0>:f   {Compacted,I@3}
         shl (8|M0)               r30.0<1>:d    r24.0<1;1,0>:d    22:w               {Compacted}
         mul (8|M0)               acc3.0<1>:f   r20.0<1;1,0>:f    r3.0<1;1,0>:f    {Compacted,F@7}
-        mul (8|M0)               r14.0<1>:f    r11.0<1;1,0>:f    8.507059e+37:f               {Compacted,I@3}
-        mul (8|M0)               acc2.0<1>:f   r10.0<1;1,0>:f    r13.0<1;1,0>:f   {Compacted}
-        mul (8|M0)               r22.0<1>:f    r7.0<1;1,0>:f     8.507059e+37:f               {Compacted}
-        bfn.0xE0 (8|M0)          r12.0<1>:ud   r23.0<1;0>:ud     r4.0<1;0>:ud      r76.5<0>:ud      {I@2} // (s0|s1)&s2
+        mul (8|M0)               acc2.0<1>:f   r17.0<1;1,0>:f    r13.0<1;1,0>:f   {Compacted}
+        bfn.0xE0 (8|M0)          r20.0<1>:ud   r23.0<1;0>:ud     r4.0<1;0>:ud    r76.5<0>:ud      {A@2} // (s0|s1)&s2
         shl (8|M0)               r24.0<1>:d    r24.0<1;1,0>:d    28:w               {Compacted}
         mad (8|M0)               r26.0<1>:f    acc1.0<1;0>:f     acc0.0<1;0>:f     r36.0<1>:f
         mad (8|M0)               r31.0<1>:f    r16.0<1;0>:f      acc0.0<1;0>:f     r40.0<1>:f       {Compacted}
@@ -375,9 +390,8 @@ L2904:
         mad (8|M0)               r75.0<1>:f    r19.0<1;0>:f      acc0.0<1;0>:f     r60.0<1>:f       {Compacted}
         mad (8|M0)               r4.0<1>:f     r21.0<1;0>:f      acc0.0<1;0>:f     r64.0<1>:f       {Compacted,I@2}
         mul (8|M0)               r7.0<1>:f     acc3.0<1;1,0>:f   r69.0<1;1,0>:f   {Compacted,$4.dst}
-        mul (8|M0)               acc0.0<1>:f   r14.0<1;1,0>:f    r3.0<1;1,0>:f    {Compacted}
-        mul (8|M0)               r20.0<1>:f    r12.0<1;1,0>:f    8.507059e+37:f               {Compacted}
-        bfn.0xE0 (8|M0)          r11.0<1>:ud   r30.0<1;0>:ud     r24.0<1;0>:ud     r76.5<0>:ud      {I@1} // (s0|s1)&s2
+        mul (8|M0)               acc0.0<1>:f   r11.0<1;1,0>:f    r3.0<1;1,0>:f    {Compacted}
+        bfn.0xE0 (8|M0)          r14.0<1>:ud   r30.0<1;0>:ud     r24.0<1;0>:ud    r76.5<0>:ud      {I@1} // (s0|s1)&s2
         mul (8|M0)               r8.0<1>:f     acc3.0<1;1,0>:f   r73.0<1;1,0>:f   {Compacted,$3.dst}
         mul (8|M0)               acc1.0<1>:f   r22.0<1;1,0>:f    r13.0<1;1,0>:f   {Compacted}
         mad (8|M0)               r10.0<1>:f    r26.0<1;0>:f      acc2.0<1;0>:f     r35.0<1>:f       {Compacted}
@@ -389,12 +403,11 @@ L2904:
         mad (8|M0)               r19.0<1>:f    r75.0<1;0>:f      acc2.0<1;0>:f     r59.0<1>:f       {Compacted}
         mad (8|M0)               r12.0<1>:f    r4.0<1;0>:f       acc2.0<1;0>:f     r63.0<1>:f       {Compacted}
         mul (8|M0)               acc2.0<1>:f   r20.0<1;1,0>:f    r3.0<1;1,0>:f    {Compacted,F@7}
-        mul (8|M0)               r14.0<1>:f    r11.0<1;1,0>:f    8.507059e+37:f               {Compacted,I@1}
         mad (8|M0)               r24.0<1>:f    r7.0<1;0>:f       acc0.0<1;0>:f     r68.0<1>:f       {Compacted}
         mad (8|M0)               r13.0<1>:f    r8.0<1;0>:f       acc0.0<1;0>:f     r72.0<1>:f       {Compacted}
         mad (8|M0)               r22.0<1>:f    r10.0<1;0>:f      acc1.0<1;0>:f     r34.0<1>:f       {Compacted}
         mad (8|M0)               r26.0<1>:f    r9.0<1;0>:f       acc1.0<1;0>:f     r38.0<1>:f       {Compacted}
-        mad (8|M0)               r30.0<1>:f    r18.0<1;0>:f      acc1.0<1;0>:f     r42.0<1>:f       {Compacted}
+        mad (8|M0)               r30.0<1>:f    r18.0<1;0>:f      acc1.0<1;0>:f     r42.0<1>:f       {Compacted,F@6}
         mad (8|M0)               r31.0<1>:f    r25.0<1;0>:f      acc1.0<1;0>:f     r46.0<1>:f       {Compacted}
         mad (8|M0)               r32.0<1>:f    r29.0<1;0>:f      acc1.0<1;0>:f     r50.0<1>:f       {Compacted}
         mad (8|M0)               r15.0<1>:f    r27.0<1;0>:f      acc1.0<1;0>:f     r54.0<1>:f       {Compacted}
@@ -668,8 +681,10 @@ L7640:
         mul (8|M0)               r3.0<1>:f     acc0.0<1;1,0>:f   1.442695e+00:f
         math.exp (8|M0)          r4.0<1>:f     r3.0<1;1,0>:f                    {@1,$4}
         sync.nop                             null                             {Compacted,$4.dst}
-        send.slm (8|M0)          null     r2      r4:1    0x0            0x02000504           {$14} // wr:1+1, rd:0; store.slm.d32.a32
         add (8|M0)               r7.0<1>:f     r7.0<1;1,0>:f     r4.0<1;1,0>:f    {Compacted}
+// The stored weight carries 2^26 and the value scales 2^100: value * scale needs no separate multiply by 2^126.
+        mul (8|M0)               r4.0<1>:f     r4.0<1;1,0>:f     0x4C800000:f
+        send.slm (8|M0)          null     r2      r4:1    0x0            0x02000504           {A@1,$14} // wr:1+1, rd:0; store.slm.d32.a32
 (~f1.0) goto (8|M0)                          L7856                  L7856
 L7824:
         mov (8|M0)               r125.0<1>:d   r127.0<1;1,0>:d
@@ -801,8 +816,8 @@ L8472:
         cmp (8|M0)    (gt)f1.1   null<1>:uw    r10.0<4;1,0>:ub   0x7:uw
         shl (8|M0)               r30.0<1>:d    r30.0<1;1,0>:d    20:w               {Compacted,I@2}
         mov (8|M0)               r20.0<1>:f    r10.0<4;1,0>:ub                  {Compacted,$8.src}
-        add (8|M0)               r30.0<1>:d    r30.0<1;1,0>:d    1006632960:d               {I@1}
-        mul (8|M0)               r20.0<1>:f    r20.0<1;1,0>:f    1.953125e-03:f               {Compacted,F@1}
+        add (8|M0)               r30.0<1>:d    r30.0<1;1,0>:d    1845493760:d               {I@1}
+        mul (8|M0)               r20.0<1>:f    r20.0<1;1,0>:f    0x6D000000:f                 {F@1}
 (f1.1)  mov (8|M0)               r20.0<1>:f    r30.0<1;1,0>:f                   {I@1}
         sync.nop                             null                             {Compacted,$2.dst}
         cmp (8|M0)    (eq)f1.1   null<1>:w     r15.0<4;1,0>:b    127:w               {F@1}
@@ -817,10 +832,10 @@ L8472:
         mov (8|M0)               r13.0<1>:f    r15.0<4;1,0>:ub                  {Compacted,$10.src}
         mov (8|M0)               r29.0<1>:d    r9.0<4;1,0>:ub                   {$0.dst}
         mov (8|M0)               r25.0<1>:d    r14.0<4;1,0>:ub                  {$4.dst}
-        add (8|M0)               r22.0<1>:d    r22.0<1;1,0>:d    1006632960:d               {I@4}
+        add (8|M0)               r22.0<1>:d    r22.0<1;1,0>:d    1845493760:d               {I@4}
 (W)     mov (1|M0)               r6.11<1>:uw   f1.1<0;1,0>:uw
         mov (8|M0)               r14.0<1>:d    r8.0<4;1,0>:ub
-        mul (8|M0)               r13.0<1>:f    r13.0<1;1,0>:f    1.953125e-03:f               {Compacted,F@1}
+        mul (8|M0)               r13.0<1>:f    r13.0<1;1,0>:f    0x6D000000:f                 {F@1}
         shl (8|M0)               r31.0<1>:d    r29.0<1;1,0>:d    22:w               {Compacted,I@5}
         shl (8|M0)               r17.0<1>:d    r29.0<1;1,0>:d    28:w               {Compacted,$15.src}
         shl (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    20:w               {Compacted,I@3}
@@ -829,11 +844,11 @@ L8472:
 (f1.0)  mov (8|M0)               r13.0<1>:f    qnan(0x3FFFFF):f
 (W)     mov (1|M0)               f1.0<1>:uw    r6.11<0;1,0>:uw                  {F@1}
         mov (8|M0)               r10.0<1>:f    r8.0<4;1,0>:ub                   {Compacted}
-        add (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    1006632960:d               {I@3}
+        add (8|M0)               r14.0<1>:d    r14.0<1;1,0>:d    1845493760:d               {I@3}
         sync.nop                             null                             {Compacted,$1.src}
         shl (8|M0)               r23.0<1>:d    r29.0<1;1,0>:d    22:w               {Compacted,I@3}
         shl (8|M0)               r29.0<1>:d    r29.0<1;1,0>:d    28:w               {Compacted}
-        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    1.953125e-03:f               {Compacted,F@1}
+        mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    0x6D000000:f                 {F@1}
         bfn.0xE0 (8|M0)          r33.0<1>:ud   r23.0<1;0>:ud     r29.0<1;0>:ud     r76.5<0>:ud      {I@1} // (s0|s1)&s2
 (f1.0)  mov (8|M0)               r10.0<1>:f    r14.0<1;1,0>:f
         mov (8|M0)               r23.0<1>:d    r12.0<4;1,0>:ub                  {$14.dst}
@@ -843,14 +858,14 @@ L8472:
         shl (8|M0)               r23.0<1>:d    r23.0<1;1,0>:d    20:w               {Compacted,I@4}
         shl (8|M0)               r34.0<1>:d    r25.0<1;1,0>:d    22:w               {Compacted}
         shl (8|M0)               r9.0<1>:d     r25.0<1;1,0>:d    28:w               {Compacted}
-        mul (8|M0)               acc0.0<1>:f   r32.0<1;1,0>:f    8.507059e+37:f               {Compacted,I@4}
+        mul (8|M0)               acc0.0<1>:f   r32.0<1;1,0>:f    r20.0<1;1,0>:f   {Compacted,I@4}
 (W)     mov (1|M0)               r6.10<1>:uw   f1.0<0;1,0>:uw                   {Compacted}
-        add (8|M0)               r23.0<1>:d    r23.0<1;1,0>:d    1006632960:d               {I@4}
+        add (8|M0)               r23.0<1>:d    r23.0<1;1,0>:d    1845493760:d               {I@4}
         shr (8|M0)               r25.0<1>:ud   r25.0<1;1,0>:ud   4:w
         mov (8|M0)               r32.0<1>:f    r12.0<4;1,0>:ub                  {Compacted}
         cmp (8|M0)    (gt)f1.0   null<1>:uw    r4.0<4;1,0>:ub    0x7:uw              {$5.dst}
         shl (8|M0)               r35.0<1>:d    r25.0<1;1,0>:d    22:w               {Compacted,I@2}
-        mul (8|M0)               r32.0<1>:f    r32.0<1;1,0>:f    1.953125e-03:f               {Compacted,F@1}
+        mul (8|M0)               r32.0<1>:f    r32.0<1;1,0>:f    0x6D000000:f                 {F@1}
         shl (8|M0)               r25.0<1>:d    r25.0<1;1,0>:d    28:w               {Compacted}
 (f1.1)  mov (8|M0)               r32.0<1>:f    r23.0<1;1,0>:f
 (W)     mov (1|M0)               f1.1<1>:uw    r6.10<0;1,0>:uw                  {F@1}
@@ -870,24 +885,24 @@ L8472:
 (W)     shl (1|M0)               r3.2<1>:d     r2.1<0;1,0>:d     5:w
         cmp (8|M0)    (eq)f0.1   null<1>:w     r8.0<4;1,0>:b     127:w
         bfn.0xE0 (8|M0)          r31.0<1>:ud   r34.0<1;0>:ud     r9.0<1;0>:ud      r76.5<0>:ud      // (s0|s1)&s2
-        add (8|M0)               r25.0<1>:d    r25.0<1;1,0>:d    1006632960:d               {I@7}
+        add (8|M0)               r25.0<1>:d    r25.0<1;1,0>:d    1845493760:d               {I@7}
         shl (8|M0)               r38.0<1>:d    r21.0<1;1,0>:d    22:w               {Compacted,I@7}
         mov (8|M0)               r9.0<1>:d     r16.0<4;1,0>:ub                  {$12.dst}
         shl (8|M0)               r21.0<1>:d    r21.0<1;1,0>:d    28:w               {Compacted}
-        bfn.0xE0 (8|M0)          r16.0<1>:ud   r7.0<1;0>:ud      r44.0<1;0>:ud     r76.5<0>:ud      // (s0|s1)&s2
+        bfn.0xE0 (8|M0)          r51.0<1>:ud   r7.0<1;0>:ud      r44.0<1;0>:ud    r76.5<0>:ud      // (s0|s1)&s2
         mov (8|M0)               r7.0<1>:f     r4.0<4;1,0>:ub                   {Compacted,I@1}
 (W)     send.slm (1|M0)          r29      r3      null:0  0x0            0x0210C500           {$3} // wr:1+0, rd:1; load.slm.d32x8t.a32
 (W)     shl (1|M0)               r5.1<1>:d     r2.3<0;1,0>:d     5:w
         mov (8|M0)               r17.0<1>:d    r11.0<4;1,0>:ub                  {$7.dst}
 (W)     add (1|M0)               r5.0<1>:d     r3.2<0;1,0>:d     8192:w
-        bfn.0xE0 (8|M0)          r40.0<1>:ud   r38.0<1;0>:ud     r21.0<1;0>:ud     r76.5<0>:ud      // (s0|s1)&s2
-        mul (8|M0)               r7.0<1>:f     r7.0<1;1,0>:f     1.953125e-03:f               {Compacted,F@1}
+        bfn.0xE0 (8|M0)          r52.0<1>:ud   r38.0<1;0>:ud     r21.0<1;0>:ud    r76.5<0>:ud      // (s0|s1)&s2
+        mul (8|M0)               r7.0<1>:f     r7.0<1;1,0>:f     0x6D000000:f                 {F@1}
         mov (8|M0)               r21.0<1>:d    r19.0<4;1,0>:ub                  {$8.dst}
 (f1.1)  mov (8|M0)               r7.0<1>:f     r25.0<1;1,0>:f
         cmp (8|M0)    (eq)f1.1   null<1>:w     r19.0<4;1,0>:b    127:w               {F@1}
 (W)     shl (1|M0)               r2.1<1>:d     r3.1<0;1,0>:d     5:w               {Compacted}
 (f0.1)  mov (8|M0)               r10.0<1>:f    qnan(0x3FFFFF):f
-        mul (8|M0)               acc1.0<1>:f   r33.0<1;1,0>:f    8.507059e+37:f               {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r33.0<1;1,0>:f    r20.0<1;1,0>:f   {Compacted}
 (W)     send.slm (1|M0)          r33      r5      null:0  0x0            0x0210C500           {A@1,$2} // wr:1+0, rd:1; load.slm.d32x8t.a32
 (W)     add (1|M0)               r3.0<1>:d     r5.1<0;1,0>:d     8192:w               {$3.src}
         shl (8|M0)               r15.0<1>:d    r17.0<1;1,0>:d    22:w               {Compacted}
@@ -896,13 +911,10 @@ L8472:
         cmp (8|M0)    (gt)f0.1   null<1>:uw    r19.0<4;1,0>:ub   0x7:uw
 (W)     shl (1|M0)               r5.1<1>:d     r3.3<0;1,0>:d     5:w               {$2.src}
         shr (8|M0)               r17.0<1>:ud   r17.0<1;1,0>:ud   4:w
-        mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r20.0<1;1,0>:f   {Compacted}
-        mul (8|M0)               acc2.0<1>:f   r36.0<1;1,0>:f    8.507059e+37:f               {Compacted}
+        mul (8|M0)               acc2.0<1>:f   r36.0<1;1,0>:f    r13.0<1;1,0>:f   {Compacted}
 (W)     send.slm (1|M0)          r36      r3      null:0  0x0            0x0210C500           {A@1,$11} // wr:1+0, rd:1; load.slm.d32x8t.a32
-        mul (8|M0)               r51.0<1>:f    r16.0<1;1,0>:f    8.507059e+37:f               {Compacted}
-        mul (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   r20.0<1;1,0>:f   {Compacted}
 (W)     add (1|M0)               r5.0<1>:d     r2.1<0;1,0>:d     8192:w
-        add (8|M0)               r21.0<1>:d    r21.0<1;1,0>:d    1006632960:d               {I@5}
+        add (8|M0)               r21.0<1>:d    r21.0<1;1,0>:d    1845493760:d               {I@5}
 (W)     add (1|M0)               r23.0<1>:d    r5.1<0;1,0>:d     8192:w               {I@4}
         shl (8|M0)               r42.0<1>:d    r17.0<1;1,0>:d    22:w               {Compacted,I@4}
         mov (8|M0)               r16.0<1>:f    r19.0<4;1,0>:ub                  {Compacted}
@@ -910,12 +922,12 @@ L8472:
         shl (8|M0)               r17.0<1>:d    r17.0<1;1,0>:d    28:w               {Compacted}
         cmp (8|M0)    (gt)f1.1   null<1>:uw    r27.0<4;1,0>:ub   0x7:uw              {$1.dst}
         mov (8|M0)               r8.0<1>:d     r18.0<4;1,0>:ub                  {$15.dst}
-        mul (8|M0)               acc3.0<1>:f   r31.0<1;1,0>:f    8.507059e+37:f               {Compacted}
+        mul (8|M0)               acc3.0<1>:f   r31.0<1;1,0>:f    r13.0<1;1,0>:f   {Compacted}
         shl (8|M0)               r11.0<1>:d    r9.0<1;1,0>:d     22:w               {Compacted}
         shl (8|M0)               r20.0<1>:d    r9.0<1;1,0>:d     28:w               {Compacted,F@3}
         sync.nop                             null                             {Compacted,$11.src}
         mad (8|M0)               r3.0<1>:f     r43.0<1;0>:f      acc1.0<1;0>:f     r29.2<0>:f       {Compacted,$3.dst}
-        mul (8|M0)               r16.0<1>:f    r16.0<1;1,0>:f    1.953125e-03:f               {Compacted,F@3}
+        mul (8|M0)               r16.0<1>:f    r16.0<1;1,0>:f    0x6D000000:f                 {F@3}
         shr (8|M0)               r9.0<1>:ud    r9.0<1;1,0>:ud    4:w
         mad (8|M0)               r43.0<1>:f    r56.0<1;0>:f      acc0.0<1;0>:f     r29.4<0>:f       {Compacted}
 (f0.1)  mov (8|M0)               r16.0<1>:f    r21.0<1;1,0>:f                   {I@7}
@@ -923,19 +935,16 @@ L8472:
 (W)     send.slm (1|M0)          r17      r5      null:0  0x0            0x0210C500           {A@1,$0} // wr:1+0, rd:1; load.slm.d32x8t.a32
 (W)     mov (1|M0)               f0.1<1>:uw    r5.2<0;1,0>:uw                   {F@1}
 (W)     shl (1|M0)               r6.6<1>:d     r2.0<0;1,0>:d     5:w               {Compacted}
-        mul (8|M0)               r52.0<1>:f    r40.0<1;1,0>:f    8.507059e+37:f               {Compacted}
         bfn.0xE0 (8|M0)          r53.0<1>:ud   r15.0<1;0>:ud     r37.0<1;0>:ud     r76.5<0>:ud      // (s0|s1)&s2
         mad (8|M0)               r14.0<1>:f    r50.0<1;0>:f      acc0.0<1;0>:f     r29.0<0>:f       {Compacted}
         mad (8|M0)               r30.0<1>:f    r48.0<1;0>:f      acc0.0<1;0>:f     r29.1<0>:f       {Compacted}
         mad (8|M0)               r38.0<1>:f    r45.0<1;0>:f      acc0.0<1;0>:f     r29.2<0>:f       {Compacted}
         mad (8|M0)               r41.0<1>:f    r41.0<1;0>:f      acc0.0<1;0>:f     r29.3<0>:f       {Compacted}
-        mul (8|M0)               acc2.0<1>:f   acc2.0<1;1,0>:f   r13.0<1;1,0>:f   {Compacted}
         mad (8|M0)               r12.0<1>:f    r57.0<1;0>:f      acc1.0<1;0>:f     r29.3<0>:f       {Compacted}
         mad (8|M0)               r44.0<1>:f    r59.0<1;0>:f      acc1.0<1;0>:f     r29.4<0>:f       {Compacted}
         mad (8|M0)               r46.0<1>:f    r61.0<1;0>:f      acc1.0<1;0>:f     r29.5<0>:f       {Compacted}
         mad (8|M0)               r18.0<1>:f    r49.0<1;0>:f      acc1.0<1;0>:f     r29.0<0>:f       {Compacted}
         mad (8|M0)               r31.0<1>:f    r47.0<1;0>:f      acc1.0<1;0>:f     r29.1<0>:f       {Compacted}
-        mul (8|M0)               acc3.0<1>:f   acc3.0<1;1,0>:f   r13.0<1;1,0>:f   {Compacted}
         mad (8|M0)               r50.0<1>:f    r68.0<1;0>:f      acc1.0<1;0>:f     r29.7<0>:f       {Compacted}
         mad (8|M0)               r48.0<1>:f    r62.0<1;0>:f      acc1.0<1;0>:f     r29.6<0>:f       {Compacted}
         mad (8|M0)               r45.0<1>:f    r58.0<1;0>:f      acc0.0<1;0>:f     r29.5<0>:f       {Compacted}
@@ -968,19 +977,18 @@ L8472:
         mad (8|M0)               r60.0<1>:f    r44.0<1;0>:f      acc2.0<1;0>:f     r33.4<0>:f       {Compacted}
         mad (8|M0)               r4.0<1>:f     r45.0<1;0>:f      acc3.0<1;0>:f     r33.5<0>:f       {Compacted,I@7}
         mad (8|M0)               r26.0<1>:f    r3.0<1;0>:f       acc2.0<1;0>:f     r33.2<0>:f       {Compacted,I@4}
-        mul (8|M0)               r12.0<1>:f    r56.0<1;1,0>:f    8.507059e+37:f               {Compacted}
-        shl (8|M0)               r46.0<1>:d    r8.0<1;1,0>:d     22:w               {Compacted}
+        shl (8|M0)               r46.0<1>:d    r8.0<1;1,0>:d     22:w               {Compacted,F@7}
         mad (8|M0)               r18.0<1>:f    r48.0<1;0>:f      acc2.0<1;0>:f     r33.6<0>:f       {Compacted}
         mad (8|M0)               r31.0<1>:f    r50.0<1;0>:f      acc2.0<1;0>:f     r33.7<0>:f       {Compacted}
         mad (8|M0)               r30.0<1>:f    r49.0<1;0>:f      acc3.0<1;0>:f     r33.7<0>:f       {Compacted}
         mad (8|M0)               r14.0<1>:f    r47.0<1;0>:f      acc3.0<1;0>:f     r33.6<0>:f       {Compacted}
-        mul (8|M0)               acc2.0<1>:f   r53.0<1;1,0>:f    8.507059e+37:f               {Compacted}
+        mul (8|M0)               acc2.0<1>:f   r53.0<1;1,0>:f    r32.0<1;1,0>:f   {Compacted}
         shl (8|M0)               r8.0<1>:d     r8.0<1;1,0>:d     28:w               {Compacted}
 (f0.1)  mov (8|M0)               r16.0<1>:f    qnan(0x3FFFFF):f
         shl (8|M0)               r15.0<1>:d    r15.0<1;1,0>:d    20:w               {Compacted}
         shl (8|M0)               r10.0<1>:d    r29.0<1;1,0>:d    22:w               {Compacted}
         bfn.0xE0 (8|M0)          r38.0<1>:ud   r11.0<1;0>:ud     r20.0<1;0>:ud     r76.5<0>:ud      // (s0|s1)&s2
-        bfn.0xE0 (8|M0)          r41.0<1>:ud   r58.0<1;0>:ud     r9.0<1;0>:ud      r76.5<0>:ud      {I@7} // (s0|s1)&s2
+        bfn.0xE0 (8|M0)          r54.0<1>:ud   r58.0<1;0>:ud     r9.0<1;0>:ud    r76.5<0>:ud      {I@7} // (s0|s1)&s2
         shl (8|M0)               r33.0<1>:d    r29.0<1;1,0>:d    28:w               {Compacted,A@3}
 (W)     mov (1|M0)               f0.1<1>:uw    r5.3<0;1,0>:uw                   {F@1}
         mov (8|M0)               r9.0<1>:d     r24.0<4;1,0>:ub                  {$10.dst}
@@ -993,12 +1001,11 @@ L8472:
         mad (8|M0)               r44.0<1>:f    r37.0<1;0>:f      acc0.0<1;0>:f     r36.1<0>:f       {Compacted}
         mad (8|M0)               r45.0<1>:f    r39.0<1;0>:f      acc1.0<1;0>:f     r36.1<0>:f       {Compacted}
         mad (8|M0)               r51.0<1>:f    r4.0<1;0>:f       acc0.0<1;0>:f     r36.5<0>:f       {Compacted}
-        mul (8|M0)               acc3.0<1>:f   r12.0<1;1,0>:f    r32.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               acc3.0<1>:f   r56.0<1;1,0>:f    r32.0<1;1,0>:f   {Compacted}
         mad (8|M0)               r48.0<1>:f    r42.0<1;0>:f      acc0.0<1;0>:f     r36.3<0>:f       {Compacted}
         mad (8|M0)               r50.0<1>:f    r60.0<1;0>:f      acc1.0<1;0>:f     r36.4<0>:f       {Compacted}
         mad (8|M0)               r49.0<1>:f    r59.0<1;0>:f      acc0.0<1;0>:f     r36.4<0>:f       {Compacted}
         mad (8|M0)               r47.0<1>:f    r26.0<1;0>:f      acc1.0<1;0>:f     r36.2<0>:f       {Compacted}
-        mul (8|M0)               acc2.0<1>:f   acc2.0<1;1,0>:f   r32.0<1;1,0>:f   {Compacted}
         mad (8|M0)               r24.0<1>:f    r35.0<1;0>:f      acc1.0<1;0>:f     r36.0<0>:f       {Compacted,I@3}
         mad (8|M0)               r34.0<1>:f    r14.0<1;0>:f      acc0.0<1;0>:f     r36.6<0>:f       {Compacted}
         mad (8|M0)               r37.0<1>:f    r30.0<1;0>:f      acc0.0<1;0>:f     r36.7<0>:f       {Compacted}
@@ -1010,12 +1017,11 @@ L8472:
 (W)     add (1|M0)               r8.0<1>:d     r5.0<0;1,0>:d     8192:w
         cmp (8|M0)    (eq)f1.1   null<1>:w     r27.0<4;1,0>:b    127:w
 (f1.0)  mov (8|M0)               r7.0<1>:f     qnan(0x3FFFFF):f
-        add (8|M0)               r15.0<1>:d    r15.0<1;1,0>:d    1006632960:d
+        add (8|M0)               r15.0<1>:d    r15.0<1;1,0>:d    1845493760:d
         mov (8|M0)               r11.0<1>:f    r27.0<4;1,0>:ub                  {Compacted}
         mov (8|M0)               r20.0<1>:d    r28.0<4;1,0>:ub                  {$13.dst}
-        mul (8|M0)               r40.0<1>:f    r41.0<1;1,0>:f    8.507059e+37:f               {Compacted}
         shl (8|M0)               r12.0<1>:d    r9.0<1;1,0>:d     28:w               {Compacted}
-        mul (8|M0)               acc1.0<1>:f   r38.0<1;1,0>:f    8.507059e+37:f               {Compacted}
+        mul (8|M0)               acc1.0<1>:f   r38.0<1;1,0>:f    r7.0<1;1,0>:f    {Compacted,F@1}
         shl (8|M0)               r3.0<1>:d     r9.0<1;1,0>:d     22:w               {Compacted}
         shl (8|M0)               r14.0<1>:d    r29.0<1;1,0>:d    22:w               {Compacted,F@7}
         shr (8|M0)               r9.0<1>:ud    r9.0<1;1,0>:ud    4:w
@@ -1037,14 +1043,12 @@ L8472:
         mad (8|M0)               r45.0<1>:f    r39.0<1;0>:f      acc3.0<1;0>:f     r17.7<0>:f       {Compacted}
         mad (8|M0)               r24.0<1>:f    r35.0<1;0>:f      acc3.0<1;0>:f     r17.6<0>:f       {Compacted}
 (W)     send.slm (1|M0)          r17      r8      null:0  0x0            0x0210C500           {A@1,$10} // wr:1+0, rd:1; load.slm.d32x8t.a32
-        mul (8|M0)               acc3.0<1>:f   r4.0<1;1,0>:f     8.507059e+37:f               {Compacted}
-(W)     add (1|M0)               r4.0<1>:d     r6.5<0;1,0>:d     8192:w               {F@1}
+        mul (8|M0)               acc3.0<1>:f   r4.0<1;1,0>:f     r16.0<1;1,0>:f   {Compacted}
+(W)     add (1|M0)               r4.0<1>:d    r6.5<0;1,0>:d     8192:w               {F@1}
         cmp (8|M0)    (gt)f1.0   null<1>:uw    r28.0<4;1,0>:ub   0x7:uw
-        mul (8|M0)               r11.0<1>:f    r11.0<1;1,0>:f    1.953125e-03:f               {Compacted}
+        mul (8|M0)               r11.0<1>:f    r11.0<1;1,0>:f    0x6D000000:f
         shl (8|M0)               r20.0<1>:d    r20.0<1;1,0>:d    20:w               {Compacted,I@7}
-        mul (8|M0)               acc2.0<1>:f   r40.0<1;1,0>:f    r7.0<1;1,0>:f    {Compacted}
-        mul (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   r7.0<1;1,0>:f    {Compacted}
-        mul (8|M0)               r23.0<1>:f    r42.0<1;1,0>:f    8.507059e+37:f               {Compacted}
+        mul (8|M0)               acc2.0<1>:f   r54.0<1;1,0>:f    r7.0<1;1,0>:f    {Compacted}
         bfn.0xE0 (8|M0)          r47.0<1>:ud   r10.0<1;0>:ud     r33.0<1;0>:ud     r76.5<0>:ud      // (s0|s1)&s2
         bfn.0xE0 (8|M0)          r48.0<1>:ud   r14.0<1;0>:ud     r29.0<1;0>:ud     r76.5<0>:ud      {I@5} // (s0|s1)&s2
         shl (8|M0)               r34.0<1>:d    r9.0<1;1,0>:d     22:w               {Compacted}
@@ -1054,8 +1058,7 @@ L8472:
 (W)     send.slm (1|M0)          r40      r4      null:0  0x0            0x0210C500           {A@7,$3} // wr:1+0, rd:1; load.slm.d32x8t.a32
 (W)     add (1|M0)               r6.0<1>:d     r79.1<0;1,0>:d    8:w               {Compacted}
         mov (8|M0)               r18.0<1>:f    r28.0<4;1,0>:ub                  {Compacted}
-        mul (8|M0)               acc3.0<1>:f   acc3.0<1;1,0>:f   r16.0<1;1,0>:f   {Compacted}
-        add (8|M0)               r20.0<1>:d    r20.0<1;1,0>:d    1006632960:d               {I@7}
+        add (8|M0)               r20.0<1>:d    r20.0<1;1,0>:d    1845493760:d               {I@7}
         mad (8|M0)               r26.0<1>:f    r31.0<1;0>:f      acc2.0<1;0>:f     r25.1<0>:f       {Compacted,$4.dst}
         mad (8|M0)               r35.0<1>:f    r41.0<1;0>:f      acc2.0<1;0>:f     r25.3<0>:f       {Compacted}
         mad (8|M0)               r39.0<1>:f    r2.0<1;0>:f       acc2.0<1;0>:f     r25.4<0>:f       {Compacted}
@@ -1064,21 +1067,21 @@ L8472:
         mad (8|M0)               r8.0<1>:f     r27.0<1;0>:f      acc1.0<1;0>:f     r25.5<0>:f       {Compacted,$10.src}
         mad (8|M0)               r10.0<1>:f    r22.0<1;0>:f      acc2.0<1;0>:f     r25.0<0>:f       {Compacted,I@7}
         mad (8|M0)               r33.0<1>:f    r38.0<1;0>:f      acc1.0<1;0>:f     r25.3<0>:f       {Compacted}
-        mul (8|M0)               acc0.0<1>:f   r23.0<1;1,0>:f    r16.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               acc0.0<1>:f   r42.0<1;1,0>:f    r16.0<1;1,0>:f   {Compacted}
         mad (8|M0)               r14.0<1>:f    r30.0<1;0>:f      acc1.0<1;0>:f     r25.1<0>:f       {Compacted,I@6}
         mad (8|M0)               r29.0<1>:f    r36.0<1;0>:f      acc2.0<1;0>:f     r25.2<0>:f       {Compacted}
         mad (8|M0)               r15.0<1>:f    r32.0<1;0>:f      acc1.0<1;0>:f     r25.2<0>:f       {Compacted}
 (f1.1)  mov (8|M0)               r11.0<1>:f    qnan(0x3FFFFF):f
         mad (8|M0)               r28.0<1>:f    r53.0<1;0>:f      acc2.0<1;0>:f     r25.5<0>:f       {Compacted,I@3}
         mad (8|M0)               r31.0<1>:f    r45.0<1;0>:f      acc2.0<1;0>:f     r25.7<0>:f       {Compacted}
-        bfn.0xE0 (8|M0)          r2.0<1>:ud    r3.0<1;0>:ud      r12.0<1;0>:ud     r76.5<0>:ud      // (s0|s1)&s2
+        bfn.0xE0 (8|M0)          r55.0<1>:ud   r3.0<1;0>:ud      r12.0<1;0>:ud    r76.5<0>:ud      // (s0|s1)&s2
         mad (8|M0)               r21.0<1>:f    r43.0<1;0>:f      acc1.0<1;0>:f     r25.6<0>:f       {Compacted}
-        bfn.0xE0 (8|M0)          r27.0<1>:ud   r34.0<1;0>:ud     r9.0<1;0>:ud      r76.5<0>:ud      {F@7} // (s0|s1)&s2
+        bfn.0xE0 (8|M0)          r54.0<1>:ud   r34.0<1;0>:ud     r9.0<1;0>:ud    r76.5<0>:ud      {F@7} // (s0|s1)&s2
         mad (8|M0)               r22.0<1>:f    r24.0<1;0>:f      acc2.0<1;0>:f     r25.6<0>:f       {Compacted}
         mad (8|M0)               r30.0<1>:f    r44.0<1;0>:f      acc1.0<1;0>:f     r25.7<0>:f       {Compacted}
-        mul (8|M0)               acc2.0<1>:f   r48.0<1;1,0>:f    8.507059e+37:f               {Compacted}
-        mul (8|M0)               r32.0<1>:f    r47.0<1;1,0>:f    8.507059e+37:f               {Compacted}
-        mul (8|M0)               r18.0<1>:f    r18.0<1;1,0>:f    1.953125e-03:f               {Compacted}
+        mul (8|M0)               acc2.0<1>:f   r48.0<1;1,0>:f    r11.0<1;1,0>:f   {Compacted,F@6}
+        mul (8|M0)               acc1.0<1>:f   r47.0<1;1,0>:f    r11.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               r18.0<1>:f    r18.0<1;1,0>:f    0x6D000000:f
         mad (8|M0)               r16.0<1>:f    r26.0<1;0>:f      acc3.0<1;0>:f     r13.1<0>:f       {Compacted,$13.dst}
         mad (8|M0)               r41.0<1>:f    r33.0<1;0>:f      acc0.0<1;0>:f     r13.3<0>:f       {Compacted}
         mad (8|M0)               r23.0<1>:f    r14.0<1;0>:f      acc0.0<1;0>:f     r13.1<0>:f       {Compacted}
@@ -1090,13 +1093,9 @@ L8472:
         mad (8|M0)               r9.0<1>:f     r37.0<1;0>:f      acc0.0<1;0>:f     r13.4<0>:f       {Compacted,I@1}
         mad (8|M0)               r24.0<1>:f    r7.0<1;0>:f       acc0.0<1;0>:f     r13.0<0>:f       {Compacted}
         mad (8|M0)               r25.0<1>:f    r10.0<1;0>:f      acc3.0<1;0>:f     r13.0<0>:f       {Compacted}
-        mul (8|M0)               acc2.0<1>:f   acc2.0<1;1,0>:f   r11.0<1;1,0>:f   {Compacted}
 (f1.0)  mov (8|M0)               r18.0<1>:f    r20.0<1;1,0>:f
-        mul (8|M0)               acc1.0<1>:f   r32.0<1;1,0>:f    r11.0<1;1,0>:f   {Compacted}
         mad (8|M0)               r26.0<1>:f    r31.0<1;0>:f      acc3.0<1;0>:f     r13.7<0>:f       {Compacted}
         mad (8|M0)               r14.0<1>:f    r30.0<1;0>:f      acc0.0<1;0>:f     r13.7<0>:f       {Compacted}
-        mul (8|M0)               r29.0<1>:f    r27.0<1;1,0>:f    8.507059e+37:f               {Compacted}
-        mul (8|M0)               r15.0<1>:f    r2.0<1;1,0>:f     8.507059e+37:f               {Compacted}
         mad (8|M0)               r7.0<1>:f     r21.0<1;0>:f      acc0.0<1;0>:f     r13.6<0>:f       {Compacted}
         mad (8|M0)               r10.0<1>:f    r22.0<1;0>:f      acc3.0<1;0>:f     r13.6<0>:f       {Compacted}
         mad (8|M0)               r20.0<1>:f    r8.0<1;0>:f       acc0.0<1;0>:f     r13.5<0>:f       {Compacted}
@@ -1114,12 +1113,12 @@ L8472:
         mad (8|M0)               acc0.0<1>:f   r24.0<1;0>:f      acc1.0<1;0>:f     r17.0<0>:f       {Compacted}
         mad (8|M0)               r13.0<1>:f    r38.0<1;0>:f      acc2.0<1;0>:f     r17.2<0>:f       {Compacted}
         mad (8|M0)               r32.0<1>:f    r20.0<1;0>:f      acc1.0<1;0>:f     r17.5<0>:f       {Compacted}
-        mul (8|M0)               acc3.0<1>:f   r15.0<1;1,0>:f    r18.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               acc3.0<1>:f   r55.0<1;1,0>:f    r18.0<1;1,0>:f   {Compacted}
         mad (8|M0)               r25.0<1>:f    r10.0<1;0>:f      acc2.0<1;0>:f     r17.6<0>:f       {Compacted}
         mad (8|M0)               r23.0<1>:f    r14.0<1;0>:f      acc1.0<1;0>:f     r17.7<0>:f       {Compacted}
         mad (8|M0)               r16.0<1>:f    r26.0<1;0>:f      acc2.0<1;0>:f     r17.7<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   r7.0<1;0>:f       acc1.0<1;0>:f     r17.6<0>:f       {Compacted}
-        mul (8|M0)               acc2.0<1>:f   r29.0<1;1,0>:f    r18.0<1;1,0>:f   {Compacted}
+        mul (8|M0)               acc2.0<1>:f   r54.0<1;1,0>:f    r18.0<1;1,0>:f   {Compacted}
 (W)     mov (1|M0)               r77.2<1>:d    r79.1<0;1,0>:d
         mad (8|M0)               r50.0<1>:f    acc0.0<1;0>:f     acc3.0<1;0>:f     r40.0<0>:f       {$3.dst}
         mad (8|M0)               r48.0<1>:f    r21.0<1;0>:f      acc3.0<1;0>:f     r40.1<0>:f       {Compacted}
@@ -1215,16 +1214,14 @@ L13656:
 (W)     send.slm (1|M0)          r8       r3      null:0  0x0            0x0210C500           {$6} // wr:1+0, rd:1; load.slm.d32x8t.a32
         mov (8|M0)               r2.0<1>:f     r9.0<4;1,0>:ub                   {Compacted}
         bfn.0xE0 (8|M0)          r4.0<1>:ud    r11.0<1;0>:ud     r16.0<1;0>:ud     r76.5<0>:ud      // (s0|s1)&s2
-        add (8|M0)               r10.0<1>:d    r10.0<1;1,0>:d    1006632960:d               {I@4}
+        add (8|M0)               r10.0<1>:d    r10.0<1;1,0>:d    1845493760:d               {I@4}
         bfn.0xE0 (8|M0)          r7.0<1>:ud    r18.0<1;0>:ud     r12.0<1;0>:ud     r76.5<0>:ud      {I@3} // (s0|s1)&s2
-        mul (8|M0)               r2.0<1>:f     r2.0<1;1,0>:f     1.953125e-03:f               {Compacted,F@1}
-        mul (8|M0)               acc0.0<1>:f   r4.0<1;1,0>:f     8.507059e+37:f               {Compacted,I@3}
+        mul (8|M0)               r2.0<1>:f     r2.0<1;1,0>:f     0x6D000000:f                 {F@1}
 (f1.1)  mov (8|M0)               r2.0<1>:f     r10.0<1;1,0>:f                   {I@2}
-        mul (8|M0)               acc1.0<1>:f   r7.0<1;1,0>:f     8.507059e+37:f               {Compacted,I@1}
 (f1.0)  mov (8|M0)               r2.0<1>:f     qnan(0x3FFFFF):f
-(W)     cmp (8|M0)    (lt)f1.1   null<1>:ud    r77.2<0;1,0>:ud   r76.6<0;1,0>:ud  {F@3}
-        mul (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   r2.0<1;1,0>:f    {Compacted,F@1}
-        mul (8|M0)               acc1.0<1>:f   acc1.0<1;1,0>:f   r2.0<1;1,0>:f    {Compacted}
+(W)     cmp (8|M0)    (lt)f1.1   null<1>:ud    r77.2<0;1,0>:ud   r76.6<0;1,0>:ud  {F@2}
+        mul (8|M0)               acc0.0<1>:f   r4.0<1;1,0>:f     r2.0<1;1,0>:f    {Compacted,A@1}
+        mul (8|M0)               acc1.0<1>:f   r7.0<1;1,0>:f     r2.0<1;1,0>:f    {Compacted}
         mad (8|M0)               r88.0<1>:f    r88.0<1;0>:f      acc0.0<1;0>:f     r8.0<0>:f        {Compacted,$6.dst}
         mad (8|M0)               r90.0<1>:f    r90.0<1;0>:f      acc0.0<1;0>:f     r8.1<0>:f        {Compacted}
         mad (8|M0)               r92.0<1>:f    r92.0<1;0>:f      acc0.0<1;0>:f     r8.2<0>:f        {Compacted}

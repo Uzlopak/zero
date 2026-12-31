@@ -102,3 +102,22 @@ shared loads and both latency findings. **`--map` and `--renamed` do not see reg
 2026-12-30: the factors now load into `r192`/`r193`, which no `a0` range reaches, so `r172`/`r173` are clear too (shipped; `factors-bank-0/`).
 Every output word equals the old pair's in eight shapes (`check.cpp`), and three timed shapes are level with the kernel before it.
 Only `r228`/`r229` is left.
+
+## `one-scale-multiply` (2026-12-31): shipped
+
+The key loop multiplied every unpacked register twice in FP16: by 2^14, then by its scale. The 2^14 now goes into the scale when it
+is prepared (at most 448 * 2^6, so no overflow), which leaves one multiply a code, 16 instructions a key row fewer. The key values come
+out 2^8 too small, and each thread multiplies its query by 2^8 once: every FP32 product, and so every sum, is the same.
+
+Same words as the old pair (`check.cpp`: 2,048-2,303, 3,840-3,903, 7,936-7,943, 2,048-2,064, 600-631; its cache rows draw every code
+and every scale byte 0-126). ms against the kernel before, 30 rounds, three times in turns: 4.48 to 4.39 at 256 tokens (2,048 and 7,936,
+1.02x), 256 tokens at 600 2.16-2.39 to 2.04-2.05. 64 tokens 1.23 to 1.21 (runs spread to 1.48); 8 tokens level (ten runs each, beside an
+unchanged copy). ctest 599/599. Not run: `zero bench`.
+
+`one-scale-multiply-values` does the same in the value pass (weights times 2^8, 32 multiplies a chunk, for 8 fewer a turn of eight rows).
+Same words, level with `one-scale-multiply` in time (4.39 ms at 256 tokens; at 8 and 16 tokens within an unchanged copy's spread).
+Shipped for the arithmetic it saves, 32 instructions for every 64 keys a thread adds up, which counts when the GPU is throttled.
+
+Of the other NVFP4 attention kernels only `attn_full_prefill_nvfp4` unpacks this way (shipped there, level in time). `attn_g8*` and `attn_qsa*`
+multiply by 2^126 and then by the scale, in FP32. Merged since in the four text kernels and the two
+`vision_attn_*_rows8_nvfp4` (shipped, each in its own `studio/` folder).

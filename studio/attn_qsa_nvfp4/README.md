@@ -89,3 +89,15 @@ Never drop a token wait to time a copy.
 - The same code with 256 registers: 1.19 / 1.63 / 1.19 / 1.88. Loses.
 - Value sums without their dependency chain, and the value loop without its early exits: no change.
 - Value codes and scales read from local memory: 1.56 / 2.08 / 1.82. The value reads are the largest cost left.
+
+## `one-scale-multiply` (2026-12-31): shipped
+
+Every code was multiplied by 2^126 and then by its scale. As in `studio/attn_g8_nvfp4`, the scales now carry 2^100 (a changed
+constant), the query 2^26 (four multiplies a chunk of query rows) and the value weights 2^26 (the four `mov`s that load them are the
+multiplies), so each FP32 product is the same and one multiply a code is left out: all 32 of the key loop (eight pairs keep a `mov`,
+where the target was still being read or is the scale accumulator) and all 16 of the value loop. Eleven waits were shortened and one
+dropped by hand (`asm-check`: no errors, the shipped kernel's 26 warnings) and the merged multiplies lost their `{Compacted}` tags.
+
+Same bits as the shipped kernel on all four `tests/` cases and all 12 `bench/` cases. Time against it, two rounds: token-1 1.001x,
+token-4 1.017-1.020x, token-8 1.003-1.006x, dec1-300 1.001x, dec1-2048 1.012-1.016x, mtp8-2050 1.010-1.013x, cold-1 1.000x,
+cold-2048 0.999x (an unchanged copy: 0.998-1.002x). Not run: `zero bench`.
