@@ -1,6 +1,7 @@
 #include "asm_access.hpp"
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <span>
 
 namespace zero {
@@ -40,17 +41,34 @@ Status add_operand(const AsmOperand& operand, uint32_t lanes, bool destination, 
   return {};
 }
 
-// The bits of a flag `fR.S` that `lanes` lanes use.
-void add_flag(std::string_view flag, uint32_t lanes, std::vector<uint32_t>& bytes) {
+// The lane the flag bits start at: the `M16` of `(16|M16)`.
+uint32_t first_lane(std::string_view text) {
+  uint32_t lane=0;
+  if (const size_t at=text.find("|M");at!=std::string_view::npos)
+    static_cast<void>(std::from_chars(text.data()+at+2,text.data()+text.size(),lane));
+  return lane;
+}
+
+// `length` bytes of the flag `fR.S`, from the byte that holds lane `lane`: one bit a lane, to the end of fR at most.
+void add_flag(std::string_view flag, uint32_t lane, uint32_t length, std::vector<uint32_t>& bytes) {
   if (flag.size()<4) return;
-  add_range(bytes,kAsmFlag+uint32_t(flag[1]-'0')*4+uint32_t(flag[3]-'0')*2,lanes>16 ? 4 : 2);
+  const uint32_t from=uint32_t(flag[3]-'0')*2+lane/8;
+  if (from<4) add_range(bytes,kAsmFlag+uint32_t(flag[1]-'0')*4+from,std::min(length,4-from));
+}
+
+uint32_t flag_bytes(uint32_t lanes) { return std::max((lanes+7)/8,1u); }
+
+// A guard reads the bits of its lanes; with `.any` or `.all` it looks further, and takes the whole register.
+void add_guard(const AsmInstruction& in, std::vector<uint32_t>& bytes) {
+  const bool wide=in.predicate.find(".any")!=std::string_view::npos || in.predicate.find(".all")!=std::string_view::npos;
+  add_flag(in.predicate_flag,first_lane(in.text),wide ? 4 : flag_bytes(in.lanes),bytes);
 }
 
 // The flags a line names beside its operands, and the accumulator it uses without naming it.
 void add_implicit(const AsmInstruction& in, AsmAccess& access) {
-  add_flag(in.predicate_flag,in.lanes,access.guard);
+  add_guard(in,access.guard);
   // `sel` with a condition takes a minimum or maximum and leaves the flag alone.
-  if (in.base!="sel" && in.base!="csel") add_flag(in.flag,in.lanes,access.writes);
+  if (in.base!="sel" && in.base!="csel") add_flag(in.flag,first_lane(in.text),flag_bytes(in.lanes),access.writes);
   if (in.base=="mac" || in.base=="mach") add_range(access.reads,kAsmAccumulator,in.lanes*4);
   if (in.base=="mach" || in.base=="addc" || in.base=="subb" || in.has_tag("AccWrEn"))
     add_range(access.writes,kAsmAccumulator,in.lanes*4);
@@ -70,7 +88,7 @@ Result<AsmAccess> asm_access(const AsmInstruction& in) {
   access.opaque=!access.boundary && (in.base=="nop" || in.base=="sync" || in.base.starts_with("send") || in.base.starts_with("dpas"));
   // Of jumps, messages and dpas only the flag that guards them is followed.
   if (access.boundary || access.opaque) {
-    add_flag(in.predicate_flag,in.lanes,access.guard);
+    add_guard(in,access.guard);
     return access;
   }
   constexpr std::array<std::string_view,15> kTimed{"add","mul","mad","sel","cmp","and","or","xor","shl","shr","asr",

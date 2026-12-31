@@ -62,6 +62,13 @@ int main() {
   test_require(lines(compare+"(f1.0) mov (8|M0) r10.0<1>:ud r30.0<1;1,0>:ud\n"+store("r10")+kEnd).empty(),
       "a flag that guards a line");
 
+  test_require(lines("(W) cmp (16|M0) (ne)f1.0 null<1>:d r20.0<1;1,0>:d 8:w\n(W) cmp (16|M16) (ne)f1.0 null<1>:d r22.0<1;1,0>:d 8:w\n"
+      "(W&f1.0) mov (16|M0) r10.0<1>:ud r30.0<1;1,0>:ud\n(W&f1.0) mov (16|M16) r12.0<1>:ud r32.0<1;1,0>:ud\n"+
+      store("r10")+store("r12")+kEnd).empty(),"the two halves of a flag");
+
+  test_require(lines("mov (1|M0) f0.0<1>:uw 0xFF:uw\ncmp (2|M0) (eq)f0.0 null<1>:d r20.0<1;1,0>:d 8:w\n"
+      "(f0.0) mov (8|M0) r10.0<1>:ud r30.0<1;1,0>:ud\n"+store("r10")+kEnd).empty(),"a compare of two lanes leaves six bits");
+
   // An accumulator keeps its line, whatever becomes of the register.
   test_require(lines("addc (8|M0) r10.0<1>:ud r20.0<1;1,0>:ud r21.0<1;1,0>:ud {AccWrEn}\n"
       "mov (8|M0) r11.0<1>:ud acc0.0<1;1,0>:ud\n"+store("r11")+kEnd).empty(),"the carry is read");

@@ -42,7 +42,9 @@ Result<std::vector<Finding>> check_dead(const AsmProgram& program, const AsmInfo
     }
     for (const uint32_t slot:uses[i].writes) {
       writes[i].set(slot).set(kSlots+slot);
-      if (uses[i].predicated) continue;
+      // A compare of fewer than eight lanes leaves the other bits of its flag byte.
+      const bool part=slot>=kSlotFlag && slot<kSlotAcc && !program.code[i].flag.empty() && program.code[i].lanes<8;
+      if (uses[i].predicated || part) continue;
       kills[i].set(slot);                        // a line over the lanes that are on leaves the others as they were
       if (whole) kills[i].set(kSlots+slot);
     }

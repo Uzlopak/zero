@@ -32,6 +32,19 @@ int main() {
   }
   for (const std::string_view jump:{"jmpi L1","goto (8|M0) L1 L1","join (8|M0) L1","(f0.0) while (8|M0) L1","endif (8|M0) L1","illegal"})
     test_require(access(jump).boundary,jump);
+  // A flag has a bit a lane: lanes 8-15 take the second byte of fR.S, lanes 16-31 the next subregister.
+  const auto flags=[](const std::vector<uint32_t>& bytes) {
+    std::vector<uint32_t> out;
+    for (const uint32_t b:bytes) if (b>=kAsmFlag && b<kAsmFlag+16) out.push_back(b-kAsmFlag);
+    return out;
+  };
+  using Bytes=std::vector<uint32_t>;
+  test_require(flags(access("cmp (16|M0) (ne)f1.0 null<1>:ud r1.0<1;1,0>:ud r2.0<1;1,0>:ud").writes)==Bytes{4,5},"f1.0");
+  test_require(flags(access("cmp (16|M16) (ne)f1.0 null<1>:ud r1.0<1;1,0>:ud r2.0<1;1,0>:ud").writes)==Bytes{6,7},"its upper half");
+  test_require(flags(access("cmp (8|M0) (ne)f0.1 null<1>:ud r1.0<1;1,0>:ud r2.0<1;1,0>:ud").writes)==Bytes{2},"eight lanes, one byte");
+  test_require(flags(access("cmp (8|M8) (ne)f0.0 null<1>:ud r1.0<1;1,0>:ud r2.0<1;1,0>:ud").writes)==Bytes{1},"the next eight");
+  test_require(std::ranges::contains(flags(access("(W&f1.0) mov (16|M16) r1.0<1>:ud r2.0<1;1,0>:ud").guard),6u),
+      "the guard of the upper half");
   // The address register is a register too: a0.n is two bytes, and an indirect operand reads it.
   const auto move=access("mov (1|M0) a0.2<1>:ud r2.0<0;1,0>:ud");
   test_require(list(move.writes)=="a8 a9 a10 a11 " && move.sources.empty()==false,"a0 as a destination");
