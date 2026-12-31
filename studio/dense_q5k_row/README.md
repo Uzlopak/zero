@@ -100,3 +100,8 @@ Left: `cache` (cache settings tried above), `chain` (`dpas-alternated`, no diffe
 
 The two independent sums of each tile take turns (`dpas-alternated` again, on the current kernel; no sum is split). Every test and bench case
 exact. 32 rows 1.024-1.025x, 4,096 to 49,152 rows 0.999-1.003x, two rounds. The first try (2026-12-26) timed it at 1.00-1.02x.
+
+## A load beside its address (2026-12-31)
+
+`variants/load-beside-address` builds the address of two loads in `r92`, not in the registers they answer in: Intel's compiler never lets a `send` answer over its payload on this
+chip (`asm-check`, `forms`). Same bytes on every `bench/` and `tests/` case. `asm-check --renamed`: 0 differ. Shipped; not timed.

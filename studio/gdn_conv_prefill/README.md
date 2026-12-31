@@ -74,3 +74,8 @@ Left: `shared` (both threads of a pair load their head's K and Q; passing them o
 token), one `latency` (the gates are asked for at the top of the token that uses them), and the report notes on the
 state loads in the setup (`lanes`), the 32 KB token stride of the QKV projection (`stride`) and the history's 12 bytes a
 channel (`lines`), which are layouts other kernels read.
+
+## A load beside its address (2026-12-31)
+
+`variants/load-beside-address` builds the address of its first load in `r10`, not in the register the load answers in: Intel's compiler never lets a `send` answer over its payload on this
+chip (`asm-check`, `forms`). No studio case; checked by the engine test. `asm-check --renamed`: 0 differ. Shipped; not timed.

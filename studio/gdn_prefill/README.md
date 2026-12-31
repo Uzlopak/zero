@@ -112,3 +112,8 @@ Counters of the shipped kernel (before / after `store-uncached`):
 `asm-check --report` estimates up to 87 clocks of dependency waits a token. The variant spreads the softplus result's chain of eight dependent
 scalar instructions, `math.exp` included, one every six `mad`s of the dot product behind it: the estimate drops to 55, same bits, and it
 is slower, 0.974-0.989 at 1,024 tokens and 0.983-0.987 at 256 (`bench/`, plain list). Other threads fill those waits already.
+
+## A load beside its address (2026-12-31)
+
+`variants/load-beside-address` builds the address of its first load in `r10`, not in the register the load answers in: Intel's compiler never lets a `send` answer over its payload on this
+chip (`asm-check`, `forms`). Same bytes as the shipped kernel on every `bench/` and `tests/` case (`bench/1g` misses the reference before and after). `asm-check --renamed`: 0 differ. Shipped; not timed.

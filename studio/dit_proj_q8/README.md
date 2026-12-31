@@ -41,3 +41,8 @@ One wrong scale register in one `mul` of any of the three makes them fail.
 - Avoiding the collisions gained nothing measurable. `scales-apart` was slower than `bytes` in 8 of 8 processes for gate and up, by 0.7 %.
 - `scales-apart-early` is level with `bytes` within the noise. The clock moves a lot between processes: the same step took 42 or 61 ms.
 - Over three earlier processes `bytes` took 4 % less to 15 % more time than Q4_K, and less than Q5_K in every step both have.
+
+## A load beside its address (2026-12-31)
+
+`variants/load-beside-address` builds the eight addresses of its first load in another register than the one that load answers in: Intel's compiler never lets a `send` answer over its payload on this
+chip (`asm-check`, `forms`). No studio case; checked by the engine test. `asm-check --renamed`: 0 differ. Shipped; not timed.

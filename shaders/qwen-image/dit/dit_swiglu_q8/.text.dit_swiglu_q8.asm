@@ -68,11 +68,11 @@ L0:
 (W)     mov (1|M0) r110.1<1>:ud r110.0<0;1,0>:ud {A@1}
 (W)     cmp (1|M0) (lt)f0.0 null<1>:ud r8.0<0;1,0>:ud 2:uw {A@1}
 (W&f0.0) add (1|M0) r110.1<1>:ud r110.0<0;1,0>:ud 1024:uw {A@1}
-(W)     mov (8|M0) r8.0<1>:uw 0x33221100:uv {A@1}
-(W)     mul (8|M0) r8.0<1>:ud r8.0<1;1,0>:uw 1152:uw {A@1}
-(W)     add (4|M0) r8.0<2>:ud r8.0<2;1,0>:ud r110.0<0;1,0>:ud {A@1}
-(W)     add (4|M0) r8.1<2>:ud r8.1<2;1,0>:ud r110.1<0;1,0>:ud {A@1}
-(W)     send.ugm (8|M0) r8 r8 null:0 a0.0 0x22100500 {ExBSO,A@1,$10}
+(W)     mov (8|M0) r20.0<1>:uw 0x33221100:uv {A@1}
+(W)     mul (8|M0) r20.0<1>:ud r20.0<1;1,0>:uw 1152:uw {A@1}
+(W)     add (4|M0) r20.0<2>:ud r20.0<2;1,0>:ud r110.0<0;1,0>:ud {A@1}
+(W)     add (4|M0) r20.1<2>:ud r20.1<2;1,0>:ud r110.1<0;1,0>:ud {A@1}
+(W)     send.ugm (8|M0) r8 r20 null:0 a0.0 0x22100500 {ExBSO,A@1,$10}
         sync.nop null {$10.dst}
 (W)     add (2|M0) r110.0<1>:ud r110.0<1;1,0>:ud 4608:uw {A@1}
 // The loop writes r4..r109, so what outlives it waits in r110.

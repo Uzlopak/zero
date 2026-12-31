@@ -15,8 +15,8 @@ L0:
 (W)     add (1|M0)               r31.2<1>:ud  r31.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     send.dc0 (8|M0)          r2       r31    null:0  0x0            0x022843FD           {A@1,$0} // wr:1h+0, rd:2; oword aligned block read x4
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
-(W)     mov (2|M0) r4.0<1>:ud r2.6<1;1,0>:ud {$0.dst}
-(W)     send.ugm (1|M0) r4 r4 null:0 0x0 0x02109580 {A@1,$1}
+(W)     mov (2|M0) r10.0<1>:ud r2.6<1;1,0>:ud {$0.dst}
+(W)     send.ugm (1|M0) r4 r10 null:0 0x0 0x02109580 {A@1,$1}
 
 // The output byte offset is head*512 + (group_x*16 + subgroup)*32.
 // Each SIMD8 lane owns float4 words lane + {0,8,16,24} within a row.

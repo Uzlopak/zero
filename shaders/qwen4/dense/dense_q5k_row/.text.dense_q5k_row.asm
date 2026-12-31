@@ -56,13 +56,13 @@ L0:
         add (8|M0) r18.0<1>:ud r6.0<1;1,0>:ud 896:ud
         add (8|M0) r19.0<1>:ud r6.0<1;1,0>:ud 1152:ud
         sync.nop null {A@1}
-        mov (8|M0) r20.0<1>:uw 0x76543210:v {A@1}
+        mov (8|M0) r92.0<1>:uw 0x76543210:v {A@1}
         sync.nop null {A@1}
-        shl (8|M0) r20.0<1>:ud r20.0<1;1,0>:uw 4:w
+        shl (8|M0) r92.0<1>:ud r92.0<1;1,0>:uw 4:w
         sync.nop null {A@1}
-        add (8|M0) r20.0<1>:ud r6.0<1;1,0>:ud -r20.0<1;1,0>:ud
+        add (8|M0) r92.0<1>:ud r6.0<1;1,0>:ud -r92.0<1;1,0>:ud
         sync.nop null {A@1}
-        send.ugm (8|M0) r20 r20 null:0 a0.2 0x224A3500 {ExBSO,$0}
+        send.ugm (8|M0) r20 r92 null:0 a0.2 0x224A3500 {ExBSO,$0}
         send.ugm (8|M0) r24 r7 null:0 a0.2 0x228A4500 {ExBSO,$1}
         send.ugm (8|M0) r32 r16 null:0 a0.2 0x228A4500 {ExBSO,$2}
         send.ugm (8|M0) r40 r17 null:0 a0.2 0x228A4500 {ExBSO,$3}
@@ -1043,13 +1043,13 @@ LfinalPanels:
         add (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 128:ud
         add (8|M0) r78.0<1>:ud r6.0<1;1,0>:ud 1152:ud
         sync.nop null {A@1}
-        mov (8|M0) r20.0<1>:uw 0x76543210:v {A@1}
+        mov (8|M0) r92.0<1>:uw 0x76543210:v {A@1}
         sync.nop null {A@1}
-        shl (8|M0) r20.0<1>:ud r20.0<1;1,0>:uw 4:w
+        shl (8|M0) r92.0<1>:ud r92.0<1;1,0>:uw 4:w
         sync.nop null {A@1}
-        add (8|M0) r20.0<1>:ud r6.0<1;1,0>:ud -r20.0<1;1,0>:ud
+        add (8|M0) r92.0<1>:ud r6.0<1;1,0>:ud -r92.0<1;1,0>:ud
         sync.nop null {A@1}
-        send.ugm (8|M0) r20 r20 null:0 a0.2 0x224A3500 {ExBSO,$0}
+        send.ugm (8|M0) r20 r92 null:0 a0.2 0x224A3500 {ExBSO,$0}
         send.ugm (8|M0) r24 r7 null:0 a0.2 0x228A4500 {ExBSO,$1}
         send.ugm (8|M0) r56 r78 null:0 a0.2 0x228A4500 {ExBSO,$5}
         sync.allrd ($0,$1,$5)

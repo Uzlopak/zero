@@ -150,3 +150,8 @@ bench cases.
 
 The two independent sums of each tile take turns (`dpas-alternated` again, on the current kernel; no sum is split). Every test and bench case
 exact. 2 and 8 tokens at 32 rows 1.031-1.038x, 4,096 and 12,288 rows 1.001-1.003x, two rounds.
+
+## A load beside its address (2026-12-31)
+
+`variants/load-beside-address` builds the address of two loads in `r92`, not in the registers they answer in: Intel's compiler never lets a `send` answer over its payload on this
+chip (`asm-check`, `forms`). Same bytes on every `bench/` and `tests/` case. `asm-check --renamed`: 0 differ. Shipped; not timed.
