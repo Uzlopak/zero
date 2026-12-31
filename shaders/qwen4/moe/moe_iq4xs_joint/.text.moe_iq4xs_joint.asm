@@ -11,7 +11,6 @@
 LLean:
 (W)     mov (8|M0)               r96.0<1>:ud  0x0:ud
 (W)     and (1|M0)               r96.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud
-(W)     add (1|M0)               r96.2<1>:ud  r96.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     send.dc0 (8|M0)          r5       r96    null:0  0x0            0x022843FD           {A@1,$2} // wr:1h+0, rd:2; oword aligned block read x4
 (W)     mov (8|M0)               r2.0<1>:ud    r0.0<1;1,0>:ud
         sync.nop                             null                             {Compacted,$2.dst}

@@ -3,6 +3,5 @@ Section name, Section type
 .text.screen, 1
 .symtab, 2
 .note.intelgt.metrics, 7
-.rel.text.screen, 9
 .ze_info, 4278190097
 .note.intelgt.compat, 7

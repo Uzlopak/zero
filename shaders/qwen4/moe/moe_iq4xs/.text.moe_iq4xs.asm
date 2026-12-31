@@ -3,7 +3,6 @@ L0:
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
 (W)     and (1|M0)               r127.0<1>:uw  r0.4<0;1,0>:uw    0xFF:uw             
 (W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x20:ud              {I@2}
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     mad (1|M0)               r127.2<1>:ud  r127.2<0;0>:ud    r127.0<0;0>:uw    0x60:uw              {I@1}
 (W)     mov (8|M0)               r4.0<1>:ud    r1.0<1;1,0>:ud                  
 (W)     send.dc0 (8|M0)          r1       r127    null:0  0x0            0x022843FD           {A@1,$0} // wr:1h+0, rd:2; oword aligned block read x4
@@ -11,16 +10,16 @@ L0:
 (W)     send.dc0 (8|M0)          r3       r127    null:0  0x0            0x021842FD           {A@1,$1} // wr:1h+0, rd:1; oword aligned block read x2
         nop                    
         nop                    
+        nop
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                              {$1.src}
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     send.dc0 (8|M0)          r5       r127    null:0  0x0            0x021842FD           {A@1,$2} // wr:1h+0, rd:1; oword aligned block read x2
 (W)     mov (8|M0)               r89.0<1>:ud   r0.0<1;1,0>:ud                  
 (W)     mov (16|M0)              a0.0<1>:uw    0x0:uw                              {A@1}
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
-(W)     mov (1|M0)               r90.0<1>:d    r89.6<0;1,0>:d                   {I@4}
+(W)     mov (1|M0)               r90.0<1>:d    r89.6<0;1,0>:d                   {I@3}
 // Each native SIMD8 subgroup expands the 16 signed IQ4_XS entries once.
 // Local ID i writes the pairs for i and i+128 to adjacent FP32 words
 // at 2*i and 2*i+256. Consecutive lanes cover consecutive pairs.

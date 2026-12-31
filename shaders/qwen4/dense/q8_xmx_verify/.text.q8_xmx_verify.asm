@@ -21,12 +21,11 @@ L0:
 // y's pointer and live, waited for before the first dpas.
 (W)      mov (8|M0) r126.0<1>:ud 0x0:ud
 (W)      and (1|M0) r126.2<1>:ud r0.0<0;1,0>:ud 0xFFFFFFC0:ud
-(W)      add (1|M0) r126.2<1>:ud r126.2<0;1,0>:ud 0x0:ud {I@1}
 (W)      send.dc0 (8|M0) r124 r126 null:0 0x0 0x022843FD {A@1,$8}
 
         mov (8|M0) r7.0<1>:w 0x76543210:v
 // The eight rows share a tile: 128 bytes of weights and 16 bytes of scales a lane.
-(W)     mul (1|M0) r105.0<1>:ud r3.4<0;1,0>:ud r1.12<0;1,0>:uw {I@7}
+(W)     mul (1|M0) r105.0<1>:ud r3.4<0;1,0>:ud r1.12<0;1,0>:uw {I@6}
 // Below, the address chains take turns and the sums are zeroed between them. The fixed eight-token pack begins with
 // K bytes of FP32 scales (r8). Each 32-channel block has 256 signed high bytes followed by 256 unsigned lows (r10).
 // r190 takes each 64-bit carry out of acc0 before the next addc writes it.

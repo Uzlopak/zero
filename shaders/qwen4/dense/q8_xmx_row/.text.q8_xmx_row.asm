@@ -44,7 +44,6 @@ Lbase:
 // y's pointer, waited for at Lstore.
 (W)      mov (8|M0) r126.0<1>:ud 0x0:ud
 (W)      and (1|M0) r126.2<1>:ud r0.0<0;1,0>:ud 0xFFFFFFC0:ud
-(W)      add (1|M0) r126.2<1>:ud r126.2<0;1,0>:ud 0x0:ud {I@1}
 (W)      send.dc0 (8|M0) r124 r126 null:0 0x0 0x022843FD {A@1,$15}
 // Pipeline consecutive 256-channel panels. The last iteration skips
 // the speculative read, including for a single panel.
@@ -254,7 +253,6 @@ Dstart:
 (W&~f1.0) jmpi Dend
 (W)      mov (8|M0) r126.0<1>:ud 0x0:ud
 (W)      and (1|M0) r126.2<1>:ud r0.0<0;1,0>:ud 0xFFFFFFC0:ud
-(W)      add (1|M0) r126.2<1>:ud r126.2<0;1,0>:ud 0x0:ud {I@1}
 (W)      send.dc0 (8|M0) r124 r126 null:0 0x0 0x022843FD {A@1,$15}
         mov (8|M0) r7.0<1>:w 0x76543210:v
         mov (8|M0) r4.0<1>:f 0.0:f {Compacted}

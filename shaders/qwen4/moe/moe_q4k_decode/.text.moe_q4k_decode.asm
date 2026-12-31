@@ -5,7 +5,6 @@
 L0:
 (W)     mov (8|M0) r31.0<1>:ud 0x0:ud
 (W)     and (1|M0) r31.2<1>:ud r0.0<0;1,0>:ud 0xFFFFFFC0:ud
-(W)     add (1|M0) r31.2<1>:ud r31.2<0;1,0>:ud 0x0:ud {A@1}
 (W)     send.dc0 (8|M0) r2 r31 null:0 0x0 0x022843FD {A@1,$0}
 (W)     mov (8|M0) r127.0<1>:ud r0.0<1;1,0>:ud
 (W)     or (1|M0) cr0.0<1>:ud cr0.0<0;1,0>:ud 0x4C0:uw {A@1}

@@ -3,7 +3,6 @@ L0:
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
 (W)     and (1|M0)               r127.0<1>:uw  r0.4<0;1,0>:uw    0xFF:uw             
 (W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x20:ud              {I@2}
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     mad (1|M0)               r127.2<1>:ud  r127.2<0;0>:ud    r127.0<0;0>:uw    0x60:uw              {I@1}
 (W)     mov (8|M0)               r4.0<1>:ud    r1.0<1;1,0>:ud                  
 (W)     send.dc0 (8|M0)          r1       r127    null:0  0x0            0x022843FD           {A@1,$0} // wr:1h+0, rd:2; oword aligned block read x4
@@ -11,9 +10,9 @@ L0:
 (W)     send.dc0 (8|M0)          r3       r127    null:0  0x0            0x021842FD           {A@1,$1} // wr:1h+0, rd:1; oword aligned block read x2
         nop                    
         nop                    
+        nop
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                              {$1.src}
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     send.dc0 (8|M0)          r5       r127    null:0  0x0            0x021842FD           {A@1,$2} // wr:1h+0, rd:1; oword aligned block read x2
 (W)     mov (8|M0)               r111.0<1>:ud  r0.0<1;1,0>:ud                  
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
@@ -23,7 +22,7 @@ L0:
         mov (8|M0)               r112.0<1>:d   r1.0<1;1,0>:uw                  
 (~f0.0) goto (8|M0)                          L1104                  L1104                
 L352:
-(W)     mul (1|M0)               acc0.0<1>:ud  r111.6<0;1,0>:ud  0xA0:uw              {I@5}
+(W)     mul (1|M0)               acc0.0<1>:ud  r111.6<0;1,0>:ud  0xA0:uw              {I@4}
 (W)     shl (1|M0)               r5.5<1>:d     r5.0<0;1,0>:d     1:w               {Compacted,$2.dst}
 (W)     mach (1|M0)              r3.0<1>:ud    r111.6<0;1,0>:ud  0xA0:ud              {AccWrEn,$1.dst}
 (W)     shr (1|M0)               r6.0<1>:ud    r5.0<0;1,0>:ud    31:w              

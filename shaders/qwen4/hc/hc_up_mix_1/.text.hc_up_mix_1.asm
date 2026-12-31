@@ -6,7 +6,6 @@
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     send.dc0 (8|M0)          r5       r127    null:0  0x0            0x022843FD           {A@1,$2}
 // r125: x16 and x16lo, the arguments at cross-thread bytes 96..111, and `packed` at 112.
 (W)     mov (8|M0)               r124.0<1>:ud  0x0:ud

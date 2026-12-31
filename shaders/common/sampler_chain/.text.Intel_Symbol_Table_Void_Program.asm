@@ -1,7 +1,6 @@
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud
-(W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     mov (8|M0)               r2.0<1>:ud    r0.0<1;1,0>:ud
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
 (W)     mov (8|M0)               r127.0<1>:f   r2.0<1;1,0>:f                    {Compacted,A@1}
