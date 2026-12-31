@@ -234,10 +234,8 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/dense | dense_bf16_decode | 8 | 128 | 86 | 0 | 9 | 0 | 2 |
 | qwen4/dense | dense_bf16_prefill | 8 | 128 | 755 (all) | 0 | 22 | 0 | 2 |
 | qwen4/dense | dense_bf16_verify | 8 | 128 | 418 | 0 | 52 | 0 | 3 |
-| qwen4/dense | dense_iq4xs | 16 | 128 | 297 | 0 | 14 | 0 | 1 |
 | qwen4/dense | dense_proj_q8 | 16 | 128 | 233 | 0 | 13 | 0 | 5 |
 | qwen4/dense | dense_proj_q8_m8 | 16 | 128 | 538 | 0 | 44 | 0 | 2 |
-| qwen4/dense | dense_q4k | 16 | 128 | 235 | 0 | 16 | 0 | 1 |
 | qwen4/dense | dense_q5k | 8 | 128 | 289 | 0 | 13 | 0 | 5 |
 | qwen4/dense | dense_q5k_f16 | 8 | 256 | 637 | 34 | 140 | 0 | 0 |
 | qwen4/dense | dense_q5k_prefill | 8 | 256 | 877 | 66 | 121 | 0 | 2 |
@@ -248,7 +246,6 @@ at run time, so it does not prove the kernel is unused.
 | qwen4/dense | dense_q6k | 8 | 128 | 235 | 0 | 16 | 0 | 2 |
 | qwen4/dense | dense_q6k_head | 8 | 256 | 396 | 0 | 28 | 0 | 2 |
 | qwen4/dense | dense_q6k_screened | 8 | 128 | 252 | 0 | 22 | 0 | 1 |
-| qwen4/dense | dense_q8_f16 | 8 | 128 | 462 | 8 | 62 | 0 | 0 |
 | qwen4/dense | f16_pack | 8 | 128 | 47 | 0 | 8 | 0 | 3 |
 | qwen4/dense | f16_pack_tiled | 8 | 128 | 56 | 0 | 7 | 0 | 3 |
 | qwen4/dense | q16_pack | 8 | 128 | 125 | 0 | 9 | 0 | 3 |

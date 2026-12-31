@@ -819,8 +819,9 @@ add_test(NAME qwen4_verify_selection COMMAND qwen4_verify_selection_test ${CMAKE
 set_tests_properties(qwen4_verify_selection PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 K-quant projections on Level Zero.
-# Comparison kernels are assembled only for tests that use them.
-foreach(name dense_iq4xs dense_q4k moe_iq4xs_f16 f16_pack dense_q5k_f16 dense_q8_f16)
+# Comparison kernels are assembled only for tests that use them. The tests hold shipped kernels to the exact bits of
+# moe_iq4xs_f16 (the IQ4_XS joint, joint rows, verify and row kernels) and of dense_q5k_f16.
+foreach(name moe_iq4xs_f16 f16_pack dense_q5k_f16)
   zero_ze_kernel(${name} NON_RUNTIME)
 endforeach()
 foreach(format q5k q6k)
@@ -845,8 +846,7 @@ add_test(NAME qwen4_ze_tokens COMMAND qwen4_ze_tokens_test ${CMAKE_CURRENT_BINAR
 set_tests_properties(qwen4_ze_tokens PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_dense_test src/layers/dense_test.cpp src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_dense_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_dense_test ze_kernel_dense_iq4xs ze_kernel_dense_q4k ze_kernel_dense_q5k ze_kernel_dense_q6k
-  ze_kernel_dense_bf16_decode)
+add_dependencies(qwen4_ze_dense_test ze_kernel_dense_q5k ze_kernel_dense_q6k ze_kernel_dense_bf16_decode)
 add_test(NAME qwen4_ze_dense COMMAND qwen4_ze_dense_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_dense PROPERTIES RUN_SERIAL TRUE)
 
@@ -1033,7 +1033,7 @@ set_tests_properties(qwen4_ze_moe_joint PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_group_experts_test src/layers/group_experts_test.cpp src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_group_experts_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_group_experts_test ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16
-  ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_dense_q8_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_dense_bf16_decode ze_kernel_dense_bf16_prefill)
+  ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_dense_bf16_decode ze_kernel_dense_bf16_prefill)
 add_test(NAME qwen4_ze_group_experts COMMAND qwen4_ze_group_experts_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_group_experts PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_dense_q5k_pipeline_test src/layers/dense_q5k_pipeline_test.cpp src/layers/dense.cpp)

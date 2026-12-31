@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
   refuses_bad_buffers();
   interleaves();
   auto context=test_value(ZeContext::create());
-  {  // A kernel that is not one of the four dense formats, though it takes the same arguments.
+  {  // A kernel that is not one of the dense formats, though it takes the same arguments.
     auto module=test_value(ZeModule::load(*context,std::string(argv[1])+"/dense_bf16_decode.bin"));
     auto other=test_value(module.kernel("dense_bf16_decode"));
     auto buffer=test_value(ZeBuffer::create(*context,1024));
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
     test_require(!qwen4_ze_dense(batch,other,buffer,buffer,buffer,256,1),"ran another kernel as a dense one");
   }
   std::mt19937 rng(7);
-  for (const auto type:{GgufType::IQ4_XS,GgufType::Q4_K,GgufType::Q5_K,GgufType::Q6_K}) {
+  for (const auto type:{GgufType::Q5_K,GgufType::Q6_K}) {
     const std::string name=test_value(qwen4_ze_kernel(type));
     auto module=test_value(ZeModule::load(*context,std::string(argv[1])+"/"+name+".bin"));
     auto kernel=test_value(module.kernel(name));
@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
         const _Float16 d=_Float16(0.001f*float(1+rng()%7)), minimum=_Float16(0.002f);
         if (type==GgufType::Q6_K) std::memcpy(raw.data()+at+208,&d,2);
         else std::memcpy(raw.data()+at,&d,2);
-        if (type==GgufType::Q4_K || type==GgufType::Q5_K) std::memcpy(raw.data()+at+2,&minimum,2);
+        if (type==GgufType::Q5_K) std::memcpy(raw.data()+at+2,&minimum,2);
       }
       const size_t packed_row=blocks*test_value(qwen4_ze_block_bytes(type));
       auto weights=test_value(ZeBuffer::create(*context,packed_row*(n+1)));

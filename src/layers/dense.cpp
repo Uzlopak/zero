@@ -7,11 +7,10 @@
 
 namespace zero {
 namespace {
-// Each dense kernel, with the rows of one workgroup: one subgroup per row, sixteen of 8 for dense_q5k and
-// dense_q6k, eight of 16 for the others.
-struct DenseKernel { GgufType type; const char* name; uint32_t rows; };
-constexpr DenseKernel dense_kernels[]={{GgufType::IQ4_XS,"dense_iq4xs",8},{GgufType::Q4_K,"dense_q4k",8},
-    {GgufType::Q5_K,"dense_q5k",16},{GgufType::Q6_K,"dense_q6k",16}};
+// The dense kernels. A workgroup takes sixteen rows, one SIMD8 subgroup each.
+struct DenseKernel { GgufType type; const char* name; };
+constexpr DenseKernel dense_kernels[]={{GgufType::Q5_K,"dense_q5k"},{GgufType::Q6_K,"dense_q6k"}};
+constexpr uint32_t dense_rows=16;
 // The word transposes below are AVX2.
 [[nodiscard]] Status need_avx2() {
   if (!__builtin_cpu_supports("avx2")) return failure("Qwen4: this CPU has no AVX2",ErrorCode::unsupported);
@@ -167,7 +166,7 @@ Status qwen4_ze_dense(ZeBatch& batch, const ZeKernel& kernel, const ZeArg& x, co
   const std::string& name=kernel.info().name;
   for (const auto& dense:dense_kernels)
     if (name==dense.name)
-      return batch.add(name,kernel,{(n-1)/dense.rows+1,1,1},{128,1,1},{x,weights,y,ZeArg::u32(k),ZeArg::u32(n)});
+      return batch.add(name,kernel,{(n-1)/dense_rows+1,1,1},{128,1,1},{x,weights,y,ZeArg::u32(k),ZeArg::u32(n)});
   return failure("Qwen4: "+name+" is not a dense kernel");
 }
 }

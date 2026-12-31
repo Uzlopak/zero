@@ -202,48 +202,6 @@ void batched_q5k(Test& test) {
   test_require(largest<=2e-6*magnitude,"split Q5_K differs by "+std::to_string(largest/magnitude));
 }
 
-// Batched Q8_0 projection, split the same way, then the hyper-connection SiLU: every value scaled, the first
-// `rank` rows through SiLU. 36 rows: the last row tile is half filled.
-void split_q8(Test& test) {
-  ZeContext& context=test.context;
-  auto& rng=test.rng;
-  const auto pack=test.load("f16_pack"), q8=test.load("dense_q8_f16");
-  constexpr uint32_t en=36, ek=1024, erank=20;
-  std::vector<uint8_t> eb(size_t(en)*ek);
-  for (auto& b:eb) b=uint8_t(rng());
-  std::vector<_Float16> es(size_t(en)*(ek/32));
-  for (auto& s:es) s=_Float16(0.001f+0.002f*float(rng()%1000)/1000.f);
-  const auto ex=qwen4_test_noise(rng,size_t(m)*ek,1.f);
-  auto ewords=test_value(ZeBuffer::create(context,eb.size())), escales=test_value(ZeBuffer::create(context,es.size()*2));
-  std::memcpy(ewords.mapped(),eb.data(),eb.size());
-  std::memcpy(escales.mapped(),es.data(),es.size()*2);
-  const auto exb=qwen4_test_upload(context,ex);
-  auto ehigh=test_value(ZeBuffer::create(context,size_t(m)*ek*2)), elow=test_value(ZeBuffer::create(context,size_t(m)*ek*2));
-  auto ey=test_value(ZeBuffer::create(context,size_t(m+1)*en*4));
-  std::memset(ey.mapped(),0,ey.size());
-  auto q8_batch=test_value(ZeBatch::create(context,3));
-  test_ok(q8_batch.add("f16_pack",pack.kernel,{m*ek/2/128,1,1},{128,1,1},{exb,exb,ehigh,elow,ZeArg::u32(2)}));
-  test_ok(q8_batch.add("dense_q8_f16",q8.kernel,{(en+15)/16,(m+7)/8,1},{64,1,1},
-      {ehigh,elow,ewords,escales,ey,ZeArg::u32(m),ZeArg::u32(ek),ZeArg::u32(en),ZeArg::u32(erank),ZeArg::f32(0.25f)}));
-  test_ok(q8_batch.prepare());
-  test_ok(q8_batch.run());
-  double largest=0, magnitude=0;
-  for (uint32_t r=0;r<en;++r)
-    for (uint32_t t=0;t<m;++t) {
-      double sum=0;
-      for (uint32_t i=0;i<ek;++i)
-        sum+=double(ex[size_t(t)*ek+i])*double(int8_t(eb[size_t(r)*ek+i]))*double(es[size_t(r)*(ek/32)+i/32]);
-      sum*=0.25;
-      if (r<erank) sum/=1+std::exp(-sum);
-      const double difference=std::abs(sum-ey.data<float>()[size_t(t)*en+r]);
-      test_require(std::isfinite(difference),"a split projection gave a value that is not finite");
-      largest=std::max(largest,difference);
-      magnitude=std::max(magnitude,std::abs(sum));
-    }
-  test_require(largest<=2e-6*magnitude,"split Q8_0 differs by "+std::to_string(largest/magnitude));
-  for (uint32_t r=0;r<en;++r) test_require(ey.data<float>()[size_t(m)*en+r]==0.f,"split Q8_0 wrote past the last token");
-}
-
 // Batched router: bit-identical to the one-token kernel, row by row. 40 rows: the last token
 // tile and the last row group are partly filled.
 void batched_router(Test& test) {
@@ -360,7 +318,6 @@ int main(int argc, char** argv) {
   Test test{*context,argv[1]};
   grouped_experts(test,argc==3?argv[2]:nullptr);
   batched_q5k(test);
-  split_q8(test);
   batched_router(test);
   batched_top(test);
   bf16_prompt(test);

@@ -75,7 +75,7 @@ L400:
 // Block loop. send $0: dword d | dmin at the block. send $1: block read of the 32 nibble words (128 bytes at block + 16),
 // lane l gets words l and l + 16. send $2: the 3 scale dwords at block + 4. The shifts split word 0 into its bytes and nibbles.
 L728:
-(W)     addc (1|M0)              r2.0<1>:ud    r117.4<0;1,0>:ud  0x4:ud              {AccWrEn,I@2}
+(W)     addc (1|M0)              r2.0<1>:ud    r117.4<0;1,0>:ud  0x4:ud              {AccWrEn,A@1}
 (W)     mov (1|M0)               r6.0<2>:d     r117.4<0;1,0>:d                 
 (W)     mov (1|M0)               r3.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r4.0<1>:ud    r117.4<0;1,0>:ud  0x10:ud              {AccWrEn}
@@ -83,11 +83,11 @@ L728:
 (W)     mov (1|M0)               r5.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     mov (1|M0)               r2.2<2>:d     r4.0<0;1,0>:d                    {I@3}
 (W)     add (1|M0)               r2.3<2>:ud    r5.0<0;1,0>:ud    r117.5<0;1,0>:ud {I@2}
-(W)     send.ugm (1|M0)          r8       r6      null:0  0x0            0x04100580           {$0} // wr:2+0, rd:1; load.ugm.d32.a64
+(W)     send.ugm (1|M0)          r8       r6      null:0  0x0            0x04180580           {$0} // wr:2+0, rd:1; load.ugm.d32.a64
         sync.nop                             null                             {Compacted,$0.src}
 (W)     mov (2|M0)               r7.0<1>:ud    r2.2<1;1,0>:ud                   {I@1}
 (W)     shl (1|M0)               r3.1<1>:d     r117.7<0;1,0>:d   8:w              
-(W)     send.ugm (1|M0)          r44      r7      null:0  0x0            0x0240E580           {A@2,$1} // wr:1+0, rd:4; load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0)          r44      r7      null:0  0x0            0x0248E580           {A@2,$1} // wr:1+0, rd:4; load.ugm.d32x32t.a64
 (W)     shl (1|M0)               r3.2<1>:d     r3.1<0;1,0>:d     2:w               {I@1}
 (W)     shr (1|M0)               r8.1<1>:ud    r3.1<0;1,0>:ud    30:w               {$0.dst}
         addc (8|M0)              r50.0<1>:ud   r72.0<1;1,0>:ud   r3.2<0;1,0>:ud   {AccWrEn,Compacted,I@2}
@@ -95,7 +95,7 @@ L728:
 (W)     add (1|M0)               r10.1<2>:ud   r3.0<0;1,0>:ud    r117.5<0;1,0>:ud
         add3 (8|M0)              r48.0<1>:ud   acc0.0<1;0>:ud    r70.0<1;0>:ud     r8.1<0>:ud       {I@3}
         addc (8|M8)              r51.0<1>:ud   r73.0<1;1,0>:ud   r3.2<0;1,0>:ud   {AccWrEn}
-(W)     send.ugm (1|M0)          r117     r10     null:0  0x0            0x0210A580           {A@1,$2} // wr:1+0, rd:1; load.ugm.d32x3t.a64
+(W)     send.ugm (1|M0)          r117     r10     null:0  0x0            0x0218A580           {A@1,$2} // wr:1+0, rd:1; load.ugm.d32x3t.a64
         add3 (8|M8)              r49.0<1>:ud   acc0.0<1;0>:ud    r71.0<1;0>:ud     r8.1<0>:ud      
 (W)     mov (1|M0)               r125.4<1>:hf  r8.0<0;1,0>:hf                  
 (W)     mov (1|M0)               r125.5<1>:hf  r8.1<0;1,0>:hf                  
@@ -133,7 +133,7 @@ L1424:
 // Piece 1 (half 0, low nibbles): value = q * (d * scale) - dmin * min for four weights. send $3: float4 of x at
 // b * 256 + j * 32 + at. The mul/mad chain is the dot; r86 = sum + dot.
 L1440:
-        and (16|M0)              r8.0<1>:d     r10.0<1;1,0>:d    15:w               {Compacted}
+        and (16|M0)              r8.0<1>:d     r10.0<1;1,0>:d    15:w               {Compacted,A@1}
         and (16|M0)              r2.0<1>:d     r126.0<1;1,0>:d   15:w               {Compacted}
         mov (16|M0)              r14.0<1>:f    r8.0<1;1,0>:ud                   {Compacted,I@2}
         addc (8|M0)              r8.0<1>:ud    r50.0<1;1,0>:ud   r80.0<1;1,0>:ud  {AccWrEn,Compacted,F@1}
@@ -149,7 +149,7 @@ L1440:
         mov (8|M0)               r30.0<2>:d    r8.0<1;1,0>:d                   
         mov (8|M8)               r32.0<2>:d    r9.0<1;1,0>:d                   
         and (16|M0)              r4.0<1>:d     r44.0<1;1,0>:d    15:w               {Compacted}
-        send.ugm (16|M0)         r34      r30     null:0  0x0            0x08803580           {A@2,$3} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r34      r30     null:0  0x0            0x08883580           {A@2,$3} // wr:4+0, rd:8; load.ugm.d32x4.a64
         and (16|M0)              r6.0<1>:d     r12.0<1;1,0>:d    15:w               {Compacted}
         mov (16|M0)              r22.0<1>:f    r98.0<1;1,0>:ud                  {Compacted}
 (W)     mov (1|M0)               r98.0<1>:f    r125.5<0;1,0>:hf                
@@ -183,7 +183,7 @@ L1984:
         join (16|M0)                         L2048                                
 L2000:
         shr (16|M0)              r2.0<1>:ud    r117.0<0;1,0>:ud  r66.0<1;1,0>:d  
-        shr (16|M0)              r4.0<1>:ud    r117.1<0;1,0>:ud  r66.0<1;1,0>:d  
+        shr (16|M0)              r4.0<1>:ud    r117.1<0;1,0>:ud  r66.0<1;1,0>:d   {A@1}
         and (16|M0)              r114.0<1>:d   r2.0<1;1,0>:d     63:w               {Compacted,I@2}
         and (16|M0)              r104.0<1>:d   r4.0<1;1,0>:d     63:w               {Compacted,I@2}
 L2048:
@@ -191,7 +191,7 @@ L2048:
 // Piece 2. send $4: its float4 of x. r84 = r86 + dot. Also splits the second word (r46) into bytes and nibbles.
 L2064:
         and (16|M0)              r2.0<1>:d     r106.0<1;1,0>:d   15:w               {Compacted}
-        and (16|M0)              r4.0<1>:d     r102.0<1;1,0>:d   15:w               {Compacted}
+        and (16|M0)              r4.0<1>:d     r102.0<1;1,0>:d   15:w               {Compacted,A@1}
         mov (16|M0)              r8.0<1>:f     r2.0<1;1,0>:ud                   {Compacted,I@2}
         addc (8|M0)              r2.0<1>:ud    r50.0<1;1,0>:ud   r78.0<1;1,0>:ud  {AccWrEn,Compacted,A@1}
         and (16|M0)              r6.0<1>:d     r100.0<1;1,0>:d   15:w               {Compacted}
@@ -205,7 +205,7 @@ L2064:
         mov (8|M0)               r32.0<2>:d    r2.0<1;1,0>:d                   
         mov (8|M8)               r34.0<2>:d    r3.0<1;1,0>:d                   
         mov (16|M0)              r16.0<1>:f    r114.0<1;1,0>:ud                 {Compacted}
-        send.ugm (16|M0)         r36      r32     null:0  0x0            0x08803580           {A@1,$4} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r36      r32     null:0  0x0            0x08883580           {A@1,$4} // wr:4+0, rd:8; load.ugm.d32x4.a64
         mov (16|M0)              r20.0<1>:f    r104.0<1;1,0>:ud                 {Compacted}
         mov (16|M0)              r14.0<1>:f    r96.0<1;1,0>:ud                  {Compacted}
         mul (16|M0)              acc0.0<1>:f   r117.6<0;1,0>:f   r16.0<1;1,0>:f   {Compacted,F@3}
@@ -247,7 +247,7 @@ L2704:
         join (16|M0)                         L3672                                
 // Piece 3. send $5: float4 of x. r82 = r84 + dot.
 L2720:
-        addc (8|M0)              r28.0<1>:ud   r50.0<1;1,0>:ud   r76.0<1;1,0>:ud  {AccWrEn,Compacted}
+        addc (8|M0)              r28.0<1>:ud   r50.0<1;1,0>:ud   r76.0<1;1,0>:ud  {AccWrEn,Compacted,A@1}
         and (16|M0)              r4.0<1>:d     r46.0<1;1,0>:d    15:w               {Compacted}
         mov (8|M0)               r30.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
         addc (8|M8)              r29.0<1>:ud   r51.0<1;1,0>:ud   r77.0<1;1,0>:ud  {AccWrEn}
@@ -258,7 +258,7 @@ L2720:
         mov (8|M0)               r31.0<2>:d    r28.0<1;1,0>:d                  
         mov (8|M8)               r33.0<2>:d    r29.0<1;1,0>:d                  
         and (16|M0)              r2.0<1>:d     r118.0<1;1,0>:d   15:w               {Compacted}
-        send.ugm (16|M0)         r36      r31     null:0  0x0            0x08803580           {A@2,$5} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r36      r31     null:0  0x0            0x08883580           {A@2,$5} // wr:4+0, rd:8; load.ugm.d32x4.a64
         and (16|M0)              r6.0<1>:d     r122.0<1;1,0>:d   15:w               {Compacted}
         and (16|M0)              r8.0<1>:d     r120.0<1;1,0>:d   15:w               {Compacted}
         mul (16|M0)              acc0.0<1>:f   r98.0<0;1,0>:f    -r112.0<1;1,0>:f {Compacted}
@@ -295,7 +295,7 @@ L3232:
         join (16|M0)                         L3672                                
 // Piece 4. send $6: float4 of x. r64 = r82 + dot. Advance the block address by 144 and loop while b < blocks.
 L3248:
-        addc (8|M0)              r26.0<1>:ud   r50.0<1;1,0>:ud   r74.0<1;1,0>:ud  {AccWrEn,Compacted}
+        addc (8|M0)              r26.0<1>:ud   r50.0<1;1,0>:ud   r74.0<1;1,0>:ud  {AccWrEn,Compacted,A@1}
         and (16|M0)              r2.0<1>:d     r94.0<1;1,0>:d    15:w               {Compacted}
         mov (8|M0)               r28.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
         addc (8|M8)              r27.0<1>:ud   r51.0<1;1,0>:ud   r75.0<1;1,0>:ud  {AccWrEn}
@@ -306,7 +306,7 @@ L3248:
         mov (8|M0)               r29.0<2>:d    r26.0<1;1,0>:d                  
         mov (8|M8)               r31.0<2>:d    r27.0<1;1,0>:d                  
         and (16|M0)              r4.0<1>:d     r92.0<1;1,0>:d    15:w               {Compacted}
-        send.ugm (16|M0)         r34      r29     null:0  0x0            0x08803580           {A@2,$6} // wr:4+0, rd:8; load.ugm.d32x4.a64
+        send.ugm (16|M0)         r34      r29     null:0  0x0            0x08883580           {A@2,$6} // wr:4+0, rd:8; load.ugm.d32x4.a64
         and (16|M0)              r6.0<1>:d     r90.0<1;1,0>:d    15:w               {Compacted}
         mov (16|M0)              r14.0<1>:f    r88.0<1;1,0>:ud                  {Compacted}
         mul (16|M0)              acc0.0<1>:f   r98.0<0;1,0>:f    -r110.0<1;1,0>:f {Compacted}
@@ -334,12 +334,15 @@ L3672:
         join (16|M0)                         L3928                                
 // Row done: add the 16 lane sums pairwise (8, 4, 2, 1), as sub_group_reduce_add does.
 L3688:
-(W)     mov (16|M0)              r2.0<1>:ud    0x0:ud                             
-        mov (16|M0)              r2.0<1>:ud    r64.0<1;1,0>:ud                  {F@1}
-(W)     add (8|M0)               r4.0<1>:f     r2.0<1;1,0>:f     r3.0<1;1,0>:f    {Compacted,I@1}
+// The upper eight sums go to r7, out of r2's bank.
+(W)     mov (8|M0)               r2.0<1>:ud    0x0:ud
+(W)     mov (8|M0)               r7.0<1>:ud    0x0:ud
+        mov (8|M0)               r2.0<1>:ud    r64.0<1;1,0>:ud                  {A@1}
+        mov (8|M8)               r7.0<1>:ud    r65.0<1;1,0>:ud
+(W)     add (8|M0)               r4.0<1>:f     r2.0<1;1,0>:f     r7.0<1;1,0>:f    {I@1}
         cmp (16|M0)   (eq)f0.0   null<1>:w     r124.0<1;1,0>:w   0:w              
-(W)     mov (4|M0)               r5.0<1>:ud    r4.4<1;1,0>:ud                   {F@1}
-(W)     add (4|M0)               r6.0<1>:f     r4.0<1;1,0>:f     r5.0<1;1,0>:f    {I@1}
+(W)     mov (4|M0)               r9.0<1>:ud    r4.4<1;1,0>:ud                   {F@1}
+(W)     add (4|M0)               r6.0<1>:f     r4.0<1;1,0>:f     r9.0<1;1,0>:f    {I@1}
 (W)     add (1|M0)               r6.4<1>:f     r6.0<0;1,0>:f     r6.2<0;1,0>:f    {F@1}
 (W)     add (1|M0)               r6.5<1>:f     r6.1<0;1,0>:f     r6.3<0;1,0>:f   
 (W)     add (1|M0)               r8.0<1>:f     r6.4<0;1,0>:f     r6.5<0;1,0>:f    {F@1}
@@ -357,7 +360,7 @@ L3928:
         join (16|M0)                         L3944                                
 // End of thread.
 L3944:
-(W)     mov (8|M0)               r127.0<1>:f   r116.0<1;1,0>:f                  {Compacted}
+(W)     mov (8|M0)               r127.0<1>:f   r116.0<1;1,0>:f                  {Compacted,A@1}
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L3968:
 (W)     mov (16|M0)              null<1>:ud    0x3B6786F6:ud                             
