@@ -14,9 +14,11 @@ enum class AsmNodeKind : uint8_t {
   either,   // the last two inputs are two values for one byte: equal ones need no choice
   maximum,  // the larger or smaller of two elements; a maximum of maxima is one maximum of all their elements
   logic,    // a bitwise function of its input bytes, given by `table` (asm_logic.hpp); functions of functions are one
+  sum,      // an integer sum of its elements, named `sum|bytes`; a sum of sums is one sum of all their terms
 };
 // An element is an op named `element` or `element|abs` over its bytes, and byte k of a maximum an op `byte|k` over it.
 // A constant byte of a logic function is an op `const-byte|N` without inputs.
+// A constant term of a sum is an op `constant|N` without inputs, and byte k of a sum an op `byte|k` over it.
 struct AsmNode { AsmNodeKind kind=AsmNodeKind::op; uint32_t name=0; size_t line=0; std::vector<uint32_t> in; uint8_t table=0; };
 
 class AsmGraph {
@@ -36,6 +38,7 @@ class AsmGraph {
   struct Function { std::vector<uint32_t> leaves; uint64_t table=0; };   // bit r: the result for the row r of the leaves
   uint32_t compute(uint32_t n, Table& table);
   uint32_t maximum(uint32_t n, Table& table);
+  uint32_t sum(uint32_t n, Table& table);
   uint32_t logic(uint32_t n, Table& table);
   [[nodiscard]] Function operand(uint32_t value, bool whole) const;
   void gather(uint32_t element, uint32_t name, std::vector<uint32_t>& leaves) const;
@@ -49,5 +52,7 @@ class AsmGraph {
   std::map<uint32_t,std::vector<uint32_t>> leaves_;     // of each maximum's value
   std::set<uint32_t> magnitudes_;                       // the maxima's values that have no sign
   std::map<uint32_t,Function> functions_;               // of each logic value
+  struct Terms { std::vector<uint32_t> leaves; uint32_t constant=0; };
+  std::map<uint32_t,Terms> sums_;                       // of each sum's value
 };
 }

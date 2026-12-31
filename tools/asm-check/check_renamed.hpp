@@ -16,7 +16,8 @@ struct RenameReport {
 //   - an accumulator operand of type :f is a register like any other (it holds the same 32 bits);
 //   - a float minimum or maximum (`sel` with (lt) or (ge)) may be bracketed in any way, and one of magnitudes (abs) in
 //     any order that keeps the first and the last value;
-//   - `sel` by a predicate is a predicated write over its second source.
+//   - `sel` by a predicate is a predicated write over its second source;
+//   - integer `add`s and `add3`s are one sum: any order and bracketing, constants added up (no condition or saturation).
 // The effects themselves must be the same, in the same order: refused otherwise. Each lane is followed along its own
 // way, and `(W)` writes that run while a lane waits reach that lane too. Waits are not compared: the `waits` and
 // `tokens` rules check them. `(W)` reads of lanes that are off are not followed.

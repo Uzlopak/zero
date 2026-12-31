@@ -67,6 +67,7 @@ exit 2.
 | --- | --- | --- |
 | `forms` | error | new, table below; takes over the depth check |
 | `entry` | error, speed | ours (2026-12-31): the second entry of a kernel with local IDs at a multiple of 64 and at an instruction (error), and no later than the first entry's code needs (speed) |
+| `add3` | report | ours (2026-12-31): two integer `add`s where only the second reads the first's sum: one `add3`, or one `add` of two constants. `--renamed` proves the merge |
 | `waits` | error | `asm_waits.cpp` |
 | `flags` | warning | new: a predicate reads more flag bits than the flag's last write set, as after a 1-lane `cmp` |
 | `pointer` | error | `check_ze_pointer.sh`; `a0` becomes one more register of `waits` |

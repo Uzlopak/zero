@@ -143,7 +143,7 @@ std::vector<AsmSkip> asm_skips(const AsmProgram& program) {
   return skips;
 }
 
-bool asm_result_read(const AsmProgram& program, const std::vector<AsmUse>& uses, size_t at) {
+bool asm_result_read(const AsmProgram& program, const std::vector<AsmUse>& uses, size_t at, size_t except) {
   AsmList brought;
   for (const uint32_t slot:uses[at].writes)
     if (slot<kSlotFlag) brought.push_back(slot);
@@ -154,8 +154,8 @@ bool asm_result_read(const AsmProgram& program, const std::vector<AsmUse>& uses,
     const auto held=[&](uint32_t slot) { return std::ranges::binary_search(incoming,slot); };
     const auto& in=program.code[node];
     // An indirect source may name any register.
-    for (size_t i=1;i<in.operands.size();++i) read=read || in.operands[i].indirect;
-    for (const auto& source:uses[node].reads) read=read || std::ranges::any_of(source.slots,held);
+    for (size_t i=1;i<in.operands.size() && node!=except;++i) read=read || in.operands[i].indirect;
+    if (node!=except) for (const auto& source:uses[node].reads) read=read || std::ranges::any_of(source.slots,held);
     AsmList left;
     for (const uint64_t slot:incoming)
       if (uses[node].predicated || !std::ranges::binary_search(uses[node].writes,uint32_t(slot))) left.push_back(slot);

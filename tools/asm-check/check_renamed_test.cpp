@@ -38,6 +38,54 @@ std::string sel(uint32_t to, uint32_t a, uint32_t b, std::string_view head="(W) 
       std::to_string(a)+".0<1;1,0>:f "+std::string(mod)+"r"+std::to_string(b)+".0<1;1,0>:f\n";
 }
 const std::string four=load(10,30)+load(11,31)+load(12,32)+load(13,33);
+
+// Integer adds of whole registers; `b` and `c` may be an immediate with its type, such as "4:w".
+std::string term(const std::string& b, const std::string& region) {
+  return b.find(':')!=b.npos ? b : b+region+":d";
+}
+std::string iadd(uint32_t to, uint32_t a, const std::string& b, const std::string& dst="") {
+  return "(W) add (8|M0) "+dst+"r"+std::to_string(to)+".0<1>:d r"+std::to_string(a)+".0<1;1,0>:d "+term(b,".0<1;1,0>")+"\n";
+}
+std::string add3(uint32_t to, uint32_t a, const std::string& b, const std::string& c) {
+  return "(W) add3 (8|M0) r"+std::to_string(to)+".0<1>:d r"+std::to_string(a)+".0<1;0>:d "+term(b,".0<1;0>")+" "+
+      term(c,".0<1>")+"\n";
+}
+// `code` over four loaded registers, then the store of r21.
+std::string summed(const std::string& code) { return four+code+store(34,21)+end; }
+
+void sums() {
+  const auto two=summed(iadd(20,10,"r11")+iadd(21,20,"r12"));
+  same(two,summed(add3(21,10,"r11","r12")),"two adds are one add3");
+  same(two,summed(add3(21,12,"r10","r11")),"terms in any order");
+  differs(two,summed(add3(21,10,"r11","r13")),"another term");
+  differs(two,summed(iadd(21,10,"r11")),"a term left out");
+  differs(summed(iadd(20,10,"r10")+iadd(21,20,"r11")),summed(add3(21,10,"r11","r11")),"which term comes twice");
+
+  same(summed(iadd(20,10,"64:w")+iadd(21,20,"r11")),summed(add3(21,10,"r11","0x40:uw")),"a constant in an add3");
+  same(summed(iadd(20,10,"4:w")+iadd(21,20,"8:w")),summed(iadd(21,10,"12:w")),"two constants are their sum");
+  differs(summed(iadd(20,10,"4:w")+iadd(21,20,"8:w")),summed(iadd(21,10,"13:w")),"not their sum");
+  same(summed(iadd(21,10,"-4:w")),summed(iadd(21,10,"0xFFFC:w")),"a word constant has a sign");
+  differs(summed(iadd(21,10,"-4:w")),summed(iadd(21,10,"0xFFFC:uw")),"an unsigned one none");
+
+  const auto minus=summed(iadd(20,10,"r11")+iadd(21,20,"-r12.0<1;1,0>:d"));
+  same(minus,summed(add3(21,10,"r11","-r12.0<1>:d")),"a negated term");
+  differs(minus,summed(add3(21,10,"r11","r12")),"the minus lost");
+
+  const auto words=summed(iadd(20,10,"r11.0<1;1,0>:uw")+iadd(21,20,"r12"));
+  same(words,summed(add3(21,10,"r11.0<1;0>:uw","r12")),"a word term");
+  differs(words,summed(add3(21,10,"r11.0<1;0>:w","r12")),"its sign");
+
+  // What is not a plain sum keeps its own form.
+  differs(summed(iadd(20,10,"r11","(sat)")+iadd(21,20,"r12")),summed(add3(21,10,"r11","r12")),"a saturated part");
+  differs(summed(add(20,10,11)+store(34,20)+mov(21,20)),summed(add(20,11,10)+store(34,20)+mov(21,20)),"float adds keep order");
+
+  // Around a loop.
+  const auto loop=[](const std::string& body) {
+    return four+imm(21,0)+"LTop:\n"+body+"(W&f0.0) jmpi LTop\n"+store(34,21)+end;
+  };
+  same(loop(iadd(21,21,"r10")+iadd(21,21,"r11")),loop(add3(21,21,"r10","r11")),"a sum that goes around");
+  differs(loop(iadd(21,21,"r10")+iadd(21,21,"r11")),loop(add3(21,21,"r10","r10")),"another term in the loop");
+}
 // (a b)(c d), then the two.
 std::string tree(uint32_t a, uint32_t b, uint32_t c, uint32_t d, std::string_view cond="ge", std::string_view mod="(abs)") {
   return four+sel(21,a,b,"(W) ",cond,mod)+sel(22,c,d,"(W) ",cond,mod)+sel(20,21,22,"(W) ",cond)+store(34,20)+end;
@@ -198,6 +246,7 @@ void hoisted() {
 }
 
 int main() {
+  sums();
   logic();
   hoisted();
   // A block of one dword, and four lanes of one: the rest of the register keeps what stood there.

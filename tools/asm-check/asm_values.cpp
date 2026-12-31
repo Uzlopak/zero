@@ -1,6 +1,7 @@
 #include "asm_values.hpp"
 #include "asm_cfg.hpp"
 #include "asm_logic.hpp"
+#include "check_tokens_counters.hpp"
 #include <algorithm>
 #include <array>
 #include <format>
@@ -8,6 +9,27 @@
 #include <set>
 
 namespace zero {
+std::optional<uint32_t> asm_sum_constant(const AsmOperand& o) {
+  const auto value=asm_immediate(o);
+  const bool sign=o.type=="d" || o.type=="w";
+  if (!value || (!sign && (o.modifier || (o.type!="ud" && o.type!="uw")))) return {};
+  if (o.type=="w") return uint32_t(int32_t(int16_t(uint16_t(*value))));
+  return o.type=="uw" ? uint32_t(uint16_t(*value)) : uint32_t(*value);
+}
+
+bool asm_integer_sum(const AsmInstruction& in) {
+  const auto integer=[](std::string_view type) { return type=="d" || type=="ud" || type=="w" || type=="uw"; };
+  if (!((in.base=="add" && in.operands.size()==3) || (in.base=="add3" && in.operands.size()==4))) return false;
+  if (!in.condition.empty() || !in.flag.empty() || in.has_tag("AccWrEn")) return false;
+  const AsmOperand& to=in.operands[0];
+  if (to.file!=AsmFile::grf || to.indirect || to.modifier || !integer(to.type)) return false;
+  return std::ranges::all_of(in.operands.begin()+1,in.operands.end(),[&](const AsmOperand& o) {
+    if (o.file==AsmFile::immediate) return asm_sum_constant(o).has_value();
+    return o.file==AsmFile::grf && !o.indirect && (!o.modifier || o.modifier=='-') && integer(o.type) &&
+        asm_type_bytes(o.type)<=asm_type_bytes(to.type);
+  });
+}
+
 std::string asm_shape(const AsmInstruction& in) {
   std::string out=std::format("{}|{}|{}|{}{}{}",in.opcode,in.lanes,in.condition,in.predicate.starts_with("W"),
       in.has_tag("EOT"),in.has_tag("AccWrEn"));
@@ -82,6 +104,7 @@ class Flow {
     } else {
       ZERO_ASSIGN(chosen,choose(in,use,state,made));
       if (!chosen) { ZERO_ASSIGN(bitwise,logic(in,use,state,made)); chosen=bitwise; }
+      if (!chosen) { ZERO_ASSIGN(added,sum(in,use,state,made)); chosen=added; }
       if (!chosen) compute(in,use,state,made);
     }
     write(in,use,state,made);
@@ -160,6 +183,46 @@ class Flow {
             : graph_.add(AsmNodeKind::op,"const-byte|"+std::to_string(-1-byte.from[i]),{},in.line));
       made.push_back(graph_.add(AsmNodeKind::logic,name,std::move(inputs),in.line,found->table));
     }
+    return true;
+  }
+
+  // An integer add, lane by lane: one sum of its terms, so that two `add`s and the `add3` that does both are one value.
+  Result<bool> sum(const AsmInstruction& in, const AsmUse& use, const State& state, std::vector<uint32_t>& made) {
+    if (!asm_integer_sum(in)) return false;
+    const AsmOperand& to=in.operands[0];
+    ZERO_ASSIGN(out,lane_slots(to,in.lanes,true));
+    std::vector<Lanes> sources(in.operands.size()-1);
+    for (size_t s=0;s<sources.size();++s) {
+      if (in.operands[s+1].file==AsmFile::immediate) continue;
+      ZERO_ASSIGN(found,lane_slots(in.operands[s+1],in.lanes,false));
+      if (found.size()!=out.size()) return false;
+      sources[s]=std::move(found);
+    }
+    const uint32_t size=asm_type_bytes(to.type);
+    const std::string name=std::format("sum|{}|{}",size,in.predicate.starts_with("W"));
+    std::map<uint32_t,uint32_t> bytes;                // by slot
+    for (size_t lane=0;lane<out.size();++lane) {
+      std::vector<uint32_t> terms;
+      for (size_t s=0;s<sources.size();++s) {
+        const AsmOperand& from=in.operands[s+1];
+        if (from.file==AsmFile::immediate) {
+          terms.push_back(graph_.add(AsmNodeKind::op,"constant|"+std::to_string(*asm_sum_constant(from)),{},in.line));
+          continue;
+        }
+        // A narrower term is extended by its sign, so its type is part of it.
+        std::string element="element";
+        if (from.modifier) element+="|-";
+        if (asm_type_bytes(from.type)<size) element+="|"+std::string(from.type);
+        std::vector<uint32_t> value;
+        for (const uint32_t slot:sources[s][lane]) value.push_back(state[slot]);
+        terms.push_back(graph_.add(AsmNodeKind::op,element,std::move(value),in.line));
+      }
+      const uint32_t all=graph_.add(AsmNodeKind::sum,name,std::move(terms),in.line);
+      for (uint32_t b=0;b<size;++b)
+        bytes[out[lane][b]]=graph_.add(AsmNodeKind::op,"byte|"+std::to_string(b),{all},in.line);
+    }
+    if (bytes.size()!=use.writes.size() || !std::ranges::equal(bytes | std::views::keys,use.writes)) return false;
+    for (const auto& [slot,node]:bytes) made.push_back(node);
     return true;
   }
 

@@ -61,10 +61,38 @@ uint32_t AsmGraph::maximum(uint32_t n, Table& table) {
   return value;
 }
 
+// A term that is a whole sum of the same width gives its terms, and the constants add up. Integer addition is exact
+// modulo the width, so neither order nor bracketing matters.
+uint32_t AsmGraph::sum(uint32_t n, Table& table) {
+  const uint32_t of=nodes_[n].name;
+  const uint32_t bytes=uint32_t(name(n)[4]-'0'), mask=bytes<4 ? (1u<<bytes*8)-1 : ~0u;
+  Terms terms;
+  for (const uint32_t input:nodes_[n].in) {
+    const uint32_t element=values_[input];
+    if (name(element).starts_with("constant|")) {
+      terms.constant+=uint32_t(std::stoul(name(element).substr(9)));
+      continue;
+    }
+    const uint32_t from=name(element)=="element" ? whole(element) : kUnknown;
+    const auto found=sums_.find(from);
+    if (found==sums_.end() || nodes_[from].name!=of) { terms.leaves.push_back(element); continue; }
+    terms.leaves.insert(terms.leaves.end(),found->second.leaves.begin(),found->second.leaves.end());
+    terms.constant+=found->second.constant;
+  }
+  terms.constant&=mask;
+  std::ranges::sort(terms.leaves);
+  std::vector<uint32_t> key{of,terms.constant};
+  key.insert(key.end(),terms.leaves.begin(),terms.leaves.end());
+  const uint32_t value=table.try_emplace(std::move(key),n).first->second;
+  if (value==n) sums_[n]=std::move(terms);
+  return value;
+}
+
 uint32_t AsmGraph::compute(uint32_t n, Table& table) {
   const AsmNode& node=nodes_[n];
   if (node.kind==AsmNodeKind::maximum) return maximum(n,table);
   if (node.kind==AsmNodeKind::logic) return logic(n,table);
+  if (node.kind==AsmNodeKind::sum) return sum(n,table);
   std::vector<uint32_t> key{node.name};
   for (const uint32_t input:node.in)
     // A way around a loop that no round has walked yet says nothing.
@@ -82,6 +110,7 @@ Status AsmGraph::number() {
     leaves_.clear();
     magnitudes_.clear();
     functions_.clear();
+    sums_.clear();
     bool changed=false;
     for (uint32_t n=0;n<nodes_.size();++n) {
       const uint32_t value=compute(n,table);
