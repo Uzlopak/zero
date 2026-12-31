@@ -7,10 +7,6 @@ L0:
 (W)     send.dc0 (8|M0)          r1       r127    null:0  0x0            0x022843FD           {A@1,$0} // wr:1h+0, rd:2; oword aligned block read x4
 (W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x40:uw              {$0.src}
 (W)     send.dc0 (8|M0)          r3       r127    null:0  0x0            0x021842FD           {A@1,$1} // wr:1h+0, rd:1; oword aligned block read x2
-        nop                    
-        nop                    
-        nop
-        nop
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                              {$1.src}
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
 (W)     mov (8|M0)               r82.0<1>:ud   r0.0<1;1,0>:ud                  

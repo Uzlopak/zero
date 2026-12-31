@@ -12,6 +12,7 @@ struct AsmInfo {
   std::optional<std::array<uint32_t,3>> group;     // reqd_work_group_size; none when the host picks it
   bool eufusion_off=false;                         // require_disable_eufusion
   bool local_ids=false;                            // per_thread_payload_arguments
+  std::optional<uint32_t> second_entry;            // offset_to_skip_per_thread_data_load, in bytes
   uint32_t barriers=0;                             // barrier_count
   uint32_t grf=128;                                // grf_count
   uint32_t slm=0;                                  // slm_size

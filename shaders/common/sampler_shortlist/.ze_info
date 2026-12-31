@@ -13,7 +13,7 @@ kernels:
       has_no_stateless_write: true
       indirect_stateless_count: 1
       inline_data_payload_size: 32
-      offset_to_skip_per_thread_data_load: 192
+      offset_to_skip_per_thread_data_load: 128
       required_work_group_size: [ 256, 1, 1 ]
       simd_size:       8
       slm_size:        4128

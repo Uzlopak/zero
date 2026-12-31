@@ -29,6 +29,7 @@
 #include "check_speed.hpp"
 #include "check_tokens.hpp"
 #include "check_dead.hpp"
+#include "check_entry.hpp"
 #include "check_twice.hpp"
 #include "check_unset.hpp"
 #include "check_waits.hpp"
@@ -43,7 +44,7 @@ struct Rule {
   std::string_view name;
   Result<std::vector<Finding>> (*check)(const AsmProgram&, const AsmInfo&);
 };
-constexpr std::array<Rule,55> kRules{{{"forms",check_forms},{"waits",check_waits},{"flags",check_flags},{"pointer",check_pointer},
+constexpr std::array<Rule,56> kRules{{{"forms",check_forms},{"entry",check_entry},{"waits",check_waits},{"flags",check_flags},{"pointer",check_pointer},
     {"carry",check_carry},{"tokens",check_tokens},{"pairs",check_pairs},{"bytes",check_bytes},
     {"unset",check_unset},{"banks",check_banks},
     {"latency",check_latency},{"ahead",check_ahead},{"fusion",check_fusion},{"serial",check_serial},

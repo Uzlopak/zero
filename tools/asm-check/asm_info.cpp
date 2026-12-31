@@ -64,6 +64,10 @@ Result<AsmInfo> parse_ze_info(std::string_view yaml, std::string_view kernel) {
     if (key=="inline_data_payload_size") inline_data=value!="0";
     if (key=="simd_size") { ZERO_ASSIGN(number,parse_number<uint32_t>(value,"simd_size")); simd=number; }
     else if (key=="require_disable_eufusion") info.eufusion_off=value=="true";
+    else if (key=="offset_to_skip_per_thread_data_load") {
+      ZERO_ASSIGN(number,parse_number<uint32_t>(value,"offset_to_skip_per_thread_data_load"));
+      if (number) info.second_entry=number;
+    }
     else if (key=="barrier_count") { ZERO_ASSIGN(number,parse_number<uint32_t>(value,"barrier_count")); info.barriers=number; }
     else if (key=="per_thread_payload_arguments") info.local_ids=true;
     else if (key=="- arg_type" && value=="printf_buffer") info.printf=true;

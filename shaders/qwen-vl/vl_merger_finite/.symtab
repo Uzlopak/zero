@@ -1,4 +1,4 @@
 Id, Name, Section, Value, Type, Visibility, Binding
 0, UNDEF, UNDEF, 0, 0, 0, 0
-1, _entry, .text.vl_merger_finite, 224, 0, 0, 0
+1, _entry, .text.vl_merger_finite, 160, 0, 0, 0
 2, vl_merger_finite, .text.vl_merger_finite, 0, 2, 0, 0

@@ -1,4 +1,4 @@
 Id, Name, Section, Value, Type, Visibility, Binding
 0, UNDEF, UNDEF, 0, 0, 0, 0
-1, _entry, .text.vl_attention_small_slm, 224, 0, 0, 0
+1, _entry, .text.vl_attention_small_slm, 160, 0, 0, 0
 2, vl_attention_small_slm, .text.vl_attention_small_slm, 0, 2, 0, 0

@@ -1,4 +1,4 @@
 Id, Name, Section, Value, Type, Visibility, Binding
 0, UNDEF, UNDEF, 0, 0, 0, 0
-1, _entry, .text.sampler_shortlist, 224, 0, 0, 0
+1, _entry, .text.sampler_shortlist, 160, 0, 0, 0
 2, sampler_shortlist, .text.sampler_shortlist, 0, 2, 0, 0

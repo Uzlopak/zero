@@ -146,6 +146,7 @@ A line it cannot read, such as two operands run together or a jump to a label th
 |---|---|---|
 | Fit the group into an Xe core: at most 128 threads (64 with 256 registers) and 64 KB of SLM with a barrier or SLM; a count that divides the slots, and is a multiple of the SIMD size | `slots` | 10, 20-23, 41, 65-72 |
 | Give a group two threads or more; try larger groups where there is a barrier or SLM | `slots` (report) | 86-88 |
+| Pad the first of two entries with `nop`s only up to the next multiple of 64 bytes | `entry` | - (ours, 2026-12-31) |
 | No spills, private memory or `printf` | `spills` | 44-45, 113-116 |
 | 256 registers only under register pressure; consider them for matrix kernels | `registers`, `matrix` (report) | 45-49, 57-61, 111-113 |
 | Neighbouring lanes, neighbouring elements: one block message, unit stride | `lanes` | 37-38, 56-57, 128, 211-215, 326 |
