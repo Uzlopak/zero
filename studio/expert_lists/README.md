@@ -17,3 +17,9 @@ belong, so one `starts`/`order` half serves all three. Prompts compute the lists
 - `hit-miss`: what ships since 2026-12-26.
 - `shipped-one-list`: the kernel before it, without the last two arrays (`BROKEN`).
 - `sg16`: `BROKEN`.
+
+## A load beside its address (2026-12-31)
+
+`variants/load-beside-address` loads the second plan word into `r96` instead of `r75`, which held half of the load's own
+address. Intel's compiler never lets a `send` answer over its payload on this chip (`asm-check`, `forms`). Same bytes on
+`bench/1g` and `tests/`. `asm-check --renamed`: 0 differ. Shipped; not timed.

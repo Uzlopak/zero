@@ -78,7 +78,7 @@ L696:
         mov (8|M0)               r73.0<1>:ud   acc0.0<1;1,0>:ud                 {A@1}
         add3 (8|M0)              r74.1<2>:ud   r73.0<1;0>:ud     r17.0<1;0>:ud     r4.1<0>:ud       {A@1}
         mov (8|M0)               r74.0<2>:ud   r72.0<1;1,0>:ud                 {A@1}
-        send.ugm (8|M0)          r75      r74     null:0  0x0            0x04100580           {A@1,$12} // wr:2+0, rd:1; load.ugm.d32.a64
+        send.ugm (8|M0)          r96      r74     null:0  0x0            0x04100580           {A@1,$12} // wr:2+0, rd:1; load.ugm.d32.a64
         addc (8|M0)              r22.0<1>:ud   r4.2<0;1,0>:ud    r15.0<1;1,0>:ud  {AccWrEn,Compacted}
         add3 (8|M0)              r21.0<1>:d    r5.0<0;0>:d       r20.0<1;0>:d      -1:w
 (f0.0)  add (8|M0)               r21.0<1>:d    r3.0<1;1,0>:d     r5.0<0;1,0>:d     {I@1}
@@ -107,7 +107,7 @@ L696:
 (f0.0)  or (8|M0)                r60.0<1>:d    r60.0<1;1,0>:d    r61.0<1;1,0>:d    {I@1}
         send.ugm (8|M0)          null     r37     r60:1   0x0            0x04000584           {A@1,$7} // wr:2+1, rd:0; store.ugm.d32.a64
 // The same value at counts[dst+n], or at counts[dst+2n] while the expert is being loaded.
-        cmp (8|M0)    (ne)f0.1   null<1>:d     r75.0<1;1,0>:d    0:w               {$12.dst}
+        cmp (8|M0)    (ne)f0.1   null<1>:d     r96.0<1;1,0>:d    0:w               {$12.dst}
         add (8|M0)               r76.0<1>:ud   r31.0<1;1,0>:ud   r63.0<1;1,0>:ud   {A@1}
 (f0.1)  add (8|M0)               r76.0<1>:ud   r76.0<1;1,0>:ud   r63.0<1;1,0>:ud   {A@1}
         addc (8|M0)              r77.0<1>:ud   r76.0<1;1,0>:ud   r4.2<0;1,0>:ud   {AccWrEn,A@1}
