@@ -42,6 +42,14 @@ Status message_use(const AsmInstruction& in, AsmUse& use) {
   use.writes=bytes_of(written.written);
   const auto message=asm_message(in);
   const bool send=in.base.starts_with("send");
+  // A block load writes its elements and no more, other loads only their lanes of each register: the rest is kept.
+  if (message && message->load() && !use.writes.empty()) {
+    const bool block=message->code==0x00 && message->transposed;
+    const uint32_t part=block ? message->count*message->element_bytes
+        : std::max(in.lanes,1u)*std::max(message->element_bytes,4u);
+    const uint32_t first=use.writes.front(), span=block ? kSlotFlag : (part+31)/32*32;
+    if (part) std::erase_if(use.writes,[&](uint32_t byte) { return (byte-first)%span>=part; });
+  }
   for (size_t o=1;o<in.operands.size();++o) {
     const AsmOperand& operand=in.operands[o];
     if (operand.file==AsmFile::address) {

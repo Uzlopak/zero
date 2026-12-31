@@ -21,7 +21,7 @@ const std::string end="(W) send.gtwy (1|M0) null r127 null:0 0x0 0x02000010 {EOT
 int main() {
   const std::string text=
       "(W) mov (8|M0) r10.0<1>:ud 0x1:ud\n"                                  // 1
-      "(W) send.slm (1|M0) r20 r10 null:0 0x0 0x02100500 {$1}\n"             // 2
+      "(W) send.slm (1|M0) r20 r10 null:0 0x0 0x0210C500 {$1}\n"             // 2
       "(W) mov (8|M0) r30.0<1>:ud 0x0:ud\n"                                  // 3
       "sync.nop null {$1.dst}\n"                                             // 4
       "(W) mov (8|M0) r40.0<1>:ud r20.0<1;1,0>:ud\n"                         // 5

@@ -189,6 +189,9 @@ itself (the C-for-Metal paper, arXiv 2101.11049). Lane rearrangements are not li
 the loop. It stays silent where a round reads the result of the one before, or where a jump can skip the instruction.
 `twice` (report, ours) lists arithmetic whose value a register still holds: drop the line, or read the other register. It looks only between
 two labels or jumps. A dropped line may have carried a wait that its reader now needs.
+`dead` (report, ours) lists arithmetic whose result nothing needs, chains and self-feeding counters included, and loads nobody reads. A load may
+be a prefetch: its address lines are not listed, and it stays unless timing says otherwise. Read each line before dropping it: a zero or copy can
+be there for a hazard, or for lanes that are off in a way the rule does not see, and `--renamed` does not see those lanes either.
 
 Where our measurements differ from the guide, the measurements hold:
 

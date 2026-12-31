@@ -96,6 +96,7 @@ exit 2.
 | `cold`, `shuffle` | report | intel/skills `performance-patterns` (cold paths), `xe2-dpas-patterns` (data laid out for `dpas`) |
 | `hoist` | report | intel/skills `esimd-base`: arithmetic of a loop that gives the same value every round |
 | `twice` | report | ours (2026-12-31): arithmetic whose value a register still holds, between two labels or jumps. Into another register only where neither one moves on, or for `math` |
+| `dead` | report | ours (2026-12-31): arithmetic whose result no message, jump or other effect gets, and loads nobody reads. A line over the lanes that are on does not end what a `(W)` line reads |
 
 "Guide" is the oneAPI GPU Optimization Guide: [what it says about our kernels](references/oneapi-gpu-guide.md), page by page.
 

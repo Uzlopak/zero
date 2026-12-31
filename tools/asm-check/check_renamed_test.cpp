@@ -25,7 +25,7 @@ std::string add(uint32_t to, uint32_t a, uint32_t b, std::string_view head="(W) 
       std::to_string(b)+".0<1;1,0>:f\n";
 }
 std::string load(uint32_t to, uint32_t at) {
-  return "(W) send.ugm (1|M0) r"+std::to_string(to)+" r"+std::to_string(at)+" null:0 0x0 0x02100500 {$1}\nsync.allwr\n";
+  return "(W) send.ugm (1|M0) r"+std::to_string(to)+" r"+std::to_string(at)+" null:0 0x0 0x0210C500 {$1}\nsync.allwr\n";
 }
 std::string store(uint32_t at, uint32_t data) {
   return "(W) send.slm (8|M0) null r"+std::to_string(at)+" r"+std::to_string(data)+":1 0x0 0x02000504 {$2}\nsync.allwr\n";
@@ -200,6 +200,12 @@ void hoisted() {
 int main() {
   logic();
   hoisted();
+  // A block of one dword, and four lanes of one: the rest of the register keeps what stood there.
+  for (const std::string_view message:{"(1|M0) r10 r30 null:0 0x0 0x02108500","(4|M0) r10 r30 null:0 0x0 0x02100500"}) {
+    const std::string partial="(W) send.ugm "+std::string(message)+" {$1}\nsync.allwr\n";
+    differs(imm(10,1)+partial+store(34,10)+end,imm(10,2)+partial+store(34,10)+end,"behind a short load");
+    same(imm(10,1)+partial+store(34,10)+end,imm(11,1)+mov(10,11)+partial+store(34,10)+end,"the same rest by another way");
+  }
   const std::string plain=imm(10,1)+imm(11,2)+add(12,10,11)+store(13,12)+end;
   same(plain,plain,"the same file");
   const std::string renamed=imm(20,1)+imm(11,2)+add(22,20,11)+store(13,22)+end;
