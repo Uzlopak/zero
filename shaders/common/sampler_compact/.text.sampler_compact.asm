@@ -857,11 +857,10 @@ L10368:
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r16.0<1;0>:f      r29.6<0>:f       {Compacted}
 (W)     mov (1|M0)               r3.0<1>:uw    f0.0<0;1,0>:uw                   {Compacted}
         mul (8|M0)               r13.0<1>:f    acc1.0<1;1,0>:f   1.442695e+00:f
-(W)     mov (1|M0)               r2.0<1>:uw    f0.1<0;1,0>:uw                   {Compacted}
         sync.nop                             null                             {Compacted,F@1}
         sync.nop                             null                             {Compacted,$6.src}
         math.exp (8|M0)          r15.0<1>:f    r13.0<1;1,0>:f                   {$0}
-        cmp (8|M0)    (eq)f0.0   null<1>:f     (abs)acc0.0<1;1,0>:f  inf:f           {Compacted,I@2}
+        cmp (8|M0)    (eq)f0.0   null<1>:f     (abs)acc0.0<1;1,0>:f  inf:f           {Compacted,I@1}
         sync.nop                             null                             {Compacted,$0.dst}
         mul (8|M0)               r18.0<1>:f    r18.0<1;1,0>:f    r15.0<1;1,0>:f   {Compacted,$13.dst}
 (f0.1)  mov (8|M0)               r18.0<1>:f    0.0:f
@@ -873,7 +872,6 @@ L10368:
         send.slm (8|M0)          null     r9      r18:1   0x0            0x02000504           {$14} // wr:1+1, rd:0; store.slm.d32.a32
         add (8|M0)               r107.0<1>:f   r107.0<1;1,0>:f   r18.0<1;1,0>:f   {Compacted}
 (~f0.0) mov (8|M0)               r90.0<1>:f    acc0.0<1;1,0>:f
-(W)     mov (1|M0)               r2.0<1>:uw    f0.1<0;1,0>:uw                   {Compacted}
 (~f0.1) goto (8|M0)                          L10856                  L10856
 L10824:
         mov (8|M0)               r92.0<1>:d    r94.0<1;1,0>:d
@@ -883,7 +881,7 @@ L10856:
 L10872:
         sync.nop                             null                             {Compacted,F@2}
         send.slm (8|M0)          null     r45     r107:1  0x0            0x02000504           {$5} // wr:1+1, rd:0; store.slm.d32.a32
-(W)     send.slm (1|M0)          r2       r32     null:0  0x0            0x0210001F           {A@5,$8} // wr:1+0, rd:1; fence.slm.none.group
+(W)     send.slm (1|M0)          r2       r32     null:0  0x0            0x0210001F           {A@4,$8} // wr:1+0, rd:1; fence.slm.none.group
 (W)     mov (1|M0)               r3.2<1>:f     0.0:f                               {Compacted}
 (W)     mov (2|M0)               r3.10<1>:ub   r32.11<0;1,0>:ub                 {F@1}
 (W)     mov (8|M0)               null<1>:ud    r2.0<1;1,0>:ud                   {$8.dst}

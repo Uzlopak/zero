@@ -96,3 +96,9 @@ their target is the scale accumulator) and all 16 in the value loop. Nine waits 
 Same bits as the shipped kernel on `tests/uneven`, `tests/token` and `bench/token-256`, `token8-1263`, `token-2048`, `first`,
 `chunk2`. Time against it, two rounds: 1.000-1.007x at one token (256 and 2,048 keys), 1.012-1.014x eight tokens at 1,263 keys,
 1.009-1.021x at 256 tokens. ctest 599/599. Not run: `zero bench`.
+
+## Lines whose result nothing needs (2026-12-31)
+
+`variants/no-unused-lines` drops one line of a loop (`r93.7 = 0`); the next `A@2` became `A@1`.
+Same bits on every `bench/` and `tests/` case.
+`asm-check --renamed` against the kernel before: 0 differ. No new findings. Shipped; not timed.

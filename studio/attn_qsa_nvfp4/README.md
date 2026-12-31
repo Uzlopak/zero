@@ -101,3 +101,9 @@ dropped by hand (`asm-check`: no errors, the shipped kernel's 26 warnings) and t
 Same bits as the shipped kernel on all four `tests/` cases and all 12 `bench/` cases. Time against it, two rounds: token-1 1.001x,
 token-4 1.017-1.020x, token-8 1.003-1.006x, dec1-300 1.001x, dec1-2048 1.012-1.016x, mtp8-2050 1.010-1.013x, cold-1 1.000x,
 cold-2048 0.999x (an unchanged copy: 0.998-1.002x). Not run: `zero bench`.
+
+## Lines whose result nothing needs (2026-12-31)
+
+`variants/no-unused-lines` drops one line of a loop (`r103.1 = 0`); the next `A@2` became `A@1`.
+Same bits on every `bench/` and `tests/` case. Cases that miss their reference did so before by the same amount.
+`asm-check --renamed` against the kernel before: 0 differ. No new findings. Shipped; not timed.

@@ -792,9 +792,8 @@ LnoAct2:
 (W&~f0.1) jmpi LnoAct3
 (W)     add (1|M0) r188.0<1>:d r253.6<0;1,0>:d r3.6<0;1,0>:d {I@1}
 (W)     add (1|M0) r255.0<1>:d r188.0<0;1,0>:d 256:w {I@1}
-(W)     mov (1|M0) r253.6<1>:d r188.0<0;1,0>:d {I@1}
         sync.allrd ($0)
-(W)     send.ugm (1|M0) r197 r188 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r197 r188 null:0 a0.0 0x2280F500 {ExBSO,A@1,$12}
 (W)     send.ugm (1|M0) r205 r255 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
         sync.allrd ($12,$13)
 LnoAct3:
@@ -1636,9 +1635,8 @@ LoddNoAct2:
 (W&~f0.1) jmpi LoddNoAct3
 (W)     add (1|M0) r188.0<1>:d r253.6<0;1,0>:d r3.6<0;1,0>:d {I@1}
 (W)     add (1|M0) r255.0<1>:d r188.0<0;1,0>:d 256:w {I@1}
-(W)     mov (1|M0) r253.6<1>:d r188.0<0;1,0>:d {I@1}
         sync.allrd ($0)
-(W)     send.ugm (1|M0) r197 r188 null:0 a0.0 0x2280F500 {ExBSO,A@2,$12}
+(W)     send.ugm (1|M0) r197 r188 null:0 a0.0 0x2280F500 {ExBSO,A@1,$12}
 (W)     send.ugm (1|M0) r205 r255 null:0 a0.0 0x2280F500 {ExBSO,A@1,$13}
         sync.allrd ($12,$13)
 LoddNoAct3:

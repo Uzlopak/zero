@@ -233,7 +233,6 @@ L2832:
         mov (8|M0)               r28.0<1>:d    0:w                              
         mov (8|M0)               r29.0<1>:d    0:w                              
         mov (8|M0)               r30.0<1>:d    0:w                              
-        mov (8|M0)               r31.0<1>:f    r109.0<1;1,0>:f                  {Compacted}
         mov (8|M0)               r42.0<1>:f    0.0:f                               {Compacted,$11.dst}
         mov (8|M0)               r39.0<1>:f    0.0:f                               {Compacted}
         goto (8|M0)                          L2984                  L3680                
@@ -326,7 +325,6 @@ L3976:
         mov (8|M0)               r28.0<1>:d    0:w                              
         mov (8|M0)               r29.0<1>:d    0:w                              
         mov (8|M0)               r30.0<1>:d    0:w                              
-        mov (8|M0)               r31.0<1>:f    r105.0<1;1,0>:f                  {Compacted}
         mov (8|M0)               r41.0<1>:f    0.0:f                               {Compacted}
         mov (8|M0)               r38.0<1>:f    0.0:f                               {Compacted}
         goto (8|M0)                          L4128                  L4816                
@@ -418,7 +416,6 @@ L5112:
         mov (8|M0)               r28.0<1>:d    0:w                              
         mov (8|M0)               r29.0<1>:d    0:w                              
         mov (8|M0)               r30.0<1>:d    0:w                              
-        mov (8|M0)               r31.0<1>:f    r104.0<1;1,0>:f                  {Compacted}
         mov (8|M0)               r40.0<1>:f    0.0:f                               {Compacted}
         mov (8|M0)               r37.0<1>:f    0.0:f                               {Compacted}
         goto (8|M0)                          L5264                  L5952                
@@ -2383,7 +2380,6 @@ L26568:
         mov (8|M0)               r28.0<1>:d    r80.0<1;1,0>:d                  
         mov (8|M0)               r29.0<1>:d    r81.0<1;1,0>:d                  
         mov (8|M0)               r30.0<1>:d    r82.0<1;1,0>:d                  
-        mov (8|M0)               r31.0<1>:d    r83.0<1;1,0>:d                  
 (W)     mov (1|M0)               r32.3<1>:f    r21.0<0;1,0>:f                   {Compacted}
 (W)     jmpi                                 L1464                                
 L26696:

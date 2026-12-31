@@ -1111,9 +1111,8 @@ L13488:
 (W)     send.gtwy (1|M0)         null     r3      null:0  0x0            0x02000004           {A@1,$11} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null                            
 (W)     mov (1|M0)               r3.0<1>:ud    0x2840:uw                              {$11.src}
-(W)     mov (1|M0)               r93.7<1>:d    0:w                              
         sync.nop                             null                             {Compacted,$6.src}
-(W)     send.slm (1|M0)          r4       r3      null:0  0x0            0x0210C500           {A@2,$4} // wr:1+0, rd:1; load.slm.d32x8t.a32
+(W)     send.slm (1|M0)          r4       r3      null:0  0x0            0x0210C500           {A@1,$4} // wr:1+0, rd:1; load.slm.d32x8t.a32
         mul (8|M0)               r72.0<1>:f    r72.0<1;1,0>:f    r4.0<0;1,0>:f    {Compacted,$4.dst}
         mul (8|M0)               r73.0<1>:f    r73.0<1;1,0>:f    r4.0<0;1,0>:f    {Compacted}
         mul (8|M0)               r74.0<1>:f    r74.0<1;1,0>:f    r4.1<0;1,0>:f    {Compacted}

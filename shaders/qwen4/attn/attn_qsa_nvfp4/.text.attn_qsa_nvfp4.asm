@@ -1194,9 +1194,8 @@ L13800:
 (W)     sync.bar                             null                            
         sync.nop                             null                             {Compacted,$7.src}
 (W)     mov (1|M0)               r4.0<1>:ud    0x2840:uw                              {$8.src}
-(W)     mov (1|M0)               r103.1<1>:d   0:w                              
-        sync.allrd                           ($5,$6)                
-(W)     send.slm (1|M0)          r7       r4      null:0  0x0            0x0210C500           {A@2,$9} // wr:1+0, rd:1; load.slm.d32x8t.a32
+        sync.allrd                           ($5,$6)
+(W)     send.slm (1|M0)          r7       r4      null:0  0x0            0x0210C500           {A@1,$9} // wr:1+0, rd:1; load.slm.d32x8t.a32
         mul (8|M0)               r127.0<1>:f   r127.0<1;1,0>:f   r7.0<0;1,0>:f    {Compacted,$9.dst}
         mul (8|M0)               r126.0<1>:f   r126.0<1;1,0>:f   r7.0<0;1,0>:f    {Compacted}
         mul (8|M0)               r125.0<1>:f   r125.0<1;1,0>:f   r7.1<0;1,0>:f    {Compacted}

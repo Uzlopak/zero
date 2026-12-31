@@ -81,3 +81,9 @@ cold and stall.
 
 `banks-route-loads-write-back-hoisted` also moves four scalar instructions from the chunk loop before it (the `hoist` report). Not shipped: 0.998-1.004
 in `timing/layers.cpp`, and `asm-check --renamed` names 208 sources differently (each by the same instruction, one line on), so it is not proven.
+
+## Lines whose result nothing needs (2026-12-31)
+
+`variants/no-unused-lines` drops the write back into `r253.6` in both halves of the loop; the next send's `A@2` became `A@1`.
+Same bits on `bench/` and `tests/`.
+`asm-check --renamed` against the kernel before: 0 differ. No new findings. Shipped; not timed.

@@ -173,7 +173,6 @@ L2208:
         cmp (16|M0)   (lt)f1.0   null<1>:d     r44.0<1;1,0>:ud   0x80:uw
 (W)     mov (1|M0)               r43.2<1>:d    r44.0<0;1,0>:d
 (f1.0)  sel (16|M0)              acc0.0<1>:f   r46.0<1;1,0>:f    r48.0<1;1,0>:f   {Compacted}
-(W)     add (1|M0)               r40.5<1>:d    r43.2<0;1,0>:d    -r40.2<0;1,0>:d  {I@1}
         sync.nop                             null                             {Compacted,$14.dst}
         mul (16|M0)              r50.0<1>:f    acc0.0<1;1,0>:f   r38.6<0;1,0>:f   {Compacted,$13.dst}
 (f1.0)  sel (16|M0)              r52.0<1>:f    r90.0<1;1,0>:f    r92.0<1;1,0>:f

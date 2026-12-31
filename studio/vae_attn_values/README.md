@@ -116,3 +116,10 @@ for it was not built.
 - More than two tiles a thread (needs 256 registers): four would load 256 bytes a tile and step instead of 384.
 - A block above 32 where the tiles divide badly (507 tiles: 13 now, 39 would be possible).
 - A soak in the model (the load order changed).
+
+## Lines whose result nothing needs (2026-12-31)
+
+`variants/no-unused-lines` drops nine `mov`s into `r6` and `r8` that were overwritten or never read. The `F@2` of the `mach`
+lines was there for one of those reads; it is left as it is.
+Same bits on every `bench/` and `tests/` case.
+`asm-check --renamed` against the kernel before: 0 differ. No new findings. Shipped; not timed.
