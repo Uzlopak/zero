@@ -161,7 +161,7 @@ A line it cannot read, such as two operands run together or a jump to a label th
 | Jump over a long predicated piece when no lane needs it | `skip` (report) | 123-124 |
 | Step rows and pieces of block messages by multiples of 64 bytes, and keep rows a thread takes side by side off large powers of two (4,096 bytes) | `pitch` (report), `stride` (report) | 206-210 |
 | Keep a third grid dimension free in matrix kernels, to take large inputs in passes | `passes` (report) | 111-113 |
-| Do not let both threads of a pair fetch the same lines: split them, `dpasw`, or SLM | `shared` | 65, 70-72, 94-99 |
+| Do not let both threads of a pair fetch the same lines: split them, `dpasw`, or SLM | `shared` (report without a `dpas` in the loop) | 65, 70-72, 94-99 |
 | No rows or pointers a large power of two apart; matrix rows a multiple of 64 bytes | `stride` (report), `lanes` | 206-210, 298-299 |
 | Source registers of a `mad` in different banks | `banks` | 119 |
 | One wide instruction for a run of narrow ones; pad an odd width instead of a chain of 4, 2 and 1 lanes | `widen` | 116-121 |
@@ -195,6 +195,9 @@ Where our measurements differ from the guide, the measurements hold:
   0.996x at 512 in `moe_iq4xs_joint_rows` (2026-12-30), for all the `slots` report.
 - Prefetch (90-93, 272-278): prefetch messages gained nothing here; a gather whose result is not used did (`dit_attn_pack`).
 - Overlap (102-107): independent dispatches did not run side by side here.
+- A pair sharing loads (`shared`, 65, 70-72): in vector kernels there was nothing to gain. An odd thread that loaded no activations at all was level
+  (`dense_q6k`, `dense_proj_q8`, `dense_bf16_verify`), and a real exchange through SLM ran at 0.63x with the weights cached
+  (`studio/dense_q6k/README.md`, 2026-12-31). Splitting lines among a group's threads did pay in matrix kernels (`dit_attn` 2.7x).
 - Cache settings (126, the `cache` report): loads left out of the L1 (`uc.ca`) lost 6-35 % in `dflash2_attn_ze`'s keys and values and in
   `dflash2_conv_ze`; `ca.ca` was level with the default (2026-12-30). That is for loads. A store setting can cost: `.wt.wb` in place of the
   default was 0.94x in `vision_embed` at 1 GB (level in `q8_xmx_a16` and `q8_xmx_verify`, 2026-12-31), so time it per kernel.

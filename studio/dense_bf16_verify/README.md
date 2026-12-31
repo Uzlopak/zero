@@ -105,3 +105,9 @@ nothing there, and a copy of the loop without the branches would at best tie. Th
 
 - A grid that splits the tokens of `keys` over more threads (needs a host change).
 - `x` through SLM, 256 registers.
+
+## The `shared` findings (2026-12-31): no gain to take
+
+`probes/x-once` (wrong output): the odd thread of a pair loads its weights but no `x`. At the engine's key (3 tokens), keys (8), queries (1 and 8)
+and value (8) shapes: 0.999-1.002x. A first version that also dropped the odd thread's weight loads gave up to 1.31x, which was skipped work.
+See `studio/dense_q6k/README.md` for what a real exchange costs.

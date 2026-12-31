@@ -82,7 +82,7 @@ exit 2.
 | `jumps`, `bfn`, `widen` | speed | guide: a jump over three instructions, two logic instructions that are one `bfn`, narrow instructions on neighbours (two of 8 lanes too, on 16-bit data of one kind) |
 | `math` | speed | guide: `math` in a loop on values the loop does not change |
 | `lanes`, `slmbank`, `merge`, `reload`, `prefetch` | speed | guide: messages (lane order, SLM banks, neighbouring pieces, reading back a store, late prefetches) |
-| `atomics`, `shared` | speed; report for any other global atomic in a loop, and for a shared load whose surface the loop also asks ahead for, split between the pair, with nothing reading the result | guide: one address for all lanes of an atomic; both threads of a pair loading the same global bytes |
+| `atomics`, `shared` | speed; report for any other global atomic in a loop, and for a shared load in a loop without a `dpas`, behind a predicate that may differ between the pair, below a cache line, or whose surface the loop also asks ahead for, split between the pair, with nothing reading the result | guide: one address for all lanes of an atomic; both threads of a pair loading the same global bytes |
 | `registers`, `spills` | speed | guide: 256 registers unused; spills, private memory, `printf` |
 | `slots` | error above the limits or where SLM or a barrier is not declared, else speed or report | guide: how the group fits an Xe core, and whether it fills its sub-groups; intel/skills `esimd-lsc-slm`: declare what the kernel uses |
 | `indirect`, `unroll`, `edges`, `diverge`, `stride`, `cache`, `exactmath`, `matrix`, `fence`, `tiny`, `fill`, `skip`, `pitch`, `passes` | report | guide: places to look at. `diverge` also names a `goto` that takes lanes out of a loop early |

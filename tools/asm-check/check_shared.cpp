@@ -67,8 +67,9 @@ Result<std::vector<Finding>> check_shared(const AsmProgram& program, const AsmIn
   const auto looped=asm_in_loops(program);
   ZERO_ASSIGN(uses,asm_uses(program));
   const auto loops=asm_loops(program);
-  // The global loads in loops, and whether the two of a pair send one with different addresses.
-  struct Load { size_t at=0; bool differs=false; uint32_t bytes=0; };
+  // The global loads in loops, whether the two of a pair send one with different addresses, and whether its predicate
+  // may differ between them, so that it may already go to one of the two.
+  struct Load { size_t at=0; bool differs=false, chosen=false; uint32_t bytes=0; };
   std::vector<Load> loads;
   for (size_t i=0;i<program.code.size();++i) {
     const auto& in=program.code[i];
@@ -82,8 +83,19 @@ Result<std::vector<Finding>> check_shared(const AsmProgram& program, const AsmIn
       ZERO_ASSIGN(surface,asm_units(in.operands[3],1,false));
       differs=differs || std::ranges::any_of(surface.touched,[&](uint32_t u) { return state[u]; });
     }
-    loads.push_back({i,differs,message->element_bytes*message->count*(message->transposed ? 1 : in.lanes)});
+    const auto& flag=in.predicate_flag;
+    const bool chosen=!flag.empty() && state[asm_flag_unit(uint32_t(flag[1]-'0'),uint32_t(flag[3]-'0'))];
+    loads.push_back({i,differs,chosen,message->element_bytes*message->count*(message->transposed ? 1 : in.lanes)});
   }
+  // Splitting shared lines gained in matrix kernels (`dit_attn`, `dit_gemm`); in vector loops even a thread that loaded
+  // nothing shared was no faster (`studio/dense_q6k`).
+  const auto beside_matrix=[&](size_t shared) {
+    return std::ranges::any_of(loops,[&](const auto& loop) {
+      return loop.second.body.contains(shared) && std::ranges::any_of(loop.second.body,[&](size_t i) {
+        return program.code[i].base=="dpas" || program.code[i].base=="dpasw";
+      });
+    });
+  };
   // A load whose result nothing reads, of a surface in a0 and split between the two, has the lines under way for both.
   const auto ahead=[&](size_t shared) {
     return std::ranges::any_of(loads,[&](const Load& load) {
@@ -97,12 +109,15 @@ Result<std::vector<Finding>> check_shared(const AsmProgram& program, const AsmIn
   for (const Load& load:loads) {
     const auto& in=program.code[load.at];
     if (load.differs || !asm_message(in)->response) continue;
-    const bool early=ahead(load.at);
-    findings.push_back({in.line,"shared",load.bytes<kCacheLine || early ? AsmLevel::report : AsmLevel::speed,std::format(
-        "both threads of a pair load the same {} bytes: {}",load.bytes,early ?
-        "a load of this surface split between them may have the lines in the cache by then" :
+    const bool early=ahead(load.at), matrix=beside_matrix(load.at);
+    const bool speed=load.bytes>=kCacheLine && !early && !load.chosen && matrix;
+    const std::string advice=load.chosen ? "its predicate may already give the load to one of them" :
+        early ? "a load of this surface split between them may have the lines in the cache by then" :
         feeds_shared_operand(program,uses,load.at) ? "split the lines between them, share rows by dpasw, or use SLM" :
-        "split the lines between them, or use SLM"),0,{}});
+        matrix ? "split the lines between them, or use SLM" :
+        "no dpas in the loop, where sharing them has measured level";
+    findings.push_back({in.line,"shared",speed ? AsmLevel::speed : AsmLevel::report,
+        std::format("both threads of a pair load the same {} bytes: {}",load.bytes,advice),0,{}});
   }
   return findings;
 }

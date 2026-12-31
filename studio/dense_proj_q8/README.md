@@ -43,3 +43,8 @@ rows and the matrices have whole tiles of eight, so a pair never splits today.
 
 Exact on `tests/`, the 42-row case and across a 4 GiB boundary; level at 4,096 x 2,048, 2,048 x 8,192, 2,048 x 512, 512 x 2,048 and `1g`
 (plain list, 0.994-1.001x, control copy 0.998-1.001). Left: `shared` 4, both threads of a pair load the same activations.
+
+## The `shared` findings (2026-12-31): no gain to take
+
+`probes/x-once` (wrong output): the odd thread of a pair loads no `x`, which is more than sharing it could save. k = 2048 at 512, 2,048 and 8,192
+rows and 1 GB: 0.96-1.005x, within the control copy's spread. See `studio/dense_q6k/README.md` for what a real exchange costs.
