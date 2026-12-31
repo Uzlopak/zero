@@ -23,3 +23,8 @@ Both threads of a pair load the same 128 bytes of `x`. There is no `dpas`, so on
 
 Not tried: one copy of all of `x` into local memory a group, with one barrier, or gathers that load the lines ahead, split among the threads
 (`dit_attn`); with the odd thread loading nothing already level, neither is expected to help.
+
+## The jump around the lane-0 store (2026-12-31): removed
+
+`variants/no-lane0-jump`: everything between the `goto` and its `join` is `(W)`, so it ran for the whole thread anyway; the `cmp` and the
+`goto` are gone. Every case exact, 1.000x on `1g`, two rounds. Shipped (it clears the `diverge` note).

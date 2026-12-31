@@ -1,0 +1,15 @@
+# dense_q5k_f16, small, variants against the shipped bits: m = 70 (two token groups, the second partial), k = 2048 (8 blocks),
+# n = 384. The kernel is the f16 reference of the Q5_K tests, so there is no other kernel to compare it with.
+name: dense_q5k_f16-test
+elements: 26880
+buffers:
+  x16: {bytes: 294912, fill: fp16}
+  x16lo: {bytes: 294912, fill: fp16_low}
+  weights: {bytes: 540672, fill: noise}
+  y: {bytes: 110592}
+stages:
+  - kernel: dense_q5k_f16
+    grid: [2, 3, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 70, 2048, 384]
+outputs: [y]

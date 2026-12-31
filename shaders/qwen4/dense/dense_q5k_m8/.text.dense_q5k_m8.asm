@@ -44,15 +44,15 @@ L0:
 (W&f0.0) jmpi Lsum
 
 // Preserve the caller's unaligned activation offset.
-// r122 holds the shared block count, current block offset and token stride.
+// r122 holds the shared block count and current block offset, r114.2 the token stride: it shares no bank with the address registers.
 (W)     mov (1|M0) a0.0<1>:ud r2.5<0;1,0>:ud
 (W)     mov (1|M0) r122.1<1>:ud r2.4<0;1,0>:ud
-(W)     shl (1|M0) r122.2<1>:ud r2.0<0;1,0>:ud 2:w
+(W)     shl (1|M0) r114.2<1>:ud r2.0<0;1,0>:ud 2:w
 (W)     cmp (8|M0)    (gt)f1.1   null<1>:ud    r2.3<0;1,0>:ud    0x1:uw             
 (W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.3<0;1,0>:ud    0x2:uw             
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r2.3<0;1,0>:ud    0x3:uw             
 (W)     cmp (8|M0)    (gt)f0.0   null<1>:ud    r2.3<0;1,0>:ud    0x4:uw             
-(W)     mov (1|M0)               r95.0<1>:ud   0x0F0F0F0F:ud
+(W)     mov (1|M0)               r114.0<1>:ud   0x0F0F0F0F:ud
 (W)     mov (1|M0)               r76.5<1>:d    0:w                              
 (W&~f1.1) mov (1|M0) r122.0<1>:ud 0xFFFFFFFF:ud
 (W)     mov (1|M0)               r120.9<1>:uw  f1.0<0;1,0>:uw                  
@@ -98,8 +98,8 @@ L1256:
 (W)     shr (1|M0) r23.2<1>:ud r4.3<0;1,0>:ud 4:w
 (W)     and (1|M0) r22.1<1>:ud r22.1<0;1,0>:ud 0x30303030:ud {A@1}
 (W)     and (1|M0) r22.3<1>:ud r22.3<0;1,0>:ud 0x30303030:ud {A@1}
-(W)     bfn.0xF8 (1|M0) r22.1<1>:ud r4.3<0;0>:ud r95.0<0;0>:ud r22.1<0>:ud {A@1}
-(W)     bfn.0xF8 (1|M0) r22.3<1>:ud r23.2<0;0>:ud r95.0<0;0>:ud r22.3<0>:ud {A@1}
+(W)     bfn.0xF8 (1|M0) r22.1<1>:ud r4.3<0;0>:ud r114.0<0;0>:ud r22.1<0>:ud {A@1}
+(W)     bfn.0xF8 (1|M0) r22.3<1>:ud r23.2<0;0>:ud r114.0<0;0>:ud r22.3<0>:ud {A@1}
         mov (8|M0) r24.0<4>:ub r22.0<1;1,0>:ub {A@1}
         mov (8|M0) r25.0<4>:ub r22.8<1;1,0>:ub {A@1}
         mov (8|M0) r24.0<1>:f r24.0<4;1,0>:ub {A@1}
@@ -134,14 +134,14 @@ L1256:
         and (8|M0) r32.0<1>:ud r32.0<1;1,0>:ud 0x10101010:ud
         and (8|M0) r33.0<1>:ud r33.0<1;1,0>:ud 0x10101010:ud
         sync.nop null {A@1}
-        bfn.0xF8 (8|M0) r10.0<1>:ud r6.0<1;0>:ud r95.0<0;0>:ud r26.0<1>:ud
-        bfn.0xF8 (8|M0) r11.0<1>:ud r11.0<1;0>:ud r95.0<0;0>:ud r27.0<1>:ud
-        bfn.0xF8 (8|M0) r12.0<1>:ud r7.0<1;0>:ud r95.0<0;0>:ud r28.0<1>:ud
-        bfn.0xF8 (8|M0) r13.0<1>:ud r13.0<1;0>:ud r95.0<0;0>:ud r29.0<1>:ud
-        bfn.0xF8 (8|M0) r14.0<1>:ud r8.0<1;0>:ud r95.0<0;0>:ud r30.0<1>:ud
-        bfn.0xF8 (8|M0) r15.0<1>:ud r15.0<1;0>:ud r95.0<0;0>:ud r31.0<1>:ud
-        bfn.0xF8 (8|M0) r16.0<1>:ud r9.0<1;0>:ud r95.0<0;0>:ud r32.0<1>:ud
-        bfn.0xF8 (8|M0) r17.0<1>:ud r17.0<1;0>:ud r95.0<0;0>:ud r33.0<1>:ud
+        bfn.0xF8 (8|M0) r10.0<1>:ud r6.0<1;0>:ud r114.0<0;0>:ud r26.0<1>:ud
+        bfn.0xF8 (8|M0) r11.0<1>:ud r11.0<1;0>:ud r114.0<0;0>:ud r27.0<1>:ud
+        bfn.0xF8 (8|M0) r12.0<1>:ud r7.0<1;0>:ud r114.0<0;0>:ud r28.0<1>:ud
+        bfn.0xF8 (8|M0) r13.0<1>:ud r13.0<1;0>:ud r114.0<0;0>:ud r29.0<1>:ud
+        bfn.0xF8 (8|M0) r14.0<1>:ud r8.0<1;0>:ud r114.0<0;0>:ud r30.0<1>:ud
+        bfn.0xF8 (8|M0) r15.0<1>:ud r15.0<1;0>:ud r114.0<0;0>:ud r31.0<1>:ud
+        bfn.0xF8 (8|M0) r16.0<1>:ud r9.0<1;0>:ud r114.0<0;0>:ud r32.0<1>:ud
+        bfn.0xF8 (8|M0) r17.0<1>:ud r17.0<1;0>:ud r114.0<0;0>:ud r33.0<1>:ud
         sync.nop null {A@1}
         mov (8|M0) r89.0<4>:ub r10.3<4;1,0>:ub
         mov (8|M0) r87.0<4>:ub r11.3<4;1,0>:ub
@@ -243,14 +243,14 @@ L1256:
 (W)     cmp (8|M0) (lt)f1.1 null<1>:ud r76.5<0;1,0>:ud r122.0<0;1,0>:ud
 (W&f1.1) jmpi Ldot0
 L5960:
-        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r122.2<0;1,0>:ud {$8.src}
-        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r122.2<0;1,0>:ud {$9.src}
-        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r122.2<0;1,0>:ud {$10.src}
-        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r122.2<0;1,0>:ud {$11.src}
-        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r122.2<0;1,0>:ud {$12.src}
-        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r122.2<0;1,0>:ud {$13.src}
-        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r122.2<0;1,0>:ud {$14.src}
-        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r122.2<0;1,0>:ud {$15.src}
+        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r114.2<0;1,0>:ud {$8.src}
+        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r114.2<0;1,0>:ud {$9.src}
+        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r114.2<0;1,0>:ud {$10.src}
+        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r114.2<0;1,0>:ud {$11.src}
+        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r114.2<0;1,0>:ud {$12.src}
+        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r114.2<0;1,0>:ud {$13.src}
+        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r114.2<0;1,0>:ud {$14.src}
+        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r114.2<0;1,0>:ud {$15.src}
         send.ugm (8|M0) r10 r77 null:0 a0.0 0x22403500 {ExBSO,A@1,$0}
         send.ugm (8|M0) r14 r93 null:0 a0.0 0x22403500 {ExBSO,$1}
         send.ugm (8|M0) r18 r94 null:0 a0.0 0x22403500 {ExBSO,$2}
@@ -304,14 +304,14 @@ Ldot0:
 (W)     mov (1|M0) f1.1<1>:uw r120.9<0;1,0>:uw
 // Prefetch token 2 if present, then accumulate token 1.
 (W&~f1.1) jmpi Ldot1
-        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r122.2<0;1,0>:ud {$0.src}
-        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r122.2<0;1,0>:ud {$1.src}
-        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r122.2<0;1,0>:ud {$2.src}
-        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r122.2<0;1,0>:ud {$3.src}
-        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r122.2<0;1,0>:ud {$4.src}
-        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r122.2<0;1,0>:ud {$5.src}
-        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r122.2<0;1,0>:ud {$6.src}
-        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r122.2<0;1,0>:ud {$7.src}
+        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r114.2<0;1,0>:ud {$0.src}
+        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r114.2<0;1,0>:ud {$1.src}
+        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r114.2<0;1,0>:ud {$2.src}
+        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r114.2<0;1,0>:ud {$3.src}
+        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r114.2<0;1,0>:ud {$4.src}
+        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r114.2<0;1,0>:ud {$5.src}
+        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r114.2<0;1,0>:ud {$6.src}
+        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r114.2<0;1,0>:ud {$7.src}
         send.ugm (8|M0) r42 r77 null:0 a0.0 0x22403500 {ExBSO,A@1,$8}
         send.ugm (8|M0) r46 r93 null:0 a0.0 0x22403500 {ExBSO,$9}
         send.ugm (8|M0) r50 r94 null:0 a0.0 0x22403500 {ExBSO,$10}
@@ -365,14 +365,14 @@ Ldot1:
 (W)     mov (1|M0) f1.1<1>:uw r120.10<0;1,0>:uw
 // Prefetch token 3 if present, then accumulate token 2.
 (W&~f1.1) jmpi Ldot2
-        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r122.2<0;1,0>:ud {$8.src}
-        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r122.2<0;1,0>:ud {$9.src}
-        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r122.2<0;1,0>:ud {$10.src}
-        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r122.2<0;1,0>:ud {$11.src}
-        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r122.2<0;1,0>:ud {$12.src}
-        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r122.2<0;1,0>:ud {$13.src}
-        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r122.2<0;1,0>:ud {$14.src}
-        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r122.2<0;1,0>:ud {$15.src}
+        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r114.2<0;1,0>:ud {$8.src}
+        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r114.2<0;1,0>:ud {$9.src}
+        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r114.2<0;1,0>:ud {$10.src}
+        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r114.2<0;1,0>:ud {$11.src}
+        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r114.2<0;1,0>:ud {$12.src}
+        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r114.2<0;1,0>:ud {$13.src}
+        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r114.2<0;1,0>:ud {$14.src}
+        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r114.2<0;1,0>:ud {$15.src}
         send.ugm (8|M0) r10 r77 null:0 a0.0 0x22403500 {ExBSO,A@1,$0}
         send.ugm (8|M0) r14 r93 null:0 a0.0 0x22403500 {ExBSO,$1}
         send.ugm (8|M0) r18 r94 null:0 a0.0 0x22403500 {ExBSO,$2}
@@ -426,14 +426,14 @@ Ldot2:
 (W)     mov (1|M0) f1.1<1>:uw r120.11<0;1,0>:uw
 // Prefetch token 4 if present, then accumulate token 3.
 (W&~f1.1) jmpi Ldot3
-        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r122.2<0;1,0>:ud {$0.src}
-        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r122.2<0;1,0>:ud {$1.src}
-        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r122.2<0;1,0>:ud {$2.src}
-        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r122.2<0;1,0>:ud {$3.src}
-        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r122.2<0;1,0>:ud {$4.src}
-        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r122.2<0;1,0>:ud {$5.src}
-        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r122.2<0;1,0>:ud {$6.src}
-        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r122.2<0;1,0>:ud {$7.src}
+        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r114.2<0;1,0>:ud {$0.src}
+        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r114.2<0;1,0>:ud {$1.src}
+        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r114.2<0;1,0>:ud {$2.src}
+        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r114.2<0;1,0>:ud {$3.src}
+        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r114.2<0;1,0>:ud {$4.src}
+        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r114.2<0;1,0>:ud {$5.src}
+        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r114.2<0;1,0>:ud {$6.src}
+        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r114.2<0;1,0>:ud {$7.src}
         send.ugm (8|M0) r42 r77 null:0 a0.0 0x22403500 {ExBSO,A@1,$8}
         send.ugm (8|M0) r46 r93 null:0 a0.0 0x22403500 {ExBSO,$9}
         send.ugm (8|M0) r50 r94 null:0 a0.0 0x22403500 {ExBSO,$10}
@@ -486,14 +486,14 @@ Ldot3:
 (W&~f1.1) jmpi Lnext
 // Prefetch token 5 if present, then accumulate token 4.
 (W&~f1.0) jmpi Ldot4
-        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r122.2<0;1,0>:ud {$8.src}
-        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r122.2<0;1,0>:ud {$9.src}
-        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r122.2<0;1,0>:ud {$10.src}
-        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r122.2<0;1,0>:ud {$11.src}
-        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r122.2<0;1,0>:ud {$12.src}
-        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r122.2<0;1,0>:ud {$13.src}
-        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r122.2<0;1,0>:ud {$14.src}
-        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r122.2<0;1,0>:ud {$15.src}
+        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r114.2<0;1,0>:ud {$8.src}
+        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r114.2<0;1,0>:ud {$9.src}
+        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r114.2<0;1,0>:ud {$10.src}
+        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r114.2<0;1,0>:ud {$11.src}
+        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r114.2<0;1,0>:ud {$12.src}
+        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r114.2<0;1,0>:ud {$13.src}
+        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r114.2<0;1,0>:ud {$14.src}
+        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r114.2<0;1,0>:ud {$15.src}
         send.ugm (8|M0) r10 r77 null:0 a0.0 0x22403500 {ExBSO,A@1,$0}
         send.ugm (8|M0) r14 r93 null:0 a0.0 0x22403500 {ExBSO,$1}
         send.ugm (8|M0) r18 r94 null:0 a0.0 0x22403500 {ExBSO,$2}
@@ -546,14 +546,14 @@ Ldot4:
 (W&~f1.0) jmpi Lnext
 // Prefetch token 6 if present, then accumulate token 5.
 (W&~f0.1) jmpi Ldot5
-        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r122.2<0;1,0>:ud {$0.src}
-        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r122.2<0;1,0>:ud {$1.src}
-        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r122.2<0;1,0>:ud {$2.src}
-        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r122.2<0;1,0>:ud {$3.src}
-        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r122.2<0;1,0>:ud {$4.src}
-        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r122.2<0;1,0>:ud {$5.src}
-        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r122.2<0;1,0>:ud {$6.src}
-        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r122.2<0;1,0>:ud {$7.src}
+        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r114.2<0;1,0>:ud {$0.src}
+        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r114.2<0;1,0>:ud {$1.src}
+        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r114.2<0;1,0>:ud {$2.src}
+        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r114.2<0;1,0>:ud {$3.src}
+        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r114.2<0;1,0>:ud {$4.src}
+        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r114.2<0;1,0>:ud {$5.src}
+        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r114.2<0;1,0>:ud {$6.src}
+        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r114.2<0;1,0>:ud {$7.src}
         send.ugm (8|M0) r42 r77 null:0 a0.0 0x22403500 {ExBSO,A@1,$8}
         send.ugm (8|M0) r46 r93 null:0 a0.0 0x22403500 {ExBSO,$9}
         send.ugm (8|M0) r50 r94 null:0 a0.0 0x22403500 {ExBSO,$10}
@@ -606,14 +606,14 @@ Ldot5:
 (W&~f0.1) jmpi Lnext
 // Prefetch token 7 if present, then accumulate token 6.
 (W&~f0.0) jmpi Ldot6
-        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r122.2<0;1,0>:ud {$8.src}
-        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r122.2<0;1,0>:ud {$9.src}
-        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r122.2<0;1,0>:ud {$10.src}
-        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r122.2<0;1,0>:ud {$11.src}
-        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r122.2<0;1,0>:ud {$12.src}
-        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r122.2<0;1,0>:ud {$13.src}
-        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r122.2<0;1,0>:ud {$14.src}
-        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r122.2<0;1,0>:ud {$15.src}
+        add (8|M0) r77.0<1>:ud r77.0<1;1,0>:ud r114.2<0;1,0>:ud {$8.src}
+        add (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r114.2<0;1,0>:ud {$9.src}
+        add (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r114.2<0;1,0>:ud {$10.src}
+        add (8|M0) r123.0<1>:ud r123.0<1;1,0>:ud r114.2<0;1,0>:ud {$11.src}
+        add (8|M0) r124.0<1>:ud r124.0<1;1,0>:ud r114.2<0;1,0>:ud {$12.src}
+        add (8|M0) r125.0<1>:ud r125.0<1;1,0>:ud r114.2<0;1,0>:ud {$13.src}
+        add (8|M0) r126.0<1>:ud r126.0<1;1,0>:ud r114.2<0;1,0>:ud {$14.src}
+        add (8|M0) r127.0<1>:ud r127.0<1;1,0>:ud r114.2<0;1,0>:ud {$15.src}
         send.ugm (8|M0) r10 r77 null:0 a0.0 0x22403500 {ExBSO,A@1,$0}
         send.ugm (8|M0) r14 r93 null:0 a0.0 0x22403500 {ExBSO,$1}
         send.ugm (8|M0) r18 r94 null:0 a0.0 0x22403500 {ExBSO,$2}

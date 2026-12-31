@@ -49,3 +49,7 @@ The 50 bank findings of `asm-check` are gone, same bits:
 
 Exact at every count from 1 to 8 tokens. Level at 2,048x12,288 and 1, 2, 3, 4, 5 and 8 tokens (1.00x). Left: `shared`, one
 `latency` line, report lines.
+
+## Integer bank collisions (2026-12-31): shipped
+
+`variants/bank-free-int`: the `0x0F0F0F0F` mask is in `r114` instead of `r95`, which shared a bank with `r30` and `r31`. `asm-check --renamed`: no value differs; every case exact; 0.999-1.000x on `m4`, two rounds. Shipped as a bank-free version that is nowhere slower.

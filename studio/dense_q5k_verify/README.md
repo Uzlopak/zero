@@ -145,3 +145,8 @@ difference), `stall` (not tried), `lines`, and 8 `tokens` warnings the shipped k
 The 8 `tokens` warnings of `asm-check` are gone. They were false: the last pass of the loop asks for no panel, so none is under
 way behind it. One `sync.allwr ($2,$3,$4)` at the loop's exit, once per thread, says so. Same bits (15 cases), level in five
 bench cases.
+
+## `chains-in-turns` (2026-12-31): shipped
+
+The two independent sums of each tile take turns (`dpas-alternated` again, on the current kernel; no sum is split). Every test and bench case
+exact. 2 and 8 tokens at 32 rows 1.031-1.038x, 4,096 and 12,288 rows 1.001-1.003x, two rounds.

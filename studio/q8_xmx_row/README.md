@@ -103,3 +103,18 @@ go into the same registers once `dpas` has read the current ones. Same bits (`ro
   cannot show it. The older finding that this path prefers its order (four others 0.1-1.4 % slower) points the same way.
 - `asm-check` warns of a load open at the end and of a store address being a load's source: the sends are switched off by `f0.1` on the
   last step, which it does not follow.
+
+## `y` as one block store (2026-12-31): shipped, the `lanes` finding of `asm-check`
+
+The decode path stored a thread's eight rows with an 8-lane scatter, though they are neighbours. `y-block-store` sends one `store.ugm.d32x8t.a64`
+from the first lane's address. Exact on the `row_dstart`, `row`, `one_token` and `row-k512-n2048` cases; level at 512 x 2,048 (1.000x).
+
+Left of `asm-check`: `latency` (the decode loop waits for its loads at once; `short-path-ahead` above loads ahead and was 1.2 % slower) and `fusion`.
+
+## `stall-order` (2026-12-31): shipped
+
+The 64-bit address additions of the three address blocks take turns instead of running one chain after another, and the row and lane
+offsets of the setup do the same (`asm-check`, `stall`: up to 212 clocks a thread in one turn of each loop, now 21). `asm-check --renamed`
+finds no value changed; the three test cases and five bench shapes are exact, also with each buffer split at a 4 GiB boundary (the three
+tests). Two rounds: 1 GB 1.000-1.001x, 2,048 x 8,192 0.998-1.001x, 4,096 x 2,048 0.98-0.99x beside an unchanged copy at 0.98-1.01x,
+512 x 2,048 1.063-1.074x, 2,048 x 512 1.002-1.058x.

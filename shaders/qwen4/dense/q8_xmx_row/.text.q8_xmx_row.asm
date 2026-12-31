@@ -21,23 +21,24 @@ Lbase:
 (W&~f1.0)jmpi Lend
 
         mov (8|M0) r7.0<1>:w 0x76543210:v
-        mov (8|M0) r4.0<1>:f 0.0:f {Compacted}
-        mov (8|M0) r5.0<1>:ud r7.0<1;1,0>:uw {A@1}
-        shl (8|M0) r6.0<1>:ud r5.0<1;1,0>:ud 9:w {A@1}
-        shl (8|M0) r5.0<1>:ud r5.0<1;1,0>:ud 5:w {A@1}
-        add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud r1.6<0;1,0>:ud {Compacted,A@1}
-        add (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 256:w {A@1}
 // Eight rows share a tile: 128-byte weight pieces and 16-byte scale pieces take turns by row.
-(W)     and (1|M0) r80.1<1>:ud r3.4<0;1,0>:ud 7:w
+// The row's offsets and the lanes' offsets are computed in turns.
 (W)     and (1|M0) r80.2<1>:ud r3.4<0;1,0>:ud -8:w
-(W)     mul (1|M0) r80.3<1>:ud r80.2<0;1,0>:ud r1.12<0;1,0>:uw {I@1}
-(W)     shl (1|M0) r80.4<1>:ud r80.1<0;1,0>:ud 7:w
-(W)     shl (1|M0) r80.5<1>:ud r80.1<0;1,0>:ud 4:w
-(W)     shr (1|M0) r80.6<1>:ud r80.3<0;1,0>:ud 4:w {I@3}
-(W)     add (1|M0) r8.0<1>:ud r80.3<0;1,0>:ud r80.4<0;1,0>:ud {I@3}
-(W)     add (1|M0) r9.0<1>:ud r80.6<0;1,0>:ud r80.5<0;1,0>:ud {I@2}
+(W)     and (1|M0) r80.1<1>:ud r3.4<0;1,0>:ud 7:w
+        mov (8|M0) r5.0<1>:ud r7.0<1;1,0>:uw {I@3}
+(W)     mul (1|M0) r80.3<1>:ud r80.2<0;1,0>:ud r1.12<0;1,0>:uw {I@3}
+(W)     shl (1|M0) r80.4<1>:ud r80.1<0;1,0>:ud 7:w {I@3}
+        shl (8|M0) r6.0<1>:ud r5.0<1;1,0>:ud 9:w {I@3}
+(W)     shl (1|M0) r80.5<1>:ud r80.1<0;1,0>:ud 4:w {I@5}
+(W)     shr (1|M0) r80.6<1>:ud r80.3<0;1,0>:ud 4:w {I@4}
 (W)     shr (1|M0) r3.5<1>:ud r1.6<0;1,0>:ud 8:w
-(W)     cmp (1|M0) (eq)f0.0 null<1>:ud r3.5<0;1,0>:ud 0:ud {I@1}
+        add (8|M0) r6.0<1>:ud r6.0<1;1,0>:ud r1.6<0;1,0>:ud {Compacted,I@4}
+        mov (8|M0) r4.0<1>:f 0.0:f {Compacted}
+        shl (8|M0) r5.0<1>:ud r5.0<1;1,0>:ud 5:w
+(W)     add (1|M0) r8.0<1>:ud r80.3<0;1,0>:ud r80.4<0;1,0>:ud {I@7}
+        add (8|M0) r7.0<1>:ud r6.0<1;1,0>:ud 256:w {I@3}
+(W)     add (1|M0) r9.0<1>:ud r80.6<0;1,0>:ud r80.5<0;1,0>:ud {I@6}
+(W)     cmp (1|M0) (eq)f0.0 null<1>:ud r3.5<0;1,0>:ud 0:ud {I@6}
 (W&f0.0) jmpi Lend
 (W)     shl (1|M0) r3.6<1>:ud r3.4<0;1,0>:ud 2:w
 // y's pointer, waited for at Lstore.
@@ -49,29 +50,30 @@ Lbase:
 // the speculative read, including for a single panel.
 // Loads of the shared activations and of the weights alternate, so that not all threads ask for the same lines at once.
 // Act lo (r88), act hi (r90), act scales (r92): activations pointer + r6, r7, r5.
+// Weights (r94), weights + 1024 (r95), weight scales (r96). The 64-bit additions take turns: each carry is copied
+// out of acc0 before the next addc writes it.
         addc (8|M0) r99.0<1>:ud r6.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted,A@1}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r88.0<2>:ud r99.0<1;1,0>:ud {I@3}
+        mov (8|M0) r88.0<2>:ud r99.0<1;1,0>:ud {I@2}
+        addc (8|M0) r99.0<1>:ud r7.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@3}
+        mov (8|M0) r90.0<2>:ud r99.0<1;1,0>:ud {I@2}
         mov (8|M0) r88.1<2>:ud r98.0<1;1,0>:ud {I@2}
-        addc (8|M0) r99.0<1>:ud r7.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted,A@1}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r90.0<2>:ud r99.0<1;1,0>:ud {I@3}
+        addc (8|M0) r99.0<1>:ud r5.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@2}
+        mov (8|M0) r92.0<2>:ud r99.0<1;1,0>:ud {I@2}
         mov (8|M0) r90.1<2>:ud r98.0<1;1,0>:ud {I@2}
-        addc (8|M0) r99.0<1>:ud r5.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted,A@1}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r92.0<2>:ud r99.0<1;1,0>:ud {I@3}
-        mov (8|M0) r92.1<2>:ud r98.0<1;1,0>:ud {I@2}
-// Weights (r94), weights + 1024 (r95), weight scales (r96).
-(W)     addc (1|M0) r94.0<1>:ud r8.0<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,A@1}
+(W)     addc (1|M0) r94.0<1>:ud r8.0<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@2}
 (W)     mov (1|M0) r97.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r94.1<1>:ud r97.0<0;1,0>:ud r1.3<0;1,0>:ud {I@1}
 (W)     addc (1|M0) r95.0<1>:ud r94.0<0;1,0>:ud 1024:ud {AccWrEn,I@3}
+        mov (8|M0) r92.1<2>:ud r98.0<1;1,0>:ud {I@3}
+(W)     add (1|M0) r94.1<1>:ud r97.0<0;1,0>:ud r1.3<0;1,0>:ud {I@3}
 (W)     mov (1|M0) r97.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r95.1<1>:ud r97.0<0;1,0>:ud r94.1<0;1,0>:ud {I@1}
-(W)     addc (1|M0) r96.0<1>:ud r9.0<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
+(W)     addc (1|M0) r96.0<1>:ud r9.0<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn}
+(W)     add (1|M0) r95.1<1>:ud r97.0<0;1,0>:ud r94.1<0;1,0>:ud {I@2}
 (W)     mov (1|M0) r97.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
 (W)     add (1|M0) r96.1<1>:ud r97.0<0;1,0>:ud r1.5<0;1,0>:ud {I@1}
         send.ugm (8|M0) r16 r88 null:0 0x0 0x04884580 {A@1,$2}
@@ -92,26 +94,26 @@ Lloop:
 (W&~f0.1) jmpi Llast0
         addc (8|M0) r99.0<1>:ud r6.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted,A@1}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r88.0<2>:ud r99.0<1;1,0>:ud {I@3}
+        mov (8|M0) r88.0<2>:ud r99.0<1;1,0>:ud {I@2}
+        addc (8|M0) r99.0<1>:ud r7.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@3}
+        mov (8|M0) r90.0<2>:ud r99.0<1;1,0>:ud {I@2}
         mov (8|M0) r88.1<2>:ud r98.0<1;1,0>:ud {I@2}
-        addc (8|M0) r99.0<1>:ud r7.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted,A@1}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r90.0<2>:ud r99.0<1;1,0>:ud {I@3}
+        addc (8|M0) r99.0<1>:ud r5.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@2}
+        mov (8|M0) r92.0<2>:ud r99.0<1;1,0>:ud {I@2}
         mov (8|M0) r90.1<2>:ud r98.0<1;1,0>:ud {I@2}
-        addc (8|M0) r99.0<1>:ud r5.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted,A@1}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r92.0<2>:ud r99.0<1;1,0>:ud {I@3}
-        mov (8|M0) r92.1<2>:ud r98.0<1;1,0>:ud {I@2}
-(W)     addc (1|M0) r94.0<1>:ud r8.0<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,A@1}
+(W)     addc (1|M0) r94.0<1>:ud r8.0<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@2}
 (W)     mov (1|M0) r97.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r94.1<1>:ud r97.0<0;1,0>:ud r1.3<0;1,0>:ud {I@1}
 (W)     addc (1|M0) r95.0<1>:ud r94.0<0;1,0>:ud 1024:ud {AccWrEn,I@3}
+        mov (8|M0) r92.1<2>:ud r98.0<1;1,0>:ud {I@3}
+(W)     add (1|M0) r94.1<1>:ud r97.0<0;1,0>:ud r1.3<0;1,0>:ud {I@3}
 (W)     mov (1|M0) r97.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r95.1<1>:ud r97.0<0;1,0>:ud r94.1<0;1,0>:ud {I@1}
-(W)     addc (1|M0) r96.0<1>:ud r9.0<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
+(W)     addc (1|M0) r96.0<1>:ud r9.0<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn}
+(W)     add (1|M0) r95.1<1>:ud r97.0<0;1,0>:ud r94.1<0;1,0>:ud {I@2}
 (W)     mov (1|M0) r97.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
 (W)     add (1|M0) r96.1<1>:ud r97.0<0;1,0>:ud r1.5<0;1,0>:ud {I@1}
         send.ugm (8|M0) r56 r88 null:0 0x0 0x04884580 {A@1,$10}
@@ -168,26 +170,26 @@ Llast0:
 (W&~f0.1) jmpi Llast1
         addc (8|M0) r99.0<1>:ud r6.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted,A@1}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r88.0<2>:ud r99.0<1;1,0>:ud {I@3}
+        mov (8|M0) r88.0<2>:ud r99.0<1;1,0>:ud {I@2}
+        addc (8|M0) r99.0<1>:ud r7.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@3}
+        mov (8|M0) r90.0<2>:ud r99.0<1;1,0>:ud {I@2}
         mov (8|M0) r88.1<2>:ud r98.0<1;1,0>:ud {I@2}
-        addc (8|M0) r99.0<1>:ud r7.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted,A@1}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r90.0<2>:ud r99.0<1;1,0>:ud {I@3}
+        addc (8|M0) r99.0<1>:ud r5.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@2}
+        mov (8|M0) r92.0<2>:ud r99.0<1;1,0>:ud {I@2}
         mov (8|M0) r90.1<2>:ud r98.0<1;1,0>:ud {I@2}
-        addc (8|M0) r99.0<1>:ud r5.0<1;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,Compacted,A@1}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r92.0<2>:ud r99.0<1;1,0>:ud {I@3}
-        mov (8|M0) r92.1<2>:ud r98.0<1;1,0>:ud {I@2}
-(W)     addc (1|M0) r94.0<1>:ud r8.0<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,A@1}
+(W)     addc (1|M0) r94.0<1>:ud r8.0<0;1,0>:ud r1.2<0;1,0>:ud {AccWrEn}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.1<0;1,0>:ud {Compacted,I@2}
 (W)     mov (1|M0) r97.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r94.1<1>:ud r97.0<0;1,0>:ud r1.3<0;1,0>:ud {I@1}
 (W)     addc (1|M0) r95.0<1>:ud r94.0<0;1,0>:ud 1024:ud {AccWrEn,I@3}
+        mov (8|M0) r92.1<2>:ud r98.0<1;1,0>:ud {I@3}
+(W)     add (1|M0) r94.1<1>:ud r97.0<0;1,0>:ud r1.3<0;1,0>:ud {I@3}
 (W)     mov (1|M0) r97.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r95.1<1>:ud r97.0<0;1,0>:ud r94.1<0;1,0>:ud {I@1}
-(W)     addc (1|M0) r96.0<1>:ud r9.0<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
+(W)     addc (1|M0) r96.0<1>:ud r9.0<0;1,0>:ud r1.4<0;1,0>:ud {AccWrEn}
+(W)     add (1|M0) r95.1<1>:ud r97.0<0;1,0>:ud r94.1<0;1,0>:ud {I@2}
 (W)     mov (1|M0) r97.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
 (W)     add (1|M0) r96.1<1>:ud r97.0<0;1,0>:ud r1.5<0;1,0>:ud {I@1}
         send.ugm (8|M0) r16 r88 null:0 0x0 0x04884580 {A@1,$2}
@@ -278,43 +280,44 @@ Dstart:
 // blocks together, then apply their scales in order from one word per lane.
 Dloop:
         sync.nop null {Compacted,A@1}
+// Addresses of the weights of both blocks (r88, r90), their scales (r92), and lo, hi and scale of the activations of
+// the first block (r94, r95, r96) and the second (r97, r100, r101). The 64-bit additions take turns: each carry is
+// copied out of acc0 before the next addc writes it.
+        addc (8|M0) r99.0<1>:ud r8.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,Compacted,A@1}
         add (8|M0) r80.0<1>:ud r8.0<1;1,0>:ud 32:ud {Compacted}
 (W)     add (1|M0) r81.0<1>:ud r6.0<0;1,0>:ud 512:ud {Compacted}
+        mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
+        mov (8|M0) r88.0<2>:ud r99.0<1;1,0>:ud {I@4}
+        addc (8|M0) r99.0<1>:ud r80.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,Compacted,I@4}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.3<0;1,0>:ud {Compacted,I@3}
 (W)     add (1|M0) r82.0<1>:ud r7.0<0;1,0>:ud 512:ud {Compacted}
-(W)     add (1|M0) r83.0<1>:ud r5.0<0;1,0>:ud 32:ud {Compacted}
-// Weights of both blocks (r88, r90) and their scales (r92), per lane.
-        addc (8|M0) r99.0<1>:ud r8.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,Compacted,A@1}
-        mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.3<0;1,0>:ud {Compacted,I@1}
-        mov (8|M0) r88.0<2>:ud r99.0<1;1,0>:ud {I@3}
-        mov (8|M0) r88.1<2>:ud r98.0<1;1,0>:ud {I@2}
-        addc (8|M0) r99.0<1>:ud r80.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,Compacted,A@1}
-        mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.3<0;1,0>:ud {Compacted,I@1}
         mov (8|M0) r90.0<2>:ud r99.0<1;1,0>:ud {I@3}
-        mov (8|M0) r90.1<2>:ud r98.0<1;1,0>:ud {I@2}
-        addc (8|M0) r99.0<1>:ud r9.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,Compacted,A@1}
+        mov (8|M0) r88.1<2>:ud r98.0<1;1,0>:ud {I@3}
         mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
-        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.5<0;1,0>:ud {Compacted,I@1}
+        addc (8|M0) r99.0<1>:ud r9.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,Compacted}
+(W)     add (1|M0) r83.0<1>:ud r5.0<0;1,0>:ud 32:ud {Compacted}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.3<0;1,0>:ud {Compacted,I@3}
         mov (8|M0) r92.0<2>:ud r99.0<1;1,0>:ud {I@3}
-        mov (8|M0) r92.1<2>:ud r98.0<1;1,0>:ud {I@2}
-// Activations and their scales: lo, hi, scale of the first block (r94, r95, r96), of the second (r97, r100, r101).
-(W)     addc (1|M0) r94.0<1>:ud r6.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,A@1}
+        mov (8|M0) r90.1<2>:ud r98.0<1;1,0>:ud {I@2}
+        mov (8|M0) r98.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
+(W)     addc (1|M0) r94.0<1>:ud r6.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn}
+        add (8|M0) r98.0<1>:ud r98.0<1;1,0>:ud r1.5<0;1,0>:ud {Compacted,I@2}
+        mov (8|M0) r92.1<2>:ud r98.0<1;1,0>:ud {I@1}
 (W)     mov (1|M0) r98.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r94.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
 (W)     addc (1|M0) r95.0<1>:ud r7.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn}
+(W)     add (1|M0) r94.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@2}
 (W)     mov (1|M0) r98.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r95.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
 (W)     addc (1|M0) r96.0<1>:ud r5.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn}
+(W)     add (1|M0) r95.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@2}
 (W)     mov (1|M0) r98.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r96.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
 (W)     addc (1|M0) r97.0<1>:ud r81.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn}
+(W)     add (1|M0) r96.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@2}
 (W)     mov (1|M0) r98.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r97.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
 (W)     addc (1|M0) r100.0<1>:ud r82.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn}
+(W)     add (1|M0) r97.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@2}
 (W)     mov (1|M0) r98.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
-(W)     add (1|M0) r100.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
 (W)     addc (1|M0) r101.0<1>:ud r83.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn}
+(W)     add (1|M0) r100.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@2}
 (W)     mov (1|M0) r98.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
 (W)     add (1|M0) r101.1<1>:ud r98.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
         send.ugm (8|M0) r32 r88 null:0 0x0 0x04844580 {A@1,$0}
@@ -380,7 +383,8 @@ Dloop:
         mov (8|M0) r88.0<2>:ud r99.0<1;1,0>:ud {I@3}
         mov (8|M0) r88.1<2>:ud r98.0<1;1,0>:ud {I@2}
         sync.nop null {Compacted,A@1}
-        send.ugm (8|M0) null r88 r4:1 0x0 0x04000584 {$0}
+// The eight rows of a thread are neighbours: one block store from the first lane's address.
+(W)     send.ugm (1|M0)          null    r88     r4:1    0x0     0x0200C584 {$0}
         sync.nop null {Compacted,$0.src}
 Dend:
 (W)     mov (8|M0) r127.0<1>:f r0.0<1;1,0>:f {Compacted}

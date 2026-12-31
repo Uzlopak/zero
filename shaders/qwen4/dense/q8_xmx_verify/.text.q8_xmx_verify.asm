@@ -26,55 +26,56 @@ L0:
 
         mov (8|M0) r7.0<1>:w 0x76543210:v
 // The eight rows share a tile: 128 bytes of weights and 16 bytes of scales a lane.
-(W)     mul (1|M0) r105.0<1>:ud r3.4<0;1,0>:ud r1.12<0;1,0>:uw {A@1}
-        shl (8|M0) r106.0<1>:ud r7.0<1;1,0>:uw 7:w
-        shl (8|M0) r107.0<1>:ud r7.0<1;1,0>:uw 4:w
-(W)     shr (1|M0) r105.1<1>:ud r105.0<0;1,0>:ud 4:w {I@3}
+(W)     mul (1|M0) r105.0<1>:ud r3.4<0;1,0>:ud r1.12<0;1,0>:uw {I@7}
+// Below, the address chains take turns and the sums are zeroed between them. The fixed eight-token pack begins with
+// K bytes of FP32 scales (r8). Each 32-channel block has 256 signed high bytes followed by 256 unsigned lows (r10).
+// r190 takes each 64-bit carry out of acc0 before the next addc writes it.
+(W)     add (1|M0) r8.0<1>:ud r1.6<0;1,0>:ud 0:w
+        shl (8|M0) r106.0<1>:ud r7.0<1;1,0>:uw 7:w {I@3}
+        shl (8|M0) r107.0<1>:ud r7.0<1;1,0>:uw 4:w {I@4}
+(W)     shr (1|M0) r105.1<1>:ud r105.0<0;1,0>:ud 4:w {I@4}
         add (8|M0) r106.0<1>:ud r106.0<1;1,0>:ud r105.0<0;1,0>:ud {I@3}
-        add (8|M0) r107.0<1>:ud r107.0<1;1,0>:ud r105.1<0;1,0>:ud {I@2}
-        mov (8|M0) r4.0<1>:ud r106.0<1;1,0>:ud {I@2}
-        add (8|M0) r5.0<1>:ud r106.0<1;1,0>:ud 32:w
+(W)     add (1|M0) r10.0<1>:ud r1.6<0;1,0>:ud 512:w
+        add (8|M0) r107.0<1>:ud r107.0<1;1,0>:ud r105.1<0;1,0>:ud {I@3}
+        mov (8|M0) r4.0<1>:ud r106.0<1;1,0>:ud {I@3}
+        add (8|M0) r5.0<1>:ud r106.0<1;1,0>:ud 32:w {I@4}
         mov (8|M0) r6.0<1>:ud r107.0<1;1,0>:ud {I@3}
+// The first step's addresses.
+        addc (8|M0) r189.0<1>:ud r4.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,I@3}
 (W)     mov (1|M0) r7.0<1>:ud 0:ud
 (W)     shl (1|M0) r3.6<1>:ud r3.4<0;1,0>:ud 2:w
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@3}
+        mov (8|M0) r180.0<2>:ud r189.0<1;1,0>:ud {I@4}
+        addc (8|M0) r189.0<1>:ud r5.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,I@7}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.3<0;1,0>:ud {I@3}
 (W)     shl (1|M0) r3.7<1>:ud r1.7<0;1,0>:ud 2:w
-// The fixed eight-token pack begins with K bytes of FP32 scales. Each
-// 32-channel block has 256 signed high bytes followed by 256 unsigned lows.
-(W)     add (1|M0) r8.0<1>:ud r1.6<0;1,0>:ud 0:w
-(W)     add (1|M0) r10.0<1>:ud r1.6<0;1,0>:ud 512:w
-// The first step's addresses.
-        addc (8|M0) r189.0<1>:ud r4.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,A@1}
-        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
-        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.3<0;1,0>:ud {I@1}
-        mov (8|M0) r180.0<2>:ud r189.0<1;1,0>:ud {I@3}
-        mov (8|M0) r180.1<2>:ud r190.0<1;1,0>:ud {I@2}
-        addc (8|M0) r189.0<1>:ud r5.0<1;1,0>:ud r1.2<0;1,0>:ud {AccWrEn,A@1}
-        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
-        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.3<0;1,0>:ud {I@1}
         mov (8|M0) r182.0<2>:ud r189.0<1;1,0>:ud {I@3}
-        mov (8|M0) r182.1<2>:ud r190.0<1;1,0>:ud {I@2}
-        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
-        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
-        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
-        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud {I@3}
-        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@2}
-(W)     addc (1|M0) r186.0<1>:ud r8.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,A@1}
-(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
-(W)     add (1|M0) r186.1<1>:ud r190.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
-(W)     addc (1|M0) r187.0<1>:ud r10.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,A@1}
-(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
-(W)     add (1|M0) r187.1<1>:ud r190.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
-(W)     addc (1|M0) r188.0<1>:ud r7.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn,A@1}
-(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@1}
-(W)     add (1|M0) r188.1<1>:ud r190.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
+        mov (8|M0) r180.1<2>:ud r190.0<1;1,0>:ud {I@3}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@5}
+        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn}
         mov (8|M0) r16.0<1>:f 0.0:f
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.3<0;1,0>:ud {I@2}
+        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud {I@2}
         mov (8|M0) r17.0<1>:f 0.0:f
+        mov (8|M0) r182.1<2>:ud r190.0<1;1,0>:ud {I@2}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@4}
+(W)     addc (1|M0) r186.0<1>:ud r8.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn}
         mov (8|M0) r18.0<1>:f 0.0:f
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@2}
         mov (8|M0) r19.0<1>:f 0.0:f
         mov (8|M0) r20.0<1>:f 0.0:f
+        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@1}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@3}
+(W)     addc (1|M0) r187.0<1>:ud r10.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn}
         mov (8|M0) r21.0<1>:f 0.0:f
+(W)     add (1|M0) r186.1<1>:ud r190.0<0;1,0>:ud r1.1<0;1,0>:ud {I@2}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@2}
+(W)     addc (1|M0) r188.0<1>:ud r7.0<0;1,0>:ud r1.0<0;1,0>:ud {AccWrEn}
         mov (8|M0) r22.0<1>:f 0.0:f
+(W)     add (1|M0) r187.1<1>:ud r190.0<0;1,0>:ud r1.1<0;1,0>:ud {I@2}
+(W)     mov (1|M0) r190.0<1>:ud acc0.0<0;1,0>:ud {I@2}
         mov (8|M0) r23.0<1>:f 0.0:f
+(W)     add (1|M0) r188.1<1>:ud r190.0<0;1,0>:ud r1.1<0;1,0>:ud {I@1}
 // Two sets of registers take turns: the next 64 channels load while the current ones are multiplied.
 // K is a multiple of 256, so the loop does two steps a round. The last step loads nothing.
 // Loads of the activations and of the weights alternate. All threads read the same activations, and with the weights
@@ -87,35 +88,35 @@ L0:
         send.ugm (8|M0) r32 r182 null:0 0x0 0x04884580 {$1}
         send.ugm (8|M0) r12 r184 null:0 0x0 0x04180580 {$2}
         sync.allrd ($0,$1,$2,$3,$4,$5)
+// The next step's scale piece: r107 + 4 (s & 3) + 128 (s >> 2) for step s = r7 / 64. The other addresses move on in
+// place: weights by 64 bytes here (even step to odd), activations by 1024, token scales by 64. A new low word below
+// the increment has carried. The chains take turns; each compare of f1.1 is read before the next one writes it.
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
-// The next step's scale piece: r107 + 4 (s & 3) + 128 (s >> 2) for step s = r7 / 64.
-(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w {I@1}
-(W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w
-(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@2}
-(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@2}
-        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@1}
-        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
-        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
-        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
-        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud {I@3}
-        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@2}
-// The other addresses move on in place: weights by 64 bytes here (even step to odd), activations by 1024,
-// token scales by 64. A new low word below the increment has carried.
-        add (8|M0) r180.0<2>:ud r180.0<2;1,0>:ud 64:ud {A@1}
-        cmp (8|M0) (lt)f1.1 null<1>:ud r180.0<2;1,0>:ud 64:ud {I@1}
-(f1.1)  add (8|M0) r180.1<2>:ud r180.1<2;1,0>:ud 1:ud {I@2}
-        add (8|M0) r182.0<2>:ud r182.0<2;1,0>:ud 64:ud {A@1}
-        cmp (8|M0) (lt)f1.1 null<1>:ud r182.0<2;1,0>:ud 64:ud {I@1}
-(f1.1)  add (8|M0) r182.1<2>:ud r182.1<2;1,0>:ud 1:ud {I@2}
-(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 1024:uw {A@1}
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r186.0<0;1,0>:ud 1024:ud {I@1}
-(W&f1.1) add (1|M0) r186.1<1>:ud r186.1<0;1,0>:ud 1:ud {I@2}
-(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 1024:uw {A@1}
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r187.0<0;1,0>:ud 1024:ud {I@1}
-(W&f1.1) add (1|M0) r187.1<1>:ud r187.1<0;1,0>:ud 1:ud {I@2}
-(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 64:uw {A@1}
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r188.0<0;1,0>:ud 64:ud {I@1}
-(W&f1.1) add (1|M0) r188.1<1>:ud r188.1<0;1,0>:ud 1:ud {I@2}
+        add (8|M0) r180.0<2>:ud r180.0<2;1,0>:ud 64:ud
+        add (8|M0) r182.0<2>:ud r182.0<2;1,0>:ud 64:ud
+(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w {I@3}
+(W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w {I@4}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r180.0<2;1,0>:ud 64:ud {I@4}
+(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@3}
+(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@3}
+(f1.1)  add (8|M0) r180.1<2>:ud r180.1<2;1,0>:ud 1:ud {I@7}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r182.0<2;1,0>:ud 64:ud {I@7}
+(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 1024:uw
+        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@4}
+(f1.1)  add (8|M0) r182.1<2>:ud r182.1<2;1,0>:ud 1:ud
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r186.0<0;1,0>:ud 1024:ud {I@3}
+(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 1024:uw
+        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@4}
+(W&f1.1) add (1|M0) r186.1<1>:ud r186.1<0;1,0>:ud 1:ud {I@6}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r187.0<0;1,0>:ud 1024:ud {I@3}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@3}
+(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 64:uw
+(W&f1.1) add (1|M0) r187.1<1>:ud r187.1<0;1,0>:ud 1:ud {I@6}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@3}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r188.0<0;1,0>:ud 64:ud {I@3}
+        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud
+        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@3}
+(W&f1.1) add (1|M0) r188.1<1>:ud r188.1<0;1,0>:ud 1:ud {I@6}
 Lloop:
         sync.nop null {A@1}
 (W)     send.ugm (1|M0) r160 r187 null:0 0x0 0x0308F780 {$15}
@@ -125,33 +126,33 @@ Lloop:
         send.ugm (8|M0) r136 r182 null:0 0x0 0x04884580 {$7}
         send.ugm (8|M0) r177 r184 null:0 0x0 0x04180580 {$12}
         sync.allrd ($6,$7,$12,$13,$14,$15)
-(W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
-(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w {I@1}
-(W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w
-(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@2}
-(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@2}
-        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@1}
-        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
-        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
-        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
-        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud {I@3}
-        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@2}
 // Odd step to even: the weights move on by 960 bytes.
-        add (8|M0) r180.0<2>:ud r180.0<2;1,0>:ud 960:ud {A@1}
-        cmp (8|M0) (lt)f1.1 null<1>:ud r180.0<2;1,0>:ud 960:ud {I@1}
-(f1.1)  add (8|M0) r180.1<2>:ud r180.1<2;1,0>:ud 1:ud {I@2}
-        add (8|M0) r182.0<2>:ud r182.0<2;1,0>:ud 960:ud {A@1}
-        cmp (8|M0) (lt)f1.1 null<1>:ud r182.0<2;1,0>:ud 960:ud {I@1}
-(f1.1)  add (8|M0) r182.1<2>:ud r182.1<2;1,0>:ud 1:ud {I@2}
-(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 1024:uw {A@1}
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r186.0<0;1,0>:ud 1024:ud {I@1}
-(W&f1.1) add (1|M0) r186.1<1>:ud r186.1<0;1,0>:ud 1:ud {I@2}
-(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 1024:uw {A@1}
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r187.0<0;1,0>:ud 1024:ud {I@1}
-(W&f1.1) add (1|M0) r187.1<1>:ud r187.1<0;1,0>:ud 1:ud {I@2}
-(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 64:uw {A@1}
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r188.0<0;1,0>:ud 64:ud {I@1}
-(W&f1.1) add (1|M0) r188.1<1>:ud r188.1<0;1,0>:ud 1:ud {I@2}
+(W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
+        add (8|M0) r180.0<2>:ud r180.0<2;1,0>:ud 960:ud
+        add (8|M0) r182.0<2>:ud r182.0<2;1,0>:ud 960:ud
+(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w {I@3}
+(W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w {I@4}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r180.0<2;1,0>:ud 960:ud {I@4}
+(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@3}
+(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@3}
+(f1.1)  add (8|M0) r180.1<2>:ud r180.1<2;1,0>:ud 1:ud {I@7}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r182.0<2;1,0>:ud 960:ud {I@7}
+(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 1024:uw
+        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@4}
+(f1.1)  add (8|M0) r182.1<2>:ud r182.1<2;1,0>:ud 1:ud
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r186.0<0;1,0>:ud 1024:ud {I@3}
+(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 1024:uw
+        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@4}
+(W&f1.1) add (1|M0) r186.1<1>:ud r186.1<0;1,0>:ud 1:ud {I@6}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r187.0<0;1,0>:ud 1024:ud {I@3}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@3}
+(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 64:uw
+(W&f1.1) add (1|M0) r187.1<1>:ud r187.1<0;1,0>:ud 1:ud {I@6}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@3}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r188.0<0;1,0>:ud 64:ud {I@3}
+        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud
+        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@3}
+(W&f1.1) add (1|M0) r188.1<1>:ud r188.1<0;1,0>:ud 1:ud {I@6}
         sync.allwr ($0,$4)
         sync.nop null {$8.dst}
         dpas.8x8 (8|M0) r72:d null:d r24:b r40.0:b {$8}
@@ -250,35 +251,34 @@ Lloop:
         send.ugm (8|M0) r32 r182 null:0 0x0 0x04884580 {$1}
         send.ugm (8|M0) r12 r184 null:0 0x0 0x04180580 {$2}
         sync.allrd ($0,$1,$2,$3,$4,$5)
+// The next step's scale piece: r107 + 4 (s & 3) + 128 (s >> 2) for step s = r7 / 64. The other addresses move on in
+// place: weights by 64 bytes here (even step to odd), activations by 1024, token scales by 64.
 (W)     add (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 64:w
-// The next step's scale piece: r107 + 4 (s & 3) + 128 (s >> 2) for step s = r7 / 64.
-(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w {I@1}
-(W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w
-(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@2}
-(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@2}
-        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@1}
-        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,A@1}
-        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@1}
-        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@1}
-        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud {I@3}
-        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@2}
-// The other addresses move on in place: weights by 64 bytes here (even step to odd), activations by 1024,
-// token scales by 64. A new low word below the increment has carried.
-        add (8|M0) r180.0<2>:ud r180.0<2;1,0>:ud 64:ud {A@1}
-        cmp (8|M0) (lt)f1.1 null<1>:ud r180.0<2;1,0>:ud 64:ud {I@1}
-(f1.1)  add (8|M0) r180.1<2>:ud r180.1<2;1,0>:ud 1:ud {I@2}
-        add (8|M0) r182.0<2>:ud r182.0<2;1,0>:ud 64:ud {A@1}
-        cmp (8|M0) (lt)f1.1 null<1>:ud r182.0<2;1,0>:ud 64:ud {I@1}
-(f1.1)  add (8|M0) r182.1<2>:ud r182.1<2;1,0>:ud 1:ud {I@2}
-(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 1024:uw {A@1}
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r186.0<0;1,0>:ud 1024:ud {I@1}
-(W&f1.1) add (1|M0) r186.1<1>:ud r186.1<0;1,0>:ud 1:ud {I@2}
-(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 1024:uw {A@1}
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r187.0<0;1,0>:ud 1024:ud {I@1}
-(W&f1.1) add (1|M0) r187.1<1>:ud r187.1<0;1,0>:ud 1:ud {I@2}
-(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 64:uw {A@1}
-(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r188.0<0;1,0>:ud 64:ud {I@1}
-(W&f1.1) add (1|M0) r188.1<1>:ud r188.1<0;1,0>:ud 1:ud {I@2}
+        add (8|M0) r180.0<2>:ud r180.0<2;1,0>:ud 64:ud
+        add (8|M0) r182.0<2>:ud r182.0<2;1,0>:ud 64:ud
+(W)     and (1|M0) r108.2<1>:ud r7.0<0;1,0>:ud 192:w {I@3}
+(W)     and (1|M0) r108.3<1>:ud r7.0<0;1,0>:ud -256:w {I@4}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r180.0<2;1,0>:ud 64:ud {I@4}
+(W)     shr (1|M0) r108.2<1>:ud r108.2<0;1,0>:ud 4:w {I@3}
+(W)     shr (1|M0) r108.3<1>:ud r108.3<0;1,0>:ud 1:w {I@3}
+(f1.1)  add (8|M0) r180.1<2>:ud r180.1<2;1,0>:ud 1:ud {I@7}
+        cmp (8|M0) (lt)f1.1 null<1>:ud r182.0<2;1,0>:ud 64:ud {I@7}
+(W)     add (1|M0) r186.0<1>:ud r186.0<0;1,0>:ud 1024:uw
+        add3 (8|M0) r6.0<1>:d r107.0<1;0>:d r108.2<0;0>:d r108.3<0>:d {I@4}
+(f1.1)  add (8|M0) r182.1<2>:ud r182.1<2;1,0>:ud 1:ud
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r186.0<0;1,0>:ud 1024:ud {I@3}
+(W)     add (1|M0) r187.0<1>:ud r187.0<0;1,0>:ud 1024:uw
+        addc (8|M0) r189.0<1>:ud r6.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@4}
+(W&f1.1) add (1|M0) r186.1<1>:ud r186.1<0;1,0>:ud 1:ud {I@6}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r187.0<0;1,0>:ud 1024:ud {I@3}
+        mov (8|M0) r190.0<1>:ud acc0.0<1;1,0>:ud {I@3}
+(W)     add (1|M0) r188.0<1>:ud r188.0<0;1,0>:ud 64:uw
+(W&f1.1) add (1|M0) r187.1<1>:ud r187.1<0;1,0>:ud 1:ud {I@6}
+        add (8|M0) r190.0<1>:ud r190.0<1;1,0>:ud r1.5<0;1,0>:ud {I@3}
+(W)     cmp (1|M0) (lt)f1.1 null<1>:ud r188.0<0;1,0>:ud 64:ud {I@3}
+        mov (8|M0) r184.0<2>:ud r189.0<1;1,0>:ud
+        mov (8|M0) r184.1<2>:ud r190.0<1;1,0>:ud {I@3}
+(W&f1.1) add (1|M0) r188.1<1>:ud r188.1<0;1,0>:ud 1:ud {I@6}
 Llast:
         sync.allwr ($6,$14)
         dpas.8x8 (8|M0) r72:d null:d r128:b r144.0:b {$8}

@@ -41,7 +41,8 @@ int main(int argc, char** argv) {
     const auto buffer=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,offset+bytes)); };
     auto high=buffer(size_t(m)*k*2), low=buffer(size_t(m)*k*2);
     auto tiled_high=buffer(size_t(padded_m)*k*2), tiled_low=buffer(size_t(padded_m)*k*2);
-    auto expected=buffer(size_t(m+1)*n*4), got=buffer(size_t(m+1)*n*4);
+    // Rows up to the end of the last group of 64 tokens and beyond: a store for a token past the batch lands here.
+    auto expected=buffer(size_t(m+64)*n*4), got=buffer(size_t(m+64)*n*4);
     std::vector<float> sentinel(expected.size()/4,99.f);
     std::memcpy(expected.mapped(),sentinel.data(),expected.size());
     std::memcpy(got.mapped(),sentinel.data(),got.size());
@@ -56,6 +57,8 @@ int main(int argc, char** argv) {
         {ZeArg(tiled_high,offset),ZeArg(tiled_low,offset),ZeArg(mixed,offset),ZeArg(got,offset),u(m),u(k),u(n)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
+    for (size_t j=offset/4+size_t(m)*n;j<expected.size()/4;++j)
+      test_require(expected.data<float>()[j]==99.f,"f16 Q5_K wrote a token past the batch");
     test_require(std::memcmp(got.mapped(),expected.mapped(),got.size())==0,"tiled Q5_K changed output bits");
     if (k==2048) {
       // Start at the last tile, including a nonzero offset and a partial tile for m=70.

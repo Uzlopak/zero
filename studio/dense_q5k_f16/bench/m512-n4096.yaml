@@ -1,0 +1,14 @@
+# 512 tokens, k = 2048, 4,096 rows: the reference's timing case.
+name: dense_q5k_f16-m512-n4096
+elements: 2097152
+buffers:
+  x16: {bytes: 2097152, fill: fp16}
+  x16lo: {bytes: 2097152, fill: fp16_low}
+  weights: {bytes: 5767168, fill: noise}
+  y: {bytes: 8388608}
+stages:
+  - kernel: dense_q5k_f16
+    grid: [8, 32, 1]
+    group: [128, 1, 1]
+    args: [x16, x16lo, weights, y, 512, 2048, 4096]
+outputs: [y]

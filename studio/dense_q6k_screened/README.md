@@ -91,3 +91,7 @@ The bank, wait, `bfn` and `hoist` findings of `asm-check` are gone, same bits:
 
 Level in all six bench cases (0.99-1.01x, the shipped copy moving as much). Left: `shared`, `lanes`, `pairs`, `atomics`,
 `cache`, and integer bank collisions.
+
+## Integer bank collisions (2026-12-31): shipped
+
+`variants/bank-free-int`: the row offsets moved from `r112` to `r126`, and the `0x0F0F0F0F` mask from `r106.5` to `r112.5`, which shares no bank with `r42` and `r43`. `asm-check --renamed`: no value differs; every case exact; 0.996-1.009x on `k3`, `k74`, `k519` and `none`, two rounds. Shipped as a bank-free version that is nowhere slower.

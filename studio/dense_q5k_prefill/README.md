@@ -374,3 +374,10 @@ instruction needs no tag; one that changes a tagged instruction into one that ca
 instruction", without a line number.
 
 Not measured with `zero bench`.
+
+## `dpas-macros` (2026-12-31): no gain, not shipped
+
+The two chains of a tile (`r116`, `r244`) issued as `{Atomic}` pairs, 16 macros, with a `sync.nop {$9.dst}` between the two pairs of a
+group. Same bits in the test case and five bench shapes, no `waits` or `tokens` finding. Plain `ze_studio` timing, two rounds: 64 to 512 tokens
+0.993-0.996x beside an unchanged copy at 0.999-1.001x. Xe-Forge gate (`studio_gate.sh`, 512 x 4,096): INDISTINGUISHABLE, p10 0.991,
+p90 1.030. Trial tree: `build/xe-forge/trials/dense_q5k_prefill`.

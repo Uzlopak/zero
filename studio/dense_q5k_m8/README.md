@@ -64,3 +64,7 @@ The 41 bank collisions of `asm-check` are gone, same bits. They cost 27 clocks a
 
 Exact at every count from 1 to 8 tokens. Level in eight cases (4,096x2,048 at 1, 2, 4, 8 tokens and 2,048x12,288: 0.99-1.01x),
 so the collisions were not what sets the pace. Left: `shared`, one `latency` line (a load waited for 9 instructions on), report lines.
+
+## Integer bank collisions (2026-12-31): shipped
+
+`variants/bank-free-int`: the `0x0F0F0F0F` mask is in `r114.0` instead of `r95`, and the block increment in `r114.2` instead of `r122.2`, which shared a bank with `r123`. `asm-check --renamed`: no value differs; every case exact; 0.997-0.998x on `1g`, two rounds (the unchanged copy 0.998-1.003x). Shipped as a bank-free version that is nowhere slower.

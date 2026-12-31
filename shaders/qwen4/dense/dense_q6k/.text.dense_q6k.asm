@@ -323,13 +323,12 @@ L3864:
 L3880:
 (W)     mov (8|M0)               r2.0<1>:ud    0x0:ud                              {F@3}
         mov (8|M0)               r2.0<1>:ud    r111.0<1;1,0>:ud                 {F@1}
-        cmp (8|M0)    (eq)f0.0   null<1>:w     r101.0<1;1,0>:w   0:w              
-(W)     mov (4|M0)               r117.0<1>:ud  r2.4<1;1,0>:ud                  {I@2}
+// Lane 0's sum is stored: all below is (W), so no jump is needed to keep the other lanes out.
+(W)     mov (4|M0)               r117.0<1>:ud  r2.4<1;1,0>:ud                  {I@1}
 (W)     add (4|M0)               r4.0<1>:f     r2.0<1;1,0>:f     r117.0<1;1,0>:f   {I@1}
 (W)     add (1|M0)               r5.0<1>:f     r4.0<0;1,0>:f     r4.2<0;1,0>:f    {Compacted,F@1}
 (W)     add (1|M0)               r5.1<1>:f     r4.1<0;1,0>:f     r4.3<0;1,0>:f   
 (W)     add (1|M0)               r118.0<1>:f   r5.0<0;1,0>:f     r5.1<0;1,0>:f    {Compacted,F@1}
-(~f0.0) goto (8|M0)                          L4096                  L4096                
 L4008:
 (W)     shl (1|M0)               r2.0<1>:d     r69.0<0;1,0>:d    2:w               {Compacted}
 (W)     shr (1|M0)               r3.0<1>:ud    r69.0<0;1,0>:ud   30:w              

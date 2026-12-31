@@ -85,8 +85,8 @@ Lloop:
 // Channels 0..31
         sync.allwr ($6,$7,$8,$9)
         dpas.8x1 (8|M0) r112:f null:f r8:hf r64.0:hf {$10}
-        dpas.8x1 (8|M0) r112:f r112:f r8:hf r66.0:hf {$10}
         dpas.8x1 (8|M0) r120:f null:f r8:hf r68.0:hf {$11}
+        dpas.8x1 (8|M0) r112:f r112:f r8:hf r66.0:hf {$10}
         dpas.8x1 (8|M0) r120:f r120:f r8:hf r70.0:hf {$11}
 (W)     add (1|M0) r7.0<1>:ud r4.0<0;1,0>:ud 256:ud {A@1}
         sync.nop null {A@1}
@@ -208,8 +208,8 @@ Lloop:
 // Channels 32..63
         sync.allwr ($6,$7,$8,$9)
         dpas.8x1 (8|M0) r112:f null:f r8:hf r80.0:hf {$10}
-        dpas.8x1 (8|M0) r112:f r112:f r8:hf r82.0:hf {$10}
         dpas.8x1 (8|M0) r120:f null:f r8:hf r84.0:hf {$11}
+        dpas.8x1 (8|M0) r112:f r112:f r8:hf r82.0:hf {$10}
         dpas.8x1 (8|M0) r120:f r120:f r8:hf r86.0:hf {$11}
 (W)     add (1|M0) r7.0<1>:ud r4.0<0;1,0>:ud 256:ud {A@1}
         sync.nop null {A@1}
@@ -332,8 +332,8 @@ Lloop:
 // Channels 64..95
         sync.allwr ($6,$7,$8,$9)
         dpas.8x1 (8|M0) r112:f null:f r8:hf r64.0:hf {$10}
-        dpas.8x1 (8|M0) r112:f r112:f r8:hf r66.0:hf {$10}
         dpas.8x1 (8|M0) r120:f null:f r8:hf r68.0:hf {$11}
+        dpas.8x1 (8|M0) r112:f r112:f r8:hf r66.0:hf {$10}
         dpas.8x1 (8|M0) r120:f r120:f r8:hf r70.0:hf {$11}
 (W)     add (1|M0) r7.0<1>:ud r4.0<0;1,0>:ud 256:ud {A@1}
         sync.nop null {A@1}
@@ -449,8 +449,8 @@ Lloop:
 // Channels 96..127
         sync.allwr ($6,$7,$8,$9)
         dpas.8x1 (8|M0) r112:f null:f r8:hf r80.0:hf {$10}
-        dpas.8x1 (8|M0) r112:f r112:f r8:hf r82.0:hf {$10}
         dpas.8x1 (8|M0) r120:f null:f r8:hf r84.0:hf {$11}
+        dpas.8x1 (8|M0) r112:f r112:f r8:hf r82.0:hf {$10}
         dpas.8x1 (8|M0) r120:f r120:f r8:hf r86.0:hf {$11}
 (W)     add (1|M0) r7.0<1>:ud r4.0<0;1,0>:ud 256:ud {A@1}
         sync.nop null {A@1}
@@ -573,8 +573,8 @@ Lloop:
 // Channels 128..159
         sync.allwr ($6,$7,$8,$9)
         dpas.8x1 (8|M0) r112:f null:f r8:hf r64.0:hf {$10}
-        dpas.8x1 (8|M0) r112:f r112:f r8:hf r66.0:hf {$10}
         dpas.8x1 (8|M0) r120:f null:f r8:hf r68.0:hf {$11}
+        dpas.8x1 (8|M0) r112:f r112:f r8:hf r66.0:hf {$10}
         dpas.8x1 (8|M0) r120:f r120:f r8:hf r70.0:hf {$11}
 (W)     add (1|M0) r7.0<1>:ud r4.0<0;1,0>:ud 256:ud {A@1}
         sync.nop null {A@1}
@@ -696,8 +696,8 @@ Lloop:
 // Channels 160..191
         sync.allwr ($6,$7,$8,$9)
         dpas.8x1 (8|M0) r112:f null:f r8:hf r80.0:hf {$10}
-        dpas.8x1 (8|M0) r112:f r112:f r8:hf r82.0:hf {$10}
         dpas.8x1 (8|M0) r120:f null:f r8:hf r84.0:hf {$11}
+        dpas.8x1 (8|M0) r112:f r112:f r8:hf r82.0:hf {$10}
         dpas.8x1 (8|M0) r120:f r120:f r8:hf r86.0:hf {$11}
 (W)     add (1|M0) r7.0<1>:ud r4.0<0;1,0>:ud 256:ud {A@1}
         sync.nop null {A@1}
@@ -842,8 +842,8 @@ LfinalPanels:
 // Channels 192..223
         sync.allwr ($6,$7,$8,$9)
         dpas.8x1 (8|M0) r112:f null:f r8:hf r64.0:hf {$10}
-        dpas.8x1 (8|M0) r112:f r112:f r8:hf r66.0:hf {$10}
         dpas.8x1 (8|M0) r120:f null:f r8:hf r68.0:hf {$11}
+        dpas.8x1 (8|M0) r112:f r112:f r8:hf r66.0:hf {$10}
         dpas.8x1 (8|M0) r120:f r120:f r8:hf r70.0:hf {$11}
 (W)     add (1|M0) r7.0<1>:ud r4.0<0;1,0>:ud 256:ud {A@1}
         sync.nop null {A@1}
@@ -967,8 +967,8 @@ LfinalPanels:
 // Channels 224..255
         sync.allwr ($6,$7,$8,$9)
         dpas.8x1 (8|M0) r112:f null:f r8:hf r80.0:hf {$10}
-        dpas.8x1 (8|M0) r112:f r112:f r8:hf r82.0:hf {$10}
         dpas.8x1 (8|M0) r120:f null:f r8:hf r84.0:hf {$11}
+        dpas.8x1 (8|M0) r112:f r112:f r8:hf r82.0:hf {$10}
         dpas.8x1 (8|M0) r120:f r120:f r8:hf r86.0:hf {$11}
         shr (8|M0) r19.0<1>:ud r21.0<1;1,0>:ud 26:ud
         shr (8|M0) r18.0<1>:ud r22.0<1;1,0>:ud 26:ud {F@1}

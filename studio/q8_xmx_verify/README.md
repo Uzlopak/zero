@@ -194,3 +194,10 @@ the four bench shapes on the plain list (0.993-1.005x, control copy 0.999-1.003)
 
 Left: `fusion` (off on purpose, see `dpasw-pairs` and `paired-threads` above), `lanes` 4 (each lane reads its own scale line: the packed layout),
 and two `stall` reports (176 clocks once a thread, 196 a loop turn: a reorder not tried).
+
+## `stall-order` (2026-12-31): shipped
+
+The address chains of the setup and of both loop ends take turns (`asm-check`, `stall`: 176 clocks a thread once and 196 in one turn of
+each loop, now none reported). `asm-check --renamed` finds no value changed; the verify tests and bench shapes are exact, also with each
+buffer split at a 4 GiB boundary (the three verify tests). Two rounds: 2,048 x 512 1.104-1.113x, 4,096 x 2,048 1.012-1.016x,
+512 x 2,048 and 2,048 x 8,192 0.998-1.005x.

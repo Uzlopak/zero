@@ -95,3 +95,8 @@ Against the shipped kernel, two runs: 1.001-1.013x at 64 rows, 1.007-1.008x at 4
 
 Left: `cache` (cache settings tried above), `chain` (`dpas-alternated`, no difference), `stall` (45 clocks once a thread, 22 a turn; not tried),
 `matrix` (256 registers, not tried), `lines` (a row a lane, so two threads share a line), `shared` (threads in pairs read the same activations).
+
+## `chains-in-turns` (2026-12-31): shipped
+
+The two independent sums of each tile take turns (`dpas-alternated` again, on the current kernel; no sum is split). Every test and bench case
+exact. 32 rows 1.024-1.025x, 4,096 to 49,152 rows 0.999-1.003x, two rounds. The first try (2026-12-26) timed it at 1.00-1.02x.
