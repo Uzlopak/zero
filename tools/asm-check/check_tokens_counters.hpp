@@ -8,7 +8,7 @@ namespace zero {
 // A scalar integer constant that the whole thread writes: where it lands in the register file and its bits.
 struct AsmConstant { uint32_t at=0, bytes=0; uint64_t bits=0; };
 [[nodiscard]] std::optional<AsmConstant> asm_constant(const AsmInstruction& in);
-// `add x x k` with a positive k, run by the whole thread: the value and k.
+// `add x x k`, run by the whole thread: the value and k. A negative k counts only as a signed immediate.
 struct AsmAdded { uint32_t at=0, bytes=0; bool sign=false; int64_t by=0; };
 [[nodiscard]] std::optional<AsmAdded> asm_added(const AsmInstruction& in);
 [[nodiscard]] std::optional<int64_t> asm_immediate(const AsmOperand& operand);

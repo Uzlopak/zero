@@ -21,6 +21,26 @@ bool per_lane_pointer(const AsmOperand& operand) {
   return operand.indirect && operand.region.find(',')!=std::string_view::npos && operand.region.find(';')==std::string_view::npos;
 }
 
+// An :f source with a stride or an offset that differs from the :f destination's assembles and gives wrong values: a
+// `mov` from <2;1,0> and a `mad` from <8;2> did (dense_bf16_decode, 2026-12-31). Mesa's gen_validate and IGC's
+// fixRegRegionFloatPipe state the rule: each lane at the same place in its register, or one scalar for all.
+bool moved_float(const AsmInstruction& in) {
+  const auto& to=in.operands[0];
+  if (in.lanes<2 || to.type!="f" || to.indirect || (to.file!=AsmFile::grf && to.file!=AsmFile::acc)) return false;
+  const auto places=asm_region_elements(to.region,in.lanes,true);
+  if (!places) return false;
+  constexpr uint32_t kFloats=kRegisterBytes/4;
+  for (size_t i=1;i<in.operands.size();++i) {
+    const auto& from=in.operands[i];
+    if (from.file!=AsmFile::grf || from.indirect || from.type!="f") continue;
+    const auto elements=asm_region_elements(from.region,in.lanes,false);
+    if (!elements || std::ranges::count(*elements,elements->front())==static_cast<std::ptrdiff_t>(in.lanes)) continue;
+    for (uint32_t lane=0;lane<in.lanes;++lane)
+      if ((from.sub+(*elements)[lane])%kFloats!=(to.sub+(*places)[lane])%kFloats) return true;
+  }
+  return false;
+}
+
 // Regions that assemble and that the GPU reads another way (studio/_opcodes/README.md).
 std::string_view region(const AsmInstruction& in) {
   const auto& ops=in.operands;
@@ -38,9 +58,9 @@ std::string_view region(const AsmInstruction& in) {
       }
   if ((ops[0].type=="f" || ops[0].type=="hf") && std::ranges::any_of(sources,per_lane_pointer))
     return "a float read through a pointer for each lane gives wrong values: use :ud";
-  if (in.base=="add" && std::ranges::any_of(ops,[](const AsmOperand& o) { return o.type=="f" && o.region=="2;1,0"; }))
-    return "a float add from a source of stride 2 reads wrong data";
-  if ((ops[0].type=="f" || ops[0].type=="hf") && ops[0].file==AsmFile::grf && !ops[0].sub)
+  if (moved_float(in))
+    return "a float source must lie lane for lane where the destination does, or be a scalar: move it there with a :ud mov";
+  if (ops[0].type=="hf" && ops[0].file==AsmFile::grf && !ops[0].sub)
     for (const auto& source:sources)
       if (source.file==AsmFile::grf && !source.indirect && source.type==ops[0].type && stride(source,in.lanes) &&
           (source.sub==2 || source.sub==4))

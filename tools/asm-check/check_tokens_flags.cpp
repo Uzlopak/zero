@@ -89,14 +89,18 @@ Result<AsmFlags> AsmFlags::build(const AsmProgram& program) {
     if (const auto sum=asm_added(in))
       for (uint32_t from=0;from<flags.conditions_.size();++from) {
         const Condition& b=flags.conditions_[from];
-        const int64_t top=(int64_t(1)<<(8*b.bytes-b.sign))-1;
-        if (b.equal || b.at!=sum->at || b.bytes!=sum->bytes || b.sign!=sum->sign || b.bound+sum->by>top) continue;
-        uint32_t mask=0;   // x <= bound, so x + k <= bound + k without wrapping
+        if (b.equal || b.at!=sum->at || b.bytes!=sum->bytes || b.sign!=sum->sign) continue;
+        // Without wrapping: x <= bound gives x + k <= bound + k, and x > bound gives x - m > bound - m.
+        const bool above=sum->by<0;
+        const int64_t top=(int64_t(1)<<(8*b.bytes-b.sign))-1, bottom=b.sign ? -top-1 : 0, next=b.bound+sum->by;
+        if (above ? next<bottom-1 : next>top) continue;
+        uint32_t mask=0;
         for (size_t i=0;i<flags.conditions_.size();++i) {
           const Condition& c=flags.conditions_[i];
-          if (!c.equal && c.at==b.at && c.bytes==b.bytes && c.sign==b.sign && c.bound>=b.bound+sum->by) mask|=1u<<i;
+          if (!c.equal && c.at==b.at && c.bytes==b.bytes && c.sign==b.sign && (above ? c.bound<=next : c.bound>=next))
+            mask|=1u<<i;
         }
-        if (mask) steps.push_back({from,mask});
+        if (mask) steps.push_back({from,above,mask});
       }
   }
   // Backwards to a fixed point. Answers about a value nothing asks about again only multiply the contexts.
@@ -107,8 +111,8 @@ Result<AsmFlags> AsmFlags::build(const AsmProgram& program) {
       uint32_t live=0;
       for (const size_t next:asm_successors(program,at)) live|=flags.live_[next];
       uint32_t before=0;   // what the sum is asked about comes from these
-      for (const auto& [from,mask]:flags.steps_[at])
-        if (live&mask) before|=1u<<from;
+      for (const Step& step:flags.steps_[at])
+        if (live&step.mask) before|=1u<<step.from;
       live&=~flags.changes_[at];
       live|=before;
       if (flags.makes_[at]) live|=1u<<(flags.makes_[at]/2-1);
@@ -172,11 +176,13 @@ uint32_t AsmFlags::written(uint32_t context, size_t at) {
   const uint32_t bits=writes_[at], changes=changes_[at];
   if (!bits && !changes && !counters_.writes(at)) return context;
   Context next=contexts_[context];
-  uint32_t below=0;
-  for (const auto& [from,mask]:steps_[at])
-    if (next.asked>>from&1 && !(next.answers>>from&1)) below|=mask;
+  uint32_t below=0, above=0;           // the conditions the sum answers no, and yes
+  for (const Step& step:steps_[at])
+    if (next.asked>>step.from&1 && (next.answers>>step.from&1)==uint32_t(step.above))
+      (step.above ? above : below)|=step.mask;
   forget(next,changes);
-  next.asked|=below;
+  next.asked|=below|above;
+  next.answers|=above;
   next.asked|=sets_[at].first;
   next.answers|=sets_[at].second;
   next.known&=uint8_t(~bits);

@@ -1,5 +1,6 @@
 #include "asm_values.hpp"
 #include "asm_cfg.hpp"
+#include "asm_logic.hpp"
 #include <algorithm>
 #include <array>
 #include <format>
@@ -80,6 +81,7 @@ class Flow {
             constant(in.operands[0].type,in.operands[1].text,uint32_t(k)%size),{},in.line));
     } else {
       ZERO_ASSIGN(chosen,choose(in,use,state,made));
+      if (!chosen) { ZERO_ASSIGN(bitwise,logic(in,use,state,made)); chosen=bitwise; }
       if (!chosen) compute(in,use,state,made);
     }
     write(in,use,state,made);
@@ -143,6 +145,21 @@ class Flow {
     }
     if (bytes.size()!=use.writes.size() || !std::ranges::equal(bytes | std::views::keys,use.writes)) return false;
     for (const auto& [slot,node]:bytes) made.push_back(node);
+    return true;
+  }
+
+  // A bitwise instruction, byte by byte, so that a `bfn` is the `and`s and `or`s it does. False for every other one.
+  Result<bool> logic(const AsmInstruction& in, const AsmUse& use, const State& state, std::vector<uint32_t>& made) {
+    ZERO_ASSIGN(found,asm_logic(in));
+    if (!found || !std::ranges::equal(found->bytes,use.writes,{},&AsmLogicByte::slot)) return false;
+    const std::string name=in.predicate.starts_with("W") ? "logic|W" : "logic";
+    for (const AsmLogicByte& byte:found->bytes) {
+      std::vector<uint32_t> inputs;
+      for (uint32_t i=0;i<found->inputs;++i)
+        inputs.push_back(byte.from[i]>=0 ? state[size_t(byte.from[i])]
+            : graph_.add(AsmNodeKind::op,"const-byte|"+std::to_string(-1-byte.from[i]),{},in.line));
+      made.push_back(graph_.add(AsmNodeKind::logic,name,std::move(inputs),in.line,found->table));
+    }
     return true;
   }
 
@@ -223,12 +240,18 @@ Result<std::vector<std::map<uint32_t,std::vector<uint32_t>>>> asm_source_values(
   const State start=values.start();
   std::vector<State> exit(blocks.size());
   std::vector<State> merged(blocks.size());           // the phis of the blocks that need them
+  // A block where ways meet is named by the effects before it, which two programs share, and not by its place among the
+  // blocks: a line moved to before a loop makes a block of its own there.
+  std::map<size_t,size_t> met;                        // the merges seen behind each count of effects
+  size_t behind=0, counted=0;
   for (size_t b=0;b<blocks.size();++b) {
     const bool direct=b && into[b].size()==1 && into[b][0].from<b && !into[b][0].skip;
     State state=direct ? exit[into[b][0].from] : start;
+    for (;counted<blocks[b];++counted) behind+=flow.effect[counted]!=kAsmNoEffect;
     if (!direct && !into[b].empty()) {
+      const std::string name=std::format("phi|{}|{}",behind,met[behind]++);
       for (const uint32_t s:written)
-        state[s]=graph.add(AsmNodeKind::phi,"phi|"+std::to_string(b),b ? std::vector<uint32_t>{}
+        state[s]=graph.add(AsmNodeKind::phi,name,b ? std::vector<uint32_t>{}
             : std::vector<uint32_t>{start[s]},0);
       merged[b]=state;
     }

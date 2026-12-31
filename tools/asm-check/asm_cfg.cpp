@@ -3,18 +3,10 @@
 #include <array>
 
 namespace zero {
-namespace {
-bool branch(std::string_view base) {
-  constexpr std::array<std::string_view,16> kBranches{"jmpi","goto","join","if","else","endif","while","break","cont","call","calla",
-      "ret","brd","brc","halt","switchj"};
-  return std::ranges::contains(kBranches,base);
-}
-}
-
 std::vector<size_t> asm_targets(const AsmProgram& program, size_t at) {
   const auto& in=program.code[at];
   std::vector<size_t> to;
-  if (branch(in.base))
+  if (asm_branch(in.base))
     for (const auto& operand:in.operands)
       if (operand.file==AsmFile::label)
         if (const auto found=program.labels.find(operand.text);found!=program.labels.end() && found->second<program.code.size())
@@ -48,7 +40,7 @@ std::vector<size_t> asm_lane_successors(const AsmProgram& program, size_t at) {
 bool asm_straight(const AsmProgram& program, size_t from, size_t to) {
   if (from>=to) return false;
   for (size_t i=from+1;i<=to;++i) if (program.code[i].labelled) return false;
-  for (size_t i=from+1;i<to;++i) if (branch(program.code[i].base)) return false;
+  for (size_t i=from+1;i<to;++i) if (asm_branch(program.code[i].base)) return false;
   return true;
 }
 
@@ -116,7 +108,7 @@ std::vector<bool> asm_in_loops(const AsmProgram& program) {
   std::vector<size_t> starts, block(size);
   for (size_t i=0;i<size;++i) {
     const auto* before=i ? &program.code[i-1] : nullptr;
-    if (!before || program.code[i].labelled || branch(before->base) || before->has_tag("EOT")) starts.push_back(i);
+    if (!before || program.code[i].labelled || asm_branch(before->base) || before->has_tag("EOT")) starts.push_back(i);
     block[i]=starts.size()-1;
   }
   std::vector<std::vector<size_t>> next(starts.size());

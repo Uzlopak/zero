@@ -97,6 +97,13 @@ int main() {
       "// add r4 r68\n        dpas.8x8 (8|M0) r10.0:f r4.0:f r68.0:hf r36.0:hf {$0}\n",0,0,0,0,"other instructions");
   // Integer address arithmetic is not what sets the pace.
   is("        add (8|M0) r10.0<1>:d r4.0<1;1,0>:d r68.0<1;1,0>:d\n",0,0,0,0,"integers");
+  // Every register that shares a bank is named, not only the first two: renaming one of two would leave a collision.
+  const auto said=[&](const std::string& line) { return found(line).at(0).message; };
+  test_require(said(mad(89,25,24)).starts_with("r89, r25 and r24 collide: 1.68 clocks a pass"),"all three");
+  test_require(said(mad(68,4,112)).starts_with("r68 and r4 collide: 0.53 clocks a pass"),"two of three");
+  test_require(said(add(2,34,"16")).starts_with("r2 and r34 collide, r3 and r35 collide: 1.54"),"both halves");
+  const auto three=loop_of("        mad (8|M0) r20.0<1>:d r4.0<1;0>:d r68.0<1;0>:d r36.0<1>:d\n");
+  test_require(three.size()==1 && three[0].message.starts_with("r4, r68 and r36 collide in an integer mad"),"integers too");
   const auto r=scan("L0:\n"+add(4,68)+mad(71,4,112)+mad(70,4,112));
   test_require(r.hits.size()==2 && r.hits[0].line==2 && r.hits[0].first==4 && r.hits[0].second==68 && r.hits[1].line==4 &&
       r.hits[1].first==r.hits[1].second && !r.hits[0].loop,"the lines: a colliding pair, and one parity without a pair");
@@ -107,7 +114,7 @@ int main() {
   const auto program=test_value(parse_asm(two));
   const auto found=test_value(check_banks(program,AsmInfo{}));
   test_require(found.size()==2 && found[0].rule=="banks" && found[0].level==AsmLevel::speed && found[0].line==1 &&
-      found[0].message=="r4 and r68 collide: 0.77 clocks a pass" && found[1].line==3 &&
-      found[1].message=="three registers of one parity, in a loop: 0.53 clocks a pass","the lines as findings");
+      found[0].message.starts_with("r4 and r68 collide: 0.77 clocks a pass; ") && found[1].line==3 &&
+      found[1].message.starts_with("three registers of one parity, in a loop: 0.53 clocks a pass; "),"the lines as findings");
   return 0;
 }

@@ -6,10 +6,10 @@ namespace {
 constexpr uint32_t kUnknown=~0u;
 }
 
-uint32_t AsmGraph::add(AsmNodeKind kind, const std::string& name, std::vector<uint32_t> in, size_t line) {
+uint32_t AsmGraph::add(AsmNodeKind kind, const std::string& name, std::vector<uint32_t> in, size_t line, uint8_t table) {
   const auto [at,added]=numbers_.try_emplace(name,uint32_t(names_.size()));
   if (added) names_.push_back(&at->first);
-  nodes_.push_back({kind,at->second,line,std::move(in)});
+  nodes_.push_back({kind,at->second,line,std::move(in),table});
   return uint32_t(nodes_.size()-1);
 }
 
@@ -64,6 +64,7 @@ uint32_t AsmGraph::maximum(uint32_t n, Table& table) {
 uint32_t AsmGraph::compute(uint32_t n, Table& table) {
   const AsmNode& node=nodes_[n];
   if (node.kind==AsmNodeKind::maximum) return maximum(n,table);
+  if (node.kind==AsmNodeKind::logic) return logic(n,table);
   std::vector<uint32_t> key{node.name};
   for (const uint32_t input:node.in)
     // A way around a loop that no round has walked yet says nothing.
@@ -80,6 +81,7 @@ Status AsmGraph::number() {
     Table table;
     leaves_.clear();
     magnitudes_.clear();
+    functions_.clear();
     bool changed=false;
     for (uint32_t n=0;n<nodes_.size();++n) {
       const uint32_t value=compute(n,table);

@@ -16,15 +16,63 @@ Result<uint32_t> number(std::string_view& text) {
   return parse_number<uint32_t>(digits,"register number");
 }
 
+// What may stand behind a ':': a type, or the length of a send's operand. Two words run together leave neither.
+bool typed(std::string_view type) {
+  constexpr std::array<std::string_view,24> kTypes{"ub","b","uw","w","ud","d","uq","q","hf","bf","f","df","v","uv","vf",
+      "u4","s4","u2","s2","u1","hf8","bf8","tf","nf"};
+  return std::ranges::contains(kTypes,type) || (!type.empty() && std::ranges::all_of(type,digit));
+}
+
+// The characters `part` allows, taken off the front; false when there is none.
+bool run_of(std::string_view& text, bool (*part)(char)) {
+  size_t end=0;
+  while (end<text.size() && part(text[end])) ++end;
+  text.remove_prefix(end);
+  return end>0;
+}
+bool hexadecimal(char c) { return digit(c) || (c>='a' && c<='f') || (c>='A' && c<='F'); }
+
+// An immediate without its type: an integer, a float, `inf`, `nan` or `qnan(0x..)`. A send's descriptors have no type
+// and are integers.
+bool literal(std::string_view text, bool with_type) {
+  if (with_type) {
+    if (text=="inf" || text=="nan") return true;
+    if ((text.starts_with("qnan(") || text.starts_with("snan(")) && text.ends_with(')')) {
+      text=text.substr(5,text.size()-6);
+      if (!text.starts_with("0x")) return false;
+    }
+  }
+  if (text.starts_with("0x") || text.starts_with("0X")) {
+    text.remove_prefix(2);
+    return run_of(text,hexadecimal) && text.empty();
+  }
+  if (!run_of(text,digit)) return false;
+  if (!with_type) return text.empty();
+  if (text.starts_with('.')) { text.remove_prefix(1); run_of(text,digit); }
+  if (text.starts_with('e') || text.starts_with('E')) {
+    text.remove_prefix(1);
+    if (text.starts_with('+') || text.starts_with('-')) text.remove_prefix(1);
+    if (!run_of(text,digit)) return false;
+  }
+  return text.empty();
+}
+
 // `<region>` and `:type` behind a register name; nothing else may follow.
 Status region_and_type(std::string_view text, AsmOperand& operand) {
   if (text.starts_with('<')) {
     const size_t end=text.find('>');
     if (end==text.npos) return failure("open region in "+std::string(operand.text));
     operand.region=text.substr(1,end-1);
+    if (operand.region.empty()) return failure("an empty region in "+std::string(operand.text));
+    ZERO_ASSIGN(elements,asm_region_elements(operand.region,1,false));
+    static_cast<void>(elements);
     text.remove_prefix(end+1);
   }
-  if (text.starts_with(':')) { operand.type=text.substr(1); text={}; }
+  if (text.starts_with(':')) {
+    operand.type=text.substr(1);
+    if (!typed(operand.type)) return failure("no type ':"+std::string(operand.type)+"' in "+std::string(operand.text));
+    text={};
+  }
   if (!text.empty()) return failure("operand "+std::string(operand.text)+" ends in "+std::string(text));
   return {};
 }
@@ -50,8 +98,10 @@ Result<AsmOperand> parse_asm_operand(std::string_view text) {
   operand.text=text;
   if (text.empty()) return failure("an empty operand");
   if (digit(text[0]) || text.starts_with("inf:") || text.starts_with("nan:") || text.starts_with("qnan(") || text.starts_with("snan(")) {
-    const size_t colon=text.rfind(':');
+    const size_t colon=text.find(':');
     if (colon!=text.npos) operand.type=text.substr(colon+1);
+    if ((colon!=text.npos && !typed(operand.type)) || !literal(text.substr(0,colon),colon!=text.npos))
+      return failure("no immediate: "+std::string(text));
     return operand;
   }
   if (text.starts_with("r[")) {

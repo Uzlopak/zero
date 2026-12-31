@@ -1,4 +1,5 @@
 #pragma once
+#include "asm_a0.hpp"
 #include "asm_program.hpp"
 #include <string>
 
@@ -20,4 +21,13 @@ struct RegisterMap {
 [[nodiscard]] Result<RegisterMap> register_map(const AsmProgram& program, uint32_t grf, size_t first, size_t last);
 // The map as text: 16 registers a row, then the free ones with their bank.
 [[nodiscard]] std::string describe_map(const RegisterMap& map);
+
+// The same, instruction by instruction.
+struct RegisterStates {
+  std::vector<std::string> at;                             // the states of an instruction, one character a register
+  std::vector<std::vector<std::pair<uint32_t,uint32_t>>> open;   // (register, token) still to be written there
+  std::vector<size_t> unknown;                             // as above, over the whole program
+  std::vector<AsmA0Reach> reaches;                         // every access through a0
+};
+[[nodiscard]] Result<RegisterStates> register_states(const AsmProgram& program, uint32_t grf);
 }

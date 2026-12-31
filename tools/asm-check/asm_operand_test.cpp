@@ -40,11 +40,17 @@ int main() {
   test_require(!parse_asm_operand("r12.0<1>x"),"something after the region is an error");
   test_require(!parse_asm_operand("r12.0<1:f"),"an open region is an error");
   test_require(!parse_asm_operand("(nonsense)"),"an unknown operand is an error");
+  for (const std::string_view bad:{"r12.0<1>:fr49.0","r12.0<1>:","r12.0<1;1,0r2.0<1>:f","r12.0<>:f","0x1:udr5.0","0x10x2:ud",
+      "0.0:f0.5:f","1.0.0:f","0x:ud","12ab:ud","1.0e:f","qnan(0x1:f","inf0:f","0x1:","40:40:ud","r40:4x0","r[a0.0]<1>:ff"})
+    test_require(!parse_asm_operand(bad),bad);
+  for (const std::string_view fine:{"r40:16","null:0","0x0240E580","4:w","1e-05:f","2.5e+10:f","1.:f","0X1F:ud","0x76543210:v",
+      "snan(0x1):hf","r2.0:u4","r2.0:hf8"})
+    test_require(!!parse_asm_operand(fine),fine);
   test_require(bytes("r1.0<1;1,0>:uw",4)=="32 33 34 35 36 37 38 39 ","packed words");
   test_require(bytes("r1.1<0;1,0>:ud",8)=="36 37 38 39 ","a scalar");
   test_require(bytes("r1.0<2>:uw",2,true)=="32 33 36 37 ","a destination stride");
   test_require(bytes("r1.0<2;1,0>:ub",2)=="32 34 ","a source stride");
   test_require(bytes("0x1:ud",8).empty() && bytes("a0.0<1>:uw",1).empty() && bytes("r[a0.0]<1;1,0>:f",8).empty(),"only direct registers");
-  test_require(!asm_operand_bytes(op("r1.0<1;x,0>:ud"),8,false),"a region that cannot be read is an error");
+  test_require(!parse_asm_operand("r1.0<1;x,0>:ud"),"a region that cannot be read is an error");
   return 0;
 }

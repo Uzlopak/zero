@@ -123,12 +123,13 @@ std::string by_token(const std::vector<std::pair<uint32_t,uint32_t>>& open) {
 }
 }
 
-Result<RegisterMap> register_map(const AsmProgram& program, uint32_t grf, size_t first, size_t last) {
+Result<RegisterStates> register_states(const AsmProgram& program, uint32_t grf) {
   ZERO_ASSIGN(uses,asm_uses(program));
-  RegisterMap map{first,last,std::string(std::min(grf,kSlotFlag/32),'.'),{},{},{}};
+  const uint32_t registers=std::min(grf,kSlotFlag/32);
+  RegisterStates states{std::vector<std::string>(program.code.size(),std::string(registers,'.')),{},{},{}};
   const auto held=live_bytes(program,uses);
   // The same again with what a0 reads counted as read: what that adds, no line names.
-  ZERO_ASSIGN(reaches,asm_a0_reaches(program,uint32_t(map.state.size())));
+  ZERO_ASSIGN(reaches,asm_a0_reaches(program,registers));
   auto through=uses;
   for (const AsmA0Reach& r:reaches) {
     if (r.write) continue;
@@ -139,15 +140,12 @@ Result<RegisterMap> register_map(const AsmProgram& program, uint32_t grf, size_t
   const auto held_a0=live_bytes(program,through);
   const auto written=written_bytes(program,uses,reaches);
   const auto open=open_registers(program,uses);
-  const auto mark=[&](uint32_t reg, char what) {
-    if (reg<map.state.size() && kStates.find(what)>kStates.find(map.state[reg])) map.state[reg]=what;
-  };
-  bool found=false;
+  states.open.resize(program.code.size());
   for (size_t i=0;i<program.code.size();++i) {
-    const size_t line=program.code[i].line;
-    if (uses[i].unknown && program.code[i].base.starts_with("send")) map.unknown.push_back(line);
-    if (line<first || line>last) continue;
-    found=true;
+    const auto mark=[&](uint32_t reg, char what) {
+      if (reg<registers && kStates.find(what)>kStates.find(states.at[i][reg])) states.at[i][reg]=what;
+    };
+    if (uses[i].unknown && program.code[i].base.starts_with("send")) states.unknown.push_back(program.code[i].line);
     for (uint32_t s=0;s<kSlotFlag;++s) if (held[i][s]) mark(s/32,'v');
     for (const uint32_t s:uses[i].writes) if (s<kSlotFlag) mark(s/32,'u');
     for (const AsmRead& read:uses[i].reads)
@@ -155,18 +153,34 @@ Result<RegisterMap> register_map(const AsmProgram& program, uint32_t grf, size_t
     for (const uint64_t e:open[i]) {
       const uint32_t reg=uint32_t(e>>8);
       mark(reg,e&1 ? 'l' : 's');
-      if (e&1) map.open.push_back({reg,uint32_t(e>>1)&31});
+      if (e&1) states.open[i].push_back({reg,uint32_t(e>>1)&31});
     }
     const Bytes only=held_a0[i]&written[i]&~held[i];
     for (uint32_t s=0;s<kSlotFlag;++s) if (only[s]) mark(s/32,'a');
     for (const AsmA0Reach& r:reaches)
       if (r.at==i && r.write) for (uint32_t reg=r.first/32;reg<=r.last/32;++reg) mark(reg,'a');
   }
+  states.reaches=std::move(reaches);
+  return states;
+}
+
+Result<RegisterMap> register_map(const AsmProgram& program, uint32_t grf, size_t first, size_t last) {
+  ZERO_ASSIGN(states,register_states(program,grf));
+  RegisterMap map{first,last,std::string(std::min(grf,kSlotFlag/32),'.'),{},std::move(states.unknown),{}};
+  bool found=false;
+  for (size_t i=0;i<program.code.size();++i) {
+    const size_t line=program.code[i].line;
+    if (line<first || line>last) continue;
+    found=true;
+    for (size_t reg=0;reg<map.state.size();++reg)
+      if (kStates.find(states.at[i][reg])>kStates.find(map.state[reg])) map.state[reg]=states.at[i][reg];
+    map.open.insert(map.open.end(),states.open[i].begin(),states.open[i].end());
+  }
   if (!found) return failure(std::format("no instruction on lines {}-{}",first,last));
   std::ranges::sort(map.open);
   map.open.erase(std::ranges::unique(map.open).begin(),map.open.end());
   // The accesses behind the marks: the writes on these lines, and the reads of anything marked.
-  for (const AsmA0Reach& r:reaches) {
+  for (const AsmA0Reach& r:states.reaches) {
     const size_t line=program.code[r.at].line;
     if (r.write && (line<first || line>last)) continue;
     const MapA0Access access{line,r.first/32,r.last/32};

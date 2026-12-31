@@ -5,7 +5,9 @@ using namespace zero;
 
 namespace {
 AsmAccess access(std::string_view text) {
-  const auto program=test_value(parse_asm(text));
+  // The jumps tried here need their label.
+  const std::string code=std::string(text)+"\nL1:\n";
+  const auto program=test_value(parse_asm(code));
   return test_value(asm_access(program.code.at(0)));
 }
 std::string list(const std::vector<uint32_t>& bytes) {

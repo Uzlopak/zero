@@ -119,20 +119,39 @@ Result<AsmInstruction> instruction(std::string_view text) {
   }
   if (!out.lanes && out.base!="sync" && out.base!="nop" && out.base!="illegal" && out.base!="jmpi" && out.base!="ret")
     return failure("no execution size: "+std::string(out.text));
+  constexpr std::array<std::string_view,6> kSyncs{"sync.nop","sync.allrd","sync.allwr","sync.bar","sync.host","sync.fence"};
+  if (out.base=="sync" && !std::ranges::contains(kSyncs,out.opcode)) return failure("no sync "+std::string(out.opcode));
   if (out.opcode=="sync.allrd" || out.opcode=="sync.allwr") ZERO_CHECK(sync_tokens(text,out));
   if (text.starts_with('(') && !text.starts_with("(abs)") && !text.starts_with("(sat)")) {
     const auto condition=word(text);
     const size_t close=condition.find(')');
-    if (close==condition.npos || !condition.substr(close+1).starts_with('f')) return failure("condition "+std::string(condition));
-    out.flag=condition.substr(close+1);
+    out.flag=condition.substr(std::min(close,condition.size()-1)+1);
+    if (close==condition.npos || out.flag.size()!=4 || out.flag[0]!='f' || !digit(out.flag[1]) || out.flag[2]!='.' ||
+        !digit(out.flag[3])) return failure("condition "+std::string(condition));
     out.condition=condition.substr(0,close+1);
   }
   for (auto operand=word(text);!operand.empty();operand=word(text)) {
     ZERO_ASSIGN(parsed,parse_asm_operand(operand));
+    // Only jumps name labels: elsewhere such a word is two words run together, as `null r5` is in `nullr5`.
+    if (parsed.file==AsmFile::label && !asm_branch(out.base)) return failure("unknown operand "+std::string(operand));
     out.operands.push_back(parsed);
   }
   return out;
 }
+
+Status labels_exist(const AsmProgram& program) {
+  for (const AsmInstruction& in:program.code)
+    for (const AsmOperand& o:in.operands)
+      if (o.file==AsmFile::label && !program.labels.contains(o.text))
+        return failure("line "+std::to_string(in.line)+": no label "+std::string(o.text));
+  return {};
+}
+}
+
+bool asm_branch(std::string_view base) {
+  constexpr std::array<std::string_view,16> kBranches{"jmpi","goto","join","if","else","endif","while","break","cont","call",
+      "calla","ret","brd","brc","halt","switchj"};
+  return std::ranges::contains(kBranches,base);
 }
 
 Result<AsmProgram> parse_asm(std::string_view text) {
@@ -162,6 +181,7 @@ Result<AsmProgram> parse_asm(std::string_view text) {
     labelled=false;
     program.code.push_back(std::move(*parsed));
   }
+  ZERO_CHECK(labels_exist(program));
   program.may_arrive_empty=asm_may_arrive_empty(program);
   return program;
 }

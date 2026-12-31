@@ -7,7 +7,8 @@ using namespace zero;
 namespace {
 // The marks are tried on the findings of `forms`; other rules report on so small a file too.
 std::vector<Finding> scan(std::string_view text, const Selection& selection={{"forms"}}) {
-  const auto program=test_value(parse_asm(text));
+  const std::string code=std::string(text)+"\nL1:\n";           // a label for the jumps tried here
+  const auto program=test_value(parse_asm(code));
   return test_value(check_asm(program,AsmInfo{},selection));
 }
 size_t failing(const std::vector<Finding>& findings) { return size_t(std::ranges::count_if(findings,asm_fails)); }

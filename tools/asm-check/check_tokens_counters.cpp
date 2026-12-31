@@ -34,7 +34,9 @@ std::optional<AsmAdded> asm_added(const AsmInstruction& in) {
   const auto& from=in.operands[1];
   const auto by=asm_immediate(in.operands[2]);
   const uint32_t bytes=asm_type_bytes(to.type);
-  if (!by || *by<=0 || to.file!=AsmFile::grf || from.file!=AsmFile::grf || to.indirect || from.indirect || from.modifier ||
+  // `-1:uw` is 65535, not minus one.
+  if (!by || !*by || (*by<0 && in.operands[2].type!="w" && in.operands[2].type!="d") ||
+      to.file!=AsmFile::grf || from.file!=AsmFile::grf || to.indirect || from.indirect || from.modifier ||
       to.reg!=from.reg || to.sub!=from.sub || to.type!=from.type || from.region!="0;1,0" || !bytes || !integer(to.type))
     return {};
   return AsmAdded{to.reg*kRegisterBytes+to.sub*bytes,bytes,to.type=="d" || to.type=="w",*by};

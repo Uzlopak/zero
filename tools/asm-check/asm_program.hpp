@@ -37,6 +37,8 @@ struct AsmProgram {
   std::vector<std::string_view> lines;                  // the source, line by line
   std::vector<bool> may_arrive_empty;                   // asm_empty.hpp, per instruction
 };
-// A line that is not understood is an error.
+// Whether the instruction of this name (up to its first dot) takes labels: the jumps.
+[[nodiscard]] bool asm_branch(std::string_view base);
+// A line that is not understood is an error, and so is a jump to a label that no line has.
 [[nodiscard]] Result<AsmProgram> parse_asm(std::string_view text);
 }

@@ -12,8 +12,8 @@ namespace zero {
 
 // What a route knows about the flags that `(W&f)` jumps, sends and compares test. Until the value is written again, such
 // as a count from the header, a compare of it gives the same answer wherever it is made, and `x > 3` says `x > 1`. A
-// constant written to it answers them, and after `add x x k` what was not above b is not above b + k. A counter whose
-// bits are tested is followed by its value (AsmCounters).
+// constant written to it answers them, and after `add x x k` what was not above b is not above b + k, or, for a negative
+// k, what was above b is above b + k. A counter whose bits are tested is followed by its value (AsmCounters).
 // A context is a number; 0 is a route that knows nothing.
 class AsmFlags {
  public:
@@ -52,8 +52,9 @@ class AsmFlags {
   std::vector<uint8_t> makes_;               // and what its flag then stands for, as in Context::stands
   std::vector<uint32_t> changes_;            // the conditions whose value it writes, as bits
   std::vector<std::pair<uint32_t,uint32_t>> sets_;   // the conditions a written constant answers, and the answers
-  // For an added constant: a condition answered no, and those the sum then answers no.
-  std::vector<std::vector<std::pair<uint32_t,uint32_t>>> steps_;
+  // For an added constant: a condition answered `above`, and those the sum then answers the same.
+  struct Step { uint32_t from=0; bool above=false; uint32_t mask=0; };
+  std::vector<std::vector<Step>> steps_;
   std::vector<uint32_t> live_;               // the conditions a compare can still ask about before their value is written
   std::vector<std::vector<uint32_t>> arrived_;   // the contexts each instruction is walked with
   std::vector<Context> contexts_;

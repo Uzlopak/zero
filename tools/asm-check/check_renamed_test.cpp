@@ -119,7 +119,87 @@ void other_ways() {
 }
 }
 
+// A bitwise instruction on dwords; `rest` are the sources as written.
+std::string bits(std::string_view op, uint32_t to, std::initializer_list<std::string> rest, std::string_view head="(W) ") {
+  std::string out=std::string(head)+std::string(op)+" (8|M0) r"+std::to_string(to)+".0<1>:ud";
+  for (const auto& source:rest) out+=" "+source;
+  return out+"\n";
+}
+std::string r(uint32_t reg, std::string_view modifier="") { return std::string(modifier)+"r"+std::to_string(reg)+".0<1;1,0>:ud"; }
+
+// A bfn is the function of its inputs that its number tabulates, src0 as 0xAA, src1 as 0xCC and src2 as 0xF0.
+void logic() {
+  const std::string three=load(10,30)+load(11,31)+load(12,32);
+  const auto made=[&](const std::string& code) { return three+code+store(34,20)+end; };
+  const std::string ands=made(bits("and",20,{r(10),r(11)})+bits("and",20,{r(20),r(12)}));
+  same(ands,made(bits("bfn.0x80",20,{r(10),r(11),r(12)})),"two ands and a bfn");
+  same(made(bits("bfn.0x80",20,{r(10),r(11),r(12)})),ands,"and back");
+  same(ands,made(bits("bfn.0x80",20,{r(12),r(10),r(11)})),"a symmetric function takes its inputs in any order");
+  same(ands,made(bits("and",20,{r(12),r(11)})+bits("and",20,{r(10),r(20)})),"ands bracketed another way");
+  differs(ands,made(bits("bfn.0xFE",20,{r(10),r(11),r(12)})),"the table of an or");
+  differs(ands,made(bits("bfn.0x88",20,{r(10),r(11),r(12)})),"a table without the third input");
+  const std::string either=made(bits("and",20,{r(10),r(11)})+bits("or",20,{r(20),r(12)}));
+  same(either,made(bits("bfn.0xF8",20,{r(10),r(11),r(12)})),"and, then or");
+  differs(either,made(bits("bfn.0xF8",20,{r(10),r(12),r(11)})),"the inputs in the wrong places");
+  differs(either,made(bits("bfn.0xEA",20,{r(10),r(11),r(12)})),"or, then and");
+  // A minus on a logic source is a bitwise not, not a negation.
+  const std::string but=made(bits("and",20,{r(10),r(11,"-")}));
+  same(but,made(bits("bfn.0x22",20,{r(10),r(11),r(12)})),"and with a not");
+  same(but,made(bits("not",20,{r(11)})+bits("and",20,{r(20),r(10)})),"not, then and");
+  differs(but,made(bits("bfn.0x44",20,{r(10),r(11),r(12)})),"the other one inverted");
+  differs(but,made(bits("and",20,{r(10),r(11)})),"the not left out");
+  same(made(bits("xor",20,{r(10),r(11)})+bits("xor",20,{r(20),r(12)})),made(bits("bfn.0x96",20,{r(12),r(11),r(10)})),"xors");
+  same(made(bits("xor",20,{r(10),r(11)})+bits("xor",20,{r(20),r(11)})),made(bits("or",20,{r(10),r(10)})),"an xor undone");
+  same(made(bits("or",20,{r(10),r(10)})),made(mov(20,10)),"an or of a value with itself copies it");
+  // Immediates, taken at the width the destination reads them: a :w keeps its sign.
+  const std::string masked=made(bits("and",20,{r(10),"0xFF00:ud"})+bits("or",20,{r(20),r(11)}));
+  same(masked,made(bits("bfn.0xEC",20,{r(10),r(11),"0xFF00:uw"})),"a mask as an immediate of a bfn");
+  differs(masked,made(bits("bfn.0xEC",20,{r(10),r(11),"0xFF01:uw"})),"another mask");
+  same(made(bits("and",20,{r(10),"-16:w"})),made(bits("and",20,{r(10),"0xFFFFFFF0:ud"})),"a negative word");
+  differs(made(bits("and",20,{r(10),"-16:w"})),made(bits("and",20,{r(10),"0xFFF0:uw"})),"an unsigned word");
+  same(made(bits("and",20,{r(10),"0xFFFFFFFF:ud"})),made(mov(20,10)),"a mask of all ones");
+  // A chain over more inputs than one table holds still compares with itself under other names.
+  const auto chain=[&](uint32_t sum) {
+    std::string code=bits("or",sum,{r(10),r(11)});
+    for (uint32_t reg=40;reg<48;++reg) code+=bits("or",sum,{r(sum),r(reg)});
+    return made(code+mov(20,sum));
+  };
+  same(chain(20),chain(21),"a long chain");
+  // A predicate keeps the old value in the lanes without it, either way.
+  const std::string flag="(W) cmp (8|M0) (gt)f0.1 null<1>:d r10.0<1;1,0>:d 0:w\n";
+  const auto guarded=[&](const std::string& code) { return made(flag+mov(20,12)+code); };
+  same(guarded(bits("and",20,{r(20),r(10)},"(W&f0.1) ")),guarded(bits("bfn.0x88",20,{r(20),r(10),r(10)},"(W&f0.1) ")),
+      "under a predicate");
+  differs(guarded(bits("and",20,{r(20),r(10)},"(W&f0.1) ")),guarded(bits("and",20,{r(20),r(10)},"(W&~f0.1) ")),"the other one");
+}
+
+// An instruction that nothing in a loop feeds or overwrites may stand before the loop.
+void hoisted() {
+  // The loop behind a jump past it: moving a line in front of the label makes one more block there.
+  const auto loop=[](const std::string& before, const std::string& body) {
+    return load(11,31)+imm(10,0)+"(W&f0.1) jmpi LEnd\n"+before+"LTop:\n"+body+"(W&f0.0) jmpi LTop\n"+store(13,10)+
+        "(W&f1.0) jmpi LEnd\n"+imm(10,5)+"LEnd:\n"+store(13,10)+end;
+  };
+  const std::string value=add(12,11,11), sum=add(10,10,12);
+  same(loop("",value+sum),loop(value,sum),"a value computed before its loop");
+  same(loop("",value+mov(14,11)+sum+store(15,14)),loop(value+mov(14,11),sum+store(15,14)),"two, one of them sent in the loop");
+  same(loop("",value+sum),loop(add(22,11,11),add(10,10,22)),"and renamed on the way");
+  differs(loop("",value+sum+add(11,11,11)),loop(value,sum+add(11,11,11)),"the loop writes its input");
+  differs(loop("",value+sum+mov(12,10)),loop(value,sum+mov(12,10)),"the loop writes its output");
+  differs(loop("",sum+value),loop(value,sum),"the loop reads its output before the line");
+  differs(loop("",value+sum),loop(add(12,10,11),sum),"another value before the loop");
+  // The same in a loop that lanes leave one by one, where a (W) line also reaches the lanes that wait.
+  const auto lanes=[](const std::string& before, const std::string& body) {
+    return load(11,31)+imm(10,0)+"(f0.1) goto (8|M0) LEnd LEnd\n"+before+"LTop:\n"+body+
+        "(f0.0) goto.b (8|M0) LOut LTop\nLOut:\njoin (8|M0) LEnd\nLEnd:\njoin (8|M0) LNext\nLNext:\n"+store(13,10)+end;
+  };
+  same(lanes("",value+sum),lanes(value,sum),"before a loop of lanes");
+  differs(lanes("",value+sum+mov(12,10)),lanes(value,sum+mov(12,10)),"and not where that loop writes its output");
+}
+
 int main() {
+  logic();
+  hoisted();
   const std::string plain=imm(10,1)+imm(11,2)+add(12,10,11)+store(13,12)+end;
   same(plain,plain,"the same file");
   const std::string renamed=imm(20,1)+imm(11,2)+add(22,20,11)+store(13,22)+end;

@@ -140,6 +140,7 @@ Check the shapes a review assumes against the model file: one assumed dilation 1
 
 Run `build/asm-check FILE.asm` on the kernel before building variants (a folder gives every kernel in and below it). It prints the
 findings of every level. Every finding is a lead, not a measured loss: read the line, then time it. Page numbers and the reason for each rule without a check are in `docs/references/oneapi-gpu-guide.md`.
+A line it cannot read, such as two operands run together or a jump to a label that no line has, stops it with exit status 2.
 
 | Do | `asm-check` | Guide pages |
 |---|---|---|
@@ -195,7 +196,8 @@ Where our measurements differ from the guide, the measurements hold:
 - Prefetch (90-93, 272-278): prefetch messages gained nothing here; a gather whose result is not used did (`dit_attn_pack`).
 - Overlap (102-107): independent dispatches did not run side by side here.
 - Cache settings (126, the `cache` report): loads left out of the L1 (`uc.ca`) lost 6-35 % in `dflash2_attn_ze`'s keys and values and in
-  `dflash2_conv_ze`; `ca.ca` was level with the default (2026-12-30).
+  `dflash2_conv_ze`; `ca.ca` was level with the default (2026-12-30). That is for loads. A store setting can cost: `.wt.wb` in place of the
+  default was 0.94x in `vision_embed` at 1 GB (level in `q8_xmx_a16` and `q8_xmx_verify`, 2026-12-31), so time it per kernel.
 - Clearing report findings does not by itself make a kernel faster. In `moe_iq4xs_joint_rows`, which waits for memory, removing a setup stall of
   81 clocks, 16 local loads waited for soon and an integer bank collision gave nothing from 64 tokens on (1.000-1.004x, 2026-12-30). Clear them
   when asked, under the no-regression rule, and do not promise speed.
@@ -250,7 +252,9 @@ From github.com/intel/skills (commit 47ab94d, read 2026-12-28): the ESIMD skills
 in shipped kernels 4,464 of 7,037 local and 4,426 of 8,725 global messages have one, and only the first round of a loop. `race` noticed 54 of
 752 barriers when each was taken out in turn (2026-12-28). It reports none in `shaders/` or `studio/`. `cold`, `shuffle` and `chain` cannot
 tell whether a change would pay: read the line and time it. `stall` counts the clocks for a thread alone on its EU (ALU 9, `mad`
-11, `math` 18, issue 2.6), so it is an upper bound: other threads fill part of the waits, and it reports in most kernels. Tried once
+11, `math` 18, issue 2.6), so it is an upper bound: other threads fill part of the waits, and it reports in most kernels. It leaves out work
+of up to 300 clocks between a global load's send and the wait for its data: that runs while the load is under way, and moving such address
+updates behind the wait made `dense_bf16_prefill` 1 % slower (2026-12-31). Tried once
 (`attn_qsa_dual_nvfp4`, 715 to 196 clocks): 1.4 % at one query, nothing from 8 on (`studio/attn_qsa_dual_nvfp4`). Read the
 loop findings first. It moves nothing across messages, `dpas`, jumps or labels.
 
@@ -490,7 +494,10 @@ Beyond the pitfalls in the docs:
     Two renames into such a register gave wrong output (`hc_up_mix_batch16`, `attn_qsa_prefill_nvfp4`, 2026-12-29).
   - After: `build/asm-check --renamed BEFORE PATH` shows that every message, jump and other effect still gets the values it got. A value is the
     expression that made it, so registers, plain `mov`s, the order of independent lines and the number of lines may differ, and code that
-    computes a value nothing reads is not compared. Another opcode, type or region is another value, but:
+    computes a value nothing reads is not compared. A line may also move out of a loop, to before it, when nothing in the loop writes what
+    it reads or writes. Another opcode, type or region is another value, but:
+    - `and`, `or`, `xor`, `not` and `bfn` on integers of one width are the function of their inputs that they compute, so one `bfn` equals
+      the two or three lines it replaces (without a condition flag or `AccWrEn`);
     - an `:f` minimum or maximum (`sel` `(lt)` or `(ge)`) may be bracketed and ordered any way, as long as the value that comes last stays
       (of two NaNs `sel` keeps the second);
     - `(f) sel a b` is `mov b` then `(f) mov a`.
@@ -598,7 +605,11 @@ Beyond the pitfalls in the docs:
     collide, and those with three registers of one parity (not `csel`). At level `report` it also lists integer collisions of eight lanes or more in
     loops. It does not know integer `mad`, `rol` or `ror`, which were not timed. It counts lines, not loop rounds. Three of one parity are as slow as a collision: in `dflash2_bf16` all 128 `mad` were in that class, and permuting the sum
     registers gave the arithmetic 6-9 % (`studio/dflash2_bf16`).
-  - Then move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_prefill` 2-4 %.
+  - A speed finding names every register on the shared bank group, then where one of the values can go: registers that are free over its
+    whole life (as `--map` counts free) and clear the instruction without costing another line more, or two moves where one does not do, or
+    why none. Registers that an operand or a message takes together move together, by an even distance. A message is taken to read whole
+    registers, so one filled in part can tie a value to a larger block. Rename by hand, then run `--renamed` and the rules.
+  - Where none is free, move one side by 2 or 4 registers (channel `c` in register `c ^ 4`). That renaming alone gave `hc_down_prefill` 2-4 %.
   - It matters only where arithmetic sets the pace. At the memory limit it gives nothing.
   - `hc_up_mix_batch16` and `hc_up_mix_gdn`: 32 partial sums in registers became 8 at a time in `acc0`-`acc7`, 6-9 % faster with the same bits.
     Renaming the weights alone gave 0-1 % there.
@@ -776,9 +787,11 @@ Beyond the pitfalls in the docs:
   rule of `build/asm-check` reports a source still open there.
 - After a loop with sums in `acc0`, a scalar `addc (1|M0)` left the old float in `acc0.0` in one kernel (cause open), so the high address half was garbage.
   Compute a scalar carry with a compare (`new low < step`), and print an address before a store uses it.
-- A float `add` with sources of stride 2 (`<2;1,0>:f`) reads wrong data. Separate even and odd lanes with integer `mov`s first.
-- A float instruction that writes to `.0` reads a source at `.4` or `.2` from `.0`. Bring the upper half down with an integer `mov (4|M0)` first.
-  Scalars (`<0;1,0>`) are fine at any position.
+- An `:f` source of an `:f` instruction must lie lane for lane where the destination does, or be a scalar (`<0;1,0>`, `<0;0>`). Any other
+  stride or offset assembles and gives wrong values: a `mov` from `<2;1,0>` and a `mad` from `<8;2>` (`dense_bf16_decode`), an `add` from
+  `.4`, `.2` or a replicate `<0;4,1>`. Move the lanes into place with a `:ud` `mov`, which takes the same regions. The `forms` rule makes it
+  an error (2026-12-31); it flags no shipped kernel, and every studio variant it flags was wrong or never run.
+- The same holds for `:hf` in a narrower form: a float instruction writing `.0` reads a source at `.4` or `.2` from `.0`.
 - A `d8u32` load leaves only the low byte of a lane defined. Read it with `<4;1,0>:ub`; the low 16 bits gave some rows a negative scale.
   The `bytes` rule of `build/asm-check` reports a wider read.
 - An error the size of a denormal (5.0e-42) is usually an integer read as a float, from a register this path never wrote: divide by

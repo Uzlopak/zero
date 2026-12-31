@@ -115,6 +115,27 @@ int main() {
   clean(counted("1","5"),"and below five");
   found(counted("1","3"),"but not below three");
   found(counted("2","4"),"two more is not below four");
+  // A countdown that loads ahead when there is a next round and goes round while one is left: above a bound before a
+  // constant is subtracted is above the bound less the constant after, so the loop is not left with the load under way.
+  const auto countdown=[&](const std::string& loads, const std::string& step, const std::string& goes,
+      const std::string& wait="sync.allwr\n", const std::string& between="", const std::string& type="d") {
+    const auto asks=[&](const std::string& bound) {
+      return "(W) cmp (8|M0) (gt)f0.1 null<1>:"+type+" r3.5<0;1,0>:"+type+" "+bound+":w\n";
+    };
+    return "(W) mov (1|M0) r3.5<1>:"+type+" 8:"+type+"\nLloop:\n"+wait+read20+asks(loads)+"(W&~f0.1) jmpi LnoLoad\n"+load+
+        "LnoLoad:\n(W) add (1|M0) r3.5<1>:"+type+" r3.5<0;1,0>:"+type+" "+step+"\n"+between+asks(goes)+
+        "(W&f0.1) jmpi Lloop\n(W) mov (8|M0) r20.0<1>:ud 0x0:ud\n"+end;
+  };
+  clean(countdown("1","-1:w","0"),"a next round after this one");
+  clean(countdown("1","-1:w","0","sync.allwr\n","","ud"),"counted unsigned");
+  clean(countdown("2","-2:w","0"),"two a round");
+  clean(countdown("3","-1:w","1"),"with a round to spare");
+  found(countdown("0","-1:w","0"),"a load in the last round");
+  found(countdown("1","-2:w","0"),"two are taken off");
+  found(countdown("1","-1:w","1"),"the loop asks for more than is left");
+  found(countdown("1","-1:uw","0"),"an unsigned word is not minus one");
+  found(countdown("1","-1:w","0",""),"nothing waits in the loop");
+  found(countdown("1","-1:w","0","sync.allwr\n","(W) mov (1|M0) r3.5<1>:d r3.4<0;1,0>:d\n"),"the count is written again");
   // A load before a loop, waited for in odd rounds and sent again there for the odd round after. Counted from a constant,
   // the rounds are known one by one, and so is which one the loop leaves after.
   const auto alternating=[&](const std::string& start, const std::string& rounds, const std::string& again) {

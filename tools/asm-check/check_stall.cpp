@@ -1,6 +1,7 @@
 #include "check_stall.hpp"
 #include "asm_access.hpp"
 #include "asm_cfg.hpp"
+#include "asm_message.hpp"
 #include "asm_schedule.hpp"
 #include <array>
 #include <format>
@@ -9,6 +10,9 @@ namespace zero {
 namespace {
 // Tenths of a clock, of studio/_opcodes/timing.md: SIMD8 on a thread alone. Stretches that would save less are left out.
 constexpr uint32_t kAlu=90, kThree=110, kMath=180, kGap=26, kMathGap=40, kWorth=200;
+// Global memory answers after 300 clocks at the soonest (the oneAPI guide, 298-301). Work that takes no longer, between
+// a load's send and the wait for its data, costs nothing where it stands, and behind the wait it would.
+constexpr uint32_t kHidden=3000;
 
 // What one instruction costs: more than a register of results is issued as that many.
 AsmStep step_of(const AsmInstruction& in, AsmAccess access) {
@@ -37,9 +41,20 @@ Result<std::vector<Stretch>> stretches_of(const AsmProgram& program) {
     if (open.steps.size()>1) found.push_back(std::move(open));
     open={};
   };
+  std::vector<uint32_t> loading;   // the tokens of global loads sent and not yet waited for
   for (size_t i=0;i<program.code.size();++i) {
     const auto& in=program.code[i];
-    if (in.labelled) close();
+    if (in.labelled) { close(); loading.clear(); }
+    if (std::ranges::any_of(in.result_waits,[&](uint32_t t) { return std::ranges::contains(loading,t); })) {
+      if (!open.steps.empty() && asm_schedule(open.steps).written<=kHidden) open={};
+      close();
+      loading.clear();
+    }
+    if (in.token) {
+      std::erase(loading,*in.token);
+      const auto message=asm_message(in);
+      if (message && message->load() && message->memory==AsmMemory::ugm) loading.push_back(*in.token);
+    }
     // A wait for a message or for earlier lines: after a reorder the waits are written anew.
     if (in.base=="sync" && in.opcode!="sync.bar") continue;
     if (hidden(in)) { close(); continue; }

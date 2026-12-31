@@ -62,6 +62,21 @@ int main() {
       "the rounding mode changes between");
   test_require(found(chain(10,20)+"(W) sync.nop null {A@1}\n"+apart(8)),"a wait of its own is no barrier");
 
+  // Work between a global load and the wait for its data runs while the load is under way: it costs nothing there, and
+  // moved behind the wait it did (dense_bf16_prefill, 2026-12-31: the order for it was 1 % slower).
+  const std::string load="(W) send.ugm (1|M0) r48 r13 null:0 0x0 0x0240E580 {$1}\n", wait="(W) sync.nop null {$1.dst}\n";
+  const std::string sums_before=chain(10,20)+chain(11,30);
+  test_require(run(load+sums_before+wait+apart(8)).empty(),"behind a load's latency");
+  test_require(run(load+sums_before+add(90,48,48).substr(0,add(90,48,48).size()-1)+" {$1.dst}\n").empty(),
+      "the wait stands on the instruction that reads");
+  test_require(found(load+sums_before),"a load that nothing here waits for");
+  test_require(found(load+wait+sums_before),"behind the wait");
+  test_require(found("(W) send.slm (1|M0) r48 r13 null:0 0x0 0x0210C500 {$1}\n"+sums_before+wait),
+      "local memory answers too soon to hide it");
+  std::string long_work;
+  for (int i=0;i<4;++i) long_work+=chain(10,20)+chain(11,30);
+  test_require(found(load+long_work+wait),"more work than the load takes");
+
   // The order behind a finding: every line of the stretch once, the second sum started before the first one ends.
   test_require(two[0].message.contains("asm-check --order 1 "),"the finding says how to print the order");
   const std::string sums=chain(10,20)+chain(11,30);

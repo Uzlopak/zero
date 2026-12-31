@@ -5,7 +5,9 @@ using namespace zero;
 
 namespace {
 std::vector<Finding> scan(std::string_view text, uint32_t simd=8) {
-  const auto program=test_value(parse_asm(text));
+  // The jumps tried here need their labels.
+  const std::string code=std::string(text)+"\nL1:\nL2:\n";
+  const auto program=test_value(parse_asm(code));
   AsmInfo info;
   info.simd=simd;
   return test_value(check_forms(program,info));
@@ -46,7 +48,7 @@ int main() {
   test_require(scan("mov (16|M0) r40.0<1>:f r16.0<1;1,0>:hf",16).empty(),"the way back is right");
   // A destination of stride 2 fills two registers like dwords do; vae_prep runs it and matches the CPU reference.
   test_require(scan("(W) mov (16|M0) r40.0<2>:hf r16.0<1;1,0>:f").empty(),"a strided destination");
-  row("add (8|M0) r40.0<1>:f r16.0<2;1,0>:f 1.0:f","add (8|M0) r40.0<1>:f r16.0<1;1,0>:f 1.0:f","stride 2");
+  row("add (8|M0) r40.0<1>:f r16.0<2;1,0>:f 1.0:f","add (8|M0) r40.0<1>:f r16.0<1;1,0>:f 1.0:f","lane for lane");
   row("dpas.4x8 (8|M0) r16:f null:f r32:hf r40.0:hf","dpas.8x8 (8|M0) r16:f null:f r32:hf r40.0:hf","depth");
   row("(f0.0) dpas.8x8 (8|M0) r16:f null:f r32:hf r40.0:hf","(W) dpas.8x8 (8|M0) r16:f null:f r32:hf r40.0:hf","predicated");
   row("dpas.8x8 (8|M0) r16:f null:f r[a0.0]:hf r40.0:hf","dpas.8x8 (8|M0) r16:f r17:f r32:hf r40.0:hf","indirect");
@@ -86,6 +88,14 @@ int main() {
       "third source");
   row("add3 (8|M0) r40.0<1>:d r16.0<0;0>:d r17.0<1;0>:uw r18.0<1>:uw","add3 (8|M0) r40.0<1>:d r16.0<0;0>:d r17.0<1;0>:uw r18.0<0>:d",
       "third source");
+  row("mov (8|M0) r26.0<1>:f r102.0<2;1,0>:f","mov (8|M0) r26.0<1>:ud r102.0<2;1,0>:ud","lane for lane");
+  row("mad (8|M0) acc0.0<1>:f r19.0<1;0>:f r26.0<8;2>:f r49.0<1>:f","mad (8|M0) acc0.0<1>:f r19.0<1;0>:f r26.0<1;0>:f r49.0<1>:f",
+      "lane for lane");
+  row("add (4|M0) r26.0<1>:f r1.0<8;4,2>:f r2.0<4;4,1>:f","add (4|M0) r26.0<1>:f r1.0<4;4,1>:f r2.0<4;4,1>:f","lane for lane");
+  row("add (8|M0) acc0.0<1>:f r72.0<1;1,0>:f r40.0<0;4,1>:f","add (8|M0) acc0.0<1>:f r72.0<1;1,0>:f r40.0<0;1,0>:f","lane for lane");
+  test_require(scan("mad (8|M0) r40.0<1>:f r16.3<0;0>:f r17.0<1;0>:bf r18.0<1>:f").empty(),"a scalar and a packed :bf");
+  test_require(scan("add (4|M0) r40.4<1>:f r16.4<1;1,0>:f r17.4<1;1,0>:f").empty(),"the same places");
+  test_require(scan("mov (1|M0) r40.0<1>:f r16.3<1;1,0>:f").empty(),"one lane");
   row("mov (8|M0) r20.0<1>:f r[a0.0]<1,0>:f","mov (8|M0) r20.0<1>:ud r[a0.0]<1,0>:ud","pointer");
   test_require(scan("mov (1|M0) r14.1<1>:f r[a0.12]<0;1,0>:f").empty(),"one pointer");
   row("send.slm (8|M0) r62 r105 r22:1 0x0 0x02100513","send.slm (8|M0) r62 r105 r22:1 0x0 0x02100516","fadd");
@@ -101,8 +111,9 @@ int main() {
   row("mad (8|M0) r14.0<1>:hf r23.0<1;0>:hf r21.0<1;0>:bf r22.0<1>:hf","mad (8|M0) r14.0<1>:hf r23.0<1;0>:hf r21.0<1;0>:hf r22.0<1>:hf",
       ":bf source");
   row("(W) mov (16|M0) r15.0<1>:hf r20.0<1;8,2>:hf","(W) mov (16|M0) r15.0<1>:uw r20.0<1;8,2>:uw","unchanged");
-  row("add (8|M0) r16.0<1>:f r24.4<1;1,0>:f r25.0<1;1,0>:f","add (8|M0) r16.0<1>:f r24.4<0;1,0>:f r25.0<1;1,0>:f",".0");
-  row("mul (8|M0) r16.0<1>:f r25.0<1;1,0>:f r24.2<1;1,0>:f","mov (4|M0) r16.0<1>:ud r24.4<1;1,0>:ud",".0");
+  row("add (8|M0) r16.0<1>:f r24.4<1;1,0>:f r25.0<1;1,0>:f","add (8|M0) r16.0<1>:f r24.4<0;1,0>:f r25.0<1;1,0>:f","lane for lane");
+  row("mul (8|M0) r16.0<1>:f r25.0<1;1,0>:f r24.2<1;1,0>:f","mov (4|M0) r16.0<1>:ud r24.4<1;1,0>:ud","lane for lane");
+  row("add (8|M0) r16.0<1>:hf r24.4<1;1,0>:hf r25.0<1;1,0>:hf","add (8|M0) r16.0<1>:hf r24.0<1;1,0>:hf r25.0<1;1,0>:hf",".0");
   test_require(scan("mov (8|M0) r16.0<1>:f r24.8<1;1,0>:hf").empty(),"the upper half of packed :hf");
   // A flag read as a register: the shape that once read a stale bit.
   row("(W) or (1|M0) f1.0<1>:uw f1.0<0;1,0>:uw f1.1<0;1,0>:uw","(W) and (1|M0) f0.0<1>:uw f0.0<0;1,0>:uw r14.2<0;1,0>:uw",
@@ -134,7 +145,7 @@ int main() {
   overlap("(W) mov (16|M0) r40.0<1>:f r40.0<1;1,0>:hf","(W) mov (16|M0) r40.0<1>:f r41.0<1;1,0>:hf");
   // Narrowing: the destination is one register, but the instruction still runs in two halves.
   overlap("(W) mov (16|M0) r41.0<1>:uw r40.0<1;1,0>:ud","(W) mov (16|M0) r40.0<1>:uw r40.0<1;1,0>:ud");
-  overlap("(W) mov (8|M0) r40.0<2>:f r40.0<1;1,0>:f","(W) mov (8|M0) r40.0<2>:f r41.0<1;1,0>:f");
+  overlap("(W) mov (8|M0) r40.0<2>:ud r40.0<1;1,0>:ud","(W) mov (8|M0) r40.0<2>:ud r41.0<1;1,0>:ud");
   overlap("(W) add (32|M0) r40.0<1>:uw r39.0<1;1,0>:uw 1:uw","(W) add (32|M0) r40.0<1>:uw r40.0<1;1,0>:uw 1:uw");
   for (const std::string_view fine:{
       "(W) add (16|M0) r40.0<1>:f r40.0<1;1,0>:f r42.0<1;1,0>:f",                       // in place

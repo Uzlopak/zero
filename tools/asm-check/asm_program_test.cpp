@@ -57,6 +57,37 @@ void errors() {
   const auto line=parse_asm("nop\nwhat is this\n");
   test_require(!line && line.error().message.starts_with("line 2:"),"the error names its line");
 }
+// Two words with the space between them lost: `ocloc asm` rejects each of these, so none may be read as something else.
+void glued() {
+  for (const std::string_view bad:{
+      "mul (8|M0) r15.0<1>:fr49.0<1;1,0>:f r34.0<1;1,0>:f",            // two registers, the first with its type
+      "mov (8|M0) r1.0<1>:ud 0x1:udr5.0",                              // behind an immediate's type
+      "add (8|M0) r1.0<1>:f r2.0<1;1,0>:f 0.0:f0.5:f",                 // two immediates
+      "add (8|M0) r1.0<1>:f r2.0<1;1,0>:f 1.0:f-0.5:f",
+      "(W) send.ugm (1|M0) r20 r2 null:0 0x00x02100500",              // the two descriptors
+      "(W) send.ugm (1|M0) r20 r2 null:0 a0.00x02100500",
+      "(W) send.slm (8|M0) nullr10 r12:1 0x0 0x02000504",             // `null r10`: a label's name, on a send
+      "(W) send.slm (8|M0) null r10 r12:10x0 0x02000504",
+      "cmp (8|M0) (ge)f0.0r20.0<1>:f r1.0<1;1,0>:f 0.0:f",            // behind a condition's flag
+      "mov (8|M0) r1.0<1;1,0r2.0<1>:f r3.0<1;1,0>:f",                 // inside a region
+      "mov (8|M0) r1.0<1>: r2.0<1;1,0>:f",
+      "mov (8|M0) r1.0<>:f r2.0<1;1,0>:f",
+      "sync.nopnull",
+      "(W) jmpi LNowhere",                                            // a label no line has
+      "L:\ngoto (8|M0) LL L"})
+    test_require(!parse_asm(bad),bad);
+  const auto named=parse_asm("nop\nmul (8|M0) r15.0<1>:fr49.0<1;1,0>:f r34.0<1;1,0>:f\n");
+  test_require(!named && named.error().message.starts_with("line 2:"),"the glued line is named");
+  const auto lost=parse_asm("nop\n(W) jmpi LNowhere\n");
+  test_require(!lost && lost.error().message.starts_with("line 2:"),"and the jump nowhere");
+  for (const std::string_view fine:{
+      "L0:\n(W&f0.0) jmpi L0","L0:\n(f0.0) goto.b (8|M0) L0 L0","sync.host null","sync.bar null",
+      "(W) send.ugm (8|M0) r20 r2 r40:1 a0.0 0x0240E580 {ExBSO}","mov (8|M0) r1.0<1>:f r2.0<0;8,1>:hf",
+      "add (8|M0) r1.0<1>:f r2.0<1;1,0>:f -1.52588e-05:f","mov (8|M0) r1.0<1>:ud qnan(0x3FFFFF):f",
+      "mov (8|M0) r1.0<1>:f -inf:f","mov (8|M0) r1.0<1>:d 0x76543210:v","cmp (8|M0) (ov)f1.1 null<1>:d r1.0<1;1,0>:d 0:w",
+      "dpas.8x8 (8|M0) r16.0:f null:f r32.0:u4 r40.0:s2","mov (8|M0) r1.0<1>:df r2.0<1;1,0>:hf8"})
+    test_require(!!parse_asm(fine),fine);
+}
 void info() {
   const std::string yaml="---\nkernels:\n  - name:            a\n    user_attributes:\n      reqd_work_group_size: [ 256, 1, 1 ]\n"
       "    execution_env:\n      simd_size:       8\n      require_disable_eufusion: true\n      barrier_count:   2\n"
@@ -126,6 +157,7 @@ int main(int argc, char** argv) {
   cases();
   marks();
   errors();
+  glued();
   info();
   return 0;
 }
