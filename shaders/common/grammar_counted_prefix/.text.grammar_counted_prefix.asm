@@ -211,10 +211,9 @@ L2568:
 (W)     addc (1|M0)              r43.0<1>:ud   r9.5<0;1,0>:ud    r13.4<0;1,0>:ud  {AccWrEn,I@1}
 (W)     mov (1|M0)               r44.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r45.0<1>:ud   r43.0<0;1,0>:ud   0x10:ud              {AccWrEn,I@2}
-(W)     add (1|M0)               r13.5<1>:ud   r44.0<0;1,0>:ud   r9.6<0;1,0>:ud   {I@2}
 (W)     mov (1|M0)               r46.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
-(W)     mov (1|M0)               r48.0<2>:f    r45.0<0;1,0>:f                   {Compacted,I@3}
-(W)     add (1|M0)               r48.1<2>:ud   r46.0<0;1,0>:ud   r13.5<0;1,0>:ud  {I@1}
+(W)     mov (1|M0)               r48.0<2>:f    r45.0<0;1,0>:f                   {Compacted,I@2}
+(W)     add3 (1|M0)              r48.1<2>:ud   r46.0<0;0>:ud     r44.0<0;0>:ud    r9.6<0>:ud  {I@1}
 (W)     send.ugm (1|M0)          r47      r48     null:0  0x0            0x02108580           {A@1,$13} // wr:1+0, rd:1; load.ugm.d32x1t.a64
 (W)     cmp (1|M0)    (ne)f1.0   r3.2<1>:d     r47.0<0;1,0>:d    0:w               {$13.dst}
         sync.nop                             null                             {Compacted,$6.src}

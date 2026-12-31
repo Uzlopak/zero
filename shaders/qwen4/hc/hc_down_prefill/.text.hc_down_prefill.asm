@@ -180,8 +180,7 @@ Ltoken:
 (W)     mov (16|M0) r204.0<1>:ud r212.0<1;1,0>:ud
 (W)     mov (16|M0) r206.0<1>:ud r214.0<1;1,0>:ud
 // This round's token is min(2i + (t & 1), m - 1): ask for the next one's x and point at this one's factor.
-(W)     add (1|M0) r11.0<1>:ud r4.6<0;1,0>:ud r4.6<0;1,0>:ud
-(W)     add (1|M0) r11.0<1>:ud r11.0<0;1,0>:ud r4.2<0;1,0>:ud {I@1}
+(W)     add3 (1|M0) r11.0<1>:ud r4.6<0;0>:ud r4.6<0;0>:ud r4.2<0>:ud
 (W)     add (1|M0) r11.5<1>:ud r11.0<0;1,0>:ud 2:uw {I@1}
 (W)     sel (1|M0) (lt)f0.0 r11.0<1>:ud r11.0<0;1,0>:ud r11.2<0;1,0>:ud {I@2}
 (W)     sel (1|M0) (lt)f0.0 r11.5<1>:ud r11.5<0;1,0>:ud r11.2<0;1,0>:ud {I@2}

@@ -1677,8 +1677,7 @@ L21912:
 (W)     mov (1|M0)               r7.3<1>:d     r7.7<0;1,0>:d
 // Each full group stays inside this span. Derive rows 4..7 by adding
 // 4*row_stride, then advance by eight rows. Keep the full dword product for large positions.
-(W)     add (1|M0)               r88.1<1>:d    r4.2<0;1,0>:d    r7.3<0;1,0>:d {I@1}
-(W)     add (1|M0)               r88.1<1>:d    r88.1<0;1,0>:d   -r5.6<0;1,0>:d {I@1}
+(W)     add3 (1|M0)              r88.1<1>:d    r4.2<0;0>:d      r7.3<0;0>:d     -r5.6<0>:d {I@1}
 (W)     mul (1|M0)               acc0.0<1>:d   r88.1<0;1,0>:d    r4.2<0;1,0>:uw {A@1}
 (W)     mach (1|M0)              r87.0<1>:d    r88.1<0;1,0>:d    r4.1<0;1,0>:d
 (W)     mul (1|M0)               r88.1<1>:d    r4.7<0;1,0>:d    144:w

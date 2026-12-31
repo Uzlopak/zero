@@ -128,8 +128,7 @@ L0:
 (W)     mov (1|M0) r3.1<1>:ud 3:uw {A@1}
 (W)     mov (1|M0) r3.2<1>:ud 4:uw {A@1}
 LAhead:
-(W)     add (4|M0) r7.0<1>:ud r7.0<1;1,0>:ud r10.0<0;1,0>:ud {A@1}
-(W)     add (1|M0) r3.0<1>:d r3.0<0;1,0>:d -1:w
+(W)     add (1|M0) r3.0<1>:d r3.0<0;1,0>:d -1:w {A@1}
 (W)     mov (1|M0) r3.3<1>:ud 0:uw
 (W)     cmp (1|M0) (eq)f0.0 null<1>:d r3.0<0;1,0>:d 0:w {I@2}
 (W&f0.0) mov (1|M0) r3.3<1>:ud r10.1<0;1,0>:ud {I@1}
@@ -138,7 +137,7 @@ LAhead:
 (W)     cmp (1|M0) (eq)f0.1 null<1>:d r3.1<0;1,0>:d 0:w {I@1}
 (W&f0.1) add (1|M0) r3.3<1>:d r3.3<0;1,0>:d r10.2<0;1,0>:d {I@1}
 (W&f0.1) mov (1|M0) r3.1<1>:ud 3:uw
-(W)     add (4|M0) r7.0<1>:d r7.0<1;1,0>:d r3.3<0;1,0>:d {I@2}
+(W)     add3 (4|M0) r7.0<1>:d r7.0<1;0>:d r10.0<0;0>:d r3.3<0>:d {I@2}
 (W)     add (2|M0) r12.0<1>:ud r12.0<1;1,0>:ud 512:uw {A@1}
 (W)     add (1|M0) r3.2<1>:ud r3.2<0;1,0>:ud -1:w {A@1}
 (W)     cmp (1|M0) (gt)f0.0 null<1>:ud r3.2<0;1,0>:ud 0:uw {A@1}
@@ -206,8 +205,7 @@ LStep:
 (W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 512:uw {$13.src}
 (W)     send.ugm (4|M0) r8 r7 null:0 a0.0 0x22100500 {ExBSO,A@1,$14}
 (W)     send.ugm (2|M0) r13 r12 null:0 a0.1 0x22100500 {ExBSO,A@1,$15}
-(W)     add (4|M0) r7.0<1>:ud r7.0<1;1,0>:ud r10.0<0;1,0>:ud {$14.src}
-(W)     add (1|M0) r3.0<1>:d r3.0<0;1,0>:d -1:w
+(W)     add (1|M0) r3.0<1>:d r3.0<0;1,0>:d -1:w {$14.src}
 (W)     mov (1|M0) r3.3<1>:ud 0:uw
 (W)     cmp (1|M0) (eq)f0.0 null<1>:d r3.0<0;1,0>:d 0:w {I@2}
 (W&f0.0) mov (1|M0) r3.3<1>:ud r10.1<0;1,0>:ud {I@1}
@@ -216,7 +214,7 @@ LStep:
 (W)     cmp (1|M0) (eq)f0.1 null<1>:d r3.1<0;1,0>:d 0:w {I@1}
 (W&f0.1) add (1|M0) r3.3<1>:d r3.3<0;1,0>:d r10.2<0;1,0>:d {I@1}
 (W&f0.1) mov (1|M0) r3.1<1>:ud 3:uw
-(W)     add (4|M0) r7.0<1>:d r7.0<1;1,0>:d r3.3<0;1,0>:d {I@2}
+(W)     add3 (4|M0) r7.0<1>:d r7.0<1;0>:d r10.0<0;0>:d r3.3<0>:d {I@2}
 (W)     add (2|M0) r12.0<1>:ud r12.0<1;1,0>:ud 512:uw {$15.src}
         dpasw.8x8 (8|M0) r160:f r160:f r80:hf r24.0:hf {$4}
         dpasw.8x8 (8|M0) r168:f r168:f r88:hf r24.0:hf {$5}
@@ -257,8 +255,7 @@ LStep:
 (W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 512:uw {$10.src}
 (W)     send.ugm (4|M0) r8 r7 null:0 a0.0 0x22100500 {ExBSO,A@1,$14}
 (W)     send.ugm (2|M0) r13 r12 null:0 a0.1 0x22100500 {ExBSO,A@1,$15}
-(W)     add (4|M0) r7.0<1>:ud r7.0<1;1,0>:ud r10.0<0;1,0>:ud {$14.src}
-(W)     add (1|M0) r3.0<1>:d r3.0<0;1,0>:d -1:w
+(W)     add (1|M0) r3.0<1>:d r3.0<0;1,0>:d -1:w {$14.src}
 (W)     mov (1|M0) r3.3<1>:ud 0:uw
 (W)     cmp (1|M0) (eq)f0.0 null<1>:d r3.0<0;1,0>:d 0:w {I@2}
 (W&f0.0) mov (1|M0) r3.3<1>:ud r10.1<0;1,0>:ud {I@1}
@@ -267,7 +264,7 @@ LStep:
 (W)     cmp (1|M0) (eq)f0.1 null<1>:d r3.1<0;1,0>:d 0:w {I@1}
 (W&f0.1) add (1|M0) r3.3<1>:d r3.3<0;1,0>:d r10.2<0;1,0>:d {I@1}
 (W&f0.1) mov (1|M0) r3.1<1>:ud 3:uw
-(W)     add (4|M0) r7.0<1>:d r7.0<1;1,0>:d r3.3<0;1,0>:d {I@2}
+(W)     add3 (4|M0) r7.0<1>:d r7.0<1;0>:d r10.0<0;0>:d r3.3<0>:d {I@2}
 (W)     add (2|M0) r12.0<1>:ud r12.0<1;1,0>:ud 512:uw {$15.src}
         dpasw.8x8 (8|M0) r160:f r160:f r96:hf r56.0:hf {$4}
         dpasw.8x8 (8|M0) r168:f r168:f r104:hf r56.0:hf {$5}

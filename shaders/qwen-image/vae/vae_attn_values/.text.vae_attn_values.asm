@@ -273,9 +273,8 @@ L1544:
 (W)     mov (1|M0)               a0.0<1>:ud    r3.1<0;1,0>:d                    {A@1}
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
         mov (8|M0)               r11.0<2>:hf   r44.0<1;1,0>:f                  
-(W)     add (1|M0)               r7.0<1>:d     r42.2<0;1,0>:d    r4.0<0;1,0>:d    {Compacted,I@1}
         mov (8|M0)               r11.1<2>:uw   r12.0<2;1,0>:uw                  {A@1}
-(W)     add (1|M0)               r8.0<1>:d     r62.0<0;1,0>:d    r7.0<0;1,0>:d    {Compacted,I@2}
+(W)     add3 (1|M0)              r8.0<1>:d     r62.0<0;0>:d      r42.2<0;0>:d      r4.0<0>:d    {I@2}
 (W)     shl (1|M0)               r9.0<1>:d     r8.0<0;1,0>:d     5:w               {Compacted,I@1}
 (W)     add3 (1|M0)              r10.0<1>:d    r2.6<0;0>:d       r9.0<0;0>:d       32:w               {I@1}
 (W)     send.ugm (1|M0)          null     r10     r11:1   a0.0        0x2200B704           {ExBSO,A@1,$9} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
@@ -297,9 +296,8 @@ L1848:
 (W)     mov (1|M0)               a0.0<1>:ud    r3.1<0;1,0>:d                    {A@1}
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
         mov (8|M0)               r11.0<2>:hf   r45.0<1;1,0>:f                   {$9.src}
-(W)     add (1|M0)               r7.0<1>:d     r42.2<0;1,0>:d    r4.0<0;1,0>:d    {Compacted,I@1}
         mov (8|M0)               r11.1<2>:uw   r12.0<2;1,0>:uw                  {A@1}
-(W)     add (1|M0)               r8.0<1>:d     r42.4<0;1,0>:d    r7.0<0;1,0>:d    {Compacted,I@2}
+(W)     add3 (1|M0)              r8.0<1>:d     r42.4<0;0>:d      r42.2<0;0>:d      r4.0<0>:d    {I@2}
 (W)     shl (1|M0)               r9.0<1>:d     r8.0<0;1,0>:d     5:w               {Compacted,I@1}
 (W)     add3 (1|M0)              r10.0<1>:d    r2.6<0;0>:d       r9.0<0;0>:d       32:w               {I@1}
 (W)     send.ugm (1|M0)          null     r10     r11:1   a0.0        0x2200B704           {ExBSO,A@1,$10} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
@@ -322,9 +320,8 @@ L2160:
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
         sync.nop                             null                             {Compacted,$10.src}
         mov (8|M0)               r11.0<2>:hf   r46.0<1;1,0>:f                   {$9.src}
-(W)     add (1|M0)               r7.0<1>:d     r42.2<0;1,0>:d    r4.0<0;1,0>:d    {Compacted,I@1}
         mov (8|M0)               r11.1<2>:uw   r12.0<2;1,0>:uw                  {A@1}
-(W)     add (1|M0)               r8.0<1>:d     r42.6<0;1,0>:d    r7.0<0;1,0>:d    {Compacted,I@2}
+(W)     add3 (1|M0)              r8.0<1>:d     r42.6<0;0>:d      r42.2<0;0>:d      r4.0<0>:d    {I@2}
 (W)     shl (1|M0)               r9.0<1>:d     r8.0<0;1,0>:d     5:w               {Compacted,I@1}
 (W)     add3 (1|M0)              r10.0<1>:d    r2.6<0;0>:d       r9.0<0;0>:d       32:w               {I@1}
 (W)     send.ugm (1|M0)          null     r10     r11:1   a0.0        0x2200B704           {ExBSO,A@1,$11} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
@@ -347,9 +344,8 @@ L2480:
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
         sync.allrd                           ($10,$11)                
         mov (8|M0)               r11.0<2>:hf   r47.0<1;1,0>:f                   {$9.src}
-(W)     add (1|M0)               r7.0<1>:d     r42.2<0;1,0>:d    r4.0<0;1,0>:d    {Compacted,I@1}
         mov (8|M0)               r11.1<2>:uw   r12.0<2;1,0>:uw                  {A@1}
-(W)     add (1|M0)               r8.0<1>:d     r43.0<0;1,0>:d    r7.0<0;1,0>:d    {Compacted,I@2}
+(W)     add3 (1|M0)              r8.0<1>:d     r43.0<0;0>:d      r42.2<0;0>:d      r4.0<0>:d    {I@2}
 (W)     shl (1|M0)               r9.0<1>:d     r8.0<0;1,0>:d     5:w               {Compacted,I@1}
 (W)     add3 (1|M0)              r10.0<1>:d    r2.6<0;0>:d       r9.0<0;0>:d       32:w               {I@1}
 (W)     send.ugm (1|M0)          null     r10     r11:1   a0.0        0x2200B704           {ExBSO,A@1,$12} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
@@ -372,9 +368,8 @@ L2800:
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
         sync.allrd                           ($10,$11,$12)                
         mov (8|M0)               r11.0<2>:hf   r48.0<1;1,0>:f                   {$9.src}
-(W)     add (1|M0)               r7.0<1>:d     r42.2<0;1,0>:d    r4.0<0;1,0>:d    {Compacted,I@1}
         mov (8|M0)               r11.1<2>:uw   r12.0<2;1,0>:uw                  {A@1}
-(W)     add (1|M0)               r8.0<1>:d     r43.2<0;1,0>:d    r7.0<0;1,0>:d    {Compacted,I@2}
+(W)     add3 (1|M0)              r8.0<1>:d     r43.2<0;0>:d      r42.2<0;0>:d      r4.0<0>:d    {I@2}
 (W)     shl (1|M0)               r9.0<1>:d     r8.0<0;1,0>:d     5:w               {Compacted,I@1}
 (W)     add3 (1|M0)              r10.0<1>:d    r2.6<0;0>:d       r9.0<0;0>:d       32:w               {I@1}
 (W)     send.ugm (1|M0)          null     r10     r11:1   a0.0        0x2200B704           {ExBSO,A@1,$13} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
@@ -397,9 +392,8 @@ L3128:
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
         sync.allrd                           ($10,$11,$12,$13)                
         mov (8|M0)               r11.0<2>:hf   r49.0<1;1,0>:f                   {$9.src}
-(W)     add (1|M0)               r7.0<1>:d     r42.2<0;1,0>:d    r4.0<0;1,0>:d    {Compacted,I@1}
         mov (8|M0)               r11.1<2>:uw   r12.0<2;1,0>:uw                  {A@1}
-(W)     add (1|M0)               r8.0<1>:d     r43.4<0;1,0>:d    r7.0<0;1,0>:d    {Compacted,I@2}
+(W)     add3 (1|M0)              r8.0<1>:d     r43.4<0;0>:d      r42.2<0;0>:d      r4.0<0>:d    {I@2}
 (W)     shl (1|M0)               r9.0<1>:d     r8.0<0;1,0>:d     5:w               {Compacted,I@1}
 (W)     add3 (1|M0)              r10.0<1>:d    r2.6<0;0>:d       r9.0<0;0>:d       32:w               {I@1}
 (W)     send.ugm (1|M0)          null     r10     r11:1   a0.0        0x2200B704           {ExBSO,A@1,$14} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
@@ -422,9 +416,8 @@ L3456:
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
         sync.allrd                           ($10,$11,$12,$13,$14)                
         mov (8|M0)               r11.0<2>:hf   r50.0<1;1,0>:f                   {$9.src}
-(W)     add (1|M0)               r7.0<1>:d     r42.2<0;1,0>:d    r4.0<0;1,0>:d    {Compacted,I@1}
         mov (8|M0)               r11.1<2>:uw   r12.0<2;1,0>:uw                  {A@1}
-(W)     add (1|M0)               r8.0<1>:d     r43.6<0;1,0>:d    r7.0<0;1,0>:d    {Compacted,I@2}
+(W)     add3 (1|M0)              r8.0<1>:d     r43.6<0;0>:d      r42.2<0;0>:d      r4.0<0>:d    {I@2}
 (W)     shl (1|M0)               r9.0<1>:d     r8.0<0;1,0>:d     5:w               {Compacted,I@1}
 (W)     add3 (1|M0)              r10.0<1>:d    r2.6<0;0>:d       r9.0<0;0>:d       32:w               {I@1}
 (W)     send.ugm (1|M0)          null     r10     r11:1   a0.0        0x2200B704           {ExBSO,A@1,$15} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
@@ -446,9 +439,8 @@ L3752:
 (W)     mul (1|M0)               acc0.0<1>:ud  r5.0<0;1,0>:ud    r2.4<0;1,0>:uw   {I@2}
 (W)     mach (1|M0)              r7.0<1>:ud    r5.0<0;1,0>:ud    r2.2<0;1,0>:ud   {AccWrEn}
 (W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     add (1|M0)               r9.0<1>:d     r42.2<0;1,0>:d    r6.0<0;1,0>:d    {Compacted,I@1}
-        sync.allrd                           ($9,$10,$11,$12,$13,$14,$15)                
-(W)     add (1|M0)               r10.0<1>:d    r60.6<0;1,0>:d    r9.0<0;1,0>:d    {Compacted,I@1}
+        sync.allrd                           ($9,$10,$11,$12,$13,$14,$15)
+(W)     add3 (1|M0)              r10.0<1>:d    r60.6<0;0>:d      r42.2<0;0>:d      r6.0<0>:d    {I@1}
 (W)     shl (1|M0)               r12.0<1>:d    r10.0<0;1,0>:d    5:w               {Compacted,I@1}
 (W)     add3 (1|M0)              r13.0<1>:d    r2.6<0;0>:d       r12.0<0;0>:d      32:w               {I@1}
 (W)     send.ugm (1|M0)          null     r13     r14:1   a0.0        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]

@@ -254,9 +254,8 @@ Lstep:
         and (8|M0) r113.0<1>:ud r4.0<1;1,0>:ud 0xE0:ud {Compacted}
         sync.nop null {A@1,Compacted}
         shr (8|M0) r113.0<1>:ud r113.0<1;1,0>:ud 1:ud {Compacted}
-        add (8|M0) r156.0<1>:ud r4.0<1;1,0>:ud r3.7<0;1,0>:ud {Compacted}
         sync.nop null {A@1,Compacted}
-        add (8|M0) r156.0<1>:ud r156.0<1;1,0>:ud -r113.0<1;1,0>:ud {Compacted}
+        add3 (8|M0) r156.0<1>:ud r4.0<1;0>:ud r3.7<0;0>:ud -r113.0<1>:ud
         sync.nop null {A@1,Compacted}
         addc (8|M0) r157.0<1>:ud r156.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1,Compacted}
         mov (8|M0) r113.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
@@ -264,9 +263,7 @@ Lstep:
         mov (8|M0) r72.0<2>:ud r157.0<1;1,0>:ud {I@1}
         send.ugm (8|M0) r56 r72 null:0 0x0 0x04483580 {A@1,$2}
         sync.nop null {A@1,Compacted}
-        add (8|M0) r156.0<1>:ud r4.0<1;1,0>:ud r3.7<0;1,0>:ud {Compacted}
-        sync.nop null {A@1,Compacted}
-        add (8|M0) r156.0<1>:ud r156.0<1;1,0>:ud 128:ud {Compacted}
+        add3 (8|M0) r156.0<1>:ud r4.0<1;0>:ud r3.7<0;0>:ud 128:uw
         sync.nop null {A@1,Compacted}
         addc (8|M0) r157.0<1>:ud r156.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1,Compacted}
         mov (8|M0) r113.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
@@ -277,9 +274,8 @@ Lstep:
         and (8|M0) r113.0<1>:ud r4.0<1;1,0>:ud 0xE0:ud {Compacted}
         sync.nop null {A@1,Compacted}
         shr (8|M0) r113.0<1>:ud r113.0<1;1,0>:ud 1:ud {Compacted}
-        add (8|M0) r156.0<1>:ud r189.0<1;1,0>:ud r3.7<0;1,0>:ud {Compacted}
         sync.nop null {A@1,Compacted}
-        add (8|M0) r156.0<1>:ud r156.0<1;1,0>:ud -r113.0<1;1,0>:ud {Compacted}
+        add3 (8|M0) r156.0<1>:ud r189.0<1;0>:ud r3.7<0;0>:ud -r113.0<1>:ud
         sync.nop null {A@1,Compacted}
         addc (8|M0) r157.0<1>:ud r156.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1,Compacted}
         mov (8|M0) r113.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
@@ -287,9 +283,7 @@ Lstep:
         mov (8|M0) r92.0<2>:ud r157.0<1;1,0>:ud {I@1}
         send.ugm (8|M0) r208 r92 null:0 0x0 0x04483580 {A@1,$9}
         sync.nop null {A@1,Compacted}
-        add (8|M0) r156.0<1>:ud r189.0<1;1,0>:ud r3.7<0;1,0>:ud {Compacted}
-        sync.nop null {A@1,Compacted}
-        add (8|M0) r156.0<1>:ud r156.0<1;1,0>:ud 128:ud {Compacted}
+        add3 (8|M0) r156.0<1>:ud r189.0<1;0>:ud r3.7<0;0>:ud 128:uw
         sync.nop null {A@1,Compacted}
         addc (8|M0) r157.0<1>:ud r156.0<1;1,0>:ud r1.4<0;1,0>:ud {AccWrEn,I@1,Compacted}
         mov (8|M0) r113.0<1>:ud acc0.0<1;1,0>:ud {Compacted}
