@@ -1,0 +1,13 @@
+# A sequence of a few tokens.
+name: ngram_draft-random-16
+elements: 1024
+buffers:
+  history: {bytes: 131072, fill: noise}
+  out: {bytes: 64}
+  params: {bytes: 16, words: [16, 6, 8]}
+stages:
+  - kernel: ngram_draft
+    grid: [1, 1, 1]
+    group: [128, 1, 1]
+    args: [history, out, params]
+outputs: [out]
