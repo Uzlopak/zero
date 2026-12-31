@@ -9,7 +9,44 @@
 #include <format>
 
 namespace zero {
-namespace { constexpr uint32_t kCacheLine=64; }
+namespace {
+constexpr uint32_t kCacheLine=64;
+
+// Whether a dpas takes what the load at `at` brought, or a value computed from it, as its last operand: the only one
+// dpasw shares.
+bool feeds_shared_operand(const AsmProgram& program, const std::vector<AsmUse>& uses, size_t at) {
+  AsmList brought;
+  for (const uint32_t slot:uses[at].writes)
+    if (slot<kSlotFlag) brought.push_back(slot);
+  if (brought.empty() || at+1>=program.code.size()) return false;
+  bool feeds=false;
+  std::unordered_map<uint64_t,AsmList> states;
+  asm_flow(states,at+1,brought,[&](uint64_t node, const AsmList& incoming, const auto& emit) {
+    const auto& in=program.code[node];
+    const auto held=[&](uint32_t slot) { return std::ranges::binary_search(incoming,slot); };
+    bool reads=false;
+    for (const auto& source:uses[node].reads)
+      if (std::ranges::any_of(source.slots,held)) {
+        reads=true;
+        feeds=feeds || (in.base=="dpas" && source.operand==3);
+      }
+    // A message's answer and a matrix sum are not the loaded data; the load itself brings it again.
+    const bool carries=node==at || (reads && !in.base.starts_with("send") && !in.base.starts_with("dpas"));
+    AsmList left;
+    for (const uint64_t slot:incoming)
+      if (uses[node].predicated || !std::ranges::binary_search(uses[node].writes,uint32_t(slot))) left.push_back(slot);
+    if (carries) {
+      AsmList written;
+      for (const uint32_t slot:uses[node].writes)
+        if (slot<kSlotFlag) written.push_back(slot);
+      static_cast<void>(asm_join(left,written));
+    }
+    if (left.empty()) return;
+    for (const size_t next:asm_successors(program,node)) emit(next,left);
+  });
+  return feeds;
+}
+}
 
 Result<std::vector<Finding>> check_shared(const AsmProgram& program, const AsmInfo& info) {
   std::vector<Finding> findings;
@@ -64,7 +101,8 @@ Result<std::vector<Finding>> check_shared(const AsmProgram& program, const AsmIn
     findings.push_back({in.line,"shared",load.bytes<kCacheLine || early ? AsmLevel::report : AsmLevel::speed,std::format(
         "both threads of a pair load the same {} bytes: {}",load.bytes,early ?
         "a load of this surface split between them may have the lines in the cache by then" :
-        "split the lines between them, share rows by dpasw, or use SLM"),0,{}});
+        feeds_shared_operand(program,uses,load.at) ? "split the lines between them, share rows by dpasw, or use SLM" :
+        "split the lines between them, or use SLM"),0,{}});
   }
   return findings;
 }

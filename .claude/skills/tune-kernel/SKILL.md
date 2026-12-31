@@ -760,6 +760,9 @@ Beyond the pitfalls in the docs:
   - When there is nothing to load ahead, put other work of the step between the `send` and its use. `hc_down_prefill_long` asks for the norm weights,
     unpacks its matrix weights, then converts: 7-11 % of its time at 512 and 1,024 tokens. A flag and a few jumps reorder two long stretches
     without moving their lines.
+  - Loading ahead costs where a loop usually runs one round: it prepares a round that never comes, and `ahead` cannot know how often a loop runs.
+    Time single-round calls and, if they are the usual case, jump out before the next round is prepared: matches of `ngram_draft` were 2-4 % faster
+    (2026-12-31).
 - Several loads under way at once are not always faster: `ple_accept` took 12-14 us that way and 11 one row after the other.
 - Threads that read the same line while it is not yet in L1 each fetch it from L2. Look for it wherever a group's threads share activations or keys:
   high `stall%`, little use of the matrix units and hardly any RAM traffic, whatever the kernel computes.

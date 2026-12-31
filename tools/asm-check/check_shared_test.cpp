@@ -43,5 +43,21 @@ int main() {
   const auto both=run(setup+"L1:\n(W) send.ugm (8|M0) r30 r10 null:0 a0.2 0x22100500 {$2}\n"
       "(W) send.ugm (1|M0) r20 r10 null:0 a0.2 0x2280F500 {$1}\n(W&f1.0) jmpi L1\n");
   test_require(both.size()==2 && both[1].level==AsmLevel::speed,"a gather the pair shares");
+  // dpasw shares only the last operand of a dpas: it is named where one takes the loaded data there.
+  const auto names_dpasw=[&](const std::string& after) {
+    const auto found=run("(W) mov (1|M0) r10.0<1>:ud r2.0<0;1,0>:ud\nL1:\n"+kLoad+after+"(W&f1.0) jmpi L1\n");
+    test_require(found.size()==1 && found[0].rule=="shared","one finding before the matrix instruction");
+    return found[0].message.find("dpasw")!=std::string::npos;
+  };
+  test_require(!names_dpasw(""),"no matrix instruction");
+  test_require(names_dpasw("dpas.8x8 (8|M0) r40:f r48:f r56:hf r20.0:hf\n"),"the loaded data as the shared operand");
+  test_require(names_dpasw("(W) mov (8|M0) r30.0<1>:hf r20.0<1;1,0>:f\ndpas.8x8 (8|M0) r40:f r48:f r56:hf r30.0:hf\n"),
+      "converted on the way");
+  test_require(!names_dpasw("dpas.8x8 (8|M0) r40:f r48:f r20:hf r56.0:hf\n"),"the loaded data as weights");
+  // The load fills r20 and r21: with only r20 written again, the dpas still reads what it brought.
+  test_require(!names_dpasw("(W) mov (16|M0) r20.0<1>:ud r2.0<0;1,0>:ud\ndpas.8x8 (8|M0) r40:f r48:f r56:hf r20.0:hf\n"),
+      "overwritten before the matrix instruction");
+  test_require(names_dpasw("(W) mov (8|M0) r20.0<1>:ud r2.0<0;1,0>:ud\ndpas.8x8 (8|M0) r40:f r48:f r56:hf r20.0:hf\n"),
+      "half overwritten");
   return 0;
 }
