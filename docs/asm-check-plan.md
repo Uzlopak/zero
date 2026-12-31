@@ -88,11 +88,11 @@ exit 2.
 | `indirect`, `unroll`, `edges`, `diverge`, `stride`, `cache`, `exactmath`, `matrix`, `fence`, `tiny`, `fill`, `skip`, `pitch`, `passes` | report | guide: places to look at. `diverge` also names a `goto` that takes lanes out of a loop early |
 | `barrier` | warning, report | intel/skills `esimd-lsc-slm`: a barrier only part of the group reaches (warning). Report: guide, a barrier every round; intel/skills `xe2-nbarrier-pipelining`, a global load sent only after the wait |
 | `chain` | report | intel/skills `performance-patterns` (parallel accumulator): `dpas` sums one after the other that could take turns |
-| `stall` | report | the same for all other arithmetic, timed (`studio/_opcodes/timing.md`): clocks a straight stretch waits although independent instructions could fill them; reordering keeps the bits |
+| `stall` | report | the same for all other arithmetic, timed (`studio/_opcodes/timing.md`): clocks a straight stretch waits although independent instructions could fill them; reordering keeps the bits. `--order LINE` prints that order |
 | `baling` | report | C-for-Metal paper (arXiv 2101.11049) and `esimd-base`: a `mov` of a negation or a scalar that its one reader could do itself |
 | `race` | warning | intel/skills `esimd-lsc-slm`: local memory one thread reads and another writes with no barrier between |
 | `contention`, `lines` | report | intel/skills `performance-patterns`: a lock tried without reading, one counter for a group, a 64-byte line two threads write |
-| `align` | warning, report | intel/skills `esimd-base`: a block message not aligned to its elements (warning), or a long one starting inside a line |
+| `align` | warning, report | intel/skills `esimd-base`: a block message not aligned to its elements (warning), or a long one starting inside a line; only the threads that run it are looked at |
 | `cold`, `shuffle` | report | intel/skills `performance-patterns` (cold paths), `xe2-dpas-patterns` (data laid out for `dpas`) |
 | `hoist` | report | intel/skills `esimd-base`: arithmetic of a loop that gives the same value every round |
 
@@ -121,6 +121,7 @@ exit 2.
 | SLM `atomic_fadd`; SLM `atomic_iadd` of 64 bits | wrong values |
 | `dpas` not `(8\|M0)`, or a signed source with a result other than `:d` | wrong or undefined |
 | `{Atomic}` without a `dpas` of the same kind behind it | broken macro |
+| `M@`; two distance waits or two tokens; a distance beside a token other than `A@n,$t` on a `send`, `@n,$t` on `math` or `dpas`, `@n,$t.dst` elsewhere | the assembler refuses them |
 | `dpasw` with EU fusion off or an odd number of threads a group | wrong or undefined |
 | `barrier_count` above 1 | the driver aborts |
 | `:v` or `:uv` immediate beside a dword | warning: lane `i` takes nibble `2i` |

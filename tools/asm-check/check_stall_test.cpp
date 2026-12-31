@@ -62,6 +62,16 @@ int main() {
       "the rounding mode changes between");
   test_require(found(chain(10,20)+"(W) sync.nop null {A@1}\n"+apart(8)),"a wait of its own is no barrier");
 
+  // The order behind a finding: every line of the stretch once, the second sum started before the first one ends.
+  test_require(two[0].message.contains("asm-check --order 1 "),"the finding says how to print the order");
+  const std::string sums=chain(10,20)+chain(11,30);
+  const auto order=test_value(stall_order(test_value(parse_asm(sums)),3));
+  auto sorted=order.lines;
+  std::ranges::sort(sorted);
+  test_require(order.first==1 && order.last==16 && order.moved<order.written && sorted.size()==16 && sorted.front()==1 &&
+      sorted.back()==16 && sorted!=order.lines && order.lines[1]>8,"the better order of the stretch a line is in");
+  test_require(!stall_order(test_value(parse_asm(sums)),99),"no stretch there");
+
   const auto looped=run("L1:\n"+chain(10,20)+chain(11,30)+"(W&f0.0) jmpi L1\n");
   test_require(looped.size()==1 && looped[0].message.contains(" clocks a thread in one turn of each loop, in 1 stretch"),"in a loop");
   return 0;

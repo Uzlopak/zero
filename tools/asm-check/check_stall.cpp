@@ -27,21 +27,15 @@ bool hidden(const AsmInstruction& in) {
   return std::ranges::any_of(in.operands,[](const AsmOperand& o) { return o.indirect || o.file==AsmFile::special; });
 }
 
-struct Stretch { size_t first=0, last=0; uint32_t saved=0; bool looped=false; };
-}
+// A straight stretch: its instructions, with what each costs and touches.
+struct Stretch { std::vector<size_t> at; std::vector<AsmStep> steps; };
 
-Result<std::vector<Finding>> check_stall(const AsmProgram& program, const AsmInfo&) {
-  const auto looped=asm_in_loops(program);
-  std::vector<Stretch> stretches;
-  std::vector<AsmStep> steps;
+Result<std::vector<Stretch>> stretches_of(const AsmProgram& program) {
+  std::vector<Stretch> found;
   Stretch open;
   const auto close=[&] {
-    if (steps.size()>1) {
-      const auto times=asm_schedule(steps);
-      open.saved=times.written>times.moved ? times.written-times.moved : 0;
-      if (open.saved>=kWorth) stretches.push_back(open);
-    }
-    steps.clear();
+    if (open.steps.size()>1) found.push_back(std::move(open));
+    open={};
   };
   for (size_t i=0;i<program.code.size();++i) {
     const auto& in=program.code[i];
@@ -51,28 +45,56 @@ Result<std::vector<Finding>> check_stall(const AsmProgram& program, const AsmInf
     if (hidden(in)) { close(); continue; }
     ZERO_ASSIGN(access,asm_access(in));
     if (access.boundary || access.opaque || in.has_tag("EOT")) { close(); continue; }
-    if (steps.empty()) open={i,i,0,bool(looped[i])};
-    open.last=i;
-    steps.push_back(step_of(in,std::move(access)));
+    open.at.push_back(i);
+    open.steps.push_back(step_of(in,std::move(access)));
   }
   close();
+  return found;
+}
+}
+
+Result<StallOrder> stall_order(const AsmProgram& program, size_t line) {
+  ZERO_ASSIGN(stretches,stretches_of(program));
+  for (const Stretch& stretch:stretches) {
+    const size_t first=program.code[stretch.at.front()].line, last=program.code[stretch.at.back()].line;
+    if (line<first || line>last) continue;
+    std::vector<uint32_t> order;
+    const auto times=asm_schedule(stretch.steps,&order);
+    StallOrder found{first,last,times.written/10,times.moved/10,{}};
+    for (const uint32_t i:order) found.lines.push_back(program.code[stretch.at[i]].line);
+    return found;
+  }
+  return failure("no straight stretch of two instructions or more holds line "+std::to_string(line));
+}
+
+Result<std::vector<Finding>> check_stall(const AsmProgram& program, const AsmInfo&) {
+  const auto looped=asm_in_loops(program);
+  ZERO_ASSIGN(stretches,stretches_of(program));
+  struct Slow { size_t first=0, last=0; uint32_t saved=0; bool looped=false; };
+  std::vector<Slow> slow;
+  for (const Stretch& stretch:stretches) {
+    const auto times=asm_schedule(stretch.steps);
+    const uint32_t saved=times.written>times.moved ? times.written-times.moved : 0;
+    if (saved>=kWorth) slow.push_back({stretch.at.front(),stretch.at.back(),saved,bool(looped[stretch.at.front()])});
+  }
 
   std::vector<Finding> findings;
   for (const bool loop:{true,false}) {
     uint32_t total=0, count=0;
-    const Stretch* most=nullptr;
-    for (const Stretch& stretch:stretches) {
+    const Slow* most=nullptr;
+    for (const Slow& stretch:slow) {
       if (stretch.looped!=loop) continue;
       total+=stretch.saved;
       ++count;
       if (!most || stretch.saved>most->saved) most=&stretch;
     }
     if (!most) continue;
-    findings.push_back({program.code[most->first].line,"stall",AsmLevel::report,std::format("up to {} clocks a thread {}, "
+    const size_t line=program.code[most->first].line;
+    findings.push_back({line,"stall",AsmLevel::report,std::format("up to {} clocks a thread {}, "
         "in {} stretch{} of straight code, pass in waiting for results that independent instructions could fill: the most, "
-        "{}, from this line to line {}. Moving them keeps the bits; other threads of the EU fill part of it already",
-        total/10,loop ? "in one turn of each loop" : "once",count,count==1 ? "" : "es",most->saved/10,
-        program.code[most->last].line),program.code[most->last].line,{}});
+        "{}, from this line to line {} (asm-check --order {} prints an order for it). Moving them keeps the bits; other "
+        "threads of the EU fill part of it already",total/10,loop ? "in one turn of each loop" : "once",count,
+        count==1 ? "" : "es",most->saved/10,program.code[most->last].line,line),program.code[most->last].line,{}});
   }
   std::ranges::sort(findings,{},&Finding::line);
   return findings;

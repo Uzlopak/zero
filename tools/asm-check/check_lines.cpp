@@ -51,6 +51,7 @@ Result<std::vector<Finding>> check_align(const AsmProgram& program, const AsmInf
   std::vector<Finding> findings;
   const uint32_t threads=std::max(asm_group_threads(info),1u);
   ZERO_ASSIGN(facts,asm_thread_facts(program,info));
+  ZERO_ASSIGN(reached,asm_threads_at(program,info,facts));
   for (size_t i=0;i<program.code.size();++i) {
     const auto message=asm_message(program.code[i]);
     if (!message || !message->transposed || !(message->load() || message->store()) || facts.addresses[i].empty()) continue;
@@ -58,8 +59,11 @@ Result<std::vector<Finding>> check_align(const AsmProgram& program, const AsmInf
     if (address.joined) continue;
     const uint32_t size=message->element_bytes*message->count;
     const auto off=[&](int64_t unit) {
-      for (uint32_t thread=0;thread<threads;++thread)
+      // Only the threads that run the message count; all of them where who runs it cannot be told.
+      for (uint32_t thread=0;thread<threads;++thread) {
+        if (reached[i] && thread<reached[i]->size() && !(*reached[i])[thread]) continue;
         if (const int64_t rest=(address.constant+address.step*thread)%unit) return rest<0 ? rest+unit : rest;
+      }
       return int64_t{0};
     };
     if (const int64_t rest=off(message->element_bytes))

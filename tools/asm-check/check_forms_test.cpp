@@ -108,6 +108,22 @@ int main() {
   row("(W) or (1|M0) f1.0<1>:uw f1.0<0;1,0>:uw f1.1<0;1,0>:uw","(W) and (1|M0) f0.0<1>:uw f0.0<0;1,0>:uw r14.2<0;1,0>:uw",
       "stale");
 
+  // Waits the assembler refuses: probed one line each with iga64 for the Arc 140T.
+  const std::string alu="add (8|M0) r10.0<1>:f r11.0<1;1,0>:f r12.0<1;1,0>:f ";
+  const std::string send="send.slm (8|M0) r10 r11 null:0 0x0 0x02100500 ";
+  const std::string math="math.inv (8|M0) r10.0<1>:f r11.0<8;8,1>:f ";
+  const std::string matrix="dpas.8x8 (8|M0) r16:f null:f r32:hf r40.0:hf ";
+  for (const std::string& line:{alu+"{M@1}",alu+"{@1,@2}",alu+"{F@1,I@1}",send+"{$1,$2}",send+"{$1,$2.dst}",alu+"{$1.dst,$2.dst}",
+      send+"{@1,$1}",send+"{F@1,$1}",send+"{A@1,$1.dst}",math+"{A@1,$1}",math+"{@1,$1.dst}",matrix+"{A@1,$1}",matrix+"{@1,$1.src}",
+      alu+"{@1,$1}",alu+"{A@1,$1.dst}",alu+"{F@1,$1.dst}",alu+"{@1,$1.src}"}) {
+    const auto hits=scan(line);
+    test_require(hits.size()==1 && hits[0].level==AsmLevel::error && hits[0].message.find("wait")!=std::string::npos,line);
+  }
+  for (const std::string& line:{alu+"{A@1}",alu+"{F@1,Compacted}",alu+"{$1.dst}",alu+"{@1,$1.dst}",send+"{A@1,$1}",
+      send+"{$1}",math+"{@2,$3}",matrix+"{@1,$2}",std::string("sync.nop null {@1,$1.dst}"),
+      std::string("(W) send.gtwy (1|M0) null r127 null:0 0x0 0x02000010 {A@1,$1,EOT}")})
+    test_require(scan(line).empty(),line);
+
   // A compressed instruction runs lanes 0-7 and then 8-15: the second half must not read what the first one wrote.
   const auto overlap=[](std::string_view bad, std::string_view good) { row(bad,good,"second half",AsmLevel::warning); };
   overlap("(W) math.exp (16|M0) r80.0<1>:f r79.0<1;1,0>:f","(W) math.exp (16|M0) r80.0<1>:f r80.0<1;1,0>:f");

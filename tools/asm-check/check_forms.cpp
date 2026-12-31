@@ -98,6 +98,19 @@ std::string_view wrong(const AsmInstruction& in) {
   return region(in);
 }
 
+// The wait forms the assembler refuses, probed one line each with iga64 for the Arc 140T: a distance and a token stand
+// together only as `A@n,$t` on a send, `@n,$t` on math and dpas, and `@n,$t.dst` on everything else.
+std::string_view wrong_waits(const AsmInstruction& in) {
+  if (in.wait.unit=='M') return "M@ is a wait for a pipe this chip does not have: the assembler refuses it";
+  if (in.distances>1 || in.token_tags>1) return "one distance and one token an instruction: put the other wait on a sync.nop before";
+  if (!in.distances || !in.token_tags) return {};
+  const bool sends=in.base=="send" || in.base=="sendc", owns=in.base=="math" || in.base=="dpas" || in.base=="dpasw";
+  const bool right=sends ? in.wait.unit=='A' && in.token : !in.wait.unit && (owns ? bool(in.token) : !in.result_waits.empty());
+  if (right) return {};
+  return "the assembler refuses this distance wait beside a token (a send takes A@n,$t, math and dpas @n,$t, others "
+      "@n,$t.dst): put a sync.nop before";
+}
+
 // A packed immediate of nibbles beside a dword: lane i takes nibble 2i. Right only when written for that.
 bool nibbles_beside_dword(const AsmInstruction& in) {
   return std::ranges::any_of(in.operands,[](const AsmOperand& o) { return o.type=="v" || o.type=="uv"; }) &&
@@ -161,6 +174,7 @@ Result<std::vector<Finding>> check_forms(const AsmProgram& program, const AsmInf
       findings.push_back({in.line,"forms",level,std::string(message),0,{}});
     };
     auto reason=refused(in);
+    if (reason.empty()) reason=wrong_waits(in);
     if (reason.empty()) reason=wrong_offset(in);
     if (reason.empty()) reason=wrong(in);
     if (reason.empty()) reason=wrong_macro(program,at);

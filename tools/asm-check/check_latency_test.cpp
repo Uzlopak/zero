@@ -43,11 +43,15 @@ int main() {
   // Local memory answers in about 30 clocks, which twelve instructions cover: a place to look at.
   const auto near=scan(loop(local+"sync.nop null {$3.dst}\n"+work(20)));
   test_require(near.size()==1 && near[0].level==AsmLevel::report && near[0].line==2 && near[0].message==
-      "loads from local memory in loops waited for within 12 instructions: 1, the first here and waited for at line 3 "
-      "(the guide gives one about 30 clocks)","local memory waited for at once, and the line that waits");
+      "loads from local memory in loops waited for within 12 instructions (the guide gives one about 30 clocks): 1. "
+      "Load line>waiting line: 2>3","local memory waited for at once, and the line that waits");
   const std::string other="send.slm (8|M0) r52 r53 null:0 0x0 0x02100500 {$4}\n";
   const auto both=scan(loop(local+"sync.nop null {$3.dst}\n"+other+"sync.nop null {$4.dst}\n"+work(20)));
-  test_require(both.size()==1 && both[0].line==2 && both[0].message.find(": 2,")!=std::string::npos,"one line a kernel");
+  test_require(both.size()==1 && both[0].line==2 && both[0].message.ends_with(": 2. Load line>waiting line: 2>3, 4>5"),
+      "one finding a kernel that names every load");
+  const auto shared=scan(loop(local+other+"sync.allwr\n"+work(20)));
+  test_require(shared.size()==1 && shared[0].message.ends_with(": 2. Load line>waiting line: 2>4, 3>4"),
+      "two loads of one wait are both named");
   test_require(scan(loop(local+work(11)+"sync.nop null {$3.dst}\n")).size()==1 &&
       scan(loop(local+work(12)+"sync.nop null {$3.dst}\n")).empty(),"twelve instructions cover local memory");
   test_require(scan(local+"sync.nop null {$3.dst}\n").empty(),"local memory outside a loop");

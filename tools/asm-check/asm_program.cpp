@@ -35,7 +35,9 @@ Status tags_of(std::string_view tags, AsmInstruction& out) {
     const size_t at=tag.find('@');
     if (at<=1 && tag.size()==at+2 && digit(tag[at+1]) && (!at || std::string_view("AFILM").contains(tag[0]))) {
       if (!out.wait.distance) out.wait={at ? tag[0] : '\0',uint32_t(tag[at+1]-'0')};
+      ++out.distances;
     } else if (tag.starts_with('$')) {
+      ++out.token_tags;
       const size_t dot=std::min(tag.find('.'),tag.size());
       ZERO_ASSIGN(token,parse_number<uint32_t>(tag.substr(1,dot-1),"token"));
       const auto half=tag.substr(dot);

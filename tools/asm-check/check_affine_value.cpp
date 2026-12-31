@@ -54,7 +54,10 @@ Result<AffineValue> source(const AsmInstruction& in, size_t i, uint32_t lane, co
       return AffineValue{o.modifier=='-' ? Affine{0-word->sym,-word->constant,-word->step,AffineKind::plain} : *word};
   if (!registers[at/4]) return AffineValue{};
   Affine value=*registers[at/4];
-  if (value.kind==AffineKind::ids) {
+  if (value.kind==AffineKind::low_byte) {
+    if (bytes!=1 || at%4) return AffineValue{};
+    value=plain(0,1);
+  } else if (value.kind==AffineKind::ids) {
     // A word a lane: along x the lanes of thread t are items simd*t and on, and the other ids are 0 in a group along x.
     if (bytes!=2 || !info.group || (*info.group)[1]!=1 || (*info.group)[2]!=1) return AffineValue{};
     const uint32_t word=at/2-16;                        // from r1
@@ -197,7 +200,15 @@ Status affine_step(const AsmInstruction& in, size_t at, const AsmInfo& info, Aff
     }
     spilled.push_back(low);
   }
+  // A `mov` of the thread number into the low byte of a dword, as compiled start code keeps it.
+  bool byte=false;
+  if (!acc && to.type=="b" && in.base=="mov" && lanes==1 && in.operands.size()==2 && in.predicate_flag.empty() &&
+      !(to.sub%4) && to.reg*8+to.sub/4<kAffineDwords) {
+    ZERO_ASSIGN(value,source(in,1,0,info,registers));
+    byte=value && value->kind==AffineKind::plain && !value->sym && !value->constant && value->step==1;
+  }
   for (const uint32_t d:written) affine_clear(registers,d);
+  if (byte) registers[to.reg*8+to.sub/4]=Affine{0,0,0,AffineKind::low_byte};
   if (in.has_tag("AccWrEn")) {
     std::fill(registers.begin()+kAffineAcc,registers.end(),std::nullopt);
     std::ranges::copy(spilled,registers.begin()+kAffineAcc);

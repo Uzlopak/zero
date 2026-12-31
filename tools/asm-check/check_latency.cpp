@@ -65,36 +65,33 @@ Result<std::vector<Finding>> check_latency(const AsmProgram& program, const AsmI
   const auto looped=asm_in_loops(program);
   struct Site { size_t last=0, work=0, loads=0; };
   std::vector<Finding> findings;
-  size_t near=0, first=0, asked=0;   // local loads waited for soon, the first one and its wait
-  for (const bool local:{false,true}) {
-    std::map<size_t,Site> sites;   // by the instruction that waits
-    for (size_t i=0;i<program.code.size();++i) {
-      if (!looped[i] || !(local ? local_load(program.code[i]) : global_load(program.code[i]))) continue;
-      const auto wait=nearest(program,looped,i);
-      if (wait.work>=(local ? kLocal : kLoadWork)) continue;
-      auto& site=sites[wait.at];
-      // Of the loads of one wait, the one with the least work behind it is named.
-      if (!site.loads || wait.work<=site.work) { site.last=i; site.work=wait.work; }
-      ++site.loads;
-    }
-    for (const auto& [at,site]:sites) {
-      // Local loads wait in hundreds of places of an unrolled kernel: one line says how many.
-      if (local) {
-        const size_t line=program.code[site.last].line;
-        if (!near || line<first) first=line, asked=program.code[at].line;
-        near+=site.loads;
-        continue;
-      }
-      const auto what=site.loads==1 ? std::string("a load in a loop is") : std::format("{} loads in a loop are",site.loads);
-      findings.push_back({program.code[site.last].line,"latency",AsmLevel::speed,
-          std::format("{} waited for {} instructions after {} asked for",what,site.work,site.loads==1 ? "it is" : "they are"),
-          program.code[at].line,{}});
-    }
+  std::map<size_t,Site> sites;   // global loads, by the instruction that waits
+  // Local loads wait in hundreds of places of an unrolled kernel: one finding names them all, each with its waiting line.
+  std::vector<std::pair<size_t,size_t>> near;
+  for (size_t i=0;i<program.code.size();++i) {
+    const bool local=local_load(program.code[i]);
+    if (!looped[i] || !(local || global_load(program.code[i]))) continue;
+    const auto wait=nearest(program,looped,i);
+    if (wait.work>=(local ? kLocal : kLoadWork)) continue;
+    if (local) { near.emplace_back(program.code[i].line,program.code[wait.at].line); continue; }
+    auto& site=sites[wait.at];
+    // Of the loads of one wait, the one with the least work behind it is named.
+    if (!site.loads || wait.work<=site.work) { site.last=i; site.work=wait.work; }
+    ++site.loads;
   }
-  if (near)
-    findings.push_back({first,"latency",AsmLevel::report,std::format("loads from local memory in loops waited for "
-        "within {} instructions: {}, the first here and waited for at line {} (the guide gives one about 30 clocks)",
-        kLocal,near,asked),asked,{}});
+  for (const auto& [at,site]:sites) {
+    const auto what=site.loads==1 ? std::string("a load in a loop is") : std::format("{} loads in a loop are",site.loads);
+    findings.push_back({program.code[site.last].line,"latency",AsmLevel::speed,
+        std::format("{} waited for {} instructions after {} asked for",what,site.work,site.loads==1 ? "it is" : "they are"),
+        program.code[at].line,{}});
+  }
+  if (!near.empty()) {
+    auto text=std::format("loads from local memory in loops waited for within {} instructions (the guide gives one about "
+        "30 clocks): {}. Load line>waiting line: ",kLocal,near.size());
+    for (const auto& [load,wait]:near)
+      text+=std::format("{}{}>{}",text.ends_with(": ") ? "" : ", ",load,wait);
+    findings.push_back({near[0].first,"latency",AsmLevel::report,std::move(text),near[0].second,{}});
+  }
   ZERO_ASSIGN(order,check_load_order(program));
   findings.insert(findings.end(),order.begin(),order.end());
   std::ranges::sort(findings,{},&Finding::line);

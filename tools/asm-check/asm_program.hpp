@@ -22,6 +22,7 @@ struct AsmInstruction {
   std::optional<uint32_t> token;        // `$n`
   std::vector<uint32_t> source_waits, result_waits;   // `$n.src` and `$n.dst`
   std::vector<std::string_view> tags;   // every other word in the braces
+  uint32_t distances=0, token_tags=0;   // how many `X@n` and `$n` words stand there; only one of each is kept above
   bool labelled=false;                  // a label stands between it and the instruction before
   [[nodiscard]] bool has_tag(std::string_view tag) const { return std::ranges::contains(tags,tag); }
 };

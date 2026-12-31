@@ -109,7 +109,8 @@ Result<AffineFacts> asm_thread_facts(const AsmProgram& program, const AsmInfo& i
     if (!current) continue;
     const auto& in=program.code[i];
     if (const auto message=asm_message(in)) found.addresses[i]=addresses(in,*message,*current);
-    if (in.base=="cmp" || in.base=="cmpn") {
+    // Also an `and` that sets a flag: the low bits of a thread number say which threads go on.
+    if (in.base=="cmp" || in.base=="cmpn" || (in.base=="and" && !in.flag.empty())) {
       ZERO_ASSIGN(values,affine_compared(in,info,*current));
       found.compared[i]=std::move(values);
     }

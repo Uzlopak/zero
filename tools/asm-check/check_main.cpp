@@ -3,6 +3,7 @@
 #include "check_input.hpp"
 #include "check_map.hpp"
 #include "check_renamed.hpp"
+#include "check_stall.hpp"
 #include "check_term.hpp"
 #include <algorithm>
 #include <format>
@@ -12,20 +13,22 @@
 // asm-check [--only RULE,...] [--view] [PATH...]   One line on stdout for each finding of every level that nobody has
 // marked, or with --view the findings in a terminal viewer. Exit status 0 when no finding is of level error (the other
 // levels are only printed), 1 when one is, 2 when a file cannot be read or understood.
-// --map and --renamed are no rules: they answer what is asked while registers are renamed by hand.
+// --map, --renamed and --order are no rules: they answer what is asked while a kernel is changed by hand.
 namespace zero {
 namespace {
 constexpr std::string_view kUsage="usage: asm-check [--only RULE,...] [--view] [PATH...]\n"
     "       asm-check --map FIRST-LAST PATH\n"
     "       asm-check --renamed BEFORE PATH\n"
-    "  PATH      a .text.<name>.asm with its .ze_info beside it, or a folder: every kernel in it and below it.\n"
+    "       asm-check --order LINE PATH\n"
+    "  PATH     a .text.<name>.asm with its .ze_info beside it, or a folder: every kernel in it and below it.\n"
     "            Without one: ./shaders\n"
     "  RULE      forms waits pointer carry tokens pairs bytes unset banks\n"
     "  --view    show the findings in the file; needs a terminal\n"
     "  --map     what each register holds on those lines, and which are free\n"
-    "  --renamed whether every message and jump in PATH gets the values it gets in BEFORE, however they are computed\n";
+    "  --renamed whether every message and jump in PATH gets the values it gets in BEFORE, however they are computed\n"
+    "  --order   the lines of the straight stretch around LINE in the order a stall finding speaks of\n";
 
-struct Options { Selection selection; std::vector<std::string> paths; bool view=false; std::string map, before; };
+struct Options { Selection selection; std::vector<std::string> paths; bool view=false; std::string map, before, order; };
 
 Result<Options> options_of(int argc, char** argv) {
   Options options;
@@ -34,6 +37,7 @@ Result<Options> options_of(int argc, char** argv) {
     if (word=="--view") options.view=true;
     else if (word=="--map" && i+1<argc) options.map=argv[++i];
     else if (word=="--renamed" && i+1<argc) options.before=argv[++i];
+    else if (word=="--order" && i+1<argc) options.order=argv[++i];
     else if (word=="--only" && i+1<argc) {
       for (std::string_view names=argv[++i];!names.empty();) {
         const size_t comma=std::min(names.find(','),names.size());
@@ -45,9 +49,9 @@ Result<Options> options_of(int argc, char** argv) {
     } else if (word.starts_with("-")) return failure("unknown option "+std::string(word));
     else options.paths.emplace_back(word);
   }
-  // --map and --renamed take one kernel, which has to be named.
+  // --map, --renamed and --order take one kernel, which has to be named.
   if (options.paths.empty()) {
-    if (!options.map.empty() || !options.before.empty()) return failure("no PATH");
+    if (!options.map.empty() || !options.before.empty() || !options.order.empty()) return failure("no PATH");
     options.paths.emplace_back("./shaders");
   }
   return options;
@@ -85,6 +89,20 @@ Result<bool> map_lines(const Options& options) {
   return false;
 }
 
+Result<bool> print_order(const Options& options) {
+  ZERO_ASSIGN(line,parse_number<uint32_t>(options.order,"line"));
+  ZERO_ASSIGN(path,one_path(options.paths[0]));
+  ZERO_ASSIGN(kernel,load_kernel(path));
+  auto program=parse_asm(kernel.text);
+  if (!program) return failure(path+": "+program.error().message);
+  auto order=stall_order(*program,line);
+  if (!order) return failure(path+": "+order.error().message);
+  std::cout<<std::format("{}: lines {}-{}: {} clocks a thread as written, {} in this order. The sync lines between are "
+      "left out and the waits have to be written anew.\n",path,order->first,order->last,order->written,order->moved);
+  for (const size_t at:order->lines) std::cout<<std::format("{:6}  {}\n",at,program->lines[at-1]);
+  return false;
+}
+
 Result<bool> compare_renamed(const Options& options) {
   ZERO_ASSIGN(old_path,one_path(options.before));
   ZERO_ASSIGN(path,one_path(options.paths[0]));
@@ -119,8 +137,9 @@ void print_banks(std::vector<Banks>& files) {
 
 // Whether a finding fails, over all files.
 Result<bool> run(const Options& options) {
-  if (!options.map.empty() || !options.before.empty()) {
-    if (options.paths.size()!=1) return failure("--map and --renamed take one PATH");
+  if (!options.map.empty() || !options.before.empty() || !options.order.empty()) {
+    if (options.paths.size()!=1) return failure("--map, --renamed and --order take one PATH");
+    if (!options.order.empty()) return print_order(options);
     return options.map.empty() ? compare_renamed(options) : map_lines(options);
   }
   bool failed=false;

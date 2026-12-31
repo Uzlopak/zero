@@ -9,8 +9,9 @@
 namespace zero {
 // A dword as the thread number moves it: `sym + constant + step * thread`. `sym` stands for what all threads of a group
 // have alike but the file does not say (arguments, group ids, what they load from one address): 0 for none, and the same
-// sum of the same unknowns has the same `sym`. `kind` marks the two payload values that are not of this form themselves.
-enum class AffineKind : uint8_t { plain, header, ids };
+// sum of the same unknowns has the same `sym`. `kind` marks the values that are not of this form themselves: the two
+// payload registers, and a dword of which only the low byte is known, the thread number.
+enum class AffineKind : uint8_t { plain, header, ids, low_byte };
 struct Affine {
   uint64_t sym=0;
   int64_t constant=0, step=0;
@@ -32,10 +33,11 @@ void affine_clear(AffineRegisters& registers, uint32_t d);
 [[nodiscard]] Affine affine_unknown(uint64_t a, uint64_t b);
 // Applies one instruction that is no message: `at` names the unknowns it makes.
 [[nodiscard]] Status affine_step(const AsmInstruction& in, size_t at, const AsmInfo& info, AffineRegisters& registers);
-// The two values each lane of a `cmp` compares. Empty where one of them is not of the form above.
+// The two values each lane of a `cmp`, or of an `and` that sets a flag, takes. Empty where one of them is not of the form
+// above.
 [[nodiscard]] Result<std::vector<std::pair<Affine,Affine>>> affine_compared(const AsmInstruction& in, const AsmInfo& info,
     const AffineRegisters& registers);
-// For every instruction: the address of each lane of its local or global message, and what a `cmp` compares, the first
+// For every instruction: the address of each lane of its local or global message, and what a `cmp` or `and` takes, the first
 // time the code gets there (no way back is followed, and what a loop writes is unknown behind it). Empty for every other
 // instruction, and where a lane is not of the form above.
 struct AffineFacts {

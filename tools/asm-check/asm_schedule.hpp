@@ -12,5 +12,6 @@ struct AsmStep {
 // Until the last result of the stretch is there: in the order written, and with the instructions reordered so that none
 // passes one whose registers it shares, other than two that only read them. A thread alone on its EU.
 struct AsmScheduled { uint32_t written=0, moved=0; };
-[[nodiscard]] AsmScheduled asm_schedule(const std::vector<AsmStep>& steps);
+// `order`, where given, gets the steps' indices in the reordered sequence.
+[[nodiscard]] AsmScheduled asm_schedule(const std::vector<AsmStep>& steps, std::vector<uint32_t>* order=nullptr);
 }

@@ -34,6 +34,17 @@ int main() {
       "local memory has no lines to cross");
   const auto split=run(check_align,at(64,16)+kLine);
   test_require(split.size()==1 && split[0].rule=="align" && split[0].level==AsmLevel::report,"16 bytes into it");
+  // A message that only some threads run is aligned as far as those are: here the even ones, 64 bytes apart.
+  const std::string even="(W) and (1|M0) (eq)f0.0 null<1>:ud r2.0<0;1,0>:ud 1:uw\n";
+  const std::string store="send.ugm (1|M0) null r4 r10:2 0x0 0x0200D504\n";         // 64 bytes
+  test_require(run(check_align,at(32)+"(W) "+store).size()==1,"every other thread starts inside a line");
+  test_require(run(check_align,at(32)+even+"(W&f0.0) "+store).empty(),"only the even threads run it");
+  test_require(run(check_align,at(32)+even+"(W&~f0.0) "+store).size()==1,"only the odd threads run it");
+  // Compiled start code keeps the thread number in a byte of its own.
+  const std::string byte="(W) mov (8|M0) r8.0<1>:ud r0.0<1;1,0>:ud\n(W) mov (1|M0) r9.24<2>:b r8.8<0;1,0>:b\n"
+      "(W) and (1|M0) (eq)f0.0 null<1>:ud r9.24<0;1,0>:ub 1:uw\n";
+  test_require(run(check_align,at(32)+byte+"(W&f0.0) "+store).empty(),"the even threads, told by that byte");
+  test_require(run(check_align,at(32)+byte+"(W&~f0.0) "+store).size()==1,"and the odd ones");
   const auto odd=run(check_align,at(64,2)+kHalf);
   test_require(odd.size()==1 && odd[0].level==AsmLevel::warning,"a dword block at an odd word");
   const auto based=run(check_align,at(64,2)+"(W) add (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud r5.0<0;1,0>:ud\n"+kHalf);

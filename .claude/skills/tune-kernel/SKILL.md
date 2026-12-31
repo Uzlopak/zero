@@ -480,6 +480,8 @@ Beyond the pitfalls in the docs:
 - After moving registers to another use, search the file for the old numbers. A matrix-unit `hc_down` adapted from another one made `r96`-`r111` its
   `dpas` sums while the odd steps still loaded weights into `r100` and `r108`: every row was wrong, every norm right, and the wait, pointer and carry
   checks all passed.
+- For a `stall` report, `build/asm-check --order LINE PATH` prints the stretch around `LINE` in the order that saves the clocks
+  the report names. Move the lines by hand, then write the waits anew.
 - Renaming registers by hand (bank findings, loading ahead) has two helpers that need no GPU:
   - Before: `build/asm-check --map FIRST-LAST PATH` shows what each register does on those lines and which are free, with their bank. Free
     means no value to keep, no message still reading it, no load still to write it and no access through `a0` that reaches it.
@@ -653,11 +655,11 @@ Beyond the pitfalls in the docs:
 - After a winning change, time the earlier losers and winners again with it: with shifted weights the 64-token groups were no longer worth it.
 - `A@n` counts back in each unit separately: `A@4` waits for the fourth-last integer *and* the fourth-last float instruction, not for the last four.
   Name the unit instead (`I@3`). `{A@1}` on every conversion of a weight unpack costs 0.7 % of `hc_down_prefill`.
-- A distance and a token in one `{}`: shipped `send` lines carry both, and so do shipped `math` lines with a distance that names no unit
-  (`{@2,$3}`). IGA rejected `{A@1,$4}` on `math.inv` and `{A@1,$5.dst}` on a `cmp` ("invalid SWSB"): put `sync.nop null {A@1}` first and give
-  the instruction the token alone.
-  - Two tokens on one instruction are refused too; `{@1,$n.dst}` assembles. A wait can sit on any earlier instruction without one, so most
-    `sync.nop` lines of a loop fold away (`hc_pack`'s one-thread probe: 12 to 2 a turn, 2-5 % at 1-8 tokens, nothing at the memory limit).
+- A distance and a token in one `{}` go together in three forms only (every kind probed with `iga64`, 2026-12-30): `{A@n,$t}` on
+  a `send` or `sendc`, `{@n,$t}` on `math`, `dpas` and `dpasw`, and `{@n,$t.dst}` on everything else. Never two tokens or two
+  distances, never `M@`. The `forms` rule of `build/asm-check` names the line; else put a `sync.nop` with the other wait first.
+  - A wait can sit on any earlier instruction without one, so most `sync.nop` lines of a loop fold away (`hc_pack`'s one-thread
+    probe: 12 to 2 a turn, 2-5 % at 1-8 tokens, nothing at the memory limit).
 - Hand-written code often has `{A@1}` on every instruction, which waits for everything before it. To find such kernels, count it on lines that are
   not a `send`. Then give each instruction only the wait its registers need:
   - Count back to the last instruction in the same unit that wrote a register it reads. A conversion from integer to float counts as float.

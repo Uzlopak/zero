@@ -35,7 +35,7 @@ Graph depend(const std::vector<AsmStep>& steps) {
 }
 }
 
-AsmScheduled asm_schedule(const std::vector<AsmStep>& steps) {
+AsmScheduled asm_schedule(const std::vector<AsmStep>& steps, std::vector<uint32_t>* order) {
   auto graph=depend(steps);
   const size_t size=steps.size();
   AsmScheduled times;
@@ -58,6 +58,7 @@ AsmScheduled asm_schedule(const std::vector<AsmStep>& steps) {
   }
   std::ranges::fill(earliest,0);
   clock=0;
+  if (order) order->clear();
   for (uint32_t i=0;i<size;++i) if (!graph.waiting[i]) ready.push_back(i);
   while (!ready.empty()) {
     const auto at=[&](uint32_t i) { return std::max(clock,earliest[i]); };
@@ -69,6 +70,7 @@ AsmScheduled asm_schedule(const std::vector<AsmStep>& steps) {
     });
     const uint32_t i=*best;
     ready.erase(best);
+    if (order) order->push_back(i);
     issue(i,times.moved);
     for (const Edge& edge:graph.next[i]) if (!--graph.waiting[edge.to]) ready.push_back(edge.to);
   }

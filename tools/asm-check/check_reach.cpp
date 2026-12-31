@@ -54,7 +54,8 @@ AsmList setters(const AsmProgram& program, Writers& known, size_t at) {
   for (const uint64_t k:writes) {
     if (k>=program.code.size()) return {};
     const auto& in=program.code[k];
-    if ((in.base!="cmp" && in.base!="cmpn") || (!in.predicate_flag.empty() && in.predicate_flag!=flag)) return {};
+    const bool tests=in.base=="cmp" || in.base=="cmpn" || (in.base=="and" && (in.condition=="(eq)" || in.condition=="(ne)"));
+    if (!tests || (!in.predicate_flag.empty() && in.predicate_flag!=flag)) return {};
   }
   return writes;
 }
@@ -87,7 +88,9 @@ std::optional<Branch> passing(const AsmProgram& program, const AffineFacts& fact
     const auto& [a,b]=values[lane];
     if (a.sym || b.sym || a.kind!=AffineKind::plain || b.kind!=AffineKind::plain) return {};
     for (uint32_t thread=0;thread<threads;++thread) {
-      const int64_t left=a.constant+a.step*thread, right=b.constant+b.step*thread;
+      int64_t left=a.constant+a.step*thread, right=b.constant+b.step*thread;
+      // An `and` compares its result with zero.
+      if (cmp.base=="and") { left=int64_t(uint32_t(left)&uint32_t(right)); right=0; }
       const bool passes=sign ? holds(cmp.condition,int32_t(left),int32_t(right))
           : holds(cmp.condition,int64_t(uint32_t(left)),int64_t(uint32_t(right)));
       branch.through[thread]=branch.through[thread] && passes!=inverted;
