@@ -179,8 +179,7 @@ L1216:
         mov (8|M0)               r13.0<1>:d    r[a0.0]<1,0>:d                   {$11.dst}
 (W)     mov (8|M0)               a0.0<1>:uw    0x0:uw                              {A@1}
         add (8|M0)               a0.0<1>:uw    r6.0<1;1,0>:uw    0x5C0:uw              {A@1}
-        shl (8|M0)               r4.0<1>:uw    r23.0<2;1,0>:uw   0x2:uw              {Compacted}
-        mov (8|M0)               r37.0<1>:f    r11.0<1;1,0>:f                   {Compacted,A@5}
+        mov (8|M0)               r37.0<1>:f   r11.0<1;1,0>:f                   {Compacted,A@4}
 (f0.1)  sel (8|M0)               r11.0<4>:b    r12.0<4;1,0>:b    r5.0<1;1,0>:w    {F@1}
         mov (8|M0)               r5.0<1>:d     r[a0.0]<1,0>:d
 (W)     mov (8|M0)               a0.0<1>:uw    0x0:uw                              {A@1}
@@ -257,17 +256,15 @@ L1216:
         add (8|M0)               a0.0<1>:uw    r7.0<1;1,0>:uw    0x7C0:uw              {A@1}
         mov (8|M0)               r6.0<1>:w     r12.2<4;1,0>:b
 (f0.1)  sel (8|M0)               r5.3<4>:b     r9.1<4;1,0>:b     r11.0<1;1,0>:w   {I@4}
-        shl (8|M0)               r4.0<1>:uw    r23.0<2;1,0>:uw   0x2:uw              {Compacted}
-(W)     mov (1|M0)               a0.4<1>:ud    r2.5<0;1,0>:d                    {A@1}
-        mov (8|M0)               r39.0<1>:f    r5.0<1;1,0>:f                    {Compacted,I@3}
+(W)     mov (1|M0)               a0.4<1>:ud   r2.5<0;1,0>:d                    {A@1}
+        mov (8|M0)               r39.0<1>:f    r5.0<1;1,0>:f                    {Compacted,I@2}
 (f0.1)  sel (8|M0)               r5.0<4>:b     r12.0<4;1,0>:b    r6.0<1;1,0>:w    {F@1}
         mov (8|M0)               r6.0<1>:d     r[a0.0]<1,0>:d
 (W)     add (1|M0)               r2.0<1>:d     r26.0<0;1,0>:d    r47.6<0;1,0>:d   {Compacted,$3.src}
 (W)     mov (8|M0)               a0.0<1>:uw    0x0:uw                              {A@1}
         add (8|M0)               a0.0<1>:uw    r4.0<1;1,0>:uw    0x960:uw              {A@1}
 (W)     send.ugm (1|M0)          r91      r2      null:0  a0.4        0x2210C500           {ExBSO,A@3,$4} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.4]
-        shl (8|M0)               r7.0<1>:uw    r24.0<2;1,0>:uw   0x2:uw              {Compacted}
-        mov (8|M0)               r67.0<1>:b    r6.0<4;1,0>:b
+        mov (8|M0)               r67.0<1>:b   r6.0<4;1,0>:b
         mov (8|M0)               r68.0<1>:b    r6.1<4;1,0>:b
         mov (8|M0)               r69.0<1>:b    r6.2<4;1,0>:b
         mov (8|M0)               r70.0<1>:b    r6.3<4;1,0>:b
@@ -343,14 +340,12 @@ L1216:
         add (8|M0)               a0.0<1>:uw    r7.0<1;1,0>:uw    0x9C0:uw              {A@1}
         mov (8|M0)               r6.0<1>:w     r12.2<4;1,0>:b
 (f0.1)  sel (8|M0)               r5.3<4>:b     r9.1<4;1,0>:b     r11.0<1;1,0>:w   {I@4}
-        shl (8|M0)               r4.0<1>:uw    r23.0<2;1,0>:uw   0x2:uw              {Compacted}
-        mov (8|M0)               r41.0<1>:f    r5.0<1;1,0>:f                    {Compacted,I@2}
+        mov (8|M0)               r41.0<1>:f   r5.0<1;1,0>:f                    {Compacted,I@1}
 (f0.1)  sel (8|M0)               r5.0<4>:b     r12.0<4;1,0>:b    r6.0<1;1,0>:w    {F@1}
         mov (8|M0)               r6.0<1>:d     r[a0.0]<1,0>:d
 (W)     mov (8|M0)               a0.0<1>:uw    0x0:uw                              {A@1}
         add (8|M0)               a0.0<1>:uw    r4.0<1;1,0>:uw    0xB60:uw              {A@1}
-        shl (8|M0)               r7.0<1>:uw    r24.0<2;1,0>:uw   0x2:uw              {Compacted}
-        mov (8|M0)               r83.0<1>:b    r6.0<4;1,0>:b                    {I@4}
+        mov (8|M0)               r83.0<1>:b   r6.0<4;1,0>:b                    {I@3}
         mov (8|M0)               r84.0<1>:b    r6.1<4;1,0>:b
         mov (8|M0)               r85.0<1>:b    r6.2<4;1,0>:b
         mov (8|M0)               r86.0<1>:b    r6.3<4;1,0>:b

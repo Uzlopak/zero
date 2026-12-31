@@ -12,3 +12,12 @@ same values reach every message; the outputs match the old kernel's in all cases
 
 Left: most remaining lines multiply two loaded values 64 registers apart (`k[i]*q[i]`, value times gate). Those sit where the block loads
 put them; clearing them means moving a whole block of loads.
+
+## Sums computed twice (2026-12-31): `variants/no-repeated-sums` shipped
+
+13 lines computed a block address (`r18` = `r25` + 4096, `r5.5` = `r9.7` + 0) that the register still held. Deleted, nothing
+else changed. `asm-check --renamed`: 0 differ; same bits as before. Not timed.
+
+`bench/prompt-32.yaml` and `prompt-256.yaml` report `WRONG` for every kernel: their `elements` is 1,024 tokens' worth, more
+than their grids write. With `elements` matched, 32 tokens are right (1.1e-6) and 256 give the 3.0e-6 of `prompt.yaml`.
+The three prompt cases here and `ple_gate/bench/prompt.yaml` are over the 2.2e-6 tolerance for the shipped kernel too.

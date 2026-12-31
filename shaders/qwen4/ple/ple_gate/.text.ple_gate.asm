@@ -96,7 +96,6 @@ L0:
 (W)     mov (4|M0) r30.1<2>:ud r16.0<1;1,0>:ud {I@1}
 (W)     mov (4|M0) r31.0<2>:ud r15.4<1;1,0>:ud {I@5}
 (W)     mov (4|M0) r31.1<2>:ud r16.4<1;1,0>:ud {I@1}
-(W)     add (8|M0) r14.0<1>:ud r21.0<1;1,0>:ud 4096:w
 (W)     addc (8|M0) r15.0<1>:ud r14.0<1;1,0>:ud r6.2<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (8|M0) r16.0<1>:ud acc0.0<1;1,0>:ud {I@1}
 (W)     add (8|M0) r16.0<1>:ud r16.0<1;1,0>:ud r6.3<0;1,0>:ud {I@1}
@@ -219,7 +218,6 @@ L0:
 (W)     mov (4|M0) r26.1<2>:ud r16.0<1;1,0>:ud {I@1}
 (W)     mov (4|M0) r27.0<2>:ud r15.4<1;1,0>:ud {I@5}
 (W)     mov (4|M0) r27.1<2>:ud r16.4<1;1,0>:ud {I@1}
-(W)     add (8|M0) r14.0<1>:ud r21.0<1;1,0>:ud 4096:w
 (W)     addc (8|M0) r15.0<1>:ud r14.0<1;1,0>:ud r7.2<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (8|M0) r16.0<1>:ud acc0.0<1;1,0>:ud {I@1}
 (W)     add (8|M0) r16.0<1>:ud r16.0<1;1,0>:ud r7.3<0;1,0>:ud {I@1}
@@ -234,7 +232,6 @@ L0:
 (W)     mov (4|M0) r30.1<2>:ud r16.0<1;1,0>:ud {I@1}
 (W)     mov (4|M0) r31.0<2>:ud r15.4<1;1,0>:ud {I@5}
 (W)     mov (4|M0) r31.1<2>:ud r16.4<1;1,0>:ud {I@1}
-(W)     add (8|M0) r14.0<1>:ud r21.0<1;1,0>:ud 4096:w
 (W)     addc (8|M0) r15.0<1>:ud r14.0<1;1,0>:ud r7.4<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (8|M0) r16.0<1>:ud acc0.0<1;1,0>:ud {I@1}
 (W)     add (8|M0) r16.0<1>:ud r16.0<1;1,0>:ud r7.5<0;1,0>:ud {I@1}
@@ -682,7 +679,6 @@ L0:
 (W)     mov (4|M0) r30.1<2>:ud r16.0<1;1,0>:ud {I@1}
 (W)     mov (4|M0) r31.0<2>:ud r15.4<1;1,0>:ud {I@5}
 (W)     mov (4|M0) r31.1<2>:ud r16.4<1;1,0>:ud {I@1}
-(W)     add (8|M0) r14.0<1>:ud r21.0<1;1,0>:ud 4096:w
 (W)     addc (8|M0) r15.0<1>:ud r14.0<1;1,0>:ud r7.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (8|M0) r16.0<1>:ud acc0.0<1;1,0>:ud {I@1}
 (W)     add (8|M0) r16.0<1>:ud r16.0<1;1,0>:ud r7.7<0;1,0>:ud {I@1}
@@ -805,7 +801,6 @@ L0:
 (W)     mov (4|M0) r26.1<2>:ud r16.0<1;1,0>:ud {I@1}
 (W)     mov (4|M0) r27.0<2>:ud r15.4<1;1,0>:ud {I@5}
 (W)     mov (4|M0) r27.1<2>:ud r16.4<1;1,0>:ud {I@1}
-(W)     add (8|M0) r14.0<1>:ud r21.0<1;1,0>:ud 4096:w
 (W)     addc (8|M0) r15.0<1>:ud r14.0<1;1,0>:ud r6.6<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (8|M0) r16.0<1>:ud acc0.0<1;1,0>:ud {I@1}
 (W)     add (8|M0) r16.0<1>:ud r16.0<1;1,0>:ud r6.7<0;1,0>:ud {I@1}
@@ -820,7 +815,6 @@ L0:
 (W)     mov (4|M0) r30.1<2>:ud r16.0<1;1,0>:ud {I@1}
 (W)     mov (4|M0) r31.0<2>:ud r15.4<1;1,0>:ud {I@5}
 (W)     mov (4|M0) r31.1<2>:ud r16.4<1;1,0>:ud {I@1}
-(W)     add (8|M0) r14.0<1>:ud r21.0<1;1,0>:ud 4096:w
 (W)     addc (8|M0) r15.0<1>:ud r14.0<1;1,0>:ud r7.0<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (8|M0) r16.0<1>:ud acc0.0<1;1,0>:ud {I@1}
 (W)     add (8|M0) r16.0<1>:ud r16.0<1;1,0>:ud r7.1<0;1,0>:ud {I@1}
@@ -1177,7 +1171,6 @@ LNorms:
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r22.1<1>:ud r6.1<0;1,0>:ud r14.0<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r34 r22 null:0 0x0 0x0220D580 {A@1,$7} // load.ugm.d32x16t.a64
-(W)     add (1|M0) r5.5<1>:ud r9.7<0;1,0>:ud 0:w {I@4}
 (W)     addc (1|M0) r23.0<1>:ud r6.2<0;1,0>:ud r5.5<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r23.1<1>:ud r6.3<0;1,0>:ud r14.0<0;1,0>:ud {I@1}
@@ -1288,17 +1281,14 @@ LDot:
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r22.1<1>:ud r6.1<0;1,0>:ud r14.0<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r34 r22 null:0 0x0 0x0220D580 {A@1,$14} // load.ugm.d32x16t.a64
-(W)     add (1|M0) r5.5<1>:ud r9.7<0;1,0>:ud 0:w {I@4}
 (W)     addc (1|M0) r23.0<1>:ud r6.2<0;1,0>:ud r5.5<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r23.1<1>:ud r6.3<0;1,0>:ud r14.0<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r36 r23 null:0 0x0 0x0220D580 {A@1,$15} // load.ugm.d32x16t.a64
-(W)     add (1|M0) r5.5<1>:ud r9.7<0;1,0>:ud 0:w {I@4}
 (W)     addc (1|M0) r24.0<1>:ud r7.2<0;1,0>:ud r5.5<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r24.1<1>:ud r7.3<0;1,0>:ud r14.0<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r38 r24 null:0 0x0 0x0220D580 {A@1,$0} // load.ugm.d32x16t.a64
-(W)     add (1|M0) r5.5<1>:ud r9.7<0;1,0>:ud 0:w {I@4}
 (W)     addc (1|M0) r25.0<1>:ud r7.4<0;1,0>:ud r5.5<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r25.1<1>:ud r7.5<0;1,0>:ud r14.0<0;1,0>:ud {I@1}
@@ -1455,14 +1445,12 @@ LNormed:
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r25.1<1>:ud r6.5<0;1,0>:ud r14.0<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r34 r25 null:0 0x0 0x0220D580 {A@1,$15} // load.ugm.d32x16t.a64
-(W)     add (1|M0) r5.5<1>:ud r9.7<0;1,0>:ud 0:w {I@4}
 (W)     addc (1|M0) r22.0<1>:ud r7.6<0;1,0>:ud r5.5<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r22.1<1>:ud r7.7<0;1,0>:ud r14.0<0;1,0>:ud {I@1}
 (W)     send.ugm (1|M0) r38 r22 null:0 0x0 0x0220D580 {A@1,$0} // load.ugm.d32x16t.a64
 (W)     mul (8|M0) r34.0<1>:f r34.0<1;1,0>:f r9.4<0;1,0>:f {$15.dst}
 (W)     mul (8|M0) r35.0<1>:f r35.0<1;1,0>:f r9.4<0;1,0>:f
-(W)     add (1|M0) r5.5<1>:ud r9.7<0;1,0>:ud 0:w {I@4}
 (W)     addc (1|M0) r23.0<1>:ud r6.6<0;1,0>:ud r5.5<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r23.1<1>:ud r6.7<0;1,0>:ud r14.0<0;1,0>:ud {I@1}
@@ -1473,7 +1461,6 @@ LNormed:
 (W)     sync.nop null {$0.dst}
 (W)     mul (8|M0) r34.0<1>:f r34.0<1;1,0>:f r38.0<1;1,0>:f {F@2}
 (W)     mul (8|M0) r35.0<1>:f r35.0<1;1,0>:f r39.0<1;1,0>:f {F@2}
-(W)     add (1|M0) r5.5<1>:ud r9.7<0;1,0>:ud 0:w {I@4}
 (W)     addc (1|M0) r24.0<1>:ud r7.0<0;1,0>:ud r5.5<0;1,0>:ud {AccWrEn,I@1}
 (W)     mov (1|M0) r14.0<1>:ud acc0.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r24.1<1>:ud r7.1<0;1,0>:ud r14.0<0;1,0>:ud {I@1}

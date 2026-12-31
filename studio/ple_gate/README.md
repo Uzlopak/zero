@@ -65,3 +65,8 @@ The shipped text assembled with the skill's `igacompact` (1,183 instructions, 31
 
 So prompt pieces from 32 tokens take `ple_gate_prefill`; decode, draft checks and shorter pieces keep `ple_gate`. `grf256`
 (`ple_gate` with 256 registers) is 1.01-1.02x on long prompts only, which the new kernel covers, so `ple_gate` is unchanged.
+
+## Sums computed twice (2026-12-31): `variants/no-repeated-sums` shipped
+
+13 lines computed a block address (`r14` = `r21` + 4096, `r5.5` = `r9.7` + 0) that the register still held. Deleted, nothing
+else changed. `asm-check --renamed`: 0 differ; same bits as before in all ten cases. Not timed.

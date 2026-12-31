@@ -75,3 +75,8 @@ registers above its `x`. The sums are now in `acc0`-`acc3`, `w` two registers hi
 and the two sums of each pair of the reduction lie in two banks. No bank finding is left; `asm-check --renamed`: 0 differ
 (it now counts an FP32 accumulator as a register). Same bits in the seven tests and four bench cases; plain list, 40 rounds,
 1.000x at 8, 4, 4,096 rows and 1 GB: the kernel runs at the memory limit.
+
+## A sum computed twice (2026-12-31): `variants/no-repeated-sums` shipped
+
+One line computed `r10` = `r17` + 4096 again while `r10` still held it. Deleted. `asm-check --renamed`: 0 differ; same bits
+as before in all eleven cases. Not timed.
