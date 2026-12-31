@@ -543,6 +543,9 @@ Beyond the pitfalls in the docs:
   - Two warnings come from workarounds Intel's compiler applies for this chip (2026-12-31); no probe has seen either go wrong. A shared-memory
     fence waits for the loads from shared memory still open (`tokens`; a store does not). And no `send` answers over its own address or data
     (`forms`): give the response other registers.
+  - One report comes from such a workaround too, with nothing seen to go wrong either (2026-12-31): before a read of another dword of a register
+    that a `math` is writing, the compiler waits `$n.dst` (`tokens`). Cure it by giving the `math` a result register of its own, not by a wait.
+    The compiler also puts `{A@1}` on every write of `a0`; that is not reported, so do not add those waits.
 - A load moved above a jump that sends some threads to the end message leaves them ending with a load open. Issue it after the split.
 - `:uw` subregisters count words: `r7.2:uw` is the second word of `r7.1`, not of `r7.2`. The `waits`, `pointer` and `carry` rules pass such a slip.
   The `unset` rule of `build/asm-check` finds it where nothing writes `r7.1`; where a `r7.2:ud` value is never read or only updated in place

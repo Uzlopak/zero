@@ -145,6 +145,15 @@ An SLM fence sent while an SLM load is open is a `tokens` warning, as Intel's co
 (`hasSLMWARIssue`; a compiled test kernel showed the wait before a fence and none before a store). Where some route does wait it
 is only a report: as a rule a loop's loads for the next round, which the last round skips.
 
+The compiler also puts `{A@1}` on every write of `a0` on this chip (`hasA0WARHWissue`; its own code for the 216 studio
+`.cl` sources that compiled has 3,204 writes, none without). This is **not** reported: only the case the `pointer` error
+covers has been seen to go wrong, and a report would invite adding waits to 312 lines in 58 shipped kernels for no known
+gain (2026-12-31).
+
+A read of another dword of a register that a `math` is still writing is a `tokens` report (`hasRMWReadSuppressionIssue`: the
+compiler compares whole registers there, for reads only; a write beside is left alone). It is made only where no route
+waits; with that the compiler's own code has none. The shipped kernels had 39 in 7 files (2026-12-31).
+
 A load still open at the end of a thread is a warning of `tokens`, one for each end message. It is no error: most are loads
 ahead that the last round never needs, the shipped kernels have 91 such ends (64 with a load issued outside any loop), Intel's
 compiler places no wait before the end message, and the PRM forbids only an acknowledgement for the end message itself.

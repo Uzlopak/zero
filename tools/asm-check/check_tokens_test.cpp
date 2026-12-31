@@ -267,6 +267,34 @@ int main() {
   test_require(std::ranges::count_if(one_route,[](const Finding& f) {
     return f.level==AsmLevel::report && f.message.find("fences shared memory")!=std::string::npos;
   })==1,"waited on one route");
+  // Intel's compiler makes a read wait for the whole register a math writes on this chip, not only for those dwords.
+  const std::string one_lane="(W) math.inv (1|M0) r5.5<1>:f r4.0<0;1,0>:f {$3}\n";
+  const std::string beside="(W) mov (1|M0) r5.6<1>:f r4.1<0;1,0>:f\n";
+  const auto partial=[](const std::string& text) {
+    auto reports=scan(text+"sync.allwr\n"+end);
+    std::erase_if(reports,[](const Finding& f) { return f.message.find("is still writing")==std::string::npos; });
+    return reports;
+  };
+  const std::string read_beside="(W) mov (1|M0) r30.0<1>:ud r5.0<0;1,0>:ud\n";
+  const auto soon=partial(one_lane+read_beside);
+  test_require(soon.size()==1 && soon[0].line==2 && soon[0].other==1 && soon[0].level==AsmLevel::report &&
+      soon[0].rule=="tokens" && soon[0].message.starts_with("reads r5"),"a read beside the result");
+  // Only reads: the compiler's own code writes beside a running math.
+  test_require(partial(one_lane+beside).empty(),"a write beside the result");
+  test_require(partial(one_lane+"(W) math.inv (1|M0) r5.6<1>:f r4.1<0;1,0>:f {$4}\n").empty(),"another math beside it");
+  test_require(partial(one_lane+"(W) mov (1|M0) r5.6<1>:f r5.0<0;1,0>:f\n").size()==1,"a write beside that reads beside");
+  test_require(partial("math.inv (8|M0) r5.0<1>:hf r4.0<1;1,0>:hf {$3}\n(W) mov (1|M0) r30.0<1>:ud r5.7<0;1,0>:ud\n").size()==1,
+      "beside eight half floats");
+  test_require(partial(one_lane+"sync.nop null {$3.dst}\n"+read_beside).empty(),"after the wait");
+  test_require(partial(one_lane+"(W) mov (1|M0) r30.0<1>:ud r6.0<0;1,0>:ud\n").empty(),"another register");
+  test_require(partial(math+"(W) mov (1|M0) r30.0<1>:ud r41.0<0;1,0>:ud\n").empty(),"beside a source");
+  // Where some route does wait, this cannot rule out that it is the one taken: nothing is said.
+  test_require(partial(one_lane+"(W&f0.0) jmpi LRead\nsync.nop null {$3.dst}\nLRead:\n"+read_beside).empty(),
+      "waited on one route");
+  test_require(partial(one_lane+"(W&f0.0) jmpi LRead\nLRead:\n"+read_beside).size()==1,"a jump with no wait on either route");
+  // The result itself is the ordinary hazard, said once.
+  test_require(partial(one_lane+"(W) mov (2|M0) r30.0<1>:ud r5.4<1;1,0>:ud\n").empty() &&
+      registers(one_lane+"(W) mov (2|M0) r30.0<1>:ud r5.4<1;1,0>:ud\nsync.allwr\n"+end).size()==1,"the result itself");
   // What cannot be checked is reported.
   const auto indirect=scan("mov (8|M0) r1.0<1>:f r[a0.0]<1;1,0>:f\n"+end);
   test_require(indirect.size()==1 && indirect[0].level==AsmLevel::report,"an indirect operand is not checked");

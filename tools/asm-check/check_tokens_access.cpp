@@ -59,6 +59,14 @@ Result<TokenAccess> dpas(const AsmInstruction& in) {
 }
 }
 
+std::optional<uint32_t> asm_beside(const TokenAccess& access, const std::vector<uint32_t>& result) {
+  const auto own=[&](uint32_t unit) { return std::ranges::binary_search(result,unit); };
+  if (std::ranges::any_of(access.written,own) || std::ranges::any_of(access.read,own)) return {};
+  for (const uint32_t unit:access.read)
+    if (std::ranges::any_of(result,[&](uint32_t r) { return asm_register_unit(r) && r/8==unit/8; })) return unit/8;
+  return {};
+}
+
 std::optional<uint32_t> asm_descriptor(const AsmInstruction& in) {
   if (in.operands.empty() || !in.operands.back().text.starts_with("0x")) return {};
   const auto text=in.operands.back().text.substr(2);

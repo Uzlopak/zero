@@ -57,8 +57,8 @@ std::string_view hazard(const AsmAccess& earlier, const AsmAccess& later) {
   return {};
 }
 
-// The hardware tracks a0 itself below Xe2; only an a0 write behind the float pipe needs a wait (hasA0WARHWissue in IGC's
-// SWSB_G4IR.cpp), which is the pointer rule.
+// a0 is left to the pointer rule: the write behind the float pipe, the one case seen to go wrong. Intel's compiler puts
+// `{A@1}` on every write of a0 on this chip (hasA0WARHWissue in IGC's SWSB_G4IR.cpp); that is not reported.
 void without_address(std::vector<uint32_t>& bytes) {
   std::erase_if(bytes,[](uint32_t b) { return b>=kAsmAddress; });
 }

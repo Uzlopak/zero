@@ -146,6 +146,8 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
   std::map<size_t,std::set<std::string>> open_at_end;         // the end message's line -> the loads open there
   std::set<std::pair<size_t,uint32_t>> overwritten;           // (sender, register) of a source that is written while open
   std::map<std::pair<size_t,size_t>,uint64_t> early_fences;   // (fence, load) sent with it under way -> the open result
+  // (instruction, math) that it reads a register of beside the result -> the register and the open result
+  std::map<std::pair<size_t,size_t>,std::pair<uint32_t,uint64_t>> beside;
   // A node is an instruction with what the route knows about the flags: at<<32 | context. A scalar predicate on a jmpi
   // a send or a compare fixes its flag on each path, so that a load and its wait skipped under the same condition are not
   // crossed over.
@@ -180,6 +182,11 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
           for (const uint64_t e:here)
             if (result_of(e) && !steps[sender_of(e)].fence && program.code[sender_of(e)].opcode=="send.slm")
               early_fences.emplace(std::pair{at,sender_of(e)},e);
+        // Before a read it also waits for the whole register a `math` writes (hasRMWReadSuppressionIssue: this chip).
+        for (const uint64_t e:here)
+          if (result_of(e) && program.code[sender_of(e)].base=="math")
+            if (const auto reg=asm_beside(step.access,steps[sender_of(e)].sent.written))
+              beside.emplace(std::pair{at,sender_of(e)},std::pair{*reg,e});
         if (step.sends) {
           // A source overwritten by the same queue is implicitly in order, and that use of it is over.
           std::erase_if(here,[&](uint64_t e) {
@@ -260,6 +267,17 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
     findings.push_back({program.code[fence].line,"tokens",sure ? AsmLevel::warning : AsmLevel::report,std::format(
         "fences shared memory while the load of ${} (line {}) is under way: wait ${}.dst first, as Intel's compiler does on "
         "this chip",token,program.code[load].line,token),program.code[load].line,{}});
+  }
+  // No probe has seen this one go wrong either. Where some route does wait, Intel's compiler leaves such reads in its own
+  // code, and nothing is said.
+  for (const auto& [at_math,held]:beside) {
+    const auto [at,math]=at_math;
+    const auto [reg,e]=held;
+    if (!asm_straight(program,math,at) && waits.on_a_route(e,at)) continue;
+    const uint32_t token=token_of(e);
+    findings.push_back({program.code[at].line,"tokens",AsmLevel::report,std::format(
+        "reads r{} while the math of ${} (line {}) is still writing other dwords of it: Intel's compiler waits for such a "
+        "read on this chip",reg,token,program.code[math].line),program.code[math].line,{}});
   }
   // Most are loads ahead that the last round never needs, so no error.
   for (const auto& [line,loads]:open_at_end) {
