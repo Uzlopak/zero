@@ -21,7 +21,9 @@ mkdir -p "$work"
 # Default: stateless 64-bit addressing. A "// ze-options: FLAGS" line in the source replaces the flags
 # (empty FLAGS selects stateful 32-bit surface offsets, which every buffer must then fit in: under 4 GB).
 if grep -q "^// ze-options:" "$source"; then options=$(sed -n "s#^// ze-options: *##p" "$source" | head -n 1); else options="-cl-intel-greater-than-4GB-buffer-required"; fi
-ocloc compile -file "$source" -device "$device" -options "$options" -out_dir "$work" > /dev/null
+# The internal option drops the relocation slot the loader never patches: a table of byte positions (.rel.text.<name>)
+# and an add of zero in each prolog. Some two-entry kernels still carry one such add, without a table.
+ocloc compile -file "$source" -device "$device" -options "$options" -internal_options "-cl-skip-reloc-add" -out_dir "$work" > /dev/null
 ocloc disasm -file "$work/${name}_${device%%-*}.bin" -device "$device" -dump "$target" > /dev/null
 # The disassembler prints immediates with limited digits; the reassembled code must still equal
 # the compiler's code byte for byte, or the baseline silently changes numerics.
