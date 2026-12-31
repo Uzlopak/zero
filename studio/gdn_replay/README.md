@@ -73,3 +73,9 @@ cd build && g++ -O2 -std=gnu++23 -fno-exceptions -march=native -ffp-contract=off
   libjinja_template_json_writer.a libsimdjson.a librapidyaml.a -ldl -lze_loader
 ./studio/replay_check/check studio/replay_check
 ```
+
+## A math result in its own register (2026-12-31)
+
+`variants/math-result-apart` moves three results to `r18`, `r17` and `r19`, so that no other dword of a result's register is read while the
+`math` runs: Intel's compiler waits for the whole register there (`asm-check`, `tokens`). Nothing was seen to go wrong before. No wait
+added. `asm-check --renamed`: 0 differ. Checked by the engine test. Shipped. Timed old against new (`ze_studio --repeat 30`) on `bench/verify8.yaml` (added with this): old/new 0.996, level. In the model (Qwen4-35B-A3B, NVFP4 KV, order new, old, old, new): `mtp` and `ngram` generation level.

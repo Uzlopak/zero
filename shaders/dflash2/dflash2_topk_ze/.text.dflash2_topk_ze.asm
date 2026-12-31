@@ -24,7 +24,7 @@ L0:
 // the row's address, the output addresses, the constants and the first two blocks' ids and addresses, side by side.
 (W)     add (1|M0)               r5.6<1>:ud    r4.6<0;1,0>:ud    r4.7<0;1,0>:ud        {I@2}
 (W)     mov (1|M0)               r5.7<1>:f     r4.7<0;1,0>:ud                          {I@3}
-(W)     math.inv (1|M0)          r5.7<1>:f     r5.7<0;1,0>:f                           {@1,$10}
+(W)     math.inv (1|M0)          r8.7<1>:f     r5.7<0;1,0>:f                           {@1,$10}
 (W)     mul (1|M0)               r5.4<1>:ud    r4.6<0;1,0>:ud    r0.12<0;1,0>:uw       {I@3}
 (W)     add (1|M0)               r5.6<1>:ud    r5.6<0;1,0>:ud    -1:w                  {I@2}
 (W)     mov (1|M0)               r6.0<1>:f     r5.6<0;1,0>:ud                          {I@1}
@@ -32,7 +32,7 @@ L0:
 (W)     shl (1|M0)               r5.4<1>:ud    r5.4<0;1,0>:ud    2:uw                  {I@3}
 (W)     add (1|M0)               r5.3<1>:d     r4.6<0;1,0>:d     -64:w                 {I@7}
         sync.nop                             null                             {Compacted,$10.dst}
-(W)     mul (1|M0)               r6.0<1>:f     r6.0<0;1,0>:f     r5.7<0;1,0>:f         {A@1}
+(W)     mul (1|M0)               r6.0<1>:f     r6.0<0;1,0>:f     r8.7<0;1,0>:f         {A@1}
 (W)     add (1|M0)               r15.0<1>:ud   r15.0<0;1,0>:ud   r0.2<0;1,0>:uw        {I@3}
 (W)     addc (1|M0)              r7.0<1>:ud    r4.0<0;1,0>:ud    r5.4<0;1,0>:ud        {AccWrEn,I@3}
 (W)     mov (1|M0)               r5.0<1>:ud    r6.0<0;1,0>:f                           {A@1}

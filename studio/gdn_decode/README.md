@@ -284,3 +284,9 @@ Not tried: fusion with `gdn_out_sigmoid` (one group a head, 8 rows a thread, 256
 
 `rows2-a64`, `rows4-a64`, `store-cached` and `store-uncached` had the lost address carry at their state address (fixed in
 `shaders/` on 2026-12-24); fixed here too on 2026-12-27.
+
+## A math result in its own register (2026-12-31)
+
+`variants/math-result-apart` moves three results to `r15`, `r16` and `r17`, so that no other dword of a result's register is read while the
+`math` runs: Intel's compiler waits for the whole register there (`asm-check`, `tokens`). Nothing was seen to go wrong before. No wait
+added. `asm-check --renamed`: 0 differ. Same bytes on every `bench/` and `tests/` case. Shipped. Timed old against new (`ze_studio --repeat 30`): old/new 1.006 (p10-p90 0.963-1.029), level. In the model (Qwen4-35B-A3B, NVFP4 KV, order new, old, old, new): tg128 23.82 and 24.03 t/s new, 23.82 and 24.02 old.

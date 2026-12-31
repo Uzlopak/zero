@@ -1,0 +1,21 @@
+# A verify round of 8 tokens that first applies 8 accepted ones: 32 value heads, 16 key heads.
+# step[1] is the new tokens, pending[0] the accepted ones; both must stay at 8 or less, as the log holds 8 a side.
+name: gdn_replay-verify8
+elements: 262144
+buffers:
+  x: {bytes: 262144, fill: noise}
+  dt: {bytes: 128, fill: noise}
+  a: {bytes: 128, fill: noise}
+  y: {bytes: 131072}
+  state: {bytes: 2097152, fill: noise}
+  alpha: {bytes: 1024, fill: noise}
+  beta: {bytes: 1024, fill: noise}
+  log: {bytes: 557056, fill: noise}
+  step: {bytes: 16, words: [31, 8, 0, 0]}
+  pending: {bytes: 8, words: [8, 1]}
+stages:
+  - kernel: gdn_replay
+    grid: [2, 32, 1]
+    group: [128, 1, 1]
+    args: [x, dt, a, y, state, alpha, beta, log, step, pending, 32, 16]
+outputs: [y, state]

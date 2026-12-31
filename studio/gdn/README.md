@@ -62,3 +62,9 @@ negative x. At ssm_a -237 the decay error falls from 1.3e-5 to 3.1e-6 (`tests/gd
 ## State stores past the caches (2026-12-24)
 
 `store-uncached`: same bits, 0.999 in `bench/1g`. It ships in `gdn_prefill`, `gdn_decode` and `gdn_replay`; here it gains nothing.
+
+## A math result in its own register (2026-12-31)
+
+`variants/math-result-apart` moves three results to `r13`, `r16` and `r17`, so that no other dword of a result's register is read while the
+`math` runs: Intel's compiler waits for the whole register there (`asm-check`, `tokens`). Nothing was seen to go wrong before. No wait
+added. `asm-check --renamed`: 0 differ. Same bytes on every `bench/` and `tests/` case. Shipped. Timed old against new (`ze_studio --repeat 30`) at 8, 512 and 16,384 tokens: old/new 0.993-1.000, level.

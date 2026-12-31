@@ -48,3 +48,9 @@ count. The bench cases hold 1 and 7 rows; the others changed the grid. The engin
 |---|---:|---:|---:|---:|---:|---:|---:|
 | old | 0.082 | 0.161 | 0.239 | 0.318 | 0.396 | 0.473 | 0.551 |
 | one-thread | 0.034 | 0.034 | 0.035 | 0.035 | 0.035 | 0.036 | 0.036 |
+
+## A math result in its own register (2026-12-31)
+
+`variants/math-result-apart` moves one result to `r8`, so that no other dword of a result's register is read while the
+`math` runs: Intel's compiler waits for the whole register there (`asm-check`, `tokens`). Nothing was seen to go wrong before. No wait
+added. `asm-check --renamed`: 0 differ. Same bytes on both `bench/` cases, run with a group of 16: the case files still say 128, which the kernel has refused since 1cf41604. Shipped. Timed old against new (`ze_studio --repeat 30`) on both `bench/` cases: old/new 0.995 and 1.000, level.

@@ -1,0 +1,15 @@
+# The DiT's last gated add and final LayerNorm for a 1024 x 1024 picture: 4,096 image tokens of 4,096 channels.
+# h and a are 64 MiB each; a is rewritten. factors holds 8 vectors, the gate is the eighth.
+name: dit_norm_out-image-1024
+elements: 16777216
+buffers:
+  h: {bytes: 67108864, fill: noise}
+  a: {bytes: 67108864, fill: noise}
+  factors: {bytes: 131072, fill: noise}
+  s: {bytes: 16384, fill: noise}
+stages:
+  - kernel: dit_norm_out
+    grid: [4096, 1, 1]
+    group: [8, 1, 1]
+    args: [h, a, factors, s, 4096, 4096, 28672, 0]
+outputs: [a]

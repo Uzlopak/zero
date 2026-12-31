@@ -103,3 +103,9 @@ Left: `r16`/`r17` and `r20`/`r21` on one bank in the key sums, and one parity in
 `zero bench` with all eight kernels changed that day (`attn_g8` among them), against commit c4456cde, f32 KV, four alternating runs of 10:
 pp1024 953 to 962 tok/s, pp2048 906 to 911. With NVFP4 KV, which does not run `attn_g8`: 980 to 984 and 984 to 981. All within the spread
 between runs.
+
+## A math result in its own register (2026-12-31)
+
+`variants/math-result-apart` moves one result to `r8`, so that no other dword of a result's register is read while the
+`math` runs: Intel's compiler waits for the whole register there (`asm-check`, `tokens`). Nothing was seen to go wrong before. No wait
+added. `asm-check --renamed`: 0 differ. Same bytes on every `bench/` and `tests/` case. Shipped. Timed old against new (`ze_studio --repeat 30`) on the 17 `bench/` cases: old/new 0.996-1.005, level. In the model (Qwen4-35B-A3B, NVFP4 KV, order new, old, old, new): `mtp` and `ngram` generation level.

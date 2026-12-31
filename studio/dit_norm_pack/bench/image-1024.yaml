@@ -1,0 +1,15 @@
+# The DiT's gated add, LayerNorm and INT16 pack for a 1024 x 1024 picture: 4,096 image tokens of 4,096 channels.
+# stream and x are 64 MiB each; words takes 72 bytes per 32 channels and token.
+name: dit_norm_pack-image-1024
+elements: 16777216
+buffers:
+  stream: {bytes: 67108864, fill: noise}
+  x: {bytes: 67108864, fill: noise}
+  factors: {bytes: 131072, fill: noise}
+  words: {bytes: 37748736}
+stages:
+  - kernel: dit_norm_pack
+    grid: [4096, 1, 1]
+    group: [8, 1, 1]
+    args: [stream, x, factors, words, 4096, 4096, 4096, 8192]
+outputs: [stream, words]
