@@ -145,6 +145,7 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
   std::map<std::pair<size_t,std::string>,uint64_t> hazards;   // (line, message) -> the open register
   std::map<size_t,std::set<std::string>> open_at_end;         // the end message's line -> the loads open there
   std::set<std::pair<size_t,uint32_t>> overwritten;           // (sender, register) of a source that is written while open
+  std::map<std::pair<size_t,size_t>,uint64_t> early_fences;   // (fence, load) sent with it under way -> the open result
   // A node is an instruction with what the route knows about the flags: at<<32 | context. A scalar predicate on a jmpi
   // a send or a compare fixes its flag on each path, so that a load and its wait skipped under the same condition are not
   // crossed over.
@@ -174,6 +175,11 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
       AsmList here=live;
       if (runs) {
         if (step.holds) std::erase_if(here,[&](uint64_t e) { return token_of(e)==*in.token; });
+        // Intel's compiler sends no fence of shared memory while a load from it is under way (hasSLMWARIssue: this chip).
+        if (step.fence && in.opcode=="send.slm")
+          for (const uint64_t e:here)
+            if (result_of(e) && !steps[sender_of(e)].fence && program.code[sender_of(e)].opcode=="send.slm")
+              early_fences.emplace(std::pair{at,sender_of(e)},e);
         if (step.sends) {
           // A source overwritten by the same queue is implicitly in order, and that use of it is over.
           std::erase_if(here,[&](uint64_t e) {
@@ -244,6 +250,16 @@ Result<std::vector<Finding>> check_tokens(const AsmProgram& program, const AsmIn
     if (steps[at].ends && !result_of(e) && overwritten.contains({sender_of(e),unit_of(e)/8})) continue;
     const bool error=asm_straight(program,sender_of(e),at) || !waits.on_a_route(e,at);
     findings.push_back({line,"tokens",error ? AsmLevel::error : AsmLevel::warning,message,program.code[sender_of(e)].line,{}});
+  }
+  // No probe has seen it go wrong, so a warning at most. Where some route does wait, it is as a rule a loop's loads for the
+  // next round, which the last round skips on a path this cannot rule out: a report.
+  for (const auto& [at_load,e]:early_fences) {
+    const auto [fence,load]=at_load;
+    const uint32_t token=token_of(e);
+    const bool sure=asm_straight(program,load,fence) || !waits.on_a_route(e,fence);
+    findings.push_back({program.code[fence].line,"tokens",sure ? AsmLevel::warning : AsmLevel::report,std::format(
+        "fences shared memory while the load of ${} (line {}) is under way: wait ${}.dst first, as Intel's compiler does on "
+        "this chip",token,program.code[load].line,token),program.code[load].line,{}});
   }
   // Most are loads ahead that the last round never needs, so no error.
   for (const auto& [line,loads]:open_at_end) {

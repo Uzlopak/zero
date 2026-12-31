@@ -204,7 +204,11 @@ Result<std::vector<Finding>> check_forms(const AsmProgram& program, const AsmInf
     if (reason.empty() && info.simd==8 && in.lanes>=16 && !in.predicate.starts_with('W') && !lane_mask(in.base))
       reason="16 lanes without (W) in a SIMD8 kernel: lanes 8-15 stay off and keep their old values";
     ZERO_ASSIGN(overlapped,reads_first_half(in));
+    ZERO_ASSIGN(answered,answers_over_payload(in));
     if (!reason.empty()) say(AsmLevel::error,reason);
+    // No probe has seen it go wrong, so a warning, as the next one.
+    else if (answered)
+      say(AsmLevel::warning,"the response overwrites the message's own payload: Intel's compiler never sends that on this chip");
     // The PRM forbids it, but no probe has seen it go wrong, so a warning.
     else if (overlapped)
       say(AsmLevel::warning,"the second half reads what the first half wrote: the PRM forbids this in a compressed instruction");

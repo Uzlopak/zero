@@ -1,5 +1,6 @@
 #include "core/test_support.hpp"
 #include "check_tokens.hpp"
+#include <algorithm>
 #include <format>
 #include <string>
 using namespace zero;
@@ -246,6 +247,26 @@ int main() {
   const std::string use="mov (8|M0) r30.0<1>:f r50.0<1;1,0>:f\n";
   clean(part+last+"sync.nop null {$0.dst}\n"+use+end,"a macro waited by its last token");
   found(part+last+use+"sync.allwr\n"+end,"a macro read before its wait");
+  // A fence on shared memory is sent only after the loads from it have come: Intel's compiler waits for them on this chip.
+  const std::string shared="(W) send.slm (1|M0) r20 r10 null:0 0x0 0x02100500 {$1}\n";
+  const auto fence=[](std::string_view memory, std::string_view token) {
+    return "(W) send."+std::string(memory)+" (1|M0) r40 r12 null:0 0x0 0x0210001F {"+std::string(token)+"}\n"
+        "sync.nop null {"+std::string(token)+".dst}\n";
+  };
+  const auto early_fence=registers(shared+fence("slm","$5")+"sync.allwr\n"+end);
+  test_require(early_fence.size()==1 && early_fence[0].level==AsmLevel::warning && early_fence[0].line==2 && early_fence[0].other==1 &&
+      early_fence[0].message.find("shared memory while the load of $1")!=std::string::npos,"a fence with a load under way");
+  found(shared+"sync.nop null {$1.src}\n"+fence("slm","$5")+"sync.allwr\n"+end,"its address read is not enough");
+  clean(shared+"sync.nop null {$1.dst}\n"+fence("slm","$5")+end,"the load waited for");
+  clean(shared+fence("slm","$1")+end,"the fence takes the load's token");
+  clean(shared+fence("ugm","$5")+"sync.allwr\n"+end,"a fence on another memory");
+  clean(load+fence("slm","$5")+"sync.allwr\n"+end,"a load from another memory");
+  clean(shared+"(W) send.slm (1|M0) null r11 r12:1 0x0 0x02000504 {$4}\nsync.allwr\n"+end,"a store is no fence");
+  // Where some route does wait, as for loads ahead that the last round of a loop skips, it is only a report.
+  const auto one_route=scan(shared+"(W&f0.0) jmpi LFence\nsync.nop null {$1.dst}\nLFence:\n"+fence("slm","$5")+"sync.allwr\n"+end);
+  test_require(std::ranges::count_if(one_route,[](const Finding& f) {
+    return f.level==AsmLevel::report && f.message.find("fences shared memory")!=std::string::npos;
+  })==1,"waited on one route");
   // What cannot be checked is reported.
   const auto indirect=scan("mov (8|M0) r1.0<1>:f r[a0.0]<1;1,0>:f\n"+end);
   test_require(indirect.size()==1 && indirect[0].level==AsmLevel::report,"an indirect operand is not checked");

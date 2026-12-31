@@ -9,6 +9,9 @@ namespace zero {
 [[nodiscard]] std::string_view wrong_offset(const AsmInstruction& in);   // of an indirect operand
 [[nodiscard]] std::string_view wrong_send(const AsmInstruction& in);
 [[nodiscard]] std::string_view wrong_dpas(const AsmInstruction& in);
+// A `send` that answers over its own address or data. Intel's compiler emits none for Meteor Lake or later
+// (WaDisableSendSrcDstOverlap).
+[[nodiscard]] Result<bool> answers_over_payload(const AsmInstruction& in);
 // The `dpas` macro around instruction `at`: only a `dpas` carries {Atomic}, and the next of its kind follows.
 [[nodiscard]] std::string_view wrong_macro(const AsmProgram& program, size_t at);
 // What the kernel's .ze_info rules out for this instruction.

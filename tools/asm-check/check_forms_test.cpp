@@ -156,9 +156,17 @@ int main() {
       "(W) add (16|M0) r40.0<1>:f r[a0.0]<1;1,0>:f r20.0<1;1,0>:f",                     // no register number to compare
       "(W) add (16|M0) r[a0.0]<1>:f r40.0<1;1,0>:f r20.0<1;1,0>:f",
       "(W) cmp (16|M0) (lt)f0.0 null<1>:f r40.0<0;1,0>:f r20.0<1;1,0>:f",
-      "dpas.8x8 (8|M0) r40:f r40:f r48:hf r56.0:hf",
-      "(W) send.ugm (16|M0) r40 r39 null:0 0x0 0x04200580"})
+      "dpas.8x8 (8|M0) r40:f r40:f r48:hf r56.0:hf"})
     test_require(scan(fine).empty(),fine);
+
+  // A response over the message's own payload: of the address, of the data, and in a later register of a long one.
+  const auto response=[](std::string_view bad, std::string_view good) { row(bad,good,"own payload",AsmLevel::warning); };
+  response("send.ugm (8|M0) r75 r74 null:0 0x0 0x04100580","send.ugm (8|M0) r76 r74 null:0 0x0 0x04100580");
+  response("send.slm (8|M0) r21 r8 r20:2 0x0 0x0210050C","send.slm (8|M0) r22 r8 r20:2 0x0 0x0210050C");
+  response("send.slm (1|M0) r40 r47 null:0 0x0 0x0280F500","send.slm (1|M0) r40 r48 null:0 0x0 0x0280F500");
+  response("(W) send.ugm (16|M0) r40 r39 null:0 0x0 0x04200580","(W) send.ugm (16|M0) r40 r38 null:0 0x0 0x04200580");
+  // A store answers nothing.
+  test_require(scan("send.ugm (8|M0) null r74 r74:1 0x0 0x04000504").empty(),"a store from its address register");
 
   // A macro: the first dpas has {Atomic} and no token, the next one of the same kind follows.
   const std::string_view pair="dpas.8x8 (8|M0) r16:f r16:f r32:hf r40.0:hf {Atomic}\n";

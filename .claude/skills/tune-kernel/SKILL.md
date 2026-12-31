@@ -540,6 +540,9 @@ Beyond the pitfalls in the docs:
     read (an end of a thread with a load open is a warning): see which instruction completes them before the token is reused.
   - It knows what Intel's compiler relies on: a later message of the same function that reads the same register covers the earlier one, and a fence's
     answer means the earlier messages to that memory are done.
+  - Two warnings come from workarounds Intel's compiler applies for this chip (2026-12-31); no probe has seen either go wrong. A shared-memory
+    fence waits for the loads from shared memory still open (`tokens`; a store does not). And no `send` answers over its own address or data
+    (`forms`): give the response other registers.
 - A load moved above a jump that sends some threads to the end message leaves them ending with a load open. Issue it after the split.
 - `:uw` subregisters count words: `r7.2:uw` is the second word of `r7.1`, not of `r7.2`. The `waits`, `pointer` and `carry` rules pass such a slip.
   The `unset` rule of `build/asm-check` finds it where nothing writes `r7.1`; where a `r7.2:ud` value is never read or only updated in place

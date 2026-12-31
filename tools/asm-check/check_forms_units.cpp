@@ -1,4 +1,5 @@
 #include "check_forms_units.hpp"
+#include "check_tokens_access.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -48,6 +49,13 @@ std::string_view wrong_send(const AsmInstruction& in) {
   if (in.opcode=="send.slm" && code==kAtomicFadd) return "an SLM atomic fadd computes umax";
   if (in.opcode=="send.slm" && code==kAtomicAdd && field==kData64) return "a 64-bit SLM atomic iadd loses the carry";
   return {};
+}
+
+Result<bool> answers_over_payload(const AsmInstruction& in) {
+  if (in.base!="send" && in.base!="sendc") return false;
+  TokenNotes notes;   // what cannot be decoded is the `tokens` rule's to report
+  ZERO_ASSIGN(access,token_access(in,notes));
+  return std::ranges::find_first_of(access.written,access.read)!=access.written.end();
 }
 
 // `dpas.8xR dst src0 src1 src2`: the restrictions of the PRM, vol. 2a.

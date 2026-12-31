@@ -113,6 +113,7 @@ exit 2.
 | `brd`, `brc`, `halt` | lanes stay off |
 | `(16\|M0)` without `(W)` in a SIMD8 kernel | half the register keeps old values |
 | two flags read as registers by `or`, `and` or `xor` | a stale bit |
+| a `send` that answers over its own address or data (warning: Intel's compiler emits none for this chip) | not seen |
 | `srnd`, `madw`, `math.pow`, `fdiv`, `idiv`, `iqot`, `irem`, `sqtm`, `sync.fence` | the assembler refuses them |
 | an indirect offset outside -512 to 511 bytes | no such operand |
 | any instruction but a `send` with a `:q` or `:uq` operand | GPU reset |
@@ -139,6 +140,10 @@ lane by lane: the same place for every lane passes (`add (16) r10 r10 r12`), and
 destination; a source one register below it, a scalar inside its first half, and a narrower source or destination that shares
 a register (`mov (16) r10:f r10:hf`, `mov (16) r11:uw r10:ud`) are reported. The PRM's rule is one for ALU
 instructions: `send` and `dpas` are not looked at, and an indirect operand names no register. None of the 2,013 files in `shaders/` and `studio/` has one.
+
+An SLM fence sent while an SLM load is open is a `tokens` warning, as Intel's compiler waits for such loads first on this chip
+(`hasSLMWARIssue`; a compiled test kernel showed the wait before a fence and none before a store). Where some route does wait it
+is only a report: as a rule a loop's loads for the next round, which the last round skips.
 
 A load still open at the end of a thread is a warning of `tokens`, one for each end message. It is no error: most are loads
 ahead that the last round never needs, the shipped kernels have 91 such ends (64 with a load issued outside any loop), Intel's
